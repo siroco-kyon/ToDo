@@ -19,12 +19,10 @@ export function CategoryList({ categories, selectedId, onSelect, onAdd, onUpdate
   const [adding, setAdding] = useState(false)
   const [newName, setNewName] = useState('')
   const [newColor, setNewColor] = useState(COLORS[0])
-  const [newPrivate, setNewPrivate] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editName, setEditName] = useState('')
   const [editColor, setEditColor] = useState(COLORS[0])
   const [editDesc, setEditDesc] = useState('')
-  const [editPrivate, setEditPrivate] = useState(false)
   const [hoveredId, setHoveredId] = useState<string | null>(null)
 
   // ─── ドラッグ並び替え ──────────────────────────────────────
@@ -51,10 +49,9 @@ export function CategoryList({ categories, selectedId, onSelect, onAdd, onUpdate
   const handleAdd = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault()
     if (!newName.trim()) return
-    await onAdd(newName.trim(), newColor, newPrivate)
+    await onAdd(newName.trim(), newColor, false)
     setNewName('')
     setNewColor(COLORS[0])
-    setNewPrivate(false)
     setAdding(false)
   }
 
@@ -65,13 +62,12 @@ export function CategoryList({ categories, selectedId, onSelect, onAdd, onUpdate
     setEditName(cat.name)
     setEditColor(cat.color)
     setEditDesc(cat.description ?? '')
-    setEditPrivate(!!cat.is_private)
   }
 
   const handleUpdate = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault()
     if (!editingId || !editName.trim()) return
-    await onUpdate(editingId, editName.trim(), editColor, editDesc, editPrivate)
+    await onUpdate(editingId, editName.trim(), editColor, editDesc, Boolean(categories.find((category) => category.id === editingId)?.is_private))
     setEditingId(null)
   }
 
@@ -135,10 +131,6 @@ export function CategoryList({ categories, selectedId, onSelect, onAdd, onUpdate
                   rows={2}
                   style={{ ...inputStyle, resize: 'vertical', marginBottom: 4 }}
                 />
-                <label style={privateLabelStyle}>
-                  <input type="checkbox" checked={editPrivate} onChange={(e) => setEditPrivate(e.target.checked)} style={{ accentColor: 'var(--indigo-500)' }} />
-                  集計から外す（個人用。ほかの人にも見えます）
-                </label>
                 <div style={{ display: 'flex', gap: 4 }}>
                   <button type="submit" style={btnStyle('var(--indigo-500)')}>保存</button>
                   <button type="button" onClick={() => setEditingId(null)} aria-label="編集をやめる" title="編集をやめる" style={btnStyle('var(--slate-700)')}>×</button>
@@ -166,9 +158,6 @@ export function CategoryList({ categories, selectedId, onSelect, onAdd, onUpdate
                   <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', textAlign: 'left' }}>
                     {cat.name}
                   </span>
-                  {cat.is_private ? (
-                    <span title="チームの集計・レポートに含めないカテゴリです（ほかの人にも見えます）" style={{ marginLeft: 4, fontSize: '0.75rem', flexShrink: 0, color: 'var(--slate-400)', border: '1px solid var(--slate-700)', borderRadius: 99, padding: '0 5px' }}>集計外</span>
-                  ) : null}
                 </button>
                 {cat.description && hoveredId !== cat.id && (
                   <div style={{
@@ -230,10 +219,6 @@ export function CategoryList({ categories, selectedId, onSelect, onAdd, onUpdate
               />
             ))}
           </div>
-          <label style={privateLabelStyle}>
-            <input type="checkbox" checked={newPrivate} onChange={(e) => setNewPrivate(e.target.checked)} style={{ accentColor: 'var(--indigo-500)' }} />
-            集計から外す（個人用。ほかの人にも見えます）
-          </label>
           <div style={{ display: 'flex', gap: 4 }}>
             <button type="submit" style={btnStyle('var(--indigo-500)')}>追加</button>
             <button type="button" onClick={() => setAdding(false)} aria-label="追加をやめる" title="追加をやめる" style={btnStyle('var(--slate-700)')}>×</button>
@@ -285,9 +270,4 @@ function btnStyle(bg: string): React.CSSProperties {
     flex: 1, padding: '4px 8px', background: bg, border: 'none',
     borderRadius: 6, color: textOnFill(bg), cursor: 'pointer', fontSize: '0.8rem'
   }
-}
-
-const privateLabelStyle: React.CSSProperties = {
-  display: 'flex', alignItems: 'center', gap: 6, margin: '2px 0 6px',
-  fontSize: '0.72rem', color: 'var(--slate-400)', cursor: 'pointer'
 }

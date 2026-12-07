@@ -160,7 +160,7 @@ function KanbanCard({
           </span>
         )}
         {isPrivate && (
-          <span title="集計から外すカテゴリ（チームの集計・レポートに含めません。ほかの人にも見えます）" style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)', border: '1px solid var(--slate-700)', borderRadius: 99, padding: '0 5px' }}>集計外</span>
+          <span title="自分だけのタスク" style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)', border: '1px solid var(--slate-700)', borderRadius: 99, padding: '0 5px' }}>🔒 自分だけ</span>
         )}
         {isRunning && (
           <span style={{ fontSize: 'var(--font-caption)', background: 'color-mix(in srgb, var(--green-400) 12.5%, transparent)', color: 'var(--green-400)', padding: '1px 5px', borderRadius: 99 }}>計測中</span>
@@ -214,7 +214,7 @@ function KanbanCard({
 }
 
 export function KanbanView({
-  todos, categories, runningTodoId, listFilters, onSelectTodo, onChangeStatus, onCreateInColumn, checklistSummaries
+  todos, runningTodoId, listFilters, onSelectTodo, onChangeStatus, onCreateInColumn, checklistSummaries
 }: Props): React.JSX.Element {
   const [draggedId, setDraggedId] = useState<string | null>(null)
   const [dragOverStatus, setDragOverStatus] = useState<TodoStatus | null>(null)
@@ -225,10 +225,6 @@ export function KanbanView({
   const addingRef = useRef(false)
   const addButtonsRef = useRef(new Map<TodoStatus, HTMLButtonElement>())
 
-  const privateCategoryIds = useMemo(
-    () => new Set(categories.filter((c) => c.is_private).map((c) => c.id)),
-    [categories]
-  )
 
   const byStatus = useMemo(() => {
     const map: Record<TodoStatus, Todo[]> = { not_started: [], active: [], on_hold: [], done: [], archived: [] }
@@ -348,7 +344,7 @@ export function KanbanView({
                   todo={todo}
                   isRunning={runningTodoId === todo.id}
                   checklist={checklistSummaries?.get(todo.id)}
-                  isPrivate={todo.category_id != null && privateCategoryIds.has(todo.category_id)}
+                  isPrivate={Boolean(todo.is_personal)}
                   columnLabel={col.label}
                   autoFocus={focusAfterMoveId === todo.id}
                   onFocused={clearFocusAfterMove}

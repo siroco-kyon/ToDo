@@ -4,7 +4,7 @@ const TODO_FIELDS: Record<string, string> = {
   priority: '優先度', progress: '進捗', start_date: '開始日', due_date: '期限',
   recurrence: '繰り返し', recurrence_copy_subtasks: 'サブタスクの引き継ぎ',
   recurrence_skip_weekends: '土日の扱い', recurrence_skip_holidays: '祝日の扱い',
-  list_mode: '種類（タスク／ToDoリスト）'
+  list_mode: '種類（タスク／ToDoリスト）', is_personal: '公開範囲'
 }
 const SUBTASK_FIELDS: Record<string, string> = {
   title: 'サブタスク名', description: 'サブタスクの説明', assignee_id: '担当者',
@@ -21,7 +21,7 @@ function canonical(field: string, value: unknown): unknown {
   if (field === 'done') return Boolean(value)
   // 戻る曜日・日付は 0（日曜）と未設定を区別する
   if (field === 'recurrence_day') return value ?? null
-  if (field.startsWith('recurrence_') || field === 'list_mode') return Number(value ?? 0)
+  if (field.startsWith('recurrence_') || ['list_mode', 'is_personal'].includes(field)) return Number(value ?? 0)
   if (['title', 'description', 'memo'].includes(field)) return value ?? ''
   return value ?? null
 }

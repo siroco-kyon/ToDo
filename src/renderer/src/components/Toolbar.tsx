@@ -7,7 +7,7 @@ import './Toolbar.css'
 interface Props {
   isTimerRunning: boolean
   /** 計測中のタスク（名前と開始時刻）。押すとそのタスクを開き、■で止められる */
-  runningTask?: { title: string; startTime: string | null } | null
+  runningTask?: { title: string | null; startTime: string | null } | null
   onOpenRunningTask?: () => void
   onStopTimer?: () => void
   onOpenQuickAdd: () => void
@@ -22,8 +22,10 @@ interface Props {
   activeView: 'detail' | 'overview' | 'log' | 'progress' | 'report' | 'plan' | 'gantt' | 'team' | 'kanban' | 'todo'
   scopeLens: 'personal' | 'team'
   onSetScopeLens: (lens: 'personal' | 'team') => void
-  /** 「集計から外す」カテゴリがあるときだけ、隠す／表示の切り替えを出す */
+  /** 自分だけのタスクがあるときだけ、隠す／表示の切り替えを出す */
   showScopeLens?: boolean
+  showMembersPersonal?: boolean
+  onToggleMembersPersonal: () => void
   showPlanRail: boolean
   showCategoryPane: boolean
   showTaskPane: boolean
@@ -88,6 +90,8 @@ export function Toolbar({
   onOpenCommandPalette,
   activeView,
   scopeLens,
+  showMembersPersonal,
+  onToggleMembersPersonal,
   onSetScopeLens,
   showScopeLens = false,
   showPlanRail,
@@ -186,12 +190,18 @@ export function Toolbar({
       key: 'lens',
       items: [{
         key: 'hide-private',
-        label: '集計外のカテゴリを隠す',
-        description: '「集計から外す」にしたカテゴリのタスクを、この画面だけで隠せます（ほかの人の画面には影響しません）',
+        label: '自分だけのタスクを隠す',
+        description: '画面共有などのときに、自分だけのタスクと移行確認中の旧集計外タスクをこの画面で隠せます',
         checked: scopeLens === 'team',
         onSelect: () => onSetScopeLens(scopeLens === 'team' ? 'personal' : 'team')
       }]
     }] : []),
+    ...(showMembersPersonal === undefined ? [] : [{
+      key: 'personal-tasks', items: [{
+        key: 'show-members-personal', label: 'メンバーの自分だけタスクも表示',
+        checked: showMembersPersonal, onSelect: onToggleMembersPersonal
+      }]
+    }]),
     {
       key: 'panes',
       // ガントは横に広く使えるよう、パネルの開閉をほかの画面とは別に覚える
@@ -279,7 +289,7 @@ export function Toolbar({
       <div ref={rightGroupRef} style={tabsOwnRow ? { display: 'flex', alignItems: 'center', gap: 8, marginLeft: 'auto', flexWrap: 'wrap', maxWidth: '75vw', gridColumn: '2 / -1', justifySelf: 'end' } : { display: 'flex', alignItems: 'center', gap: 8, marginLeft: 'auto', flexWrap: 'wrap', maxWidth: '55vw' }}>
         {isTimerRunning && (
           <span style={{ display: 'inline-flex', alignItems: 'center', fontSize: '0.74rem', color: 'var(--green-400)', background: 'var(--green-950)', border: '1px solid var(--green-900)', borderRadius: 999, whiteSpace: 'nowrap', overflow: 'hidden' }}>
-            {runningTask && onOpenRunningTask ? (
+            {runningTask?.title && onOpenRunningTask ? (
               <button
                 type="button"
                 onClick={onOpenRunningTask}
@@ -291,7 +301,7 @@ export function Toolbar({
                 <RunningTimerDisplay startTime={runningTask.startTime} />
               </button>
             ) : (
-              <span style={{ padding: '5px 10px' }}>計測中</span>
+              <span style={{ display: 'inline-flex', gap: 6, padding: '5px 10px' }}>計測中{runningTask && <RunningTimerDisplay startTime={runningTask.startTime} />}</span>
             )}
             {onStopTimer && (
               <button
@@ -309,7 +319,7 @@ export function Toolbar({
 
         {/* ふだんと違う表示にしているときだけ、外せる印を出す（メニューにしまうと気付けないため） */}
         {showScopeLens && scopeLens === 'team' && (
-          <button onClick={() => onSetScopeLens('personal')} title="押すと集計外のカテゴリのタスクも表示します" style={stateChipStyle}>集計外を非表示 ×</button>
+          <button onClick={() => onSetScopeLens('personal')} title="押すと自分だけのタスクも表示します" style={stateChipStyle}>自分だけを非表示 ×</button>
         )}
         {showArchived && (
           <button onClick={onToggleArchived} title="押すとアーカイブしたタスクを一覧から外します" style={stateChipStyle}>アーカイブを表示中 ×</button>
@@ -326,7 +336,7 @@ export function Toolbar({
           menuKey="display"
           label="表示"
           buttonContent="表示"
-          title="パネルの表示や、アーカイブ・集計外のタスクを出すかを切り替えます"
+          title="パネルの表示や、アーカイブ・自分だけのタスクを出すかを切り替えます"
           sections={displaySections}
           footer={isGantt ? 'ガントの画面では、ほかの画面とは別に開閉を覚えます' : undefined}
         />

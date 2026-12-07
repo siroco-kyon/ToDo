@@ -1,5 +1,6 @@
 import crypto from 'crypto'
 import { getDb } from './connection'
+import { isPersonalTodo } from './todo-access'
 import { getSetting } from './settings'
 import type { NotificationType, UserNotification } from './types'
 
@@ -66,7 +67,7 @@ export function listUnreportedTodos(userId: string, now = new Date(), includePri
   const privateClause = includePrivate ? '' : 'AND COALESCE(c.is_private, 0) = 0'
   return getDb().prepare(
     `SELECT t.id, t.title FROM Todos t LEFT JOIN Categories c ON t.category_id = c.id
-     WHERE t.assignee_id = ? AND t.status IN ('not_started', 'active') AND COALESCE(t.list_mode, 0) = 0
+     WHERE t.personal_owner_id IS NULL AND t.legacy_excluded = 0 AND t.assignee_id = ? AND t.status IN ('not_started', 'active') AND COALESCE(t.list_mode, 0) = 0
        AND (t.status = 'active' OR (t.start_date IS NOT NULL AND substr(t.start_date, 1, 10) < ?))
        AND NOT EXISTS (
          SELECT 1 FROM ProgressNotes n WHERE n.todo_id = t.id AND n.created_at >= ?
@@ -184,6 +185,7 @@ export function countUnreadNotifications(userId: string): number {
 
 export function createNotification(input: CreateNotificationInput): UserNotification | null {
   if (!input.userId || input.userId === input.actorUserId) return null
+  if (input.todoId && isPersonalTodo(input.todoId) && input.type !== 'task_due') return null
   const preference = getDb().prepare('SELECT enabled FROM NotificationPreferences WHERE user_id = ? AND type = ?').get(input.userId, input.type) as { enabled: number } | undefined
   if (preference?.enabled === 0) return null
 

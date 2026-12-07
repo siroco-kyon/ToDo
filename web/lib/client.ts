@@ -35,7 +35,7 @@ import type {
   ProgressDigestQuery,
   DesktopImportResult
 } from '@preload'
-import { TASK_REPORT_SNAPSHOT_KEY } from '@renderer/lib/taskReportSnapshot'
+import { taskReportSnapshotKey } from '@renderer/lib/taskReportSnapshot'
 import { copyTextToClipboard } from '@renderer/lib/clipboard'
 import type { DesktopPreferences } from '../../src/shared/desktop'
 
@@ -471,11 +471,15 @@ export const api: Api = {
     }
   },
   authLogout: async (): Promise<void> => {
+    const user = await api.authGetCurrentUser().catch(() => null)
     await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' })
     disconnectRealtime()
     // 共有PCでの次ユーザーへのデータ漏えいを防ぐため、localStorageに残る
     // 別ウィンドウ用レポートスナップショットをログアウト時に消す
-    window.localStorage.removeItem(TASK_REPORT_SNAPSHOT_KEY)
+    try {
+      if (user) window.localStorage.removeItem(taskReportSnapshotKey(user.id))
+      window.localStorage.removeItem('task-report-snapshot')
+    } catch { /* ログアウト自体は続ける */ }
     if (window.desktop) await window.desktop.publishState({ userId: null, taskId: null, taskTitle: '', startTime: null, online: false })
     // AuthGate が /auth/me を取り直してログイン画面に戻す
     window.location.reload()

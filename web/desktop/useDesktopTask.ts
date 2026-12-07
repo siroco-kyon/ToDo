@@ -62,7 +62,7 @@ export function useDesktopTask(): {
         if (active.current && current === revision.current) window.location.reload()
         return
       }
-      setTodos(snapshot.todos)
+      setTodos(snapshot.todos.filter((todo) => !todo.personal_owner_id || todo.personal_owner_id === user.id))
       setRunning(snapshot.running)
       setError('')
     } catch (err) {

@@ -289,6 +289,7 @@ export function App(): React.JSX.Element {
   const [activeView, setActiveView] = useState<CenterView>(() => initialUrlState.view ?? (initialUrlState.taskId ? 'detail' : 'gantt'))
   // 表示レンズ（個人=全部 / 全体=プライベート除外）。クライアント側のみで保持し、
   // 他ユーザーの画面には影響しない（サーバーに送らない）。
+  const [showMembersPersonal, setShowMembersPersonal] = useState(false)
   const [scopeLens, setScopeLens] = useState<ScopeLens>(() => {
     return window.localStorage.getItem('app-scope-lens') === 'team' ? 'team' : 'personal'
   })
@@ -916,28 +917,21 @@ export function App(): React.JSX.Element {
       setServerDisconnected(false)
     }
   }, [multiUser])
-  const privateCategoryIds = useMemo(
-    () => new Set(categories.filter((category) => category.is_private).map((category) => category.id)),
-    [categories]
-  )
-  const hiddenPrivateTodoIds = useMemo(
-    () => scopeLens === 'team'
-      ? new Set(todos.filter((todo) => todo.category_id != null && privateCategoryIds.has(todo.category_id)).map((todo) => todo.id))
-      : new Set<string>(),
-    [privateCategoryIds, scopeLens, todos]
-  )
+  const hiddenPrivateTodoIds = useMemo(() => new Set(todos.filter((todo) => {
+    const otherOwner = todo.personal_owner_id && todo.personal_owner_id !== currentUser?.id
+    if (otherOwner && !showMembersPersonal) return true
+    return scopeLens === 'team' && Boolean(todo.is_personal || todo.legacy_excluded)
+  }).map((todo) => todo.id)), [currentUser?.id, scopeLens, showMembersPersonal, todos])
   // 上部の「進捗」タブに出す新着の件数（サーバー版のみ。進捗タブを開いている間は 0）
   const progressUnseenCount = useProgressUnseenCount(users.length > 0 ? currentUser?.id ?? null : null, activeView === 'progress', hiddenPrivateTodoIds)
-  // 共有されたリンクで開いたタスクが「集計外を隠す」で隠れていたら、隠すのをやめて開く（集計外はアクセス制限ではない）
+  // リンク先が表示範囲にないときは、画面共有中の表示設定を変えずに知らせる。
   const deepLinkTaskIdRef = useRef(initialUrlState.taskId)
   useEffect(() => {
     const id = deepLinkTaskIdRef.current
     if (!id || !initialDataLoaded) return
     deepLinkTaskIdRef.current = null
-    if (!hiddenPrivateTodoIds.has(id)) return
-    setScopeLens('personal')
-    showToast('リンクのタスクは集計外のカテゴリにあるので、集計外も表示しました')
-  }, [hiddenPrivateTodoIds, initialDataLoaded, showToast])
+    if (!todos.some((todo) => todo.id === id) || hiddenPrivateTodoIds.has(id)) showToast('タスクを表示できません。公開範囲または表示設定を確認してください', 'info')
+  }, [hiddenPrivateTodoIds, initialDataLoaded, showToast, todos])
 
   // レンズ以外の検索・担当・カテゴリ絞り込みとは分離し、詳細や依存候補にも同じ集合を使う。
   const lensTodos = useMemo(
@@ -947,14 +941,14 @@ export function App(): React.JSX.Element {
   const lensPlanItems = useMemo(
     () => scopeLens === 'personal'
       ? todayPlanItems
-      : todayPlanItems.filter((item) => item.category_id == null || !privateCategoryIds.has(item.category_id)),
-    [privateCategoryIds, scopeLens, todayPlanItems]
+      : todayPlanItems.filter((item) => !hiddenPrivateTodoIds.has(item.todo_id)),
+    [hiddenPrivateTodoIds, scopeLens, todayPlanItems]
   )
   const lensSelectedPlanItems = useMemo(
     () => scopeLens === 'personal'
       ? selectedPlanItems
-      : selectedPlanItems.filter((item) => item.category_id == null || !privateCategoryIds.has(item.category_id)),
-    [privateCategoryIds, scopeLens, selectedPlanItems]
+      : selectedPlanItems.filter((item) => !hiddenPrivateTodoIds.has(item.todo_id)),
+    [hiddenPrivateTodoIds, scopeLens, selectedPlanItems]
   )
 
   // サブタスクの検索用の文字列（タスクごと）。検索のたびに全サブタスクを見直さないよう、先にまとめておく
@@ -1053,7 +1047,7 @@ export function App(): React.JSX.Element {
   const todoRemainingCount = countRemaining(myTodayGroups)
   const usesTodoLists = myListTodos.length > 0
   const reportTodos = useMemo(
-    () => lensTodos.filter((todo) => matchesListFilters(todo, true)).sort(compareTodos),
+    () => lensTodos.filter((todo) => !todo.is_personal && !todo.legacy_excluded && matchesListFilters(todo, true)).sort(compareTodos),
     [compareTodos, lensTodos, matchesListFilters]
   )
 
@@ -1207,7 +1201,7 @@ export function App(): React.JSX.Element {
   const handleAdded = (created: Todo[]): void => {
     if (created.length === 0) return
     const first = created[0]
-    const hiddenByLens = scopeLens === 'team' && first.category_id != null && privateCategoryIds.has(first.category_id)
+    const hiddenByLens = scopeLens === 'team' && Boolean(first.is_personal)
     const hidden = hiddenByLens || !matchesListFilters(first)
     const label = created.length === 1 ? `「${first.title}」を追加しました` : `${created.length}件のタスクを追加しました`
     if (!hidden) {
@@ -1297,11 +1291,12 @@ export function App(): React.JSX.Element {
   }, [pendingListItemIds, showToast])
 
   // ToDo タブで名前だけで ToDoリストを作る。担当は自分、今日から使い始める
-  const handleCreateList = useCallback(async (title: string): Promise<boolean> => {
+  const handleCreateList = useCallback(async (title: string, personal: boolean): Promise<boolean> => {
     try {
       const created = await window.api.todoCreate({
         title,
         list_mode: 1,
+        is_personal: personal ? 1 : 0,
         status: 'active',
         assignee_id: multiUser ? currentUser?.id ?? null : null,
         start_date: getTodayKey()
@@ -1484,10 +1479,12 @@ export function App(): React.JSX.Element {
   // 一覧・ガントの並べ替えは、見えているタスクだけの並びで呼ばれる（絞り込み中など）。DB は渡した順に番号を振り直すので、
   // 全タスクの並びの中で見えている分が占めていた位置に入れ直してから保存し、隠れているタスクと番号が重ならないようにする
   const handleReorder = useCallback(async (orderedIds: string[]) => {
-    const allIds = todos.slice().sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0)).map((todo) => todo.id)
-    await window.api.todoReorder(mergeSubsetOrder(allIds, orderedIds))
+    const allIds = todos.filter((todo) => !todo.personal_owner_id || todo.personal_owner_id === currentUser?.id)
+      .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0)).map((todo) => todo.id)
+    const writable = new Set(allIds)
+    await window.api.todoReorder(mergeSubsetOrder(allIds, orderedIds.filter((id) => writable.has(id))))
     await loadTodos()
-  }, [loadTodos, todos])
+  }, [currentUser?.id, loadTodos, todos])
 
   const handleAddToTodayPlan = useCallback(async (todoId: string) => {
     const planItem = await window.api.dailyPlanAdd(getTodayKey(), todoId)
@@ -1577,7 +1574,7 @@ export function App(): React.JSX.Element {
     const previousItems = await window.api.dailyPlanGetByDate(previousKey)
     const visiblePreviousItems = scopeLens === 'personal'
       ? previousItems
-      : previousItems.filter((item) => item.category_id == null || !privateCategoryIds.has(item.category_id))
+      : previousItems.filter((item) => !hiddenPrivateTodoIds.has(item.todo_id))
     // 同じタスクの複数配置に対応するため、タスク単位ではなく「タスク×開始時刻」単位で重複を判定する
     const planKey = (item: DailyPlanItem): string => `${item.todo_id}|${item.scheduled_start ?? ''}`
     const existingKeys = new Set(lensSelectedPlanItems.map(planKey))
@@ -1592,7 +1589,7 @@ export function App(): React.JSX.Element {
     }
     await refreshSelectedPlan()
     showToast(carry.length > 0 ? `${carry.length}件を前日から繰り越しました` : '繰り越す未完了タスクはありません')
-  }, [lensSelectedPlanItems, planDate, privateCategoryIds, refreshSelectedPlan, scopeLens, showToast])
+  }, [hiddenPrivateTodoIds, lensSelectedPlanItems, planDate, refreshSelectedPlan, scopeLens, showToast])
 
   const standaloneSortOptions: { key: SortField; label: string }[] = [
     { key: 'sort_order', label: '手動' },
@@ -1717,7 +1714,7 @@ export function App(): React.JSX.Element {
   }
 
   if (isStandaloneTaskReportWindow) {
-    return <ViewBoundary><TaskReportWindow /></ViewBoundary>
+    return <ViewBoundary>{initialDataLoaded && <TaskReportWindow key={currentUser?.id ?? 'local'} userId={currentUser?.id ?? null} todos={todos} />}</ViewBoundary>
   }
 
 
@@ -1870,7 +1867,7 @@ export function App(): React.JSX.Element {
     { key: 'pane-today', group: '操作', label: planRailVisible ? '今日の予定を隠す' : '今日の予定を表示', keywords: 'パネル 表示', run: () => togglePane('side') },
     { key: 'archived', group: '操作', label: showArchived ? 'アーカイブしたタスクを隠す' : 'アーカイブしたタスクも表示', keywords: 'アーカイブ', run: () => setShowArchived((previous) => !previous) },
     ...(currentUser && multiUser ? [{ key: 'notifications', group: '操作' as const, label: '通知を開く', keywords: 'notification', run: () => openNotifications() }] : []),
-    { key: 'report', group: '操作', label: '進捗レポートを開く', keywords: 'レポート 週報', run: () => { if (isAdmin && multiUser) setShowProgressReport(true); else setShowMySummary(true) } },
+    { key: 'report', group: '操作', label: '進捗レポートを開く', keywords: 'レポート 週報', run: () => { if (multiUser) setShowProgressReport(true); else setShowMySummary(true) } },
     { key: 'settings', group: '操作', label: '設定を開く', keywords: 'settings テーマ フォント', run: () => setShowSettings(true) },
     { key: 'getting-started', group: '操作', label: '使い方（はじめに）を開く', keywords: 'help ヘルプ 使い方 はじめに', run: () => setShowGettingStarted(true) }
   ]
@@ -1912,13 +1909,13 @@ export function App(): React.JSX.Element {
       />
       <Toolbar
         isTimerRunning={isRunning}
-        runningTask={runningTodo ? { title: runningTodo.title, startTime: timerStartTime } : null}
+        runningTask={runningTodo ? { title: hiddenPrivateTodoIds.has(runningTodo.id) ? null : runningTodo.title, startTime: timerStartTime } : null}
         onOpenRunningTask={runningTodoId ? () => openTodoDetail(runningTodoId) : undefined}
         onStopTimer={stopFromToolbar}
         onOpenQuickAdd={() => openQuickAdd()}
         onOpenGettingStarted={() => setShowGettingStarted(true)}
         onOpenProgressReport={() => {
-          if (isAdmin && multiUser) setShowProgressReport(true)
+          if (multiUser) setShowProgressReport(true)
           else setShowMySummary(true)
         }}
         showArchived={showArchived}
@@ -1928,7 +1925,9 @@ export function App(): React.JSX.Element {
         activeView={activeView}
         scopeLens={scopeLens}
         onSetScopeLens={setScopeLens}
-        showScopeLens={privateCategoryIds.size > 0}
+        showScopeLens={todos.some((todo) => todo.is_personal || todo.legacy_excluded)}
+        showMembersPersonal={isAdmin ? showMembersPersonal : undefined}
+        onToggleMembersPersonal={() => setShowMembersPersonal((shown) => !shown)}
         showPlanRail={planRailVisible}
         showCategoryPane={categoryPaneVisible}
         showTaskPane={taskPaneVisible}
@@ -2118,11 +2117,11 @@ export function App(): React.JSX.Element {
             </div>
           ) : activeView === 'overview' ? (
             <OverviewDashboard
-              todos={filteredTodos}
+              todos={filteredTodos.filter((todo) => !todo.is_personal && !todo.legacy_excluded)}
+              includePrivate
               users={users}
               dataRevision={overviewDataRevision}
               selectedAssigneeId={selectedAssigneeId}
-              includePrivate={scopeLens === 'personal'}
               runningTodoId={runningTodoId}
               timerStartTime={timerStartTime}
               listFilters={listFilters}
@@ -2230,7 +2229,7 @@ export function App(): React.JSX.Element {
             />
           ) : activeView === 'team' ? (
             <TeamDashboard
-              todos={lensTodos}
+              todos={lensTodos.filter((todo) => !todo.is_personal && !todo.legacy_excluded)}
               onSelectTodo={openTodoDetail}
               onSelectMember={(userId) => {
                 borrowAssigneeFilter(userId)
@@ -2250,7 +2249,6 @@ export function App(): React.JSX.Element {
                 toggleCenterView('gantt')
                 showToast(`${name}さんの${metric === 'overdue' ? '期限超過' : '遅れている'}タスクを表示しています。ガントを離れると元の絞り込みに戻ります`, 'info')
               }}
-              includePrivate={scopeLens === 'personal'}
             />
           ) : (
             <TodoDetail
@@ -2380,8 +2378,10 @@ export function App(): React.JSX.Element {
         )}
       </div>
 
-      {showQuickAdd && (
+      {showQuickAdd && initialDataLoaded && (
         <QuickAddModal
+          key={currentUser?.id ?? 'local'}
+          userId={currentUser?.id ?? null}
           categories={categories}
           users={users}
           defaultCategoryId={quickAddDefaults?.categoryId !== undefined ? quickAddDefaults.categoryId : selectedCategoryId}
@@ -2434,7 +2434,7 @@ export function App(): React.JSX.Element {
           canManageUsers={isAdmin}
           serverManaged={multiUser}
           onManageUsers={() => { setShowSettings(false); setShowUserManagement(true) }}
-          onProgressReport={isAdmin ? () => { setShowSettings(false); setShowProgressReport(true) } : undefined}
+          onProgressReport={multiUser ? () => { setShowSettings(false); setShowProgressReport(true) } : undefined}
           onDesktopImport={isAdmin && multiUser ? () => { setShowSettings(false); setShowDesktopImport(true) } : undefined}
           onMySummary={() => { setShowSettings(false); setShowMySummary(true) }}
           onExportClipboard={handleExportClipboard}
@@ -2465,13 +2465,13 @@ export function App(): React.JSX.Element {
         </ViewBoundary>
       )}
 
-      {showProgressReport && isAdmin && multiUser && (
+      {showProgressReport && multiUser && (
         <ViewBoundary fallback={null} onDismiss={() => setShowProgressReport(false)}>
         <ProgressReportModal
           users={users}
-          includePrivate={scopeLens === 'personal'}
+          currentUser={currentUser}
           visibleTodos={filteredTodos}
-          allTodos={lensTodos}
+          allTodos={lensTodos.filter((todo) => !todo.is_personal && !todo.legacy_excluded)}
           onClose={() => setShowProgressReport(false)}
           onShowToast={showToast}
         />
@@ -2494,9 +2494,8 @@ export function App(): React.JSX.Element {
           users={users}
           selfOnly
           currentUser={currentUser}
-          includePrivate={scopeLens === 'personal'}
           visibleTodos={filteredTodos}
-          allTodos={lensTodos}
+          allTodos={lensTodos.filter((todo) => !todo.is_personal && !todo.legacy_excluded)}
           onClose={() => setShowMySummary(false)}
           onShowToast={showToast}
         />

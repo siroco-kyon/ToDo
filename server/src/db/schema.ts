@@ -69,6 +69,8 @@ export function createSchema(db: Database.Database): void {
       recurrence_skip_weekends INTEGER DEFAULT 0,
       recurrence_skip_holidays INTEGER DEFAULT 0,
       list_mode INTEGER NOT NULL DEFAULT 0,
+      personal_owner_id TEXT DEFAULT NULL,
+      legacy_excluded INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       completed_at TEXT,
@@ -360,6 +362,9 @@ export function runMigrations(db: Database.Database): void {
   if (!todoColumns.some((c) => c.name === 'list_mode')) {
     db.prepare('ALTER TABLE Todos ADD COLUMN list_mode INTEGER NOT NULL DEFAULT 0').run()
   }
+  if (!todoColumns.some((c) => c.name === 'personal_owner_id')) {
+    db.exec('ALTER TABLE Todos ADD COLUMN personal_owner_id TEXT DEFAULT NULL')
+  }
   if (!todoColumns.some((c) => c.name === 'completed_at')) {
     db.prepare('ALTER TABLE Todos ADD COLUMN completed_at TEXT').run()
   }
@@ -409,6 +414,14 @@ export function runMigrations(db: Database.Database): void {
   const categoryColumns = db.prepare('PRAGMA table_info(Categories)').all() as { name: string }[]
   if (!categoryColumns.some((c) => c.name === 'is_private')) {
     db.prepare('ALTER TABLE Categories ADD COLUMN is_private INTEGER NOT NULL DEFAULT 0').run()
+  }
+
+  if (!todoColumns.some((c) => c.name === 'legacy_excluded')) {
+    db.transaction(() => {
+      db.exec('ALTER TABLE Todos ADD COLUMN legacy_excluded INTEGER NOT NULL DEFAULT 0')
+      db.exec(`UPDATE Todos SET legacy_excluded = 1 WHERE personal_owner_id IS NULL
+        AND category_id IN (SELECT id FROM Categories WHERE is_private = 1)`)
+    })()
   }
 
   // UNIQUE(plan_date, todo_id, user_id) を撤去（同じタスクを1日に複数回置けるようにする）。

@@ -110,6 +110,7 @@ export function getUserDeletePreview(id: string): UserDeletePreview {
   return {
     user: toPublicUser(user),
     taskCount: count('SELECT COUNT(*) AS count FROM Todos WHERE assignee_id = ?'),
+    personalTaskCount: count('SELECT COUNT(*) AS count FROM Todos WHERE personal_owner_id = ?'),
     subtaskCount: count('SELECT COUNT(*) AS count FROM SubTasks WHERE assignee_id = ?'),
     coAssignedTaskCount: count('SELECT COUNT(*) AS count FROM TodoCoAssignees WHERE user_id = ?')
   }

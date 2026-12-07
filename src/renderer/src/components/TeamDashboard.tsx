@@ -218,6 +218,7 @@ function EmptyNote({ text }: { text: string }): React.JSX.Element {
 }
 
 function NowCard({ item, extraSeconds, onSelectTodo }: { item: TeamNowItem; extraSeconds: number; onSelectTodo: (id: string) => void }): React.JSX.Element {
+  const todoId = item.todo_id
   return (
     <div style={{ background: 'var(--c-0c1a12)', border: '1px solid var(--green-900)', borderRadius: 12, padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 8 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -227,12 +228,12 @@ function NowCard({ item, extraSeconds, onSelectTodo }: { item: TeamNowItem; extr
           {formatElapsed(item.elapsed_seconds + extraSeconds)}
         </span>
       </div>
-      <button
-        onClick={() => onSelectTodo(item.todo_id)}
+      {todoId ? <button
+        onClick={() => onSelectTodo(todoId)}
         style={{ background: 'transparent', border: 'none', padding: 0, textAlign: 'left', color: 'var(--slate-200)', cursor: 'pointer', fontSize: '0.84rem', fontWeight: 600 }}
       >
         {item.todo_title}
-      </button>
+      </button> : <span>{item.todo_title}</span>}
       {item.category_name && (
         <span style={{ alignSelf: 'flex-start', fontSize: '0.68rem', padding: '1px 7px', borderRadius: 99, background: `color-mix(in srgb, ${item.category_color ?? 'var(--indigo-500)'} 18.8%, transparent)`, color: dataInk(item.category_color ?? 'var(--indigo-300)') }}>
           {item.category_name}

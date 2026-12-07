@@ -247,6 +247,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
   }, [userId])
   const draftSuffix = currentUser?.id ? `:${currentUser.id}` : ''
   const [noteDrafts, setNoteDrafts] = useStoredDrafts(`progress-timeline-note-drafts${draftSuffix}`)
+  const [composerOpen, setComposerOpen] = useState<boolean | null>(null)
   const [savingNote, setSavingNote] = useState(false)
   const savingNoteRef = useRef(false)
   const pendingRepliesRef = useRef(new Set<string>())
@@ -380,10 +381,10 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
   }, [load])
 
   const canModifyNote = (note: ProgressNote): boolean =>
-    currentUser == null || currentUser.role === 'admin' || note.user_id === currentUser.id
+    currentUser == null || note.user_id === currentUser.id
 
   const canModifyComment = (comment: ProgressNoteComment): boolean =>
-    currentUser == null || currentUser.role === 'admin' || comment.user_id === currentUser.id
+    currentUser == null || comment.user_id === currentUser.id
 
   // bodyOverride を渡すと（「予定どおり」）、入力中の文には触らずにその文を投稿する
   const handleCreateNote = async (bodyOverride?: string): Promise<void> => {
@@ -780,8 +781,11 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
 
       <div style={{ flex: 1, overflowY: 'auto' }}>
         <div style={feedStyle}>
-          <details open={Boolean(noteDraft.trim()) || undefined} style={{ ...newPostStyle, display: 'block' }}>
-          <summary style={{ cursor: 'pointer', color: 'var(--slate-100)', fontWeight: 700, padding: '4px 0' }}>進捗ログを書く{noteDraft.trim() ? '（書きかけがあります）' : ''}</summary>
+          <details open={composerOpen ?? Boolean(noteDraft.trim())} style={{ ...newPostStyle, display: 'block' }}>
+          <summary onClick={(event) => {
+            event.preventDefault()
+            setComposerOpen(!(composerOpen ?? Boolean(noteDraft.trim())))
+          }} style={{ cursor: 'pointer', color: 'var(--slate-100)', fontWeight: 700, padding: '4px 0' }}>進捗ログを書く{noteDraft.trim() ? '（書きかけがあります）' : ''}</summary>
           <div style={{ display: 'flex', gap: 12, marginTop: 12 }}>
             <Avatar name={currentAuthorName} color={currentAuthorColor} size={42} />
             <div style={{ flex: 1, minWidth: 0 }}>
@@ -810,7 +814,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
               <MentionTextarea
                 value={noteDraft}
                 disabled={savingNote || !selectedTodoId}
-                onValueChange={setNoteDraft}
+                onValueChange={(value) => { setComposerOpen(true); setNoteDraft(value) }}
                 users={mentionCandidates}
                 onKeyDown={(event) => {
                   if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {

@@ -4197,7 +4197,7 @@ function GanttViewContent({
                               ].filter(Boolean).join('\n')}
                               style={tableTitleButtonStyle}
                             >
-                              {group.todo.title}
+                              {group.todo.is_personal ? <span title="自分だけのタスク">🔒 </span> : null}{group.todo.title}
                             </button>
                             {group.todo.status !== 'done' && group.todo.status !== 'archived' && (
                               // 保留中のタスクだけ紫の「再開」ボタンを常に出す。

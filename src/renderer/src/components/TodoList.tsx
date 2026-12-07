@@ -242,7 +242,7 @@ function TodoItem({
                 textDecoration: todo.status === 'done' || isArchived ? 'line-through' : 'none',
                 overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0
               }} title={todo.title}>
-                <Highlight text={todo.title} query={searchQuery} />
+                {todo.is_personal ? <span title="自分だけのタスク">🔒 </span> : null}<Highlight text={todo.title} query={searchQuery} />
               </span>
               {isRunning && (
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: '0.75rem', background: 'color-mix(in srgb, var(--green-400) 12.5%, transparent)', color: 'var(--green-400)', padding: '1px 5px', borderRadius: 99, flexShrink: 0 }}>
