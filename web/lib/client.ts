@@ -413,7 +413,8 @@ export const api: Api = {
       from: query.from,
       to: query.to,
       userIds: query.userIds && query.userIds.length > 0 ? query.userIds.join(',') : undefined,
-      includePrivate: query.includePrivate === false ? 'false' : undefined
+      includePrivate: query.includePrivate === false ? 'false' : undefined,
+      personalTaskScope: query.personalTaskScope
     }),
 
   // Daily plan

@@ -659,6 +659,7 @@ export interface ProgressDigest {
 
 /** Period (inclusive YYYY-MM-DD) + optional member filter for the admin report. */
 export interface ProgressDigestQuery {
+  personalTaskScope?: 'own' | 'team'
   from: string
   to: string
   userIds?: string[]

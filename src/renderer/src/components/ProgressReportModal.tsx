@@ -1,6 +1,7 @@
 import { LinkedText } from './LinkedText'
 import React, { useCallback, useEffect, useMemo, useState, useRef } from 'react'
 import { useDialogFocus } from '../hooks/useDialogFocus'
+import { confirmAction } from '../lib/confirm'
 import { copyTextToClipboard } from '../lib/clipboard'
 import { writeTaskReportSnapshot } from '../lib/taskReportSnapshot'
 import { recurrenceKindLabel } from '../lib/recurrence'
@@ -9,6 +10,7 @@ import { formatShortDate } from '../lib/dueDate'
 import type {
   ProgressDigest,
   ProgressDigestNote,
+  ProgressDigestQuery,
   ProgressDigestTaskChange,
   ProgressDigestUser,
   ProgressNote,
@@ -386,6 +388,10 @@ export function ProgressReportModal({ users, onClose, onShowToast, selfOnly = fa
     () => new Set(users.filter((u) => u.is_active === 1).map((u) => u.id))
   )
   const [digest, setDigest] = useState<ProgressDigest | null>(null)
+  const [includePersonal, setIncludePersonal] = useState(false)
+  const canIncludeTeamPersonal = !selfOnly && currentUser?.role === 'admin'
+  const allowedPersonalScope: ProgressDigestQuery['personalTaskScope'] = selfOnly ? 'own' : canIncludeTeamPersonal ? 'team' : undefined
+  const canIncludePersonal = allowedPersonalScope !== undefined
   // 最後に集計した時刻（「集計し直す」を押したことが分かるように）
   const [digestAt, setDigestAt] = useState<Date | null>(null)
   const [taskNotes, setTaskNotes] = useState<ProgressNote[] | null>(null)
@@ -393,11 +399,11 @@ export function ProgressReportModal({ users, onClose, onShowToast, selfOnly = fa
   const [loading, setLoading] = useState(false)
   const requestVersion = useRef(0)
   const reportReady = useRef(false)
-  const lastQuery = useRef<Parameters<typeof window.api.progressDigestGet>[0] | null>(null)
+  const lastQuery = useRef<ProgressDigestQuery | null>(null)
   // サーバー版の個人サマリーでは、自分のログがないタスクを既定で出さない
   const [showOnlyActiveTasks, setShowOnlyActiveTasks] = useState(() => selfOnly && currentUser != null)
 
-  const loadDigest = useCallback(async (query: NonNullable<typeof lastQuery.current>): Promise<void> => {
+  const loadDigest = useCallback(async (query: ProgressDigestQuery): Promise<void> => {
     const version = ++requestVersion.current
     reportReady.current = false
     setDigest(null)
@@ -424,7 +430,7 @@ export function ProgressReportModal({ users, onClose, onShowToast, selfOnly = fa
     }
   }, [onShowToast])
 
-  const fetchDigest = useCallback(async (): Promise<void> => {
+  const fetchDigest = useCallback(async (include = includePersonal): Promise<void> => {
     if (from > to) {
       onShowToast('開始日は終了日以前にしてください', 'error')
       return
@@ -434,14 +440,28 @@ export function ProgressReportModal({ users, onClose, onShowToast, selfOnly = fa
       return
     }
     const userIds = selfOnly ? (currentUser ? [currentUser.id] : undefined) : Array.from(selectedIds)
-    const query = { from, to, userIds, includePrivate }
+    const personalTaskScope = include ? allowedPersonalScope : undefined
+    const query = { from, to, userIds, includePrivate, personalTaskScope }
     lastQuery.current = query
     await loadDigest(query)
-  }, [from, to, selectedIds, selfOnly, currentUser, includePrivate, loadDigest, onShowToast])
+  }, [from, to, selectedIds, selfOnly, currentUser, includePrivate, includePersonal, allowedPersonalScope, loadDigest, onShowToast])
+
+  const togglePersonal = (checked: boolean): void => {
+    setIncludePersonal(checked)
+    if (from && to && from <= to && (selfOnly || selectedIds.size > 0)) {
+      void fetchDigest(checked)
+    } else if (lastQuery.current) {
+      // 日付欄を編集中でも、切り替える前の結果を表示し続けない。
+      const personalTaskScope = checked ? allowedPersonalScope : undefined
+      const query = { ...lastQuery.current, personalTaskScope }
+      lastQuery.current = query
+      void loadDigest(query)
+    }
+  }
 
   useEffect(() => {
     const unsubscribe = window.api.onDataChanged((scope) => {
-      if (scope === 'todo' && lastQuery.current) void loadDigest(lastQuery.current)
+      if ((scope === 'todo' || scope === 'user') && lastQuery.current) void loadDigest(lastQuery.current)
     })
     return () => { unsubscribe(); requestVersion.current++; reportReady.current = false }
   }, [loadDigest])
@@ -463,21 +483,27 @@ export function ProgressReportModal({ users, onClose, onShowToast, selfOnly = fa
       || notedTodoIds.has(todo.id)
     return [...visibleTodos.filter(relevant), ...allTodos.filter((todo) => !visibleIds.has(todo.id) && relevant(todo))]
   }, [allTodos, reportAuthorIds, reportNotes, visibleTodos])
-  const perTaskReport = buildPerTaskReport(reportTodos.filter((todo) => !todo.is_personal && !todo.legacy_excluded), reportNotes, taskSubTasks ?? [])
+  const reportIncludesPersonal = canIncludePersonal && includePersonal
+  const perTaskReport = buildPerTaskReport(reportTodos.filter((todo) => !todo.legacy_excluded && (
+    !todo.is_personal || (reportIncludesPersonal && (canIncludeTeamPersonal || (todo.personal_owner_id ?? null) === (currentUser?.id ?? null)))
+  )), reportNotes, taskSubTasks ?? [])
   const displayedTaskReport = showOnlyActiveTasks ? perTaskReport.filter((row) => row.notes.length > 0) : perTaskReport
 
   const handleCopyMarkdown = useCallback(async (): Promise<void> => {
     if (!digest || !reportReady.current) return
+    const version = requestVersion.current
+    if (reportIncludesPersonal && !(await confirmAction('「自分だけ」のタスクを含むレポートをコピーします。週報などに貼り付ける前に、共有する内容を確認してください。', { confirmLabel: 'コピーする' }))) return
+    if (version !== requestVersion.current || !reportReady.current) return
     try {
       await copyTextToClipboard(digestToMarkdown(digest, displayedTaskReport))
       onShowToast('Markdownをコピーしました')
     } catch {
       onShowToast('クリップボードへのコピーに失敗しました', 'error')
     }
-  }, [digest, displayedTaskReport, onShowToast])
+  }, [digest, displayedTaskReport, reportIncludesPersonal, onShowToast])
 
   const handleOpenTaskReportWindow = useCallback(async (): Promise<void> => {
-    if (!digest || !reportReady.current) return
+    if (!digest || !reportReady.current || reportIncludesPersonal) return
     try {
       // from/to（入力欄の現在値）ではなく digest.from/to（実際に集計した範囲）を使う。
       // 集計後に日付欄だけ変更して再集計せずにこのボタンを押した場合、
@@ -495,7 +521,7 @@ export function ProgressReportModal({ users, onClose, onShowToast, selfOnly = fa
       return
     }
     await window.api.windowOpenTaskReport()
-  }, [digest, showOnlyActiveTasks, perTaskReport, currentUser?.id, onShowToast])
+  }, [digest, showOnlyActiveTasks, perTaskReport, reportIncludesPersonal, currentUser?.id, onShowToast])
 
   // 初回オープン時に直近7日・全員で自動集計する。
   useEffect(() => {
@@ -518,6 +544,14 @@ export function ProgressReportModal({ users, onClose, onShowToast, selfOnly = fa
     const end = new Date()
     setFrom(toDateInput(addDays(end, -(days - 1))))
     setTo(toDateInput(end))
+  }
+
+  const applyCalendarPreset = (period: 'month' | 'year'): void => {
+    const now = new Date()
+    const year = now.getFullYear()
+    const month = now.getMonth()
+    setFrom(toDateInput(new Date(year, period === 'month' ? month : 0, 1)))
+    setTo(toDateInput(new Date(year, period === 'month' ? month + 1 : 12, 0)))
   }
 
   const toggleMember = (id: string): void => {
@@ -568,9 +602,19 @@ export function ProgressReportModal({ users, onClose, onShowToast, selfOnly = fa
               <button onClick={() => applyPreset(1)} style={presetBtn}>今日</button>
               <button onClick={() => applyPreset(7)} style={presetBtn}>7日間</button>
               <button onClick={() => applyPreset(30)} style={presetBtn}>30日間</button>
+              <button onClick={() => applyCalendarPreset('month')} style={presetBtn}>今月</button>
+              <button onClick={() => applyCalendarPreset('year')} style={presetBtn}>今年</button>
             </div>
           </div>
         </section>
+
+        {canIncludePersonal && (
+          <label style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, color: 'var(--slate-300)', fontSize: '0.82rem' }}>
+            <input type="checkbox" checked={includePersonal} onChange={(event) => togglePersonal(event.target.checked)} />
+            {selfOnly ? '自分だけのタスクも含める' : 'メンバーの「自分だけ」タスクも含める'}
+            <span style={{ color: 'var(--text-subtle)' }}>このレポートの集計だけに反映します</span>
+          </label>
+        )}
 
         {/* ─── メンバー（個人サマリーでは非表示） ─── */}
         {!selfOnly && (
@@ -641,9 +685,11 @@ export function ProgressReportModal({ users, onClose, onShowToast, selfOnly = fa
                   />
                   活動があったタスクのみ表示
                 </label>
-                <button onClick={() => void handleOpenTaskReportWindow()} style={copyBtn}>
-                  🗔 別ウィンドウで開く
-                </button>
+                {!reportIncludesPersonal && (
+                  <button onClick={() => void handleOpenTaskReportWindow()} style={copyBtn}>
+                    🗔 別ウィンドウで開く
+                  </button>
+                )}
               </div>
             </div>
             {authorFiltered && (

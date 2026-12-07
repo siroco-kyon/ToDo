@@ -586,8 +586,13 @@ dataRouter.post('/progress-note-comments/:id/reactions', (req, res) =>
     return updated
   }, 'progress'))
 
-// ─── Progress digest (admin: anyone / member: self only) ──────
-dataRouter.get('/progress-digest', (req, res) =>
+// ─── Progress digest (team activity or the signed-in user's personal report) ──
+dataRouter.get('/progress-digest', (req, res) => {
+  const scope = req.query.personalTaskScope
+  if (scope === 'team' && req.user!.role !== 'admin') {
+    res.status(403).json({ error: 'チーム全体の「自分だけ」タスクを集計できるのは管理者だけです' })
+    return
+  }
   run(res, () => {
     const from = String(req.query.from ?? '')
     const to = String(req.query.to ?? '')
@@ -595,8 +600,11 @@ dataRouter.get('/progress-digest', (req, res) =>
     const userIds =
       typeof rawIds === 'string' && rawIds.length > 0 ? rawIds.split(',').filter(Boolean) : undefined
     const includePrivate = req.query.includePrivate !== 'false'
-    return getProgressDigest(from, to, userIds, includePrivate)
-  }))
+    const personalTasks = scope === 'own' ? { kind: 'own' as const, userId: req.user!.id }
+      : scope === 'team' ? { kind: 'team' as const } : undefined
+    return getProgressDigest(from, to, userIds, includePrivate, personalTasks)
+  })
+})
 
 // ─── Backup (admin) ───────────────────────────────────────────
 // 今の DB のスナップショットをダウンロードする。一時ファイルに書き出してから送り、送り終えたら消す
