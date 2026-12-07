@@ -2278,7 +2278,7 @@ export function getProgressDigest(query: ProgressDigestQuery): ProgressDigest {
   // 全体レンズ時はプライベートカテゴリのタスク由来の集計を除外する
   const includePrivate = query.includePrivate !== false
   const catJoin = includePrivate ? '' : 'LEFT JOIN Categories c ON t.category_id = c.id'
-  const catClause = 'AND t.is_personal = 0 AND t.legacy_excluded = 0' + (includePrivate ? '' : ' AND COALESCE(c.is_private, 0) = 0')
+  const catClause = (query.personalTaskScope === 'own' ? '' : 'AND t.is_personal = 0 ') + 'AND t.legacy_excluded = 0' + (includePrivate ? '' : ' AND COALESCE(c.is_private, 0) = 0')
 
   const addedTodos = db
     .prepare(
@@ -2675,6 +2675,7 @@ export interface ProgressDigest {
 
 /** Period (inclusive YYYY-MM-DD) + optional member filter for the admin report. Web-only filter. */
 export interface ProgressDigestQuery {
+  personalTaskScope?: 'own' | 'team'
   from: string
   to: string
   userIds?: string[]

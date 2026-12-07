@@ -69,6 +69,23 @@ test('personal tasks are visible only to their owner and read-only to admins', a
     assert.ok(!(await (await call('member', '/todos')).text()).includes('recurring-secret'))
     assert.ok((await (await call('owner', '/todos')).text()).includes('task-secret'))
     assert.ok(!(await (await call('admin', `/progress-digest${range}`)).text()).includes('task-secret'))
+    const ownReport = await (await call('owner', `/progress-digest${range}&personalTaskScope=own&userIds=${admin.id}`)).json()
+    assert.deepEqual(ownReport.users.map((user: { user_id: string }) => user.user_id), [owner.id])
+    assert.ok(JSON.stringify(ownReport).includes('note-secret'))
+    assert.ok(JSON.stringify(ownReport).includes('sub-secret'))
+    for (const other of ['admin', 'member'] as const) {
+      const result = await (await call(other, `/progress-digest${range}&personalTaskScope=own&userIds=${owner.id}`)).json()
+      assert.deepEqual(result.users.map((user: { user_id: string }) => user.user_id), [other === 'admin' ? admin.id : member.id])
+      assert.ok(!JSON.stringify(result).includes('task-secret'))
+    }
+    const teamReport = await (await call('admin', `/progress-digest${range}&personalTaskScope=team`)).json()
+    assert.ok(teamReport.users.some((user: { user_id: string }) => user.user_id === owner.id))
+    assert.ok(JSON.stringify(teamReport).includes('note-secret'))
+    for (const memberRole of ['owner', 'member'] as const) {
+      const response = await call(memberRole, `/progress-digest${range}&personalTaskScope=team`)
+      assert.equal(response.status, 403)
+      assert.ok(!(await response.text()).includes('task-secret'))
+    }
     assert.equal((await call('owner', `/todos/${task.id}`, 'PUT', { is_personal: 0, expected_values: { is_personal: 1 } })).status, 200)
     assert.ok((await (await call('member', '/todos')).text()).includes('task-secret'))
 

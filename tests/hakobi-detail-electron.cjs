@@ -163,6 +163,28 @@ async function runElectron() {
       const report = document.querySelector('[aria-label="進捗レポート"]')
       return report?.textContent.includes('Markdownをコピー') && !report.textContent.includes('共有解除するレポートテスト')
     }, 'Refreshed report still includes the now-personal task')
+    await click('今年')
+    await runDOM(() => Array.from(document.querySelectorAll('[aria-label="進捗レポート"] label')).find(e => e.textContent.includes('メンバーの「自分だけ」タスクも含める')).querySelector('input').click())
+    await untilDOM(() => {
+      const report = document.querySelector('[aria-label="進捗レポート"]')
+      const dates = Array.from(report.querySelectorAll('input[type=date]')).map(field => field.value)
+      const year = new Date().getFullYear()
+      return dates.join('/') === year + '-01-01/' + year + '-12-31' && report.textContent.includes('共有解除するレポートテスト')
+    }, 'Admin could not include a personal task in the annual team report')
+    await runDOM(() => document.querySelector('[aria-label="進捗レポート"] button[aria-label="閉じる"]').click())
+
+    await runDOM(() => document.querySelector('button[aria-label$="のメニュー"]').click())
+    await untilDOM(() => Array.from(document.querySelectorAll('[role=menuitem]')).some(e => e.textContent.includes('自分の進捗レポート')), 'Personal report menu did not appear')
+    await runDOM(() => Array.from(document.querySelectorAll('[role=menuitem]')).find(e => e.textContent.includes('自分の進捗レポート')).click())
+    await untilDOM(() => {
+      const report = document.querySelector('[aria-label="進捗レポート"]')
+      return report?.textContent.includes('Markdownをコピー') && !report.textContent.includes('共有解除するレポートテスト')
+    }, 'The personal report included a personal task by default')
+    await runDOM(() => Array.from(document.querySelectorAll('[aria-label="進捗レポート"] label')).find(e => e.textContent.includes('自分だけのタスクも含める')).querySelector('input').click())
+    await untilDOM(() => document.querySelector('[aria-label="進捗レポート"]')?.textContent.includes('共有解除するレポートテスト'), 'The owner could not include the personal task')
+    await runDOM(() => Array.from(document.querySelectorAll('[aria-label="進捗レポート"] button')).find(e => e.textContent.includes('Markdownをコピー')).click())
+    await untilDOM(() => document.querySelector('[role=alertdialog]')?.textContent.includes('「自分だけ」のタスクを含むレポートをコピー'), 'Private report copy skipped confirmation')
+    await runDOM(() => document.querySelector('[role=alertdialog] button').click())
     await runDOM(() => document.querySelector('[aria-label="進捗レポート"] button[aria-label="閉じる"]').click())
 
     // A progress log's menu must remain clickable at the bottom of task detail.

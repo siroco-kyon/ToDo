@@ -1914,6 +1914,7 @@ export function App(): React.JSX.Element {
         onStopTimer={stopFromToolbar}
         onOpenQuickAdd={() => openQuickAdd()}
         onOpenGettingStarted={() => setShowGettingStarted(true)}
+        onOpenMySummary={multiUser ? () => setShowMySummary(true) : undefined}
         onOpenProgressReport={() => {
           if (multiUser) setShowProgressReport(true)
           else setShowMySummary(true)
@@ -2471,7 +2472,7 @@ export function App(): React.JSX.Element {
           users={users}
           currentUser={currentUser}
           visibleTodos={filteredTodos}
-          allTodos={lensTodos.filter((todo) => !todo.is_personal && !todo.legacy_excluded)}
+          allTodos={todos}
           onClose={() => setShowProgressReport(false)}
           onShowToast={showToast}
         />
@@ -2495,7 +2496,7 @@ export function App(): React.JSX.Element {
           selfOnly
           currentUser={currentUser}
           visibleTodos={filteredTodos}
-          allTodos={lensTodos.filter((todo) => !todo.is_personal && !todo.legacy_excluded)}
+          allTodos={todos}
           onClose={() => setShowMySummary(false)}
           onShowToast={showToast}
         />

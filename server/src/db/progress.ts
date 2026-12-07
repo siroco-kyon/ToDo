@@ -406,20 +406,23 @@ export function toggleProgressNoteCommentReaction(commentId: string, userId: str
  * Everything is attributed to the member who did it; only legacy rows without
  * a recorded creator / completer fall back to the (parent) task's assignee.
  */
-export function getProgressDigest(from: string, to: string, userIds?: string[], includePrivate = true): ProgressDigest {
+export function getProgressDigest(from: string, to: string, userIds?: string[], includePrivate = true, personalTasks?: { kind: 'own'; userId: string } | { kind: 'team' }): ProgressDigest {
   const db = getDb()
   // 全体レンズ時はプライベートカテゴリのタスク由来の集計を除外する
   const catJoin = includePrivate ? '' : 'LEFT JOIN Categories c ON t.category_id = c.id'
-  const catClause = 'AND t.personal_owner_id IS NULL AND t.legacy_excluded = 0' + (includePrivate ? '' : ' AND COALESCE(c.is_private, 0) = 0')
+  const catClause = 'AND (t.personal_owner_id IS NULL OR ? = 1 OR t.personal_owner_id = ?) AND t.legacy_excluded = 0' + (includePrivate ? '' : ' AND COALESCE(c.is_private, 0) = 0')
 
   let targets: Array<{ id: string; display_name: string; color: string }>
-  if (userIds && userIds.length > 0) {
-    const placeholders = userIds.map(() => '?').join(', ')
+  const ownPersonalUserId = personalTasks?.kind === 'own' ? personalTasks.userId : null
+  const personalFilter = [personalTasks?.kind === 'team' ? 1 : 0, ownPersonalUserId] as const
+  const targetIds = ownPersonalUserId ? [ownPersonalUserId] : userIds
+  if (targetIds && targetIds.length > 0) {
+    const placeholders = targetIds.map(() => '?').join(', ')
     targets = db
       .prepare(
         `SELECT id, display_name, color FROM Users WHERE id IN (${placeholders}) ORDER BY display_name ASC`
       )
-      .all(...userIds) as typeof targets
+      .all(...targetIds) as typeof targets
   } else {
     targets = db
       .prepare('SELECT id, display_name, color FROM Users WHERE is_active = 1 ORDER BY display_name ASC')
@@ -511,17 +514,17 @@ export function getProgressDigest(from: string, to: string, userIds?: string[], 
   )
 
   const users: ProgressDigestUser[] = targets.map((u) => {
-    const work = workStmt.get(u.id, from, to) as { seconds: number; cnt: number }
+    const work = workStmt.get(u.id, from, to, ...personalFilter) as { seconds: number; cnt: number }
     return {
       user_id: u.id,
       display_name: u.display_name,
       color: u.color,
-      added_todos: addedTodosStmt.all(u.id, from, to) as ProgressDigestTodo[],
-      completed_todos: completedTodosStmt.all(u.id, from, to) as ProgressDigestCompletedTodo[],
-      added_subtasks: addedSubTasksStmt.all(u.id, from, to) as ProgressDigestSubTask[],
-      task_changes: taskChangesStmt.all(u.id, u.id, from, to) as ProgressDigestTaskChange[],
-      notes: notesStmt.all(u.id, from, to) as ProgressDigestNote[],
-      comments: commentsStmt.all(u.id, from, to) as ProgressDigestComment[],
+      added_todos: addedTodosStmt.all(u.id, from, to, ...personalFilter) as ProgressDigestTodo[],
+      completed_todos: completedTodosStmt.all(u.id, from, to, ...personalFilter) as ProgressDigestCompletedTodo[],
+      added_subtasks: addedSubTasksStmt.all(u.id, from, to, ...personalFilter) as ProgressDigestSubTask[],
+      task_changes: taskChangesStmt.all(u.id, u.id, from, to, ...personalFilter) as ProgressDigestTaskChange[],
+      notes: notesStmt.all(u.id, from, to, ...personalFilter) as ProgressDigestNote[],
+      comments: commentsStmt.all(u.id, from, to, ...personalFilter) as ProgressDigestComment[],
       work_minutes: Math.round(work.seconds / 60),
       work_log_count: work.cnt
     }
