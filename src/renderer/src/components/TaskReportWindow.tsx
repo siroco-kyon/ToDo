@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { copyTextToClipboard } from '../lib/clipboard'
-import { readTaskReportSnapshot, TASK_REPORT_SNAPSHOT_KEY, type TaskReportSnapshot } from '../lib/taskReportSnapshot'
+import type { Todo } from '../types'
+import { readTaskReportSnapshot, taskReportSnapshotKey, type TaskReportSnapshot } from '../lib/taskReportSnapshot'
 import {
   formatDateTime,
   groupPerTaskReportByCategory,
@@ -8,27 +9,30 @@ import {
   TaskReportCard
 } from './ProgressReportModal'
 
-export function TaskReportWindow(): React.JSX.Element {
-  const [snapshot, setSnapshot] = useState<TaskReportSnapshot | null>(() => readTaskReportSnapshot())
+export function TaskReportWindow({ userId, todos }: { userId: string | null; todos: Todo[] }): React.JSX.Element {
+  const [snapshot, setSnapshot] = useState<TaskReportSnapshot | null>(() => readTaskReportSnapshot(userId))
   const [showOnlyActiveTasks, setShowOnlyActiveTasks] = useState(() => snapshot?.showOnlyActiveTasks ?? false)
   const [copied, setCopied] = useState(false)
 
   useEffect(() => {
     const handler = (e: StorageEvent): void => {
-      if (e.key !== TASK_REPORT_SNAPSHOT_KEY) return
-      const next = readTaskReportSnapshot()
+      if (e.key !== taskReportSnapshotKey(userId)) return
+      const next = readTaskReportSnapshot(userId)
       setSnapshot(next)
       if (next) setShowOnlyActiveTasks(next.showOnlyActiveTasks)
     }
     window.addEventListener('storage', handler)
     return () => window.removeEventListener('storage', handler)
-  }, [])
+  }, [userId])
 
-  const rows = snapshot ? (showOnlyActiveTasks ? snapshot.rows.filter((row) => row.notes.length > 0) : snapshot.rows) : []
+  const reportableIds = new Set(todos.filter((todo) => !todo.is_personal && !todo.legacy_excluded).map((todo) => todo.id))
+  const rows = snapshot?.rows.filter((row) => reportableIds.has(row.todo.id) && (!showOnlyActiveTasks || row.notes.length > 0)) ?? []
 
   const handleCopyMarkdown = useCallback(async (): Promise<void> => {
     try {
-      await copyTextToClipboard(perTaskReportToMarkdown(rows))
+      const latest = await window.api.todoGetAll()
+      const allowed = new Set(latest.filter((todo) => !todo.is_personal && !todo.legacy_excluded).map((todo) => todo.id))
+      await copyTextToClipboard(perTaskReportToMarkdown(rows.filter((row) => allowed.has(row.todo.id))))
       setCopied(true)
       setTimeout(() => setCopied(false), 2000)
     } catch {

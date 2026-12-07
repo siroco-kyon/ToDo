@@ -391,8 +391,38 @@ export function ProgressReportModal({ users, onClose, onShowToast, selfOnly = fa
   const [taskNotes, setTaskNotes] = useState<ProgressNote[] | null>(null)
   const [taskSubTasks, setTaskSubTasks] = useState<SubTask[] | null>(null)
   const [loading, setLoading] = useState(false)
+  const requestVersion = useRef(0)
+  const reportReady = useRef(false)
+  const lastQuery = useRef<Parameters<typeof window.api.progressDigestGet>[0] | null>(null)
   // サーバー版の個人サマリーでは、自分のログがないタスクを既定で出さない
   const [showOnlyActiveTasks, setShowOnlyActiveTasks] = useState(() => selfOnly && currentUser != null)
+
+  const loadDigest = useCallback(async (query: NonNullable<typeof lastQuery.current>): Promise<void> => {
+    const version = ++requestVersion.current
+    reportReady.current = false
+    setDigest(null)
+    setDigestAt(null)
+    setTaskNotes(null)
+    setTaskSubTasks(null)
+    setLoading(true)
+    try {
+      const [result, notes, subTasks] = await Promise.all([
+        window.api.progressDigestGet(query),
+        window.api.progressNoteGetByRange(query.from, query.to),
+        window.api.subtaskGetAll()
+      ])
+      if (version !== requestVersion.current) return
+      setDigest(result)
+      setTaskNotes(notes)
+      setTaskSubTasks(subTasks)
+      setDigestAt(new Date())
+      reportReady.current = true
+    } catch (err) {
+      if (version === requestVersion.current) onShowToast(err instanceof Error ? err.message : '進捗レポートの取得に失敗しました', 'error')
+    } finally {
+      if (version === requestVersion.current) setLoading(false)
+    }
+  }, [onShowToast])
 
   const fetchDigest = useCallback(async (): Promise<void> => {
     if (from > to) {
@@ -403,27 +433,18 @@ export function ProgressReportModal({ users, onClose, onShowToast, selfOnly = fa
       onShowToast('メンバーを1人以上選択してください', 'error')
       return
     }
-    setLoading(true)
-    try {
-      // selfOnly: サーバー版は自分のID、デスクトップ版は指定なし（「自分」の単一バケットが返る）
-      const userIds = selfOnly
-        ? (currentUser ? [currentUser.id] : undefined)
-        : Array.from(selectedIds)
-      const [result, notes, subTasks] = await Promise.all([
-        window.api.progressDigestGet({ from, to, userIds, includePrivate }),
-        window.api.progressNoteGetByRange(from, to),
-        window.api.subtaskGetAll()
-      ])
-      setDigest(result)
-      setTaskNotes(notes)
-      setTaskSubTasks(subTasks)
-      setDigestAt(new Date())
-    } catch (err) {
-      onShowToast(err instanceof Error ? err.message : '進捗レポートの取得に失敗しました', 'error')
-    } finally {
-      setLoading(false)
-    }
-  }, [from, to, selectedIds, selfOnly, currentUser, includePrivate, onShowToast])
+    const userIds = selfOnly ? (currentUser ? [currentUser.id] : undefined) : Array.from(selectedIds)
+    const query = { from, to, userIds, includePrivate }
+    lastQuery.current = query
+    await loadDigest(query)
+  }, [from, to, selectedIds, selfOnly, currentUser, includePrivate, loadDigest, onShowToast])
+
+  useEffect(() => {
+    const unsubscribe = window.api.onDataChanged((scope) => {
+      if (scope === 'todo' && lastQuery.current) void loadDigest(lastQuery.current)
+    })
+    return () => { unsubscribe(); requestVersion.current++; reportReady.current = false }
+  }, [loadDigest])
 
   // 実際に集計したメンバー（digest.users）が書いたものだけをタスク別レポートに載せる
   const reportAuthorIds = useMemo(
@@ -442,11 +463,11 @@ export function ProgressReportModal({ users, onClose, onShowToast, selfOnly = fa
       || notedTodoIds.has(todo.id)
     return [...visibleTodos.filter(relevant), ...allTodos.filter((todo) => !visibleIds.has(todo.id) && relevant(todo))]
   }, [allTodos, reportAuthorIds, reportNotes, visibleTodos])
-  const perTaskReport = buildPerTaskReport(reportTodos, reportNotes, taskSubTasks ?? [])
+  const perTaskReport = buildPerTaskReport(reportTodos.filter((todo) => !todo.is_personal && !todo.legacy_excluded), reportNotes, taskSubTasks ?? [])
   const displayedTaskReport = showOnlyActiveTasks ? perTaskReport.filter((row) => row.notes.length > 0) : perTaskReport
 
   const handleCopyMarkdown = useCallback(async (): Promise<void> => {
-    if (!digest) return
+    if (!digest || !reportReady.current) return
     try {
       await copyTextToClipboard(digestToMarkdown(digest, displayedTaskReport))
       onShowToast('Markdownをコピーしました')
@@ -456,12 +477,12 @@ export function ProgressReportModal({ users, onClose, onShowToast, selfOnly = fa
   }, [digest, displayedTaskReport, onShowToast])
 
   const handleOpenTaskReportWindow = useCallback(async (): Promise<void> => {
-    if (!digest) return
+    if (!digest || !reportReady.current) return
     try {
       // from/to（入力欄の現在値）ではなく digest.from/to（実際に集計した範囲）を使う。
       // 集計後に日付欄だけ変更して再集計せずにこのボタンを押した場合、
       // perTaskReport はまだ古い期間のデータのままなので、ラベルもそれに揃える。
-      writeTaskReportSnapshot({
+      writeTaskReportSnapshot(currentUser?.id ?? null, {
         version: 1,
         from: digest.from,
         to: digest.to,
@@ -474,7 +495,7 @@ export function ProgressReportModal({ users, onClose, onShowToast, selfOnly = fa
       return
     }
     await window.api.windowOpenTaskReport()
-  }, [digest, showOnlyActiveTasks, perTaskReport, onShowToast])
+  }, [digest, showOnlyActiveTasks, perTaskReport, currentUser?.id, onShowToast])
 
   // 初回オープン時に直近7日・全員で自動集計する。
   useEffect(() => {

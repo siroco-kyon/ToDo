@@ -72,6 +72,8 @@ function createTables(): void {
       recurrence_skip_weekends INTEGER DEFAULT 0,
       recurrence_skip_holidays INTEGER DEFAULT 0,
       list_mode INTEGER NOT NULL DEFAULT 0,
+      is_personal INTEGER NOT NULL DEFAULT 0,
+      legacy_excluded INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       archived_at TEXT,
@@ -307,6 +309,21 @@ function migrateDb(): void {
   }
   if (!todoColumns.some((c) => c.name === 'recurrence_skip_holidays')) {
     db.prepare('ALTER TABLE Todos ADD COLUMN recurrence_skip_holidays INTEGER DEFAULT 0').run()
+  }
+  if (!todoColumns.some((c) => c.name === 'is_personal')) {
+    db.transaction(() => {
+      db.exec('ALTER TABLE Todos ADD COLUMN is_personal INTEGER NOT NULL DEFAULT 0')
+      db.exec(`UPDATE Todos SET is_personal = 1
+        WHERE category_id IN (SELECT id FROM Categories WHERE is_private = 1)
+          AND NOT EXISTS (SELECT 1 FROM TodoDependencies d WHERE d.predecessor_todo_id = Todos.id OR d.successor_todo_id = Todos.id)`)
+    })()
+  }
+  if (!todoColumns.some((c) => c.name === 'legacy_excluded')) {
+    db.transaction(() => {
+      db.exec('ALTER TABLE Todos ADD COLUMN legacy_excluded INTEGER NOT NULL DEFAULT 0')
+      db.exec(`UPDATE Todos SET legacy_excluded = 1 WHERE is_personal = 0
+        AND category_id IN (SELECT id FROM Categories WHERE is_private = 1)`)
+    })()
   }
   if (!todoColumns.some((c) => c.name === 'list_mode')) {
     db.prepare('ALTER TABLE Todos ADD COLUMN list_mode INTEGER NOT NULL DEFAULT 0').run()
@@ -630,6 +647,7 @@ function todoChangeSnapshot(todo: Todo): Record<string, string | null> {
     recurrence: todo.recurrence,
     recurrence_copy_subtasks: todo.recurrence_copy_subtasks ? '1' : '0',
     list_mode: todo.list_mode ? '1' : '0',
+    is_personal: todo.is_personal ? '1' : '0',
     co_assignees: (todo.co_assignees ?? []).map((assignee) => assignee.display_name).sort().join('、')
   }
 }
@@ -651,6 +669,7 @@ function applyTodoUpdate(id: string, data: UpdateTodoInput, updatedAt: string): 
   const values: unknown[] = [updatedAt]
 
   if (data.title !== undefined) { fields.push('title = ?'); values.push(data.title) }
+  if (data.is_personal !== undefined) { fields.push('is_personal = ?', 'legacy_excluded = 0'); values.push(data.is_personal ? 1 : 0) }
   if (data.description !== undefined) { fields.push('description = ?'); values.push(data.description) }
   if (data.memo !== undefined) { fields.push('memo = ?'); values.push(data.memo) }
   if (data.category_id !== undefined) { fields.push('category_id = ?'); values.push(data.category_id) }
@@ -811,8 +830,8 @@ export function createTodo(data: CreateTodoInput): Todo {
   // 新規タスクはsort_orderを最小値-1にして先頭に表示
   const minOrder = (db.prepare('SELECT COALESCE(MIN(sort_order), 0) as m FROM Todos').get() as { m: number }).m
   db.prepare(
-    `INSERT INTO Todos (id, title, description, memo, category_id, status, priority, progress, start_date, due_date, sort_order, recurrence, recurrence_copy_subtasks, recurrence_skip_weekends, recurrence_skip_holidays, list_mode, created_at, updated_at, completed_at, on_hold_since)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO Todos (id, title, description, memo, category_id, status, priority, progress, start_date, due_date, sort_order, recurrence, recurrence_copy_subtasks, recurrence_skip_weekends, recurrence_skip_holidays, list_mode, created_at, updated_at, completed_at, on_hold_since, is_personal)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     id,
     data.title,
@@ -833,7 +852,8 @@ export function createTodo(data: CreateTodoInput): Todo {
     now,
     now,
     status === 'done' ? now : null,
-    status === 'on_hold' ? now : null
+    status === 'on_hold' ? now : null,
+    data.is_personal ? 1 : 0
   )
   return db
     .prepare(
@@ -899,8 +919,9 @@ function spawnNextRecurrence(source: Todo): void {
     `SELECT 1 FROM Todos
      WHERE rowid > (SELECT rowid FROM Todos WHERE id = ?) AND title = ? AND recurrence = ?
        AND COALESCE(substr(start_date, 1, 10), '') = ? AND COALESCE(substr(due_date, 1, 10), '') = ?
+       AND is_personal = ?
      LIMIT 1`
-  ).get(source.id, source.title, recurrence, nextStartDate ?? '', nextDueDate ?? '')
+  ).get(source.id, source.title, recurrence, nextStartDate ?? '', nextDueDate ?? '', source.is_personal ?? 0)
   if (alreadySpawned) return
 
   const next = createTodo({
@@ -908,6 +929,7 @@ function spawnNextRecurrence(source: Todo): void {
     description: source.description,
     memo: source.memo,
     category_id: source.category_id,
+    is_personal: source.is_personal,
     priority: source.priority,
     start_date: nextStartDate,
     due_date: nextDueDate,
@@ -916,6 +938,8 @@ function spawnNextRecurrence(source: Todo): void {
     recurrence_skip_weekends: source.recurrence_skip_weekends,
     recurrence_skip_holidays: source.recurrence_skip_holidays
   })
+
+  if (source.legacy_excluded) db.prepare('UPDATE Todos SET legacy_excluded = 1 WHERE id = ?').run(next.id)
 
   if (source.recurrence_copy_subtasks) {
     const now = new Date().toISOString()
@@ -947,6 +971,9 @@ export function updateTodo(id: string, data: UpdateTodoInput): Todo {
     const before = getTodoById(id)
     if (!before) throw new Error('タスクが見つかりません。再読み込みしてください')
     assertExpectedValues(before, data)
+    if (data.is_personal && !before.is_personal && db.prepare('SELECT 1 FROM TodoDependencies WHERE predecessor_todo_id = ? OR successor_todo_id = ?').get(id, id)) {
+      throw new Error('依存関係があるため、自分だけに変更できません')
+    }
     const listMode = data.list_mode !== undefined ? Boolean(data.list_mode) : Boolean(before.list_mode)
     // ToDoリストにするときは、繰り返し（次回分の作成）を外す。期限はそのまま（なしにするかは画面で選ぶ）
     const listModeData: UpdateTodoInput = data.list_mode && !before.list_mode ? { ...data, recurrence: null } : data
@@ -1017,6 +1044,9 @@ export function getAllTodoDependencies(): TodoDependency[] {
 }
 
 export function createTodoDependency(predecessorTodoId: string, successorTodoId: string, lagDays = 0): TodoDependency {
+  if (db.prepare('SELECT 1 FROM Todos WHERE id IN (?, ?) AND is_personal = 1').get(predecessorTodoId, successorTodoId)) {
+    throw new Error('自分だけのタスクには依存関係を付けられません')
+  }
   if (predecessorTodoId === successorTodoId) {
     throw new Error('同じタスク同士は依存関係にできません')
   }
@@ -1314,7 +1344,8 @@ export function getSubTaskCheckSummaries(from: string, to: string): SubTaskCheck
   ).all() as Array<{ id: string; todo_id: string; recurrence: string; recurrence_workdays: number; recurrence_day: number | null; created_at: string }>
   if (items.length === 0) return []
   // 周期の始まりは期間の開始より前のこともある（毎月なら最大で約1か月前）
-  const earliest = new Date(Number(from.slice(0, 4)), Number(from.slice(5, 7)) - 1, Number(from.slice(8, 10)) - 40)
+  const lookbackDays = items.some((item) => item.recurrence === 'yearly') ? 366 : 40
+  const earliest = new Date(Number(from.slice(0, 4)), Number(from.slice(5, 7)) - 1, Number(from.slice(8, 10)) - lookbackDays)
   const checks = db.prepare(
     'SELECT subtask_id, period_key, checked_at FROM SubTaskChecks WHERE period_key BETWEEN ? AND ?'
   ).all(toLocalDateKey(earliest), to) as Array<{ subtask_id: string; period_key: string; checked_at: string }>
@@ -1670,7 +1701,7 @@ function sumDesktopOverviewWorkSeconds(windowStart: Date, includePrivate: boolea
     FROM WorkLogs wl
     JOIN Todos t ON wl.todo_id = t.id
     LEFT JOIN Categories c ON t.category_id = c.id
-    WHERE wl.start_time >= ?
+    WHERE wl.start_time >= ? AND t.is_personal = 0 AND t.legacy_excluded = 0
   `).all(windowStart.toISOString()) as Array<{ duration_seconds: number; is_private: number }>
   return rows.reduce((sum, row) => !includePrivate && row.is_private === 1 ? sum : sum + row.duration_seconds, 0)
 }
@@ -1681,7 +1712,7 @@ export function getOverviewData(query: OverviewQuery = {}): OverviewData {
   const privateCategoryIds = new Set(categories.filter((category) => category.is_private === 1).map((category) => category.id))
   // Electron版は単一ユーザーなので「未割り当て」は全タスク、任意のWebユーザーIDは0件になる。
   const todos = getAllTodos().filter((todo) =>
-    todo.status !== 'archived'
+    todo.status !== 'archived' && !todo.is_personal && !todo.legacy_excluded
     && (includePrivate || todo.category_id == null || !privateCategoryIds.has(todo.category_id))
     && (query.assigneeId == null || query.assigneeId === '')
   )
@@ -2247,7 +2278,7 @@ export function getProgressDigest(query: ProgressDigestQuery): ProgressDigest {
   // 全体レンズ時はプライベートカテゴリのタスク由来の集計を除外する
   const includePrivate = query.includePrivate !== false
   const catJoin = includePrivate ? '' : 'LEFT JOIN Categories c ON t.category_id = c.id'
-  const catClause = includePrivate ? '' : 'AND COALESCE(c.is_private, 0) = 0'
+  const catClause = 'AND t.is_personal = 0 AND t.legacy_excluded = 0' + (includePrivate ? '' : ' AND COALESCE(c.is_private, 0) = 0')
 
   const addedTodos = db
     .prepare(
@@ -2317,7 +2348,7 @@ export function getProgressDigest(query: ProgressDigestQuery): ProgressDigest {
     .prepare(
       `SELECT COALESCE(SUM(wl.duration_seconds), 0) AS seconds, COUNT(*) AS cnt
        FROM WorkLogs wl
-       ${includePrivate ? '' : 'JOIN Todos t ON wl.todo_id = t.id LEFT JOIN Categories c ON t.category_id = c.id'}
+       JOIN Todos t ON wl.todo_id = t.id ${catJoin}
        WHERE date(wl.start_time, 'localtime') BETWEEN ? AND ? ${catClause}`
     )
     .get(from, to) as { seconds: number; cnt: number }
@@ -2364,6 +2395,7 @@ export type UserRole = 'admin' | 'member'
 export interface UserDeletePreview {
   user: PublicUser
   taskCount: number
+  personalTaskCount?: number
   subtaskCount: number
   coAssignedTaskCount: number
 }
@@ -2434,7 +2466,7 @@ export interface TeamNowItem {
   user_id: string
   display_name: string
   user_color: string
-  todo_id: string
+  todo_id: string | null
   todo_title: string
   category_name: string | null
   category_color: string | null
@@ -2695,6 +2727,9 @@ export interface Todo {
   recurrence_skip_holidays: number
   /** 1 のとき「ToDoリスト」。期限を持たずに続き、中の項目（サブタスク）を周期ごとにチェックし直して使う */
   list_mode: number
+  is_personal?: number
+  personal_owner_id?: string | null
+  legacy_excluded?: number
   /** サブ担当（サーバー版のみ。デスクトップ版では常に未設定） */
   co_assignees?: TodoCoAssignee[]
   created_at: string
@@ -2826,6 +2861,7 @@ export interface CreateTodoInput {
   recurrence_skip_holidays?: number
   /** 1 で「ToDoリスト」にする。期限と繰り返し（次回分の作成）は使わない */
   list_mode?: number
+  is_personal?: number
 }
 
 export interface UpdateTodoInput {
@@ -2846,6 +2882,7 @@ export interface UpdateTodoInput {
   recurrence_skip_holidays?: number
   /** 1 で「ToDoリスト」にする。期限と繰り返し（次回分の作成）は使わない */
   list_mode?: number
+  is_personal?: number
   /** 指定された場合、サブ担当をこのユーザーID群で置き換える（サーバー版のみ有効） */
   co_assignee_ids?: string[]
 }

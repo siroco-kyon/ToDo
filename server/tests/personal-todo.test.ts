@@ -1,0 +1,110 @@
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { once } from 'node:events'
+import test from 'node:test'
+import express from 'express'
+import cookieParser from 'cookie-parser'
+
+test('personal tasks are visible only to their owner and read-only to admins', async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hakobi-personal-'))
+  process.env.TODO_DATA_DIR = dataDir
+  const { initDb, getDb } = await import('../src/db/connection')
+  const { attachUser, createSession } = await import('../src/auth')
+  const { createUser } = await import('../src/db/users')
+  const { dataRouter } = await import('../src/routes/data')
+  const { SESSION_COOKIE } = await import('../src/config')
+  const { runMigrations } = await import('../src/db/schema')
+  initDb()
+  const owner = createUser({ username: 'owner', display_name: '持ち主', password_hash: 'fixture' })
+  const member = createUser({ username: 'member', display_name: '別メンバー', password_hash: 'fixture' })
+  const admin = createUser({ username: 'admin', display_name: '管理者', role: 'admin', password_hash: 'fixture' })
+  const token = { owner: createSession(owner.id), member: createSession(member.id), admin: createSession(admin.id) }
+  const app = express()
+  app.use(express.json(), cookieParser(), attachUser)
+  app.use('/api', dataRouter)
+  const listener = app.listen(0, '127.0.0.1')
+  await once(listener, 'listening')
+  const port = (listener.address() as { port: number }).port
+  const call = (role: keyof typeof token, route: string, method = 'GET', body?: unknown): Promise<Response> => fetch(`http://127.0.0.1:${port}/api${route}`, {
+    method, headers: { Cookie: `${SESSION_COOKIE}=${token[role]}`, 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body)
+  })
+  const create = async (route: string, body: unknown): Promise<{ id: string }> => {
+    const response = await call('owner', route, 'POST', body)
+    const data = await response.json()
+    assert.equal(response.status, 200, JSON.stringify(data))
+    return data
+  }
+  try {
+    const task = await create('/todos', { title: 'task-secret', is_personal: 1, list_mode: 1 })
+    const shared = await create('/todos', { title: 'shared task' })
+    const sub = await create(`/todos/${task.id}/subtasks`, { title: 'sub-secret', recurrence: 'yearly', recurrence_day: 229, done: true })
+    const note = await create(`/todos/${task.id}/progress-notes`, { body: 'note-secret @member' })
+    await create('/timer/start', { todoId: task.id })
+    const range = '?from=2000-01-01&to=2099-12-31'
+    await create('/plan', { date: '2026-12-07', todoId: task.id })
+    for (const route of ['/todos', '/dependencies', '/subtasks', '/subtasks/calendar', `/subtask-checks/summary${range}`,
+      `/progress-notes/timeline${range}`, `/progress-notes/activity-timeline${range}`, '/progress-notes/last-activity',
+      '/progress-notes/discussions', `/todo-changes${range}`, `/progress-digest${range}`, '/overview', '/team',
+      '/notifications', '/plan?date=2026-12-07', '/worklogs/all', '/markdown']) {
+      const response = await call('member', route)
+      assert.equal(response.status, 200, route)
+      const contents = await response.text()
+      for (const marker of ['task-secret', 'sub-secret', 'note-secret', task.id, sub.id, note.id]) assert.ok(!contents.includes(marker), route)
+    }
+    for (const route of ['subtasks', 'subscription', 'worklogs', 'progress-notes', 'changes']) {
+      assert.equal((await call('member', `/todos/${task.id}/${route}`)).status, 404)
+      assert.equal((await call('admin', `/todos/${task.id}/${route}`)).status, 200)
+    }
+    assert.equal((await call('member', `/subtasks/${sub.id}`, 'PUT', { done: false })).status, 404)
+    assert.equal((await call('admin', `/progress-notes/${note.id}/discussion`, 'PUT', { value: true })).status, 403)
+    assert.equal((await call('admin', `/todos/${task.id}`, 'PUT', { title: 'changed' })).status, 403)
+    assert.equal((await call('owner', '/dependencies', 'POST', { predecessorTodoId: shared.id, successorTodoId: task.id })).status, 400)
+    const recurring = await create('/todos', { title: 'recurring-secret', is_personal: 1, recurrence: 'yearly', due_date: '2026-12-07' })
+    assert.equal((await call('owner', `/todos/${recurring.id}`, 'PUT', { status: 'done' })).status, 200)
+    assert.equal((await (await call('owner', '/todos')).json()).filter((row: { title: string }) => row.title === 'recurring-secret').length, 2)
+    assert.ok(!(await (await call('member', '/todos')).text()).includes('recurring-secret'))
+    assert.ok((await (await call('owner', '/todos')).text()).includes('task-secret'))
+    assert.ok(!(await (await call('admin', `/progress-digest${range}`)).text()).includes('task-secret'))
+    assert.equal((await call('owner', `/todos/${task.id}`, 'PUT', { is_personal: 0, expected_values: { is_personal: 1 } })).status, 200)
+    assert.ok((await (await call('member', '/todos')).text()).includes('task-secret'))
+
+    const category = await create('/categories', { name: '旧集計外', color: '#123456', isPrivate: true })
+    const legacy = await create('/todos', { title: '移行候補', category_id: category.id })
+    const linked = await create('/todos', { title: '共有維持', category_id: category.id })
+    await create('/dependencies', { predecessorTodoId: shared.id, successorTodoId: linked.id })
+    // Emulate opening a database from before the per-task migration snapshot.
+    getDb().exec('ALTER TABLE Todos DROP COLUMN legacy_excluded')
+    runMigrations(getDb())
+    const newer = await create('/todos', { title: '移行後の共有', category_id: category.id })
+    const digest = await (await call('member', `/progress-digest${range}`)).text()
+    assert.ok(!digest.includes('移行候補') && !digest.includes('共有維持'))
+    assert.ok(digest.includes('移行後の共有'))
+    const serverRoot = path.resolve(__dirname, '..')
+    const migrate = (args: string[]) => {
+      const result = spawnSync(process.execPath, [path.join(serverRoot, 'node_modules/tsx/dist/cli.mjs'),
+        path.join(serverRoot, 'src/import/migrate-personal-todos.ts'), ...args], { encoding: 'utf8', env: process.env })
+      assert.equal(result.status, 0, result.stderr)
+      return result.stdout
+    }
+    const preview = migrate([])
+    assert.ok(preview.includes('移行予定'))
+    assert.ok(!preview.includes(newer.id))
+    const readOwner = getDb().prepare('SELECT personal_owner_id FROM Todos WHERE id = ?')
+    assert.deepEqual(readOwner.get(legacy.id), { personal_owner_id: null })
+    assert.ok(migrate(['--apply']).includes('共有のまま'))
+    assert.deepEqual(readOwner.get(legacy.id), { personal_owner_id: owner.id })
+    assert.deepEqual(readOwner.get(linked.id), { personal_owner_id: null })
+    assert.ok(!(await (await call('member', `/progress-digest${range}`)).text()).includes('共有維持'))
+    assert.ok(migrate(['--apply', '--keep-shared', linked.id]).includes('共有・集計対象に設定済み'))
+    assert.ok((await (await call('member', `/progress-digest${range}`)).text()).includes('共有維持'))
+    assert.ok(!migrate([]).includes(linked.id))
+  } finally {
+    await new Promise<void>((resolve, reject) => listener.close((err) => err ? reject(err) : resolve()))
+    getDb().close()
+    fs.rmSync(dataDir, { recursive: true, force: true })
+  }
+})

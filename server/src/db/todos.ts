@@ -1,5 +1,6 @@
 import { assertAssignableUser } from './users'
 import crypto from 'crypto'
+import { assertCanMakePersonal, isPersonalTodo } from './todo-access'
 import { stopTimer } from './timer'
 import HolidayJp from '@holiday-jp/holiday_jp'
 import { getDb } from './connection'
@@ -18,7 +19,7 @@ import {
 import type { CreateTodoInput, Todo, TodoCoAssignee, TodoDependency, UpdateTodoInput } from './types'
 
 const TODO_SELECT = `
-  SELECT t.*,
+  SELECT t.*, (t.personal_owner_id IS NOT NULL) AS is_personal,
          c.name AS category_name, c.color AS category_color,
          u.display_name AS assignee_name, u.color AS assignee_color
   FROM Todos t
@@ -99,6 +100,7 @@ function todoChangeSnapshot(todo: Todo): Record<string, string | null> {
     recurrence: todo.recurrence,
     recurrence_copy_subtasks: todo.recurrence_copy_subtasks ? '1' : '0',
     list_mode: todo.list_mode ? '1' : '0',
+    is_personal: todo.is_personal ? '1' : '0',
     co_assignees: (todo.co_assignees ?? []).map((assignee) => assignee.display_name).sort().join('、')
   }
 }
@@ -271,7 +273,9 @@ function dependencyCreatesCycle(predecessorTodoId: string, successorTodoId: stri
 }
 
 export function createTodo(data: CreateTodoInput, createdByUserId: string | null = null): Todo {
-  assertAssignableUser(data.assignee_id)
+  const owner = data.is_personal ? createdByUserId : null
+  if (data.is_personal && !owner) throw new Error('自分だけのタスクには持ち主が必要です')
+  assertAssignableUser(owner ?? data.assignee_id)
   const db = getDb()
   const id = crypto.randomUUID()
   const now = new Date().toISOString()
@@ -282,15 +286,15 @@ export function createTodo(data: CreateTodoInput, createdByUserId: string | null
   const dueDate = normalizeDateKey(data.due_date)
   const minOrder = (db.prepare('SELECT COALESCE(MIN(sort_order), 0) AS m FROM Todos').get() as { m: number }).m
   db.prepare(
-    `INSERT INTO Todos (id, title, description, memo, category_id, assignee_id, created_by, status, priority, progress, start_date, due_date, sort_order, recurrence, recurrence_copy_subtasks, recurrence_skip_weekends, recurrence_skip_holidays, list_mode, created_at, updated_at, completed_at, on_hold_since)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO Todos (id, title, description, memo, category_id, assignee_id, created_by, status, priority, progress, start_date, due_date, sort_order, recurrence, recurrence_copy_subtasks, recurrence_skip_weekends, recurrence_skip_holidays, list_mode, created_at, updated_at, completed_at, on_hold_since, personal_owner_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     id,
     data.title,
     data.description ?? '',
     data.memo ?? '',
     data.category_id ?? null,
-    data.assignee_id ?? null,
+    owner ?? data.assignee_id ?? null,
     createdByUserId,
     status,
     data.priority ?? 3,
@@ -306,7 +310,8 @@ export function createTodo(data: CreateTodoInput, createdByUserId: string | null
     now,
     now,
     status === 'done' ? now : null,
-    status === 'on_hold' ? now : null
+    status === 'on_hold' ? now : null,
+    owner
   )
   return getTodoById(id)
 }
@@ -365,8 +370,9 @@ function spawnNextRecurrence(source: Todo): void {
     `SELECT 1 FROM Todos
      WHERE rowid > (SELECT rowid FROM Todos WHERE id = ?) AND title = ? AND recurrence = ?
        AND COALESCE(substr(start_date, 1, 10), '') = ? AND COALESCE(substr(due_date, 1, 10), '') = ?
+       AND personal_owner_id IS ?
      LIMIT 1`
-  ).get(source.id, source.title, recurrence, nextStartDate ?? '', nextDueDate ?? '')
+  ).get(source.id, source.title, recurrence, nextStartDate ?? '', nextDueDate ?? '', source.personal_owner_id ?? null)
   if (alreadySpawned) return
 
   const next = createTodo(
@@ -376,6 +382,7 @@ function spawnNextRecurrence(source: Todo): void {
       memo: source.memo,
       category_id: source.category_id,
       assignee_id: source.assignee_id,
+      is_personal: source.is_personal,
       priority: source.priority,
       start_date: nextStartDate,
       due_date: nextDueDate,
@@ -384,8 +391,12 @@ function spawnNextRecurrence(source: Todo): void {
       recurrence_skip_weekends: source.recurrence_skip_weekends,
       recurrence_skip_holidays: source.recurrence_skip_holidays
     },
-    source.created_by
+    source.personal_owner_id ?? source.created_by
   )
+
+  if (source.legacy_excluded) {
+    getDb().prepare('UPDATE Todos SET legacy_excluded = 1 WHERE id = ?').run(next.id)
+  }
 
   // サブ担当も次回分へ引き継ぐ
   const coAssignees = source.co_assignees ?? []
@@ -431,6 +442,19 @@ export function updateTodo(id: string, data: UpdateTodoInput, changedByUserId: s
     const before = getTodoById(id)
     if (!before) throw new Error('タスクが見つかりません。再読み込みしてください')
     assertExpectedValues(before, data)
+    const owner = data.is_personal === undefined ? before.personal_owner_id : data.is_personal ? before.personal_owner_id ?? changedByUserId : null
+    if (data.is_personal && !owner) throw new Error('自分だけのタスクには持ち主が必要です')
+    if (owner) {
+      if (!before.personal_owner_id) {
+        if (before.assignee_id && before.assignee_id !== owner) throw new Error('他のメンバーの担当タスクは自分だけに変更できません')
+        assertCanMakePersonal(id, owner)
+        db.prepare('DELETE FROM TodoSubscriptions WHERE todo_id = ? AND user_id <> ?').run(id, owner)
+        db.prepare('DELETE FROM Notifications WHERE todo_id = ? AND user_id <> ?').run(id, owner)
+      }
+      if (data.co_assignee_ids?.length || (data.assignee_id && data.assignee_id !== owner)) throw new Error('自分だけのタスクには他の担当者を付けられません')
+      data = { ...data, assignee_id: owner }
+    }
+    if (data.is_personal !== undefined) db.prepare('UPDATE Todos SET personal_owner_id = ?, legacy_excluded = 0 WHERE id = ?').run(owner ?? null, id)
     const listMode = data.list_mode !== undefined ? Boolean(data.list_mode) : Boolean(before.list_mode)
     // ToDoリストにするときは、繰り返し（次回分の作成）を外す。期限はそのまま（なしにするかは画面で選ぶ）
     const listModeData: UpdateTodoInput = data.list_mode && !before.list_mode ? { ...data, recurrence: null } : data
@@ -512,6 +536,7 @@ export function getAllTodoDependencies(): TodoDependency[] {
 }
 
 export function createTodoDependency(predecessorTodoId: string, successorTodoId: string, lagDays = 0): TodoDependency {
+  if (isPersonalTodo(predecessorTodoId) || isPersonalTodo(successorTodoId)) throw new Error('自分だけのタスクには依存関係を付けられません')
   const db = getDb()
   if (predecessorTodoId === successorTodoId) {
     throw new Error('同じタスク同士は依存関係にできません')

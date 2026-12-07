@@ -10,13 +10,14 @@ import type {
 
 /** Everyone with a running timer right now, with the task they are on. */
 export function getTeamNow(includePrivate = true): TeamNowItem[] {
-  const privateClause = includePrivate ? '' : 'WHERE COALESCE(c.is_private, 0) = 0'
+  const privateClause = includePrivate ? '' : 'WHERE t.personal_owner_id IS NOT NULL OR t.legacy_excluded = 1 OR COALESCE(c.is_private, 0) = 0'
   const rows = getDb()
     .prepare(
-      `SELECT rs.user_id, rs.todo_id, rs.start_time,
+      `SELECT rs.user_id, CASE WHEN t.personal_owner_id IS NULL AND t.legacy_excluded = 0 THEN rs.todo_id END AS todo_id, rs.start_time,
               u.display_name, u.color AS user_color,
-              t.title AS todo_title,
-              c.name AS category_name, c.color AS category_color
+              CASE WHEN t.personal_owner_id IS NULL AND t.legacy_excluded = 0 THEN t.title ELSE 'タスク名を表示せず計測中' END AS todo_title,
+              CASE WHEN t.personal_owner_id IS NULL AND t.legacy_excluded = 0 THEN c.name END AS category_name,
+              CASE WHEN t.personal_owner_id IS NULL AND t.legacy_excluded = 0 THEN c.color END AS category_color
        FROM RunningState rs
        JOIN Users u ON rs.user_id = u.id
        JOIN Todos t ON rs.todo_id = t.id
@@ -48,7 +49,7 @@ interface DeadlineRow {
 }
 
 function getActiveDatedTodos(includePrivate = true): DeadlineRow[] {
-  const privateClause = includePrivate ? '' : 'AND COALESCE(c.is_private, 0) = 0'
+  const privateClause = 'AND t.personal_owner_id IS NULL AND t.legacy_excluded = 0' + (includePrivate ? '' : ' AND COALESCE(c.is_private, 0) = 0')
   return getDb()
     .prepare(
       `SELECT t.id AS todo_id, t.title, t.due_date, t.status, t.priority, t.progress,
@@ -86,7 +87,7 @@ export function getTeamWorkloads(includePrivate = true): TeamMemberWorkload[] {
   const todayStart = new Date()
   todayStart.setHours(0, 0, 0, 0)
   const now = new Date()
-  const privateClause = includePrivate ? '' : 'AND COALESCE(c.is_private, 0) = 0'
+  const privateClause = 'AND t.personal_owner_id IS NULL AND t.legacy_excluded = 0' + (includePrivate ? '' : ' AND COALESCE(c.is_private, 0) = 0')
 
   const users = db
     .prepare("SELECT id, display_name, color FROM Users WHERE is_active = 1 ORDER BY display_name ASC")

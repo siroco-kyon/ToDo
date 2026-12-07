@@ -410,7 +410,7 @@ export function getProgressDigest(from: string, to: string, userIds?: string[], 
   const db = getDb()
   // 全体レンズ時はプライベートカテゴリのタスク由来の集計を除外する
   const catJoin = includePrivate ? '' : 'LEFT JOIN Categories c ON t.category_id = c.id'
-  const catClause = includePrivate ? '' : 'AND COALESCE(c.is_private, 0) = 0'
+  const catClause = 'AND t.personal_owner_id IS NULL AND t.legacy_excluded = 0' + (includePrivate ? '' : ' AND COALESCE(c.is_private, 0) = 0')
 
   let targets: Array<{ id: string; display_name: string; color: string }>
   if (userIds && userIds.length > 0) {
@@ -505,7 +505,8 @@ export function getProgressDigest(from: string, to: string, userIds?: string[], 
   const workStmt = db.prepare(
     `SELECT COALESCE(SUM(wl.duration_seconds), 0) AS seconds, COUNT(*) AS cnt
      FROM WorkLogs wl
-     ${includePrivate ? '' : 'JOIN Todos t ON wl.todo_id = t.id LEFT JOIN Categories c ON t.category_id = c.id'}
+     JOIN Todos t ON wl.todo_id = t.id
+     ${catJoin}
      WHERE wl.user_id = ? AND date(wl.start_time, 'localtime') BETWEEN ? AND ? ${catClause}`
   )
 

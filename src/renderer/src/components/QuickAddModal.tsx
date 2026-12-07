@@ -1,12 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { useDialogFocus } from '../hooks/useDialogFocus'
 import type { Category, CreateTodoInput, PublicUser, Todo, TodoRecurrence } from '../types'
+import { taskEditorStorageKey, readTodoTemplates } from '../lib/taskEditorStorage'
 import { AssigneePicker } from './AssigneePicker'
 import { formatShortDate, toDateKey } from '../lib/dueDate'
 import { TODO_RECURRENCE_OPTIONS, todoRecurrenceLabel } from '../lib/recurrence'
 
 interface Props {
   categories: Category[]
+  userId: string | null
   users?: PublicUser[]
   /** 開いた時点のカテゴリ（左で選んでいるカテゴリなど）。null はカテゴリなし */
   defaultCategoryId?: string | null
@@ -69,6 +71,7 @@ function buildDuePresets(): Array<{ label: string; value: string }> {
 
 export function QuickAddModal({
   categories,
+  userId,
   users = [],
   defaultCategoryId = null,
   defaultAssigneeId = null,
@@ -80,20 +83,16 @@ export function QuickAddModal({
 }: Props): React.JSX.Element {
   const dialogRef = useRef<HTMLDivElement>(null)
   useDialogFocus(dialogRef)
-  const templates = useMemo(() => {
-    try {
-      const parsed = JSON.parse(window.localStorage.getItem('todo-templates') ?? '[]') as unknown
-      return Array.isArray(parsed) ? parsed as Array<{ name: string; todo: CreateTodoInput; subTasks?: Array<{ title: string; description?: string; start_date?: string | null; due_date?: string | null; recurrence?: 'daily' | 'weekly' | 'monthly' | 'yearly' | null; recurrence_workdays?: number; recurrence_day?: number | null }> }> : []
-    } catch { return [] }
-  }, [])
+  const draftKey = taskEditorStorageKey('quick-add-draft', userId)
+  const templates = useMemo(() => readTodoTemplates(userId), [userId])
   const [selectedTemplateName, setSelectedTemplateName] = useState('')
-  const [templateSubTasks, setTemplateSubTasks] = useState<Array<{ title: string; description?: string; start_date?: string | null; due_date?: string | null; recurrence?: 'daily' | 'weekly' | 'monthly' | 'yearly' | null; recurrence_workdays?: number; recurrence_day?: number | null }>>([])
+  const [templateSubTasks, setTemplateSubTasks] = useState<NonNullable<ReturnType<typeof readTodoTemplates>[number]['subTasks']>>([])
   const savedDraft = useMemo(() => {
     try {
-      const parsed = JSON.parse(window.localStorage.getItem('quick-add-draft') ?? '{}') as unknown
-      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as { title?: string; description?: string; memo?: string } : {}
+      const parsed = JSON.parse(window.localStorage.getItem(draftKey) ?? '{}') as unknown
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as { title?: string; description?: string; memo?: string; personal?: boolean } : {}
     } catch { return {} }
-  }, [])
+  }, [draftKey])
   const [title, setTitle] = useState(savedDraft.title ?? '')
   // 前回の書きかけを戻したか（戻したときは、そう知らせる。古い下書きをうっかり追加しないように）
   const [restoredDraft, setRestoredDraft] = useState(() => Boolean(savedDraft.title?.trim() || savedDraft.description?.trim() || savedDraft.memo?.trim()))
@@ -113,6 +112,7 @@ export function QuickAddModal({
   const [startDate, setStartDate] = useState(() => toDateKey(new Date()))
   const [dueDate, setDueDate] = useState('')
   // ToDoリスト（中の項目を毎日・毎週などでチェックし直すタスク）として作る。期限は「なし」のままでも決めてもよい
+  const [personal, setPersonal] = useState(savedDraft.personal === true)
   const [listMode, setListMode] = useState(defaultListMode)
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
@@ -144,8 +144,11 @@ export function QuickAddModal({
   }, [])
 
   useEffect(() => {
-    window.localStorage.setItem('quick-add-draft', JSON.stringify({ title, description, memo }))
-  }, [description, memo, title])
+    try {
+      if (title || description || memo) window.localStorage.setItem(draftKey, JSON.stringify({ title, description, memo, personal }))
+      else window.localStorage.removeItem(draftKey)
+    } catch { /* 保存できない環境でも入力と追加は使える */ }
+  }, [description, draftKey, memo, personal, title])
 
   // 追加の応答が遅いとき（不安定な LAN）は、待たずに閉じられるようにする。閉じても書いた内容は下書きに残る
   const [slowSubmit, setSlowSubmit] = useState(false)
@@ -189,6 +192,7 @@ export function QuickAddModal({
     setStartDate(template.todo.start_date ?? '')
     setDueDate(template.todo.due_date ?? '')
     setListMode(Boolean(template.todo.list_mode))
+    setPersonal(Boolean(template.todo.is_personal))
     setTemplateSubTasks(template.subTasks ?? [])
     if (template.todo.description || template.todo.memo || (template.todo.priority ?? 3) !== 3) setShowDetails(true)
   }
@@ -221,7 +225,8 @@ export function QuickAddModal({
           start_date: startDate || null,
           due_date: dueDate || null,
           recurrence: listMode ? null : recurrence,
-          list_mode: listMode ? 1 : 0
+          list_mode: listMode ? 1 : 0,
+          is_personal: personal ? 1 : 0
         })
         created.push(todo)
         remainingTitles.shift()
@@ -231,7 +236,6 @@ export function QuickAddModal({
       setTitle('')
       setDescription('')
       setMemo('')
-      window.localStorage.removeItem('quick-add-draft')
       onAdded?.(created)
       if (keepOpen) inputRef.current?.focus()
       else onClose()
@@ -344,7 +348,8 @@ export function QuickAddModal({
                     setDescription('')
                     setMemo('')
                     setRestoredDraft(false)
-                    try { window.localStorage.removeItem('quick-add-draft') } catch { /* 消せなくても入力欄は空にする */ }
+                    setPersonal(false)
+                    try { window.localStorage.removeItem(draftKey) } catch { /* 消せなくても入力欄は空にする */ }
                     inputRef.current?.focus()
                   }}
                   style={{ ...presetButtonStyle(false), padding: '2px 8px', fontSize: '0.72rem' }}
@@ -375,6 +380,10 @@ export function QuickAddModal({
                 ToDoリスト
               </button>
             </div>
+            <label style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 8 }}>
+              <input type="checkbox" checked={personal} onChange={(event) => setPersonal(event.target.checked)} />
+              {users.length > 0 ? '自分だけ（自分と管理者に表示。報告・集計の対象外）' : '自分だけ（報告・集計の対象外）'}
+            </label>
             {!listMode && <p style={{ marginTop: 6, fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', lineHeight: 1.6 }}>タスクは、開始日・期限・進捗で管理する仕事です。毎日の確認事項をまとめたいときは「ToDoリスト」を選びます。</p>}
             {listMode && (
               <div style={{ marginTop: 4, fontSize: '0.7rem', color: 'var(--indigo-300)', lineHeight: 1.5 }}>
@@ -406,7 +415,7 @@ export function QuickAddModal({
             {users.length > 0 && (
               <div>
                 <label style={labelStyle}>担当者</label>
-                <AssigneePicker label="担当者" users={users} value={assigneeId} onChange={setAssigneeId} />
+                {personal ? <span>自分</span> : <AssigneePicker label="担当者" users={users} value={assigneeId} onChange={setAssigneeId} />}
               </div>
             )}
             <div>

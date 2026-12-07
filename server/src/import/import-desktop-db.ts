@@ -101,6 +101,7 @@ export function importDesktopDb(options: ImportOptions): ImportResult {
     const srcCategories = readAll(source, 'Categories')
     const srcTodos = readAll(source, 'Todos')
     const srcSubTasks = readAll(source, 'SubTasks')
+    const srcSubTaskChecks = readAll(source, 'SubTaskChecks')
     const srcDependencies = readAll(source, 'TodoDependencies')
     const srcWorkLogs = readAll(source, 'WorkLogs')
     const srcPlanItems = readAll(source, 'DailyPlanItems')
@@ -112,6 +113,7 @@ export function importDesktopDb(options: ImportOptions): ImportResult {
     const srcSubTaskChanges = readAll(source, 'SubTaskChangeLogs')
 
     const validTodoIds = new Set(srcTodos.map((t) => asText(t.id)))
+    const legacyCategories = new Set(srcCategories.filter((c) => asInt(c.is_private, 0) === 1).map((c) => asText(c.id)))
 
     const findCategoryByName = webDb.prepare('SELECT id, is_private FROM Categories WHERE name = ?')
     const insertCategory = webDb.prepare(
@@ -123,8 +125,8 @@ export function importDesktopDb(options: ImportOptions): ImportResult {
         (id, title, description, memo, category_id, assignee_id, created_by, status,
          priority, progress, start_date, due_date, sort_order, recurrence, recurrence_copy_subtasks,
          recurrence_skip_weekends, recurrence_skip_holidays, list_mode,
-         created_at, updated_at, completed_at, archived_at, on_hold_since)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         created_at, updated_at, completed_at, archived_at, on_hold_since, personal_owner_id, legacy_excluded)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     const insertSubTask = webDb.prepare(
       `INSERT OR IGNORE INTO SubTasks
@@ -211,6 +213,9 @@ export function importDesktopDb(options: ImportOptions): ImportResult {
       const status = asText(todo.status, 'active')
       const updatedAt = asText(todo.updated_at, now)
       const completedAt = asNullableText(todo.completed_at) ?? (status === 'done' ? updatedAt : null)
+      const personalOwner = asInt(todo.is_personal, 0) === 1 ? targetUserId : null
+      const legacyExcluded = !personalOwner && (asInt(todo.legacy_excluded, 0) === 1 ||
+        (todo.is_personal === undefined && srcCategoryId != null && legacyCategories.has(srcCategoryId)))
       const changes = insertTodo.run(
         asText(todo.id),
         asText(todo.title),
@@ -235,9 +240,13 @@ export function importDesktopDb(options: ImportOptions): ImportResult {
         updatedAt,
         completedAt,
         asNullableText(todo.archived_at),
-        asNullableText(todo.on_hold_since)
+        asNullableText(todo.on_hold_since),
+        personalOwner,
+        legacyExcluded ? 1 : 0
       ).changes
       result.todos += changes
+      const stored = webDb.prepare('SELECT personal_owner_id FROM Todos WHERE id = ?').get(asText(todo.id)) as { personal_owner_id: string | null } | undefined
+      if (!stored || stored.personal_owner_id !== personalOwner) validTodoIds.delete(asText(todo.id))
     }
 
     // SubTasks
@@ -270,11 +279,26 @@ export function importDesktopDb(options: ImportOptions): ImportResult {
       if (stored?.todo_id === todoId) validSubTaskIds.add(asText(sub.id))
     }
 
+    const insertCheck = webDb.prepare('INSERT OR IGNORE INTO SubTaskChecks (id, subtask_id, todo_id, period_key, user_id, checked_at) VALUES (?, ?, ?, ?, ?, ?)')
+    for (const check of srcSubTaskChecks) {
+      const todoId = asText(check.todo_id)
+      const subTaskId = asText(check.subtask_id)
+      if (!validTodoIds.has(todoId) || !validSubTaskIds.has(subTaskId)) continue
+      const stored = findSubTask.get(subTaskId) as { todo_id: string } | undefined
+      if (stored?.todo_id !== todoId) continue
+      insertCheck.run(asText(check.id), subTaskId, todoId, asText(check.period_key), targetUserId, asText(check.checked_at))
+    }
+
     // TodoDependencies
+    const privateTodo = webDb.prepare('SELECT 1 FROM Todos WHERE id = ? AND personal_owner_id IS NOT NULL')
     for (const dep of srcDependencies) {
       const predId = asText(dep.predecessor_todo_id)
       const succId = asText(dep.successor_todo_id)
       if (!validTodoIds.has(predId) || !validTodoIds.has(succId)) {
+        result.skippedOrphans += 1
+        continue
+      }
+      if ([predId, succId].some((id) => privateTodo.get(id))) {
         result.skippedOrphans += 1
         continue
       }

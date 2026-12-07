@@ -105,7 +105,8 @@ export function MentionTextarea({ value, onValueChange, users = [], onKeyDown, o
   }
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>): void => {
-    if (open && !event.nativeEvent.isComposing) {
+    if (event.nativeEvent.isComposing) return
+    if (open) {
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault()
         const delta = event.key === 'ArrowDown' ? 1 : -1

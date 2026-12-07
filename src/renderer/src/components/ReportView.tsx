@@ -1293,7 +1293,7 @@ export function ReportView({ todos, subTasks, categories, users, currentUser, on
   }
 
   const canModifyNote = useCallback(
-    (note: ProgressNote): boolean => currentUser == null || currentUser.role === 'admin' || note.user_id === currentUser.id,
+    (note: ProgressNote): boolean => currentUser == null || note.user_id === currentUser.id,
     [currentUser]
   )
 

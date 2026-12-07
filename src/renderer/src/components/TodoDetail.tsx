@@ -6,6 +6,7 @@ import { useElapsedSeconds } from '../hooks/useElapsedSeconds'
 import { AssigneeChip, AssigneePicker } from './AssigneePicker'
 import { diffDaysFromToday, formatShortDate, getDueDateColor, toDateKey } from '../lib/dueDate'
 import { subscribeProgressDraftChanges } from '../lib/legacyProgressDrafts'
+import { readTodoTemplates, taskEditorStorageKey } from '../lib/taskEditorStorage'
 import { buildEditPatch } from '../lib/editChanges'
 import { ProgressSlider } from './ProgressSlider'
 import { NoteMenu, ProgressNoteThread } from './ProgressNoteThread'
@@ -352,6 +353,7 @@ export function TodoDetail({
     recurrence_skip_weekends: source.recurrence_skip_weekends ?? 0,
     recurrence_skip_holidays: source.recurrence_skip_holidays ?? 0,
     list_mode: source.list_mode ?? 0,
+    is_personal: source.is_personal ?? 0,
     assignee_id: source.assignee_id,
     co_assignee_ids: (source.co_assignees ?? []).map((coAssignee) => coAssignee.user_id)
   }), [])
@@ -766,6 +768,7 @@ export function TodoDetail({
 
     const nextEditData = { ...editData, title: editData.title!.trim() }
     const taskPatch = buildEditPatch(editBaseRef.current, nextEditData)
+    if (todo?.is_personal && taskPatch.is_personal === 0 && currentUser && !(await confirmAction('共有にすると、これまでの進捗ログや作業ログもチームに表示されます。共有しますか？', { confirmLabel: '共有する' }))) return
     const changedSubTasks = editableSubTasks.flatMap((draft) => {
       const base = subTaskBasesRef.current.get(draft.id)
       if (!base) return []
@@ -1042,7 +1045,7 @@ export function TodoDetail({
   const mentionUsers = users.filter((user) => user.id !== currentUser?.id)
 
   const canModifyNote = (note: ProgressNote): boolean =>
-    currentUser == null || currentUser.role === 'admin' || note.user_id === currentUser.id
+    currentUser == null || note.user_id === currentUser.id
 
   if (!todo) {
     return (
@@ -1052,6 +1055,18 @@ export function TodoDetail({
     )
   }
 
+  if (todo.personal_owner_id && todo.personal_owner_id !== currentUser?.id) {
+    return <section style={{ padding: 20, display: 'grid', gap: 12, alignContent: 'start' }}>
+      <h2>{todo.title}</h2>
+      <p>🔒 自分だけのタスク（閲覧のみ）</p>
+      {todo.description && <p style={{ whiteSpace: 'pre-wrap' }}>{todo.description}</p>}
+      {todo.memo && <p style={{ whiteSpace: 'pre-wrap' }}>{todo.memo}</p>}
+      {subTasks.length > 0 && <ul>{subTasks.map((item) => <li key={item.id}>{item.title}</li>)}</ul>}
+      {progressNotes.length > 0 && <section aria-label="進捗ログ">
+        {progressNotes.map((note) => <ProgressNoteThread key={note.id} note={note} />)}
+      </section>}
+    </section>
+  }
   const isRunning = runningTodoId === todo.id
   const isInTodayPlan = todayPlanItems.some((item) => item.todo_id === todo.id)
   const loggedSeconds = logs.reduce((sum, log) => sum + log.duration_seconds, 0)
@@ -1109,7 +1124,8 @@ export function TodoDetail({
       title: `${todo.title}（コピー）`, description: todo.description, memo: todo.memo,
       category_id: todo.category_id, assignee_id: todo.assignee_id, priority: todo.priority,
       status: 'not_started', progress: 0, start_date: todo.start_date, due_date: todo.due_date,
-      list_mode: todo.list_mode
+      list_mode: todo.list_mode,
+      is_personal: todo.is_personal
     })
     for (const subTask of subTasks) {
       await window.api.subtaskCreate(created.id, {
@@ -1131,19 +1147,20 @@ export function TodoDetail({
     }
   }
 
-  const saveAsTemplate = (): void => {
+  const saveAsTemplate = async (): Promise<void> => {
     const name = window.prompt('テンプレート名を入力してください', todo.title)?.trim()
     if (!name) return
-    const key = 'todo-templates'
-    let templates: Array<{ name?: string }> = []
     try {
-      const parsed = JSON.parse(window.localStorage.getItem(key) ?? '[]') as unknown
-      if (Array.isArray(parsed)) templates = parsed as Array<{ name?: string }>
-    } catch { templates = [] }
-    templates = templates.filter((template) => template.name !== name)
-    templates.push({ name, todo: createEditData(todo), subTasks: subTasks.map((item) => ({ title: item.title, description: item.description, start_date: item.start_date, due_date: item.due_date, recurrence: item.recurrence, recurrence_workdays: item.recurrence_workdays, recurrence_day: item.recurrence_day })) } as { name: string })
-    window.localStorage.setItem(key, JSON.stringify(templates))
-    onShowToast(`テンプレート「${name}」を保存しました`)
+      const account = await window.api.authGetCurrentUser()
+      if ((currentUser?.id ?? null) !== (account?.id ?? null)) throw new Error('ユーザー情報を読み込み直してから保存してください')
+      const userId = account?.id ?? null
+      const templates = readTodoTemplates(userId).filter((template) => template.name !== name)
+      templates.push({ name, todo: { ...createEditData(todo), title: todo.title, status: todo.status === 'archived' ? 'not_started' : todo.status }, subTasks: subTasks.map((item) => ({ title: item.title, description: item.description, start_date: item.start_date, due_date: item.due_date, recurrence: item.recurrence, recurrence_workdays: item.recurrence_workdays, recurrence_day: item.recurrence_day })) })
+      window.localStorage.setItem(taskEditorStorageKey('todo-templates', userId), JSON.stringify(templates))
+      onShowToast(`テンプレート「${name}」を保存しました`)
+    } catch (error) {
+      onShowToast(error instanceof Error ? error.message : 'テンプレートを保存できませんでした', 'error')
+    }
   }
 
   // 詳細の欄。幅があるときは2列（左: 書く欄、右: 状態などの欄と記録）、狭いときは1列に並べる
@@ -1244,6 +1261,13 @@ export function TodoDetail({
                   </div>
                 )}
               </div>
+              <label style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                <input type="checkbox" checked={Boolean(editData.is_personal)} onChange={(event) => {
+                  const personal = event.target.checked
+                  setEditData((previous) => ({ ...previous, is_personal: personal ? 1 : 0 }))
+                }} />
+                {currentUser ? '自分だけ（自分と管理者に表示。報告・集計の対象外）' : '自分だけ（報告・集計の対象外）'}
+              </label>
               <div><label style={labelStyle}>説明</label><textarea aria-label="説明" value={editData.description ?? ''} onChange={(event) => setEditData((previous) => ({ ...previous, description: event.target.value }))} rows={4} style={{ ...inputStyle, resize: 'vertical' }} /></div>
               <div style={{ display: 'flex', gap: 10 }}><div style={{ flex: 1 }}><label style={labelStyle}>開始日</label><input ref={editStartDateInputRef} type="date" aria-label="開始日" aria-invalid={fieldError?.field === 'dates' || undefined} aria-describedby={fieldError?.field === 'dates' ? 'detail-dates-error' : undefined} value={editData.start_date?.slice(0, 10) ?? ''} onChange={(event) => { setEditData((previous) => ({ ...previous, start_date: event.target.value || null })); if (fieldError?.field === 'dates') setFieldError(null) }} style={fieldError?.field === 'dates' ? { ...inputStyle, borderColor: 'var(--red-500)' } : inputStyle} /></div><div style={{ flex: 1 }}><label style={labelStyle}>{editingListMode ? '期限（空にすると期限なし）' : '期限'}</label><input type="date" aria-label="期限" aria-invalid={fieldError?.field === 'dates' || undefined} aria-describedby={fieldError?.field === 'dates' ? 'detail-dates-error' : undefined} value={editData.due_date?.slice(0, 10) ?? ''} onChange={(event) => { setEditData((previous) => ({ ...previous, due_date: event.target.value || null })); if (fieldError?.field === 'dates') setFieldError(null) }} style={fieldError?.field === 'dates' ? { ...inputStyle, borderColor: 'var(--red-500)' } : inputStyle} /></div></div>
               {fieldError?.field === 'dates' && <div id="detail-dates-error" role="alert" style={fieldErrorStyle}>{fieldError?.message}</div>}
@@ -1292,10 +1316,10 @@ export function TodoDetail({
                 </label>
               )}
               <div><label style={labelStyle}>状態</label><select aria-label="状態" value={editData.status ?? 'active'} onChange={(event) => setEditData((previous) => ({ ...previous, status: event.target.value as Todo['status'] }))} style={inputStyle}><option value="not_started">未着手</option><option value="active">進行中</option><option value="on_hold">保留中</option><option value="done">完了</option><option value="archived">アーカイブ</option></select></div>
-              {users.length > 0 && (
+              {users.length > 0 && !editData.is_personal && (
                 <div><label style={labelStyle}>担当者</label><AssigneePicker label="担当者" users={users} value={editData.assignee_id ?? null} onChange={(assigneeId) => setEditData((previous) => ({ ...previous, assignee_id: assigneeId, co_assignee_ids: (previous.co_assignee_ids ?? []).filter((id) => id !== assigneeId) }))} selectStyle={inputStyle} /></div>
               )}
-              {users.length > 0 && (
+              {users.length > 0 && !editData.is_personal && (
                 <div>
                   <label style={labelStyle}>サブ担当（複数選択可）</label>
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -1807,7 +1831,7 @@ export function TodoDetail({
                 // サーバー版だけ。チャットなどに貼ると、このタスクの詳細を開ける（個人用のデスクトップ版はファイルの URL なので出さない）
                 ...(users.length > 0 ? [{ label: 'リンクをコピー', onSelect: () => void copyTaskLink() }] : []),
                 { label: '複製する（サブタスクも一緒に）', onSelect: () => void duplicateTodo() },
-                { label: 'テンプレートとして保存', onSelect: saveAsTemplate },
+                { label: 'テンプレートとして保存', onSelect: () => void saveAsTemplate() },
                 ...(onArchive && todo.status !== 'archived' ? [{ label: 'アーカイブする（一覧から片付ける。あとで戻せます。完全に消すのはアーカイブのあと）', onSelect: () => void onArchive(todo.id) }] : []),
                 ...(onDelete && todo.status === 'archived' ? [{
                   label: '完全に削除する…',
@@ -1901,6 +1925,7 @@ function historyValue(field: string, value: string | null): string {
   if (field === 'recurrence') return recurrenceKindLabel(value) ?? value
   if (field === 'recurrence_copy_subtasks') return value === '1' ? 'する' : 'しない'
   if (field === 'list_mode') return value === '1' ? 'ToDoリスト' : 'タスク'
+  if (field === 'is_personal') return value === '1' ? '自分だけ' : '共有'
   return value
 }
 

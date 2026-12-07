@@ -25,6 +25,7 @@ export type UserRole = 'admin' | 'member'
 export interface UserDeletePreview {
   user: PublicUser
   taskCount: number
+  personalTaskCount?: number
   subtaskCount: number
   coAssignedTaskCount: number
 }
@@ -116,6 +117,9 @@ export interface Todo {
   recurrence_skip_holidays: number
   /** 1 のとき「ToDoリスト」。期限を持たずに続き、中の項目（サブタスク）を周期ごとにチェックし直して使う */
   list_mode: number
+  is_personal?: number
+  personal_owner_id?: string | null
+  legacy_excluded?: number
   /** サブ担当（サーバー版のみ。デスクトップ版では常に未設定） */
   co_assignees?: TodoCoAssignee[]
   created_at: string
@@ -247,6 +251,7 @@ export interface CreateTodoInput {
   recurrence_skip_holidays?: number
   /** 1 で「ToDoリスト」にする。期限と繰り返し（次回分の作成）は使わない */
   list_mode?: number
+  is_personal?: number
 }
 
 export interface UpdateTodoInput {
@@ -267,6 +272,7 @@ export interface UpdateTodoInput {
   recurrence_skip_holidays?: number
   /** 1 で「ToDoリスト」にする。期限と繰り返し（次回分の作成）は使わない */
   list_mode?: number
+  is_personal?: number
   /** 指定された場合、サブ担当をこのユーザーID群で置き換える（サーバー版のみ有効） */
   co_assignee_ids?: string[]
 }
@@ -429,7 +435,7 @@ export interface TeamNowItem {
   user_id: string
   display_name: string
   user_color: string
-  todo_id: string
+  todo_id: string | null
   todo_title: string
   category_name: string | null
   category_color: string | null

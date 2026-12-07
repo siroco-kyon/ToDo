@@ -35,7 +35,7 @@ interface Props {
   onItemsChange: (todoId: string, update: (previous: SubTask[]) => SubTask[]) => void
   onSelectTodo: (id: string) => void
   /** 名前だけで ToDoリストを作る（担当は自分・今日から） */
-  onCreateList: (title: string) => Promise<boolean>
+  onCreateList: (title: string, personal: boolean) => Promise<boolean>
   /** カテゴリなども決めて作る（タスク追加の画面を ToDoリストで開く） */
   onCreateListWithDetails: () => void
   onShowToast: ShowToast
@@ -139,7 +139,7 @@ export function TodoListsView({ todos, itemsByTodo, users, currentUser, pendingI
               <button onClick={() => changeScope('all')} aria-pressed={effectiveScope === 'all'} style={chipStyle(effectiveScope === 'all')}>全員のリスト</button>
             </div>
           )}
-          <NewListForm onCreate={onCreateList} onCreateWithDetails={onCreateListWithDetails} />
+          <NewListForm onCreate={onCreateList} onCreateWithDetails={onCreateListWithDetails} multiUser={users.length > 0} />
         </div>
 
         {showIntro && (
@@ -223,14 +223,18 @@ export function TodoListsView({ todos, itemsByTodo, users, currentUser, pendingI
 }
 
 /** 名前だけで ToDoリストを作る欄 */
-function NewListForm({ onCreate, onCreateWithDetails }: { onCreate: (title: string) => Promise<boolean>; onCreateWithDetails: () => void }): React.JSX.Element {
+function NewListForm({ onCreate, onCreateWithDetails, multiUser }: { onCreate: (title: string, personal: boolean) => Promise<boolean>; onCreateWithDetails: () => void; multiUser: boolean }): React.JSX.Element {
   const [title, setTitle] = useState('')
+  const [personal, setPersonal] = useState(false)
   const [creating, setCreating] = useState(false)
   const submit = async (): Promise<void> => {
     const trimmed = title.trim()
     if (!trimmed || creating) return
     setCreating(true)
-    if (await onCreate(trimmed)) setTitle('')
+    if (await onCreate(trimmed, personal)) {
+      setTitle('')
+      setPersonal(false)
+    }
     setCreating(false)
   }
   return (
@@ -246,6 +250,9 @@ function NewListForm({ onCreate, onCreateWithDetails }: { onCreate: (title: stri
         disabled={creating}
         style={{ padding: '7px 10px', background: 'var(--c-0b1220)', border: '1px solid var(--slate-700)', borderRadius: 8, color: 'var(--slate-200)', fontSize: '0.82rem', width: 220, outline: 'none' }}
       />
+      <label title={multiUser ? '自分と管理者に表示し、チームの報告・集計から外します' : '報告・集計から外します'}>
+        <input type="checkbox" checked={personal} disabled={creating} onChange={(event) => setPersonal(event.target.checked)} /> 自分だけ
+      </label>
       <button type="submit" disabled={!title.trim() || creating} style={{ ...primaryButtonStyle, opacity: title.trim() && !creating ? 1 : 0.5 }}>
         {creating ? '作成中…' : '作る'}
       </button>

@@ -1,6 +1,8 @@
 import type { TaskReportRow } from '../components/ProgressReportModal'
 
-export const TASK_REPORT_SNAPSHOT_KEY = 'task-report-snapshot'
+export function taskReportSnapshotKey(userId: string | null): string {
+  return `task-report-snapshot:v2:${userId ?? 'local'}`
+}
 
 export interface TaskReportSnapshot {
   version: 1
@@ -11,13 +13,13 @@ export interface TaskReportSnapshot {
   rows: TaskReportRow[]
 }
 
-export function writeTaskReportSnapshot(snapshot: TaskReportSnapshot): void {
-  window.localStorage.setItem(TASK_REPORT_SNAPSHOT_KEY, JSON.stringify(snapshot))
+export function writeTaskReportSnapshot(userId: string | null, snapshot: TaskReportSnapshot): void {
+  window.localStorage.setItem(taskReportSnapshotKey(userId), JSON.stringify(snapshot))
 }
 
-export function readTaskReportSnapshot(): TaskReportSnapshot | null {
+export function readTaskReportSnapshot(userId: string | null): TaskReportSnapshot | null {
   try {
-    const raw = window.localStorage.getItem(TASK_REPORT_SNAPSHOT_KEY)
+    const raw = window.localStorage.getItem(taskReportSnapshotKey(userId))
     if (!raw) return null
     const parsed = JSON.parse(raw) as TaskReportSnapshot
     return parsed.version === 1 ? parsed : null

@@ -72,7 +72,7 @@ function sumLoggedSeconds(windowStart: Date, userId: string | null | undefined, 
     FROM WorkLogs wl
     JOIN Todos t ON wl.todo_id = t.id
     LEFT JOIN Categories c ON t.category_id = c.id
-    WHERE wl.start_time >= ?
+    WHERE wl.start_time >= ? AND t.personal_owner_id IS NULL AND t.legacy_excluded = 0
   `).all(windowStart.toISOString()) as Array<{ duration_seconds: number; user_id: string; is_private: number }>
   return rows.reduce((total, row) => {
     if (userId != null && row.user_id !== userId) return total
@@ -89,6 +89,7 @@ function sumRunningSeconds(windowStart: Date, now: Date, userId: string | null |
     FROM RunningState rs
     JOIN Todos t ON rs.todo_id = t.id
     LEFT JOIN Categories c ON t.category_id = c.id
+    WHERE t.personal_owner_id IS NULL AND t.legacy_excluded = 0
   `).all() as Array<{ start_time: string; user_id: string; is_private: number }>
   return rows.reduce((total, row) => {
     if (userId != null && row.user_id !== userId) return total
@@ -103,7 +104,7 @@ export function getOverviewData(query: OverviewQuery = {}): OverviewData {
   const includePrivate = query.includePrivate !== false
   const privateCategoryIds = new Set(categories.filter((category) => category.is_private === 1).map((category) => category.id))
   const todos = getAllTodos().filter((todo) =>
-    todo.status !== 'archived'
+    todo.status !== 'archived' && !todo.is_personal && !todo.legacy_excluded
     && (includePrivate || todo.category_id == null || !privateCategoryIds.has(todo.category_id))
     && matchesAssignee(todo, query.assigneeId)
   )

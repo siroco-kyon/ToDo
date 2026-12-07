@@ -10,6 +10,8 @@
     "test:progress-digest": "tsx --test tests/progress-digest.test.ts",
     "test:members": "tsx --test tests/member-delete.test.ts",
     "test:on-hold": "tsx --test tests/on-hold.test.ts",
+    "test:personal-todo": "tsx --test tests/personal-todo.test.ts",
+    "migrate:personal-todos": "tsx src/import/migrate-personal-todos.ts",
     "test:todo-list": "tsx --test tests/todo-list.test.ts",
     "test:yearly": "tsx --test tests/yearly-recurrence.test.ts",
     "test:mention": "tsx --test tests/mention.test.ts",

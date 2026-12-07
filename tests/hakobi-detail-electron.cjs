@@ -58,6 +58,113 @@ async function runElectron() {
     const tasks = await js('(async()=>{ const a=await window.api.todoCreate({title:"詳細テストA",start_date:"2026-10-09",due_date:"2026-10-20"}); const b=await window.api.todoCreate({title:"詳細テストB",start_date:"2026-10-09",due_date:"2026-10-20"});const ca=await window.api.subtaskCreate(a.id,{title:"Aだけの子",progress:0});const cb=await window.api.subtaskCreate(b.id,{title:"Bだけの子",progress:0}); window.tasks={a,b,ca,cb,currentTitle:b.title};return window.tasks; })()')
     await js('window.originalFetch=window.fetch; window.unhandled=[]; window.addEventListener("unhandledrejection",event=>{window.unhandled.push(String(event.reason));event.preventDefault()});')
 
+    await click('進捗')
+    await until('Array.from(document.querySelectorAll("summary")).some(e=>e.textContent.startsWith("進捗ログを書く"))', 'Progress composer did not render')
+    await js('Array.from(document.querySelectorAll("summary")).find(e=>e.textContent.startsWith("進捗ログを書く")).click()')
+    await until('Array.from(document.querySelectorAll("details select option")).some(e=>e.value===window.tasks.b.id)', 'Progress task choices did not load')
+    await js(`(() => {
+      const details = Array.from(document.querySelectorAll('details')).find(e => e.querySelector('summary')?.textContent.startsWith('進捗ログを書く'))
+      const select = details.querySelector('select')
+      select.value = window.tasks.b.id
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+      window.composerDetails = details
+    })()`)
+    await until('window.composerDetails.querySelector("select").value === window.tasks.b.id', 'Progress task was not selected')
+    await js(`(() => {
+      const details = window.composerDetails
+      window.composerInput = details.querySelector('textarea')
+      window.composerInput.focus()
+      window.setComposerText = (value) => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(window.composerInput, value)
+        window.composerInput.dispatchEvent(new Event('input', { bubbles: true }))
+      }
+      window.setComposerText('あ')
+    })()`)
+    await until('window.composerInput.closest("details").querySelector("summary").textContent.includes("書きかけ")', 'Progress draft did not update')
+    await js('window.setComposerText("")')
+    await until('window.composerInput.closest("details").open && document.activeElement === window.composerInput && window.composerInput.value === ""', 'Clearing a progress draft closed the editor or moved focus')
+    await js('window.setComposerText("書き直し")')
+    await until('window.composerInput.value === "書き直し" && document.activeElement === window.composerInput', 'Progress draft could not be typed again')
+    await js('window.setComposerText("")')
+
+    const runDOM = (fn) => js('(' + fn.toString() + ')()')
+    const untilDOM = (fn, label) => until('(' + fn.toString() + ')()', label)
+    const openQuickAdd = () => runDOM(() => document.querySelector('button[aria-label="タスクを追加"]').click())
+    const cancelQuickAdd = async () => {
+      await click('キャンセル')
+      await untilDOM(() => !!document.querySelector('[role=alertdialog]'), 'Draft close confirmation did not appear')
+      await runDOM(() => Array.from(document.querySelectorAll('[role=alertdialog] button')).find(e => e.textContent === '閉じる').click())
+      await untilDOM(() => !document.querySelector('#quick-add-input'), 'Draft did not close')
+    }
+    await openQuickAdd()
+    await untilDOM(() => !!document.querySelector('#quick-add-input'), 'Quick add did not open')
+    await runDOM(() => {
+      const input = document.querySelector('#quick-add-input')
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, '公開範囲確認用の下書き')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      Array.from(document.querySelectorAll('[role=dialog] label')).find(e => e.textContent.includes('自分だけ')).querySelector('input').click()
+    })
+    await cancelQuickAdd()
+    await openQuickAdd()
+    await untilDOM(() => document.querySelector('#quick-add-input')?.value === '公開範囲確認用の下書き', 'Draft did not restore')
+    assert.equal(await runDOM(() => Array.from(document.querySelectorAll('[role=dialog] label')).find(e => e.textContent.includes('自分だけ')).querySelector('input').checked), true, 'Draft lost its personal visibility')
+    await cancelQuickAdd()
+
+    await click('ToDo')
+    await untilDOM(() => !!document.querySelector('input[aria-label="新しい ToDoリストの名前"]'), 'ToDo quick create did not open')
+    await runDOM(() => {
+      const input = document.querySelector('input[aria-label="新しい ToDoリストの名前"]')
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '簡易作成した個人ToDo')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      input.form.querySelector('input[type=checkbox]').click()
+    })
+    await click('作る')
+    await untilDOM(() => document.body.innerText.includes('簡易作成した個人ToDo'), 'Personal ToDo did not appear')
+    assert.equal(await runDOM(async () => (await window.api.todoGetAll()).find(todo => todo.title === '簡易作成した個人ToDo').is_personal), 1)
+
+    await runDOM(async () => {
+      const task = await window.api.todoCreate({ title: '個人計測テスト', is_personal: 1 })
+      await window.api.timerStart(task.id)
+    })
+    await untilDOM(() => !!document.querySelector('button[title^="計測中: 個人計測テスト"]'), 'Timer task did not normally show its name')
+    await runDOM(() => document.querySelector('button[aria-label="表示"]').click())
+    await untilDOM(() => Array.from(document.querySelectorAll('[role=menuitemcheckbox]')).some(e => e.textContent.includes('自分だけのタスクを隠す')), 'Hide personal menu did not appear')
+    await runDOM(() => Array.from(document.querySelectorAll('[role=menuitemcheckbox]')).find(e => e.textContent.includes('自分だけのタスクを隠す')).click())
+    await untilDOM(() => document.body.innerText.includes('自分だけを非表示') && !document.body.innerText.includes('個人計測テスト') &&
+      !!document.querySelector('button[aria-label="計測を止める"]'), 'Timer exposed its name while personal tasks were hidden')
+    await runDOM(async () => { await window.api.timerStop() })
+    await click('自分だけを非表示 ×')
+    await runDOM(() => {
+      const display = document.querySelector('button[aria-label="表示"]')
+      if (display.getAttribute('aria-expanded') === 'true') display.click()
+    })
+    await untilDOM(() => !document.querySelector('[role=menu]'), 'Display menu did not close after the privacy check')
+
+    await runDOM(async () => {
+      window.reportTestTask = await window.api.todoCreate({ title: '共有解除するレポートテスト' })
+      await window.api.progressNoteCreate(window.reportTestTask.id, '公開範囲変更前の進捗')
+    })
+    await runDOM(() => document.querySelector('button[aria-label$="のメニュー"]').click())
+    await untilDOM(() => Array.from(document.querySelectorAll('[role=menuitem]')).some(e => e.textContent.includes('進捗レポート')), 'Progress report menu did not appear')
+    await runDOM(() => Array.from(document.querySelectorAll('[role=menuitem]')).find(e => e.textContent.includes('進捗レポート')).click())
+    await untilDOM(() => document.querySelector('[aria-label="進捗レポート"]')?.textContent.includes('共有解除するレポートテスト'), 'Report did not contain the shared task')
+    await runDOM(async () => {
+      window.fetch = (...args) => {
+        if (!String(args[0]).startsWith('/api/progress-digest')) return window.originalFetch(...args)
+        return new Promise(resolve => {
+          window.resumePrivacyReport = () => resolve(window.originalFetch(...args))
+        })
+      }
+      await window.api.todoUpdate(window.reportTestTask.id, { is_personal: 1 })
+    })
+    await untilDOM(() => typeof window.resumePrivacyReport === 'function' && !document.querySelector('[aria-label="進捗レポート"]').textContent.includes('Markdownをコピー'), 'Stale report remained copyable while refreshing')
+    await runDOM(() => { window.fetch = window.originalFetch; window.resumePrivacyReport() })
+    await untilDOM(() => {
+      const report = document.querySelector('[aria-label="進捗レポート"]')
+      return report?.textContent.includes('Markdownをコピー') && !report.textContent.includes('共有解除するレポートテスト')
+    }, 'Refreshed report still includes the now-personal task')
+    await runDOM(() => document.querySelector('[aria-label="進捗レポート"] button[aria-label="閉じる"]').click())
+
     // A progress log's menu must remain clickable at the bottom of task detail.
     await currentTask(tasks.b.id, tasks.b.title)
     await js('(async()=>{window.deletionNote=await window.api.progressNoteCreate(window.tasks.b.id,"削除確認用の進捗ログ");await window.api.progressNoteCommentCreate(window.deletionNote.id,"一緒に削除する返信",null);await window.api.progressNoteReactionToggle(window.deletionNote.id,"👍");})()')
@@ -357,6 +464,19 @@ async function runElectron() {
     assert.equal(await js('Array.from(document.querySelectorAll("input")).some(e=>e.value==="通知から移動しても残す下書き")'), true)
     await js('window.api.notificationList=window.originalNotificationList;window.api.notificationUnreadCount=window.originalUnread;Array.from(document.querySelectorAll("section[aria-labelledby=notification-title] button")).find(e=>e.textContent==="閉じる").click();void 0;')
     assert.deepEqual(await js('window.unhandled'), [])
+    assert.equal(await runDOM(async () => {
+      const headers = { 'Content-Type': 'application/json' }
+      const credentials = { username: 'privacy_member', password: 'fixture-privacy-member-only' }
+      const created = await fetch('/api/users', { method: 'POST', headers, body: JSON.stringify({ ...credentials, display_name: '別アカウント確認' }) })
+      if (!created.ok) return created.status
+      await fetch('/api/auth/logout', { method: 'POST' })
+      return (await fetch('/api/auth/login', { method: 'POST', headers, body: JSON.stringify(credentials) })).status
+    }), 200)
+    main.reload()
+    await untilDOM(() => document.body.innerText.includes('別アカウント確認'), 'Second account did not start')
+    await openQuickAdd()
+    await untilDOM(() => !!document.querySelector('#quick-add-input'), 'Second account quick add did not open')
+    assert.equal(await runDOM(() => document.querySelector('#quick-add-input').value), '', 'Second account saw the previous account draft')
     console.log('HAKOBI detail Electron checks passed: progress menu visibility/light-theme colors/dismissal and delete cancel/failure/retry, target/same-task/global response ordering, subscription ordering, concurrent member edits, inline conflicts, native dirty navigation, drag cleanup, failed/partial save, stop retry and background sync failures')
     main.destroy()
     app.exit(0)

@@ -2,9 +2,10 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import crypto from 'crypto'
-import { Router, raw, type Response } from 'express'
+import { Router, raw, type Request, type Response } from 'express'
 import { containsMention } from '../mention'
 import { requireAuth, requireAdmin } from '../auth'
+import { hiddenTodoIds, excludedFromTeamReport, requireTodoAccess, TodoAccessError } from '../db/todo-access'
 import { broadcastDataChanged, sendNotificationChanged, type DataScope } from '../realtime'
 import { generateDailyMarkdown } from '../markdown'
 import {
@@ -90,6 +91,42 @@ import type { ProgressNote, ProgressNoteComment, Todo } from '../db/types'
 export const dataRouter = Router()
 dataRouter.use(requireAuth)
 
+// Resolve child IDs to their task before a handler can read or change them.
+dataRouter.all(['/todos/:todoId', '/todos/:todoId/:operation', '/todos/:todoId/:operation/:action',
+  '/subtasks/:id', '/progress-notes/:id', '/progress-notes/:id/:action',
+  '/progress-note-comments/:id', '/progress-note-comments/:id/:action', '/plan/:id', '/plan/:id/:action',
+  '/timer/start', '/desktop/timer/stop', '/desktop/quick-progress'], (req, res, next) => {
+  const write = req.method !== 'GET' && req.method !== 'HEAD'
+  const db = getDb()
+  const { todoId, id } = req.params
+  const path = req.path.toLowerCase().replace(/\/$/, '')
+  if (['/todos/reorder', '/subtasks/calendar', '/progress-notes/timeline', '/progress-notes/activity-timeline',
+    '/progress-notes/last-activity', '/progress-notes/discussions', '/plan/reorder'].includes(path)) return next()
+  try {
+    if (todoId) requireTodoAccess(req.user!, todoId, write)
+    else if (path.startsWith('/timer/') || path.startsWith('/desktop/')) requireTodoAccess(req.user!, req.body?.todoId, true)
+    else if (path.startsWith('/plan/')) {
+      const row = db.prepare('SELECT todo_id FROM DailyPlanItems WHERE id = ? AND user_id = ?').get(id, req.user!.id) as { todo_id: string } | undefined
+      requireTodoAccess(req.user!, row?.todo_id, write)
+    } else if (id) {
+      const lookup = path.startsWith('/subtasks/') ? 'SELECT todo_id FROM SubTasks WHERE id = ?'
+        : path.startsWith('/progress-note-comments/') ? 'SELECT n.todo_id FROM ProgressNoteComments c JOIN ProgressNotes n ON c.note_id = n.id WHERE c.id = ?'
+        : 'SELECT todo_id FROM ProgressNotes WHERE id = ?'
+      const row = db.prepare(lookup).get(id) as { todo_id: string } | undefined
+      requireTodoAccess(req.user!, row?.todo_id, write)
+    }
+    next()
+  } catch (error) {
+    if (error instanceof TodoAccessError) res.status(error.status).json({ error: error.message })
+    else next(error)
+  }
+})
+
+function visibleRows<T extends { todo_id: string }>(viewer: NonNullable<Request['user']>, rows: T[]): T[] {
+  const hidden = hiddenTodoIds(viewer)
+  return rows.filter((row) => !hidden.has(row.todo_id))
+}
+
 /** Run a handler, broadcast a change scope on success, and map thrown errors to 400. */
 function run<T>(res: Response, fn: () => T, scope?: DataScope | DataScope[]): void {
   try {
@@ -100,7 +137,7 @@ function run<T>(res: Response, fn: () => T, scope?: DataScope | DataScope[]): vo
     }
     res.json(result === undefined ? { ok: true } : result)
   } catch (e) {
-    res.status(400).json({ error: e instanceof Error ? e.message : 'エラーが発生しました' })
+    res.status(e instanceof TodoAccessError ? e.status : 400).json({ error: e instanceof Error ? e.message : 'エラーが発生しました' })
   }
 }
 
@@ -273,7 +310,10 @@ dataRouter.delete('/categories/:id', (req, res) => run(res, () => deleteCategory
 dataRouter.post('/categories/reorder', (req, res) => run(res, () => reorderCategories(req.body.orderedIds), 'category'))
 
 // ─── Todos ────────────────────────────────────────────────────
-dataRouter.get('/todos', (_req, res) => run(res, () => getAllTodos()))
+dataRouter.get('/todos', (req, res) => run(res, () => {
+  const hidden = hiddenTodoIds(req.user!)
+  return getAllTodos().filter((todo) => !hidden.has(todo.id))
+}))
 dataRouter.post('/todos', (req, res) =>
   run(res, () => {
     const created = createTodo(req.body, req.user!.id)
@@ -287,7 +327,10 @@ dataRouter.put('/todos/:id', (req, res) =>
     notifyNewAssignments(req.user!.id, before, updated)
     return updated
   }, 'todo'))
-dataRouter.post('/todos/reorder', (req, res) => run(res, () => reorderTodos(req.body.orderedIds), 'todo'))
+dataRouter.post('/todos/reorder', (req, res) => run(res, () => {
+  for (const id of req.body.orderedIds) requireTodoAccess(req.user!, id, true)
+  return reorderTodos(req.body.orderedIds)
+}, 'todo'))
 dataRouter.post('/todos/:id/archive', (req, res) => run(res, () => archiveTodo(req.params.id, req.user!.id), 'todo'))
 dataRouter.post('/todos/:id/unarchive', (req, res) => run(res, () => {
   const restoreStatus = ['not_started', 'active', 'on_hold', 'done'].includes(req.body?.status) ? req.body.status : 'active'
@@ -296,18 +339,25 @@ dataRouter.post('/todos/:id/unarchive', (req, res) => run(res, () => {
 dataRouter.delete('/todos/:id', (req, res) => run(res, () => deleteTodo(req.params.id), 'todo'))
 
 // ─── Dependencies ─────────────────────────────────────────────
-dataRouter.get('/dependencies', (_req, res) => run(res, () => getAllTodoDependencies()))
+dataRouter.get('/dependencies', (req, res) => run(res, () => {
+  const hidden = hiddenTodoIds(req.user!)
+  return getAllTodoDependencies().filter((edge) => !hidden.has(edge.predecessor_todo_id) && !hidden.has(edge.successor_todo_id))
+}))
 dataRouter.post('/dependencies', (req, res) =>
-  run(res, () => createTodoDependency(req.body.predecessorTodoId, req.body.successorTodoId, req.body.lagDays ?? 0), 'todo'))
+  run(res, () => {
+    requireTodoAccess(req.user!, req.body.predecessorTodoId, true)
+    requireTodoAccess(req.user!, req.body.successorTodoId, true)
+    return createTodoDependency(req.body.predecessorTodoId, req.body.successorTodoId, req.body.lagDays ?? 0)
+  }, 'todo'))
 dataRouter.put('/dependencies/:id', (req, res) =>
   run(res, () => updateTodoDependency(req.params.id, req.body.lagDays), 'todo'))
 dataRouter.delete('/dependencies/:id', (req, res) => run(res, () => deleteTodoDependency(req.params.id), 'todo'))
 
 // ─── SubTasks ─────────────────────────────────────────────────
-dataRouter.get('/subtasks', (_req, res) => run(res, () => getAllSubTasks()))
-dataRouter.get('/subtasks/calendar', (_req, res) => run(res, () => getSubTasksForCalendar()))
+dataRouter.get('/subtasks', (req, res) => run(res, () => visibleRows(req.user!, getAllSubTasks())))
+dataRouter.get('/subtasks/calendar', (req, res) => run(res, () => visibleRows(req.user!, getSubTasksForCalendar())))
 dataRouter.get('/subtask-checks/summary', (req, res) =>
-  run(res, () => getSubTaskCheckSummaries(String(req.query.from ?? ''), String(req.query.to ?? ''))))
+  run(res, () => visibleRows(req.user!, getSubTaskCheckSummaries(String(req.query.from ?? ''), String(req.query.to ?? '')))))
 dataRouter.get('/todos/:todoId/subtasks', (req, res) => run(res, () => getSubTasksByTodo(req.params.todoId)))
 dataRouter.get('/todos/:todoId/subscription', (req, res) => run(res, () => ({ subscribed: Boolean(getDb().prepare('SELECT 1 FROM TodoSubscriptions WHERE user_id = ? AND todo_id = ?').get(req.user!.id, req.params.todoId)) })))
 dataRouter.post('/todos/:todoId/subscription', (req, res) => run(res, () => {
@@ -362,7 +412,10 @@ dataRouter.get('/overview', (req, res) => run(res, () => getOverviewData({
 dataRouter.get('/plan', (req, res) =>
   run(res, () => getDailyPlanItems(req.user!.id, String(req.query.date ?? ''))))
 dataRouter.post('/plan', (req, res) =>
-  run(res, () => addDailyPlanItem(req.user!.id, req.body.date, req.body.todoId, req.body.options), 'plan'))
+  run(res, () => {
+    requireTodoAccess(req.user!, req.body.todoId, true)
+    return addDailyPlanItem(req.user!.id, req.body.date, req.body.todoId, req.body.options)
+  }, 'plan'))
 dataRouter.post('/plan/reorder', (req, res) =>
   run(res, () => reorderDailyPlanItems(req.user!.id, req.body.date, req.body.orderedIds), 'plan'))
 dataRouter.put('/plan/:id', (req, res) => run(res, () => updateDailyPlanItem(req.params.id, req.body), 'plan'))
@@ -440,15 +493,15 @@ dataRouter.get('/progress-notes/timeline', (req, res) =>
     const date = String(req.query.date ?? '')
     const from = String(req.query.from ?? date)
     const to = String(req.query.to ?? date)
-    return getProgressNotesByRange(from, to, req.user!.id)
+    return visibleRows(req.user!, getProgressNotesByRange(from, to, req.user!.id))
   }))
 dataRouter.get('/progress-notes/activity-timeline', (req, res) =>
-  run(res, () => getProgressTimeline(String(req.query.from ?? ''), String(req.query.to ?? ''), req.user!.id)))
+  run(res, () => visibleRows(req.user!, getProgressTimeline(String(req.query.from ?? ''), String(req.query.to ?? ''), req.user!.id))))
 
-dataRouter.get('/progress-notes/last-activity', (_req, res) =>
-  run(res, () => getTodoReportActivity()))
+dataRouter.get('/progress-notes/last-activity', (req, res) =>
+  run(res, () => visibleRows(req.user!, getTodoReportActivity())))
 dataRouter.get('/progress-notes/discussions', (req, res) =>
-  run(res, () => getOpenDiscussionNotes(req.user!.id)))
+  run(res, () => visibleRows(req.user!, getOpenDiscussionNotes(req.user!.id)).filter((note) => !excludedFromTeamReport(note.todo_id))))
 // 要相談の付け外しは会議で誰でも行えるようにする（投稿者以外が「相談済み」にすることがある）
 dataRouter.put('/progress-notes/:id/discussion', (req, res) =>
   run(res, () => setProgressNoteNeedsDiscussion(req.params.id, Boolean(req.body.value), req.user!.id), 'progress'))
@@ -456,7 +509,7 @@ dataRouter.put('/progress-notes/:id/discussion', (req, res) =>
 dataRouter.get('/todos/:id/changes', (req, res) =>
   run(res, () => getTodoChangeHistory(req.params.id, { limit: Number(req.query.limit ?? 20), offset: Number(req.query.offset ?? 0) })))
 dataRouter.get('/todo-changes', (req, res) =>
-  run(res, () => getTodoChangesByRange(String(req.query.from ?? ''), String(req.query.to ?? ''))))
+  run(res, () => visibleRows(req.user!, getTodoChangesByRange(String(req.query.from ?? ''), String(req.query.to ?? '')))))
 dataRouter.post('/todos/:todoId/progress-notes', (req, res) =>
   run(res, () => {
     const created = createProgressNote(req.params.todoId, req.user!.id, req.body.body)
@@ -468,7 +521,7 @@ dataRouter.put('/progress-notes/:id', (req, res) =>
   run(res, () => {
     const note = getProgressNote(req.params.id, req.user!.id)
     if (!note) throw new Error('進捗ログが見つかりません')
-    if (note.user_id !== req.user!.id && req.user!.role !== 'admin') {
+    if (note.user_id !== req.user!.id) {
       throw new Error('この進捗ログを編集する権限がありません')
     }
     return updateProgressNote(req.params.id, req.body.body, req.user!.id)
@@ -477,7 +530,7 @@ dataRouter.delete('/progress-notes/:id', (req, res) =>
   run(res, () => {
     const note = getProgressNote(req.params.id, req.user!.id)
     if (!note) throw new Error('進捗ログが見つかりません')
-    if (note.user_id !== req.user!.id && req.user!.role !== 'admin') {
+    if (note.user_id !== req.user!.id) {
       throw new Error('この進捗ログを削除する権限がありません')
     }
     deleteProgressNote(req.params.id)
@@ -503,7 +556,7 @@ dataRouter.put('/progress-note-comments/:id', (req, res) =>
   run(res, () => {
     const comment = getProgressNoteComment(req.params.id)
     if (!comment) throw new Error('コメントが見つかりません')
-    if (comment.user_id !== req.user!.id && req.user!.role !== 'admin') {
+    if (comment.user_id !== req.user!.id) {
       throw new Error('このコメントを編集する権限がありません')
     }
     return updateProgressNoteComment(req.params.id, req.body.body, req.user!.id)
@@ -512,7 +565,7 @@ dataRouter.delete('/progress-note-comments/:id', (req, res) =>
   run(res, () => {
     const comment = getProgressNoteComment(req.params.id)
     if (!comment) throw new Error('コメントが見つかりません')
-    if (comment.user_id !== req.user!.id && req.user!.role !== 'admin') {
+    if (comment.user_id !== req.user!.id) {
       throw new Error('このコメントを削除する権限がありません')
     }
     return deleteProgressNoteComment(req.params.id, req.user!.id)
@@ -539,9 +592,8 @@ dataRouter.get('/progress-digest', (req, res) =>
     const from = String(req.query.from ?? '')
     const to = String(req.query.to ?? '')
     const rawIds = req.query.userIds
-    let userIds =
+    const userIds =
       typeof rawIds === 'string' && rawIds.length > 0 ? rawIds.split(',').filter(Boolean) : undefined
-    if (req.user!.role !== 'admin') userIds = [req.user!.id]
     const includePrivate = req.query.includePrivate !== 'false'
     return getProgressDigest(from, to, userIds, includePrivate)
   }))
@@ -606,7 +658,7 @@ dataRouter.post(
         try { fs.unlinkSync(tmpPath) } catch { /* 一時ファイルの削除失敗は無視 */ }
       }
     } catch (e) {
-      res.status(400).json({ error: e instanceof Error ? e.message : 'エラーが発生しました' })
+      res.status(e instanceof TodoAccessError ? e.status : 400).json({ error: e instanceof Error ? e.message : 'エラーが発生しました' })
     }
   }
 )

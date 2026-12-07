@@ -101,7 +101,8 @@ export function getSubTaskCheckSummaries(from: string, to: string): SubTaskCheck
   ).all() as Array<{ id: string; todo_id: string; recurrence: string; recurrence_workdays: number; recurrence_day: number | null; created_at: string }>
   if (items.length === 0) return []
   // 周期の始まりは期間の開始より前のこともある（毎月なら最大で約1か月前）
-  const earliest = new Date(Number(from.slice(0, 4)), Number(from.slice(5, 7)) - 1, Number(from.slice(8, 10)) - 40)
+  const lookbackDays = items.some((item) => item.recurrence === 'yearly') ? 366 : 40
+  const earliest = new Date(Number(from.slice(0, 4)), Number(from.slice(5, 7)) - 1, Number(from.slice(8, 10)) - lookbackDays)
   const checks = db.prepare(
     'SELECT subtask_id, period_key, checked_at FROM SubTaskChecks WHERE period_key BETWEEN ? AND ?'
   ).all(toLocalDateKey(earliest), to) as Array<{ subtask_id: string; period_key: string; checked_at: string }>
@@ -192,7 +193,14 @@ export function reorderSubTasks(todoId: string, orderedIds: string[]): void {
   })()
 }
 
+function assertPersonalSubTaskAssignee(todoId: string, assigneeId: string | null | undefined): void {
+  if (!assigneeId) return
+  const row = getDb().prepare('SELECT personal_owner_id FROM Todos WHERE id = ?').get(todoId) as { personal_owner_id: string | null } | undefined
+  if (row?.personal_owner_id && row.personal_owner_id !== assigneeId) throw new Error('自分だけの項目には他の担当者を付けられません')
+}
+
 export function createSubTask(todoId: string, data: CreateSubTaskInput, createdByUserId: string | null = null): SubTask {
+  assertPersonalSubTaskAssignee(todoId, data.assignee_id)
   assertAssignableUser(data.assignee_id)
   const db = getDb()
   return db.transaction(() => {
@@ -222,6 +230,7 @@ export function updateSubTask(id: string, data: UpdateSubTaskInput, changedByUse
     resetRecurringSubTasks()
     const current = db.prepare('SELECT * FROM SubTasks WHERE id = ?').get(id) as SubTask | undefined
     if (!current) throw new Error('サブタスクが見つかりません。再読み込みしてください')
+    assertPersonalSubTaskAssignee(current.todo_id, data.assignee_id)
     assertExpectedValues(current, data, 'subtask')
 
     if (data.title !== undefined) {
