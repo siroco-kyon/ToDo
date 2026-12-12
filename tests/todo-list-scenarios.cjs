@@ -8,6 +8,19 @@ module.exports = function checkTodoList(api) {
   const setCompleted = (id, date) => db.prepare('UPDATE SubTasks SET done = 1, progress = 100, completed_at = ? WHERE id = ?').run(date.toISOString(), id)
   const local = (y, m, d, h = 9) => new Date(y, m - 1, d, h)
 
+  // クイック追加の選択後にリストが変わっても意図しない場所へ書き込まない。
+  const inbox = api.createTodo({ title: '追記先', status: 'active', list_mode: 1 })
+  const append = (personal) => api.createSubTask(inbox.id, { title: '確認する', expected_list_personal: personal })
+  assert.equal(append(false).todo_id, inbox.id)
+  assert.throws(() => append(true), /公開範囲/)
+  api.updateTodo(inbox.id, { status: 'on_hold' })
+  assert.throws(() => append(false), /選び直し/)
+  api.updateTodo(inbox.id, { status: 'done' })
+  assert.throws(() => append(false), /選び直し/)
+  api.updateTodo(inbox.id, { status: 'active', list_mode: 0 })
+  assert.throws(() => append(false), /選び直し/)
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM SubTasks WHERE todo_id = ?').get(inbox.id).n, 1)
+
   // 繰り返し（次回分の作成）は持たない。期限は持てる（なしでもよい）
   const list = api.createTodo({
     title: '日々のToDo', status: 'active', start_date: '2026-10-01', due_date: '2026-10-20', recurrence: 'daily', list_mode: 1

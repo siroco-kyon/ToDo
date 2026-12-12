@@ -218,6 +218,7 @@ export interface CalendarSubTask extends SubTask {
 }
 
 export interface CreateSubTaskInput {
+  expected_list_personal?: boolean
   title: string
   description?: string
   assignee_id?: string | null
@@ -494,12 +495,14 @@ export interface TeamDashboard {
 
 /** タスク・サブタスクの変更履歴（報告タブの期間中の進捗差分・期限変更の表示用。progress と due_date のみ） */
 export interface TodoChangeEntry {
+  operation_id: string | null
+  change_reason: 'direct' | 'dependency' | 'subtask' | null
   id: string
   todo_id: string
   /** サブタスクの変更のときそのID。タスク自体の変更は null */
   subtask_id: string | null
   /** memo はタスク自体のメモの更新。期間中に更新があったかだけに使い、値（本文）は null */
-  field: 'progress' | 'due_date' | 'memo'
+  field: 'progress' | 'start_date' | 'due_date' | 'memo'
   old_value: string | null
   new_value: string | null
   created_at: string
@@ -510,6 +513,8 @@ export interface TodoChangeEntry {
  * user_name はサーバー版で変えた人（デスクトップ版・記録のない古い変更は null）。説明・メモは本文を返さず、変えたことだけを出す
  */
 export interface TodoHistoryEntry {
+  operation_id: string | null
+  change_reason: 'direct' | 'dependency' | 'subtask' | null
   id: string
   field: string
   old_value: string | null

@@ -100,6 +100,8 @@
   position: relative;
 }
 
+.tarbo-gantt .tarbo-gantt-row[data-related]::after,
+.tarbo-gantt .tarbo-gantt-row:focus-within::after,
 .tarbo-gantt .tarbo-gantt-row:hover::after {
   content: '';
   position: absolute;
@@ -108,6 +110,11 @@
   box-shadow: inset 3px 0 0 color-mix(in srgb, var(--sky-400) 85%, transparent), inset 0 0 0 1px color-mix(in srgb, var(--sky-400) 28%, transparent);
   pointer-events: none;
   z-index: 5;
+}
+
+.tarbo-gantt .tarbo-gantt-row[data-related]:not(:focus-within):not(:hover)::after {
+  background: color-mix(in srgb, var(--amber-500) 7%, transparent);
+  box-shadow: inset 3px 0 0 var(--amber-500);
 }
 
 /* 「保留する」ボタンは保留中でない行では隠し、行にマウスを乗せたとき・キーボードで選んだときだけ出す。

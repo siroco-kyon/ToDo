@@ -8,8 +8,9 @@ import fs from 'fs'
 import path from 'path'
 import HolidayJp from '@holiday-jp/holiday_jp'
 import { getDataDir } from './config'
-import { assertExpectedValues } from '../../server/src/shared/todo-update-guard'
+import { assertExpectedValues, assertListDestination } from '../../server/src/shared/todo-update-guard'
 import { dependencyCascadeOrder } from '../../server/src/shared/dependency-order'
+import { CHANGES_BY_RANGE_SQL, migrateChangeHistory } from '../../server/src/shared/change-history'
 import { isCheckStale, isItemRecurrence, normalizeRecurrenceDay, periodStartOf, periodsOverlapping, toLocalDateKey, type ItemRecurrence } from '../../server/src/shared/recurring-period'
 import { installTodoRecurrenceConstraint, isTodoRecurrence, nextRecurrenceDateKey, normalizeTodoRecurrence, type TodoRecurrence } from '../../server/src/shared/todo-recurrence'
 
@@ -239,6 +240,7 @@ function createTables(): void {
 }
 
 function migrateDb(): void {
+  migrateChangeHistory(db)
   const todoColumns = db.prepare('PRAGMA table_info(Todos)').all() as { name: string }[]
   const subTaskColumns = db.prepare('PRAGMA table_info(SubTasks)').all() as { name: string }[]
   const dailyPlanColumns = db.prepare('PRAGMA table_info(DailyPlanItems)').all() as { name: string }[]
@@ -652,15 +654,19 @@ function todoChangeSnapshot(todo: Todo): Record<string, string | null> {
   }
 }
 
-function recordTodoChanges(before: Todo, after: Todo, createdAt: string): void {
+function recordTodoChanges(
+  before: Todo, after: Todo, createdAt: string,
+  operationId: string = crypto.randomUUID(), reason: 'direct' | 'dependency' | 'subtask' = 'direct'
+): void {
   const beforeValues = todoChangeSnapshot(before)
   const afterValues = todoChangeSnapshot(after)
   const insert = db.prepare(
-    'INSERT INTO TodoChangeLogs (id, todo_id, field, old_value, new_value, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+    `INSERT INTO TodoChangeLogs (id, todo_id, field, old_value, new_value, created_at, operation_id, change_reason)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
   )
   for (const field of Object.keys(afterValues)) {
     if (beforeValues[field] === afterValues[field]) continue
-    insert.run(crypto.randomUUID(), after.id, field, beforeValues[field], afterValues[field], createdAt)
+    insert.run(crypto.randomUUID(), after.id, field, beforeValues[field], afterValues[field], createdAt, operationId, reason)
   }
 }
 
@@ -735,7 +741,8 @@ function keepTodoDueDateAfterSubTasks(id: string, data: UpdateTodoInput, listMod
   return { ...data, due_date: maxSubTaskDueDate }
 }
 
-function shiftTodoToStart(todoId: string, nextStartDate: string, updatedAt: string): TodoBar {
+// 日程が動いたときだけ変更前のタスクを返し、連動した変更の記録に使う。
+function shiftTodoToStart(todoId: string, nextStartDate: string, updatedAt: string): Todo | null {
   const current = getTodoById(todoId)
   if (current.list_mode) return shiftListToStart(current, nextStartDate, updatedAt)
   const currentBar = getNormalizedTodoBar(current)
@@ -744,43 +751,40 @@ function shiftTodoToStart(todoId: string, nextStartDate: string, updatedAt: stri
     const maxSubTaskDueDate = getMaxSubTaskDueDate(todoId)
     const nextEndDate = maxSubTaskDueDate && maxSubTaskDueDate > nextStartDate ? maxSubTaskDueDate : nextStartDate
     applyTodoUpdate(todoId, { start_date: nextStartDate, due_date: nextEndDate }, updatedAt)
-    return { startDate: nextStartDate, endDate: nextEndDate }
+    return current
   }
 
-  if (currentBar.startDate === nextStartDate) return currentBar
+  if (currentBar.startDate === nextStartDate) return null
 
   const durationDays = getTodoDurationDays(current)
   const calculatedEndDate = addDays(nextStartDate, durationDays)
   const maxSubTaskDueDate = getMaxSubTaskDueDate(todoId)
   const nextEndDate = maxSubTaskDueDate && maxSubTaskDueDate > calculatedEndDate ? maxSubTaskDueDate : calculatedEndDate
   applyTodoUpdate(todoId, { start_date: nextStartDate, due_date: nextEndDate }, updatedAt)
-  return { startDate: nextStartDate, endDate: nextEndDate }
+  return current
 }
 
 /**
  * ToDoリストの依存関係の再計算。期限のないリストは開始日だけずらし、期限を入れない。
  * 期限のあるリストは期間を保ってずらす（項目の期限に合わせて延ばしはしない）
  */
-function shiftListToStart(current: Todo, nextStartDate: string, updatedAt: string): TodoBar {
+function shiftListToStart(current: Todo, nextStartDate: string, updatedAt: string): Todo | null {
   const currentBar = getNormalizedTodoBar(current)
   if (!normalizeDateKey(current.due_date)) {
-    if (normalizeDateKey(current.start_date) !== nextStartDate) applyTodoUpdate(current.id, { start_date: nextStartDate }, updatedAt)
-    return { startDate: nextStartDate, endDate: nextStartDate }
+    if (normalizeDateKey(current.start_date) === nextStartDate) return null
+    applyTodoUpdate(current.id, { start_date: nextStartDate }, updatedAt)
+    return current
   }
-  if (currentBar && currentBar.startDate === nextStartDate) return currentBar
+  if (currentBar && currentBar.startDate === nextStartDate) return null
   const nextEndDate = addDays(nextStartDate, getTodoDurationDays(current))
   applyTodoUpdate(current.id, { start_date: nextStartDate, due_date: nextEndDate }, updatedAt)
-  return { startDate: nextStartDate, endDate: nextEndDate }
+  return current
 }
 
-function enforcePredecessorConstraints(todoId: string, updatedAt: string): TodoBar | null {
+function enforcePredecessorConstraints(todoId: string, updatedAt: string): Todo | null {
   const predecessorRows = db
     .prepare('SELECT predecessor_todo_id, lag_days FROM TodoDependencies WHERE successor_todo_id = ? ORDER BY created_at ASC')
     .all(todoId) as Array<{ predecessor_todo_id: string; lag_days: number }>
-
-  if (predecessorRows.length === 0) {
-    return getNormalizedTodoBar(getTodoById(todoId))
-  }
 
   let requiredStart: string | null = null
   for (const row of predecessorRows) {
@@ -790,14 +794,22 @@ function enforcePredecessorConstraints(todoId: string, updatedAt: string): TodoB
     if (!requiredStart || candidate > requiredStart) requiredStart = candidate
   }
 
-  if (!requiredStart) return getNormalizedTodoBar(getTodoById(todoId))
+  if (!requiredStart) return null
   return shiftTodoToStart(todoId, requiredStart, updatedAt)
 }
 
-function resolveDependencyCascade(todoId: string, updatedAt: string): void {
+function resolveDependencyCascade(todoId: string, updatedAt: string, editOperationId?: string): void {
+  const operationId = editOperationId ?? crypto.randomUUID()
   const edges = db.prepare('SELECT predecessor_todo_id, successor_todo_id FROM TodoDependencies ORDER BY created_at ASC')
     .all() as Array<{ predecessor_todo_id: string; successor_todo_id: string }>
-  for (const id of dependencyCascadeOrder(todoId, edges)) enforcePredecessorConstraints(id, updatedAt)
+  for (const id of dependencyCascadeOrder(todoId, edges)) {
+    const before = enforcePredecessorConstraints(id, updatedAt)
+    // 直接編集した起点は updateTodo で補正後の最終値との差だけを記録する。
+    // 依存関係を編集したときは、最初の後続も連動の対象。
+    if (before && !(editOperationId && id === todoId)) {
+      recordTodoChanges(before, getTodoById(id), updatedAt, operationId, 'dependency')
+    }
+  }
 }
 
 function dependencyCreatesCycle(predecessorTodoId: string, successorTodoId: string): boolean {
@@ -965,7 +977,7 @@ function spawnNextRecurrence(source: Todo): void {
   }
 }
 
-export function updateTodo(id: string, data: UpdateTodoInput): Todo {
+export function updateTodo(id: string, data: UpdateTodoInput, subTaskOperationId?: string): Todo {
   const now = new Date().toISOString()
   db.transaction(() => {
     const before = getTodoById(id)
@@ -985,9 +997,10 @@ export function updateTodo(id: string, data: UpdateTodoInput): Todo {
     if (before.list_mode && data.list_mode !== undefined && !data.list_mode) {
       db.prepare('UPDATE SubTasks SET recurrence = NULL, recurrence_workdays = 0, recurrence_day = NULL WHERE todo_id = ?').run(id)
     }
-    resolveDependencyCascade(id, now)
+    const operationId = subTaskOperationId ?? crypto.randomUUID()
+    resolveDependencyCascade(id, now, operationId)
     const updated = getTodoById(id)
-    recordTodoChanges(before, updated, now)
+    recordTodoChanges(before, updated, now, operationId, subTaskOperationId ? 'subtask' : 'direct')
     if (before.status !== 'done' && updated.status === 'done' && updated.recurrence && !updated.list_mode) {
       spawnNextRecurrence(updated)
     }
@@ -995,7 +1008,7 @@ export function updateTodo(id: string, data: UpdateTodoInput): Todo {
   return getTodoById(id)
 }
 
-function syncTodoDueDateWithSubTasks(todoId: string): string | null {
+function syncTodoDueDateWithSubTasks(todoId: string, operationId: string = crypto.randomUUID()): string | null {
   const maxSubTaskDueDate = getMaxSubTaskDueDate(todoId)
   if (!maxSubTaskDueDate) return null
 
@@ -1005,7 +1018,7 @@ function syncTodoDueDateWithSubTasks(todoId: string): string | null {
   const normalizedTodoDueDate = normalizeDateKey(todo.due_date)
   if (normalizedTodoDueDate && normalizedTodoDueDate >= maxSubTaskDueDate) return null
 
-  updateTodo(todoId, { due_date: maxSubTaskDueDate })
+  updateTodo(todoId, { due_date: maxSubTaskDueDate }, operationId)
   return maxSubTaskDueDate
 }
 
@@ -1425,6 +1438,7 @@ export function reorderSubTasks(todoId: string, orderedIds: string[]): void {
 
 export function createSubTask(todoId: string, data: CreateSubTaskInput): SubTask {
   return db.transaction(() => {
+    if (data.expected_list_personal !== undefined) assertListDestination(getTodoById(todoId), data.expected_list_personal)
     const id = crypto.randomUUID()
     const now = new Date().toISOString()
     const maxOrder = (db.prepare('SELECT COALESCE(MAX(sort_order), -1) as m FROM SubTasks WHERE todo_id = ?').get(todoId) as { m: number }).m
@@ -1501,8 +1515,9 @@ export function updateSubTask(id: string, data: UpdateSubTaskInput): SubTask {
       || Boolean(current.recurrence_workdays) !== Boolean(updated.recurrence_workdays)
       || (current.recurrence_day ?? null) !== (updated.recurrence_day ?? null)) rekeyRecurringChecks(updated)
     if (Boolean(current.done) !== Boolean(updated.done)) recordRecurringCheck(updated, Boolean(updated.done))
-    if (current) recordSubTaskChanges(current, updated)
-    const extendedTo = syncTodoDueDateWithSubTasks(updated.todo_id)
+    const operationId = crypto.randomUUID()
+    recordSubTaskChanges(current, updated, operationId)
+    const extendedTo = syncTodoDueDateWithSubTasks(updated.todo_id, operationId)
     return { ...updated, parent_due_date_extended_to: extendedTo }
   })()
 }
@@ -1511,16 +1526,16 @@ export function updateSubTask(id: string, data: UpdateSubTaskInput): SubTask {
  * 進捗率・期限が変わったときだけ SubTaskChangeLogs に残す（報告タブの期間中の変化表示用）。
  * 繰り返しの項目のチェックは SubTaskChecks に残すので、進捗の変化としては数えない（毎回 0%→100% と出てしまうため）
  */
-function recordSubTaskChanges(before: { progress: number; due_date: string | null }, after: SubTask): void {
+function recordSubTaskChanges(before: { progress: number; due_date: string | null }, after: SubTask, operationId: string): void {
   const now = new Date().toISOString()
   const insert = db.prepare(
-    'INSERT INTO SubTaskChangeLogs (id, subtask_id, todo_id, field, old_value, new_value, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    'INSERT INTO SubTaskChangeLogs (id, subtask_id, todo_id, field, old_value, new_value, created_at, operation_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
   )
   if (before.progress !== after.progress && !after.recurrence) {
-    insert.run(crypto.randomUUID(), after.id, after.todo_id, 'progress', String(before.progress), String(after.progress), now)
+    insert.run(crypto.randomUUID(), after.id, after.todo_id, 'progress', String(before.progress), String(after.progress), now, operationId)
   }
   if ((before.due_date ?? null) !== (after.due_date ?? null)) {
-    insert.run(crypto.randomUUID(), after.id, after.todo_id, 'due_date', before.due_date, after.due_date, now)
+    insert.run(crypto.randomUUID(), after.id, after.todo_id, 'due_date', before.due_date, after.due_date, now, operationId)
   }
 }
 
@@ -2118,7 +2133,7 @@ export function getTodoChangeHistory(todoId: string, options: { limit?: number; 
       `SELECT id, field,
               CASE WHEN field IN ('description', 'memo') THEN NULL ELSE old_value END AS old_value,
               CASE WHEN field IN ('description', 'memo') THEN NULL ELSE new_value END AS new_value,
-              created_at, NULL AS user_name
+              created_at, operation_id, change_reason, NULL AS user_name
        FROM TodoChangeLogs
        WHERE todo_id = ?
        ORDER BY created_at DESC, rowid DESC
@@ -2132,20 +2147,7 @@ export function getTodoChangesByRange(from: string, to: string): TodoChangeEntry
     throw new Error('変更履歴の期間が不正です')
   }
   return db
-    .prepare(
-      // メモは「期間中に更新があったか」だけに使うので、本文は返さない
-      `SELECT id, todo_id, NULL AS subtask_id, field,
-              CASE WHEN field = 'memo' THEN NULL ELSE old_value END AS old_value,
-              CASE WHEN field = 'memo' THEN NULL ELSE new_value END AS new_value,
-              created_at
-       FROM TodoChangeLogs
-       WHERE field IN ('progress', 'due_date', 'memo') AND date(created_at, 'localtime') BETWEEN ? AND ?
-       UNION ALL
-       SELECT id, todo_id, subtask_id, field, old_value, new_value, created_at
-       FROM SubTaskChangeLogs
-       WHERE field IN ('progress', 'due_date') AND date(created_at, 'localtime') BETWEEN ? AND ?
-       ORDER BY created_at ASC`
-    )
+    .prepare(CHANGES_BY_RANGE_SQL)
     .all(from, to, from, to) as TodoChangeEntry[]
 }
 
@@ -2327,7 +2329,8 @@ export function getProgressDigest(query: ProgressDigestQuery): ProgressDigest {
        FROM TodoChangeLogs tcl
        JOIN Todos t ON tcl.todo_id = t.id
        LEFT JOIN Categories c ON t.category_id = c.id
-       WHERE date(tcl.created_at, 'localtime') BETWEEN ? AND ? ${catClause}
+       WHERE date(tcl.created_at, 'localtime') BETWEEN ? AND ?
+       AND (tcl.change_reason IS NULL OR tcl.change_reason <> 'dependency') ${catClause}
        ORDER BY tcl.created_at ASC`
     )
     .all(from, to) as ProgressDigestTaskChange[]
@@ -2510,12 +2513,14 @@ export interface TeamDashboard {
 
 /** タスク・サブタスクの変更履歴（報告タブの期間中の進捗差分・期限変更の表示用。progress と due_date のみ） */
 export interface TodoChangeEntry {
+  operation_id: string | null
+  change_reason: 'direct' | 'dependency' | 'subtask' | null
   id: string
   todo_id: string
   /** サブタスクの変更のときそのID。タスク自体の変更は null */
   subtask_id: string | null
   /** memo はタスク自体のメモの更新。期間中に更新があったかだけに使い、値（本文）は null */
-  field: 'progress' | 'due_date' | 'memo'
+  field: 'progress' | 'start_date' | 'due_date' | 'memo'
   old_value: string | null
   new_value: string | null
   created_at: string
@@ -2526,6 +2531,8 @@ export interface TodoChangeEntry {
  * user_name はサーバー版で変えた人（デスクトップ版・記録のない古い変更は null）。説明・メモは本文を返さず、変えたことだけを出す
  */
 export interface TodoHistoryEntry {
+  operation_id: string | null
+  change_reason: 'direct' | 'dependency' | 'subtask' | null
   id: string
   field: string
   old_value: string | null
@@ -2787,6 +2794,8 @@ export interface CalendarSubTask extends SubTask {
 }
 
 export interface CreateSubTaskInput {
+  /** 既存のToDoリストへのクイック追加時のみ、選択した時点の公開範囲を渡す */
+  expected_list_personal?: boolean
   title: string
   description?: string
   assignee_id?: string | null

@@ -38,7 +38,7 @@ try {
     try {
       const now=new Date().toISOString();
       conn.getDb().prepare('INSERT INTO Users(id,username,display_name,password_hash,created_at,updated_at) VALUES(?,?,?,?,?,?)').run('test-user','test','Test','unused',now,now);
-      require(${JSON.stringify(path.join(__dirname, 'task-data-scenarios.cjs'))})({...conn,...todos,...subtasks,...logs,getTodoChangeHistory:progress.getTodoChangeHistory,startTimer:(id)=>timer.startTimer('test-user',id),stopTimer:()=>timer.stopTimer('test-user')});
+      require(${JSON.stringify(path.join(__dirname, 'task-data-scenarios.cjs'))})({...conn,...todos,...subtasks,...logs,getTodoChangeHistory:progress.getTodoChangeHistory,getTodoChangesByRange:progress.getTodoChangesByRange,startTimer:(id)=>timer.startTimer('test-user',id),stopTimer:()=>timer.stopTimer('test-user')});
       console.log('Server task data regressions passed');
     } finally {conn.getDb().close()}
   `)

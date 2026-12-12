@@ -18,3 +18,4 @@ assert.equal(getOnHoldInfo(new Date(2026, 9, 3).toISOString(), new Date(2026, 9,
 assert.equal(getOnHoldInfo(new Date(2026, 9, 1, 9, 5).toISOString(), new Date(2026, 9, 6)).sinceLabel, '2026/10/01 09:05')
 assert.equal(getOnHoldInfo(new Date(2026, 9, 1).toISOString(), new Date(2026, 9, 6)).durationLabel, '5日間保留')
 console.log('On-hold date display checks passed')
+require('./hold-review.cjs')

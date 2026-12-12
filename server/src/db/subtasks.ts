@@ -2,10 +2,10 @@ import { assertAssignableUser } from './users'
 import crypto from 'crypto'
 import HolidayJp from '@holiday-jp/holiday_jp'
 import { getDb } from './connection'
-import { assertExpectedValues } from '../shared/todo-update-guard'
+import { assertExpectedValues, assertListDestination } from '../shared/todo-update-guard'
 import { isCheckStale, isItemRecurrence, normalizeRecurrenceDay, periodStartOf, periodsOverlapping, toLocalDateKey, type ItemRecurrence } from '../shared/recurring-period'
 import { clampProgress, normalizeDateKey } from './helpers'
-import { syncTodoDueDateWithSubTasks } from './todos'
+import { getTodoById, syncTodoDueDateWithSubTasks } from './todos'
 import type { CalendarSubTask, CreateSubTaskInput, SubTask, SubTaskCheckSummary, UpdateSubTaskInput } from './types'
 
 const SUBTASK_SELECT = `
@@ -204,6 +204,7 @@ export function createSubTask(todoId: string, data: CreateSubTaskInput, createdB
   assertAssignableUser(data.assignee_id)
   const db = getDb()
   return db.transaction(() => {
+    if (data.expected_list_personal !== undefined) assertListDestination(getTodoById(todoId), data.expected_list_personal)
     const id = crypto.randomUUID()
     const now = new Date().toISOString()
     const maxOrder = (db.prepare('SELECT COALESCE(MAX(sort_order), -1) AS m FROM SubTasks WHERE todo_id = ?').get(todoId) as { m: number }).m
@@ -283,8 +284,9 @@ export function updateSubTask(id: string, data: UpdateSubTaskInput, changedByUse
       || Boolean(current.recurrence_workdays) !== Boolean(updated.recurrence_workdays)
       || (current.recurrence_day ?? null) !== (updated.recurrence_day ?? null)) rekeyRecurringChecks(updated)
     if (Boolean(current.done) !== Boolean(updated.done)) recordRecurringCheck(updated, Boolean(updated.done), changedByUserId)
-    if (current) recordSubTaskChanges(current, updated, changedByUserId)
-    const extendedTo = syncTodoDueDateWithSubTasks(updated.todo_id, changedByUserId)
+    const operationId = crypto.randomUUID()
+    recordSubTaskChanges(current, updated, changedByUserId, operationId)
+    const extendedTo = syncTodoDueDateWithSubTasks(updated.todo_id, changedByUserId, operationId)
     return { ...updated, parent_due_date_extended_to: extendedTo }
   })()
 }
@@ -296,17 +298,18 @@ export function updateSubTask(id: string, data: UpdateSubTaskInput, changedByUse
 function recordSubTaskChanges(
   before: { progress: number; due_date: string | null },
   after: SubTask,
-  changedByUserId: string | null
+  changedByUserId: string | null,
+  operationId: string
 ): void {
   const now = new Date().toISOString()
   const insert = getDb().prepare(
-    'INSERT INTO SubTaskChangeLogs (id, subtask_id, todo_id, user_id, field, old_value, new_value, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+    'INSERT INTO SubTaskChangeLogs (id, subtask_id, todo_id, user_id, field, old_value, new_value, created_at, operation_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
   )
   if (before.progress !== after.progress && !after.recurrence) {
-    insert.run(crypto.randomUUID(), after.id, after.todo_id, changedByUserId, 'progress', String(before.progress), String(after.progress), now)
+    insert.run(crypto.randomUUID(), after.id, after.todo_id, changedByUserId, 'progress', String(before.progress), String(after.progress), now, operationId)
   }
   if ((before.due_date ?? null) !== (after.due_date ?? null)) {
-    insert.run(crypto.randomUUID(), after.id, after.todo_id, changedByUserId, 'due_date', before.due_date, after.due_date, now)
+    insert.run(crypto.randomUUID(), after.id, after.todo_id, changedByUserId, 'due_date', before.due_date, after.due_date, now, operationId)
   }
 }
 

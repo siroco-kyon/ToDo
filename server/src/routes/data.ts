@@ -347,11 +347,11 @@ dataRouter.post('/dependencies', (req, res) =>
   run(res, () => {
     requireTodoAccess(req.user!, req.body.predecessorTodoId, true)
     requireTodoAccess(req.user!, req.body.successorTodoId, true)
-    return createTodoDependency(req.body.predecessorTodoId, req.body.successorTodoId, req.body.lagDays ?? 0)
+    return createTodoDependency(req.body.predecessorTodoId, req.body.successorTodoId, req.body.lagDays ?? 0, req.user!.id)
   }, 'todo'))
 dataRouter.put('/dependencies/:id', (req, res) =>
-  run(res, () => updateTodoDependency(req.params.id, req.body.lagDays), 'todo'))
-dataRouter.delete('/dependencies/:id', (req, res) => run(res, () => deleteTodoDependency(req.params.id), 'todo'))
+  run(res, () => updateTodoDependency(req.params.id, req.body.lagDays, req.user!.id), 'todo'))
+dataRouter.delete('/dependencies/:id', (req, res) => run(res, () => deleteTodoDependency(req.params.id, req.user!.id), 'todo'))
 
 // ─── SubTasks ─────────────────────────────────────────────────
 dataRouter.get('/subtasks', (req, res) => run(res, () => visibleRows(req.user!, getAllSubTasks())))

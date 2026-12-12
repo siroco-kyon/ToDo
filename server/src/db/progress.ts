@@ -1,4 +1,5 @@
 import crypto from 'crypto'
+import { CHANGES_BY_RANGE_SQL } from '../shared/change-history'
 import { getDb } from './connection'
 import type {
   ProgressNote,
@@ -225,7 +226,7 @@ export function getTodoChangeHistory(todoId: string, options: { limit?: number; 
       `SELECT l.id, l.field,
               CASE WHEN l.field IN ('description', 'memo') THEN NULL ELSE l.old_value END AS old_value,
               CASE WHEN l.field IN ('description', 'memo') THEN NULL ELSE l.new_value END AS new_value,
-              l.created_at, u.display_name AS user_name
+              l.created_at, l.operation_id, l.change_reason, u.display_name AS user_name
        FROM TodoChangeLogs l
        LEFT JOIN Users u ON u.id = l.user_id
        WHERE l.todo_id = ?
@@ -240,20 +241,7 @@ export function getTodoChangesByRange(from: string, to: string): TodoChangeEntry
     throw new Error('変更履歴の期間が不正です')
   }
   return getDb()
-    .prepare(
-      // メモは「期間中に更新があったか」だけに使うので、本文は返さない
-      `SELECT id, todo_id, NULL AS subtask_id, field,
-              CASE WHEN field = 'memo' THEN NULL ELSE old_value END AS old_value,
-              CASE WHEN field = 'memo' THEN NULL ELSE new_value END AS new_value,
-              created_at
-       FROM TodoChangeLogs
-       WHERE field IN ('progress', 'due_date', 'memo') AND date(created_at, 'localtime') BETWEEN ? AND ?
-       UNION ALL
-       SELECT id, todo_id, subtask_id, field, old_value, new_value, created_at
-       FROM SubTaskChangeLogs
-       WHERE field IN ('progress', 'due_date') AND date(created_at, 'localtime') BETWEEN ? AND ?
-       ORDER BY created_at ASC`
-    )
+    .prepare(CHANGES_BY_RANGE_SQL)
     .all(from, to, from, to) as TodoChangeEntry[]
 }
 
@@ -490,7 +478,8 @@ export function getProgressDigest(from: string, to: string, userIds?: string[], 
      JOIN Todos t ON tcl.todo_id = t.id
      LEFT JOIN Categories c ON t.category_id = c.id
      WHERE (tcl.user_id = ? OR (tcl.user_id IS NULL AND t.assignee_id = ?))
-       AND date(tcl.created_at, 'localtime') BETWEEN ? AND ? ${catClause}
+       AND date(tcl.created_at, 'localtime') BETWEEN ? AND ?
+       AND (tcl.change_reason IS NULL OR tcl.change_reason <> 'dependency') ${catClause}
      ORDER BY tcl.created_at ASC`
   )
 

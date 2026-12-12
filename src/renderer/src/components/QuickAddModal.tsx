@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { useDialogFocus } from '../hooks/useDialogFocus'
-import type { Category, CreateTodoInput, PublicUser, Todo, TodoRecurrence } from '../types'
+import type { Category, CreateTodoInput, PublicUser, SubTask, Todo, TodoRecurrence } from '../types'
 import { taskEditorStorageKey, readTodoTemplates } from '../lib/taskEditorStorage'
+import { canAppend, listTarget, mailDescription, makeMailDraft, pinnedListKey, splitTitles, validMailLink, type MailDraft } from '../lib/quickAdd'
+import { confirmAction } from '../lib/confirm'
 import { AssigneePicker } from './AssigneePicker'
 import { formatShortDate, toDateKey } from '../lib/dueDate'
 import { TODO_RECURRENCE_OPTIONS, todoRecurrenceLabel } from '../lib/recurrence'
@@ -16,12 +18,20 @@ interface Props {
   defaultAssigneeId?: string | null
   /** ToDo タブの「ToDoリストを作る」から開いたときは、最初から ToDoリストを選んでおく */
   defaultListMode?: boolean
+  lists: Todo[]
+  teamView: boolean
+  usePinnedList: boolean
+  initialEntry?: 'listItem' | 'mail'
+  onListItemAdded: (item: SubTask) => void
+  onListAdded: (list: Todo, count: number) => void
   onAdd: (data: CreateTodoInput) => Promise<Todo>
   /** 追加がすべて終わったときに、作ったタスクを渡す */
   onAdded?: (created: Todo[]) => void
   onClose: () => void
   onShowToast: (message: string, type?: 'success' | 'error') => void
 }
+
+type Kind = 'task' | 'list' | 'item'
 
 const selectStyle: React.CSSProperties = {
   width: '100%',
@@ -76,6 +86,12 @@ export function QuickAddModal({
   defaultCategoryId = null,
   defaultAssigneeId = null,
   defaultListMode = false,
+  lists,
+  teamView,
+  usePinnedList,
+  initialEntry,
+  onListItemAdded,
+  onListAdded,
   onAdd,
   onAdded,
   onClose,
@@ -83,8 +99,9 @@ export function QuickAddModal({
 }: Props): React.JSX.Element {
   const dialogRef = useRef<HTMLDivElement>(null)
   useDialogFocus(dialogRef)
-  const draftKey = taskEditorStorageKey('quick-add-draft', userId)
-  const templates = useMemo(() => readTodoTemplates(userId), [userId])
+  // 画面共有中は個人表示の下書き・自分だけのテンプレートを復元しない。
+  const draftKey = taskEditorStorageKey('quick-add-draft', userId) + (teamView ? ':team' : '')
+  const templates = useMemo(() => readTodoTemplates(userId).filter((template) => !teamView || !template.todo.is_personal), [userId, teamView])
   const [selectedTemplateName, setSelectedTemplateName] = useState('')
   const [templateSubTasks, setTemplateSubTasks] = useState<NonNullable<ReturnType<typeof readTodoTemplates>[number]['subTasks']>>([])
   const savedDraft = useMemo(() => {
@@ -93,7 +110,7 @@ export function QuickAddModal({
       return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as { title?: string; description?: string; memo?: string; personal?: boolean } : {}
     } catch { return {} }
   }, [draftKey])
-  const [title, setTitle] = useState(savedDraft.title ?? '')
+  const [taskTitle, setTaskTitle] = useState(savedDraft.title ?? '')
   // 前回の書きかけを戻したか（戻したときは、そう知らせる。古い下書きをうっかり追加しないように）
   const [restoredDraft, setRestoredDraft] = useState(() => Boolean(savedDraft.title?.trim() || savedDraft.description?.trim() || savedDraft.memo?.trim()))
   const [description, setDescription] = useState(savedDraft.description ?? '')
@@ -113,7 +130,39 @@ export function QuickAddModal({
   const [dueDate, setDueDate] = useState('')
   // ToDoリスト（中の項目を毎日・毎週などでチェックし直すタスク）として作る。期限は「なし」のままでも決めてもよい
   const [personal, setPersonal] = useState(savedDraft.personal === true)
-  const [listMode, setListMode] = useState(defaultListMode)
+  const options = lists.filter((list) => canAppend(list, userId, teamView))
+  const pinKey = pinnedListKey(userId)
+  const [pinned, setPinned] = useState(() => {
+    try { return window.localStorage.getItem(pinKey) ?? '' } catch { return '' }
+  })
+  const [target, setTarget] = useState(() => pinned || (options.length === 1 ? listTarget(options[0]) : ''))
+  const [kind, setKind] = useState<Kind>(() => {
+    if (initialEntry === 'mail') return 'task'
+    if (initialEntry === 'listItem') return 'item'
+    if (defaultListMode) return 'list'
+    return usePinnedList && pinned ? 'item' : 'task'
+  })
+  const listMode = kind === 'list'
+  const appending = kind === 'item'
+  const destination = options.find((list) => listTarget(list) === target)
+  const currentDestination = useRef(destination)
+  currentDestination.current = destination
+  const [itemTitle, setItemTitle] = useState('')
+  const [captureStart, setCaptureStart] = useState('')
+  const [mail, setMail] = useState<MailDraft | null>(() => initialEntry === 'mail' ? makeMailDraft('', teamView) : null)
+  const [mailPersonal, setMailPersonal] = useState(true)
+  const [mailAssignee, setMailAssignee] = useState(userId)
+  const [mailDue, setMailDue] = useState('')
+  // 貼り付けた複数行は、1件にまとめる前にも下書きに書かない。
+  const [pasted, setPasted] = useState(false)
+  const title = mail ? mail.title : appending ? itemTitle : taskTitle
+  const nameLabel = appending ? '項目名' : 'タスク名'
+  const temporary = Boolean(mail || appending || pasted || (personal && teamView))
+  const modes: Array<{ kind: Kind; label: string; hint: string }> = [
+    { kind: 'task', label: 'タスク', hint: '新しいタスクを作ります' },
+    ...(!mail ? [{ kind: 'list' as const, label: 'ToDoリスト', hint: '新しいToDoリストを作ります' }] : []),
+    ...(appending || options.length || pinned ? [{ kind: 'item' as const, label: 'リストに追加', hint: '既存のToDoリストに項目を追加します' }] : [])
+  ]
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
   const mountedRef = useRef(true)
@@ -130,12 +179,13 @@ export function QuickAddModal({
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const duePresets = useMemo(buildDuePresets, [])
 
-  const isDateRangeInvalid = useMemo(() => (
-    Boolean(startDate && dueDate && startDate > dueDate)
-  ), [dueDate, startDate])
-
-  const titles = title.split(/\r?\n/).map((value) => value.trim()).filter(Boolean)
-  const canSubmit = titles.length > 0 && !isDateRangeInvalid && !submitting
+  const isDateRangeInvalid = !appending && (mail
+    ? Boolean(captureStart && mailDue && captureStart > mailDue)
+    : Boolean(startDate && dueDate && startDate > dueDate))
+  const linkInvalid = Boolean(mail && !validMailLink(mail.link))
+  const titles = mail ? [mail.title.trim()].filter(Boolean) : splitTitles(title)
+  const blocked = isDateRangeInvalid || submitting || linkInvalid || (appending && !destination)
+  const canSubmit = titles.length > 0 && !blocked
   const [titleRequiredShown, setTitleRequiredShown] = useState(false)
   const titleMissing = titleRequiredShown && titles.length === 0
 
@@ -144,11 +194,38 @@ export function QuickAddModal({
   }, [])
 
   useEffect(() => {
+    if (pasted || (teamView && personal)) return
     try {
-      if (title || description || memo) window.localStorage.setItem(draftKey, JSON.stringify({ title, description, memo, personal }))
+      if (taskTitle || description || memo) window.localStorage.setItem(draftKey, JSON.stringify({ title: taskTitle, description, memo, personal }))
       else window.localStorage.removeItem(draftKey)
     } catch { /* 保存できない環境でも入力と追加は使える */ }
-  }, [description, draftKey, memo, personal, title])
+  }, [description, draftKey, memo, personal, taskTitle, pasted, teamView])
+
+  const changeKind = (next: Kind): void => {
+    if (next !== kind && mail) setMail({ ...mail, includeText: false })
+    setKind(next)
+    setTitleRequiredShown(false)
+    setSubmitError(null)
+  }
+
+  const pin = (value: string): void => {
+    try {
+      if (value) window.localStorage.setItem(pinKey, value)
+      else window.localStorage.removeItem(pinKey)
+      setPinned(value)
+    } catch { onShowToast('この端末に追加先を保存できませんでした', 'error') }
+  }
+
+  const toggleMail = (text = ''): void => {
+    if (listMode) changeKind('task')
+    setMail(mail ? null : makeMailDraft(text, teamView))
+    setMailPersonal(true)
+    setMailAssignee(userId)
+    setMailDue('')
+    setTitleRequiredShown(false)
+    setSubmitError(null)
+    inputRef.current?.focus()
+  }
 
   // 追加の応答が遅いとき（不安定な LAN）は、待たずに閉じられるようにする。閉じても書いた内容は下書きに残る
   const [slowSubmit, setSlowSubmit] = useState(false)
@@ -160,10 +237,11 @@ export function QuickAddModal({
 
   const requestClose = async (): Promise<void> => {
     if (submittingRef.current) {
-      if (slowSubmit && await confirmAction('追加の応答を待たずに閉じますか？\n追加されたかどうかは、一覧で確かめてください。書いた内容は下書きに残ります。', { confirmLabel: '待たずに閉じる', cancelLabel: '待つ' })) onClose()
+      if (slowSubmit && await confirmAction('追加の応答を待たずに閉じますか？\n追加されたかどうかは、一覧で確かめてください。' + (temporary ? 'この入力は下書きに残りません。' : '書いた内容は下書きに残ります。'), { confirmLabel: '待たずに閉じる', cancelLabel: '待つ' })) onClose()
       return
     }
-    if ((title.trim() || description.trim() || memo.trim()) && !(await confirmAction('入力中の内容があります。閉じますか？\n下書きは次回まで保存されます。', { confirmLabel: '閉じる', cancelLabel: '入力を続ける' }))) return
+    const dirty = title.trim() || mail?.text || mail?.link || (!appending && !mail && (description.trim() || memo.trim()))
+    if (dirty && !(await confirmAction('入力中の内容があります。閉じますか？\n' + (temporary ? 'この入力は下書きに残りません。' : '下書きは次回まで保存されます。'), { confirmLabel: '閉じる', cancelLabel: '入力を続ける' }))) return
     onClose()
   }
 
@@ -176,13 +254,14 @@ export function QuickAddModal({
 
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [description, memo, onClose, title, slowSubmit])
+  }, [description, memo, onClose, title, slowSubmit, temporary, mail, appending])
 
   const applyTemplate = (name: string): void => {
     const template = templates.find((item) => item.name === name)
     setSelectedTemplateName(name)
     if (!template) { setTemplateSubTasks([]); return }
-    setTitle(template.todo.title ?? '')
+    setTaskTitle(template.todo.title ?? '')
+    setPasted(false)
     setDescription(template.todo.description ?? '')
     setMemo(template.todo.memo ?? '')
     setCategoryId(template.todo.category_id ?? '')
@@ -191,7 +270,7 @@ export function QuickAddModal({
     setPriority(template.todo.priority ?? 3)
     setStartDate(template.todo.start_date ?? '')
     setDueDate(template.todo.due_date ?? '')
-    setListMode(Boolean(template.todo.list_mode))
+    changeKind(template.todo.list_mode ? 'list' : 'task')
     setPersonal(Boolean(template.todo.is_personal))
     setTemplateSubTasks(template.subTasks ?? [])
     if (template.todo.description || template.todo.memo || (template.todo.priority ?? 3) !== 3) setShowDetails(true)
@@ -212,36 +291,81 @@ export function QuickAddModal({
     const remainingTitles = [...titles]
     const created: Todo[] = []
     try {
-      for (const nextTitle of titles) {
+      if (appending && destination) {
+        for (const itemTitle of titles) {
+          if (!mountedRef.current) return
+          if (!currentDestination.current || listTarget(currentDestination.current) !== target) {
+            throw new Error('追加先の状態が変わりました。リストを選び直してください。')
+          }
+          const item = await window.api.subtaskCreate(destination.id, {
+            title: itemTitle,
+            description: mail ? mailDescription(mail) : '',
+            assignee_id: userId,
+            start_date: captureStart || null,
+            due_date: null,
+            expected_list_personal: Boolean(destination.is_personal)
+          })
+          remainingTitles.shift()
+          if (!mail) setItemTitle(remainingTitles.join('\n'))
+          onListItemAdded(item)
+        }
+        onListAdded(destination, titles.length)
+      } else if (mail) {
+        // 通常のタスクで編集中の下書き、担当の絞り込み、テンプレートを持ち込まない。
         const todo = await onAdd({
-          title: nextTitle,
-          description: description.trim(),
-          memo: memo.trim(),
-          category_id: categoryId || null,
-          assignee_id: assigneeId,
-          // ToDoリストは作ったときから使い始めるので、未着手のままにしない
-          status: listMode && status === 'not_started' ? 'active' : status,
-          priority,
-          start_date: startDate || null,
-          due_date: dueDate || null,
-          recurrence: listMode ? null : recurrence,
-          list_mode: listMode ? 1 : 0,
-          is_personal: personal ? 1 : 0
+          title: titles[0],
+          description: mailDescription(mail),
+          assignee_id: mailPersonal ? userId : mailAssignee,
+          is_personal: mailPersonal ? 1 : 0,
+          start_date: captureStart || null,
+          due_date: mailDue || null
         })
-        created.push(todo)
-        remainingTitles.shift()
-        setTitle(remainingTitles.join('\n'))
-        for (const subTask of templateSubTasks) await window.api.subtaskCreate(todo.id, subTask)
+        onAdded?.([todo])
+      } else {
+        for (const nextTitle of titles) {
+          const todo = await onAdd({
+            title: nextTitle,
+            description: description.trim(),
+            memo: memo.trim(),
+            category_id: categoryId || null,
+            assignee_id: assigneeId,
+            // ToDoリストは作ったときから使い始めるので、未着手のままにしない
+            status: listMode && status === 'not_started' ? 'active' : status,
+            priority,
+            start_date: startDate || null,
+            due_date: dueDate || null,
+            recurrence: listMode ? null : recurrence,
+            list_mode: listMode ? 1 : 0,
+            is_personal: personal ? 1 : 0
+          })
+          created.push(todo)
+          remainingTitles.shift()
+          setTaskTitle(remainingTitles.join('\n'))
+          for (const subTask of templateSubTasks) await window.api.subtaskCreate(todo.id, subTask)
+        }
+        setTaskTitle('')
+        setDescription('')
+        setMemo('')
+        setPasted(false)
+        setRestoredDraft(false)
+        try { window.localStorage.removeItem(draftKey) } catch { /* 下書き保存が無効な端末 */ }
+        onAdded?.(created)
       }
-      setTitle('')
-      setDescription('')
-      setMemo('')
-      onAdded?.(created)
-      if (keepOpen) inputRef.current?.focus()
+      if (mail) {
+        setMail(makeMailDraft('', teamView))
+        setMailPersonal(true)
+        setMailAssignee(userId)
+        setMailDue('')
+        setCaptureStart('')
+      }
+      setTitleRequiredShown(false)
+      if (keepOpen) window.setTimeout(() => inputRef.current?.focus(), 0)
       else onClose()
     } catch (error) {
       const detail = error instanceof Error ? error.message : '追加できませんでした'
-      const message = created.length > 0
+      const message = appending && remainingTitles.length < titles.length
+        ? `${titles.length - remainingTitles.length}件は追加済みです。未追加の名前だけ残しています。${detail}`
+        : created.length > 0
         ? remainingTitles.length > 0
           ? `${created.length}件は追加済みです。未追加の名前だけ残しています。${detail}`
           : `タスクは追加済みですが、テンプレートの項目をすべて追加できませんでした。詳細画面で項目を確認してください。${detail}`
@@ -297,12 +421,61 @@ export function QuickAddModal({
         }}
       >
         <h2 id="quick-add-title" style={{ margin: '0 0 14px', fontSize: '1.08rem', color: 'var(--slate-200)' }}>
-          タスクを追加
+          {mail ? 'メールや選択文から1件追加' : appending ? 'ToDoリストに追加' : 'タスクを追加'}
         </h2>
 
         <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <fieldset disabled={submitting} style={{ border: 0, minWidth: 0, margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 12 }}>
-          {templates.length > 0 && (
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <div role="radiogroup" aria-label="種類" onKeyDown={(event) => {
+              if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
+              event.preventDefault()
+              const index = modes.findIndex((mode) => mode.kind === kind)
+              const step = event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 1
+              const next = event.key === 'Home' ? 0 : event.key === 'End' ? modes.length - 1 : (index + step + modes.length) % modes.length
+              changeKind(modes[next].kind)
+              event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]')[next]?.focus()
+            }} style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {modes.map((mode) => (
+                <button key={mode.kind} type="button" role="radio" tabIndex={kind === mode.kind ? 0 : -1} aria-checked={kind === mode.kind}
+                  onClick={() => { changeKind(mode.kind); inputRef.current?.focus() }} style={presetButtonStyle(kind === mode.kind)} title={mode.hint}>
+                  {mode.label}
+                </button>
+              ))}
+            </div>
+            <button type="button" onClick={() => toggleMail()} style={{ ...presetButtonStyle(Boolean(mail)), marginLeft: 'auto' }}>
+              {mail ? '通常入力に戻る' : 'メールから1件'}
+            </button>
+          </div>
+          {appending && (
+            <div>
+              <label htmlFor="quick-add-list" style={labelStyle}>追加先のToDoリスト</label>
+              <select id="quick-add-list" aria-label="追加先のToDoリスト" style={selectStyle} value={destination ? target : ''}
+                onChange={(event) => { setTarget(event.target.value); if (mail) setMail({ ...mail, includeText: false }); setSubmitError(null); inputRef.current?.focus() }}>
+                <option value="" disabled>リストを選択</option>
+                {options.map((list) => (
+                  <option key={list.id} value={listTarget(list)}>
+                    {list.title}{list.category_name ? ' ／ ' + list.category_name : ''}{list.is_personal ? '（自分だけ）' : userId ? '（チーム共有）' : ''}
+                  </option>
+                ))}
+              </select>
+              {destination ? (
+                <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginTop: 6, fontSize: 'var(--font-control)' }}>
+                  <span style={{ color: 'var(--slate-300)' }}>{destination.is_personal ? userId ? '自分と管理者に表示' : '報告・集計の対象外' : userId ? 'チーム全員に表示' : '個人用'}</span>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 4, marginLeft: 'auto' }}>
+                    <input type="checkbox" checked={pinned === target} onChange={(event) => pin(event.target.checked ? target : '')} />
+                    次回もここへ
+                  </label>
+                </div>
+              ) : (target || !options.length) && (
+                <div role="alert" style={{ marginTop: 6, color: 'var(--amber-300)', fontSize: 'var(--font-control)' }}>
+                  選択していたリストに追加できません。追加先を選び直してください。
+                  {pinned && <button type="button" style={presetButtonStyle(false)} onClick={() => { pin(''); setTarget('') }}>固定を解除</button>}
+                </div>
+              )}
+            </div>
+          )}
+          {!appending && !mail && templates.length > 0 && (
             <div>
               <label htmlFor="quick-add-template" style={labelStyle}>テンプレート</label>
               <select id="quick-add-template" value={selectedTemplateName} onChange={(event) => applyTemplate(event.target.value)} style={selectStyle}>
@@ -313,38 +486,56 @@ export function QuickAddModal({
           )}
 
           <div>
-            <label htmlFor="quick-add-input" style={labelStyle}>タスク名 <span style={{ color: 'var(--text-subtle)', fontWeight: 400 }}>（必須。ほかの欄は空でも追加できます）</span></label>
+            <label htmlFor="quick-add-input" style={labelStyle}>{nameLabel} <span style={{ color: 'var(--text-subtle)', fontWeight: 400 }}>
+              {mail ? '（貼り付けた件名または先頭行を編集できます）' : appending ? '（必須）' : '（必須。ほかの欄は空でも追加できます）'}
+            </span></label>
             <textarea
               id="quick-add-input"
               ref={inputRef}
               value={title}
-              onChange={(event) => setTitle(event.target.value)}
-              onKeyDown={(event) => {
-                // Enter で追加、Shift+Enter で改行。日本語変換の確定の Enter では追加しない
-                if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+              onPaste={(event) => {
+                const text = event.clipboardData.getData('text/plain')
+                if (mail) {
                   event.preventDefault()
-                  void submit()
+                  setMail(makeMailDraft(text, teamView))
+                } else if (!appending && /[\r\n]/.test(text)) setPasted(true)
+              }}
+              onChange={(event) => {
+                const value = event.target.value
+                if (mail) setMail({ ...mail, title: value.replace(/[\r\n]+/g, ' ') })
+                else if (appending) setItemTitle(value)
+                else {
+                  if (!value) setPasted(false)
+                  setTaskTitle(value)
                 }
               }}
-              placeholder="例: 見積書を作る"
+              onKeyDown={(event) => {
+                // Enter で追加、Shift+Enter で改行。日本語変換の確定の Enter では追加しない
+                if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
+                  event.preventDefault()
+                  if (!event.repeat) void submit()
+                }
+              }}
+              placeholder={mail ? 'メールや選択文をここに貼り付け' : appending ? '例: 型番を聞く' : '例: 見積書を作る'}
               aria-required="true"
               aria-invalid={titleMissing || undefined}
               aria-describedby={[titleMissing ? 'quick-add-title-error' : '', submitError ? 'quick-add-submit-error' : ''].filter(Boolean).join(' ') || undefined}
               rows={titles.length > 1 ? Math.min(6, titles.length + 1) : 2}
               style={{ ...selectStyle, fontSize: '1rem', resize: 'vertical', lineHeight: 1.5 }}
             />
-            {titleMissing && <div id="quick-add-title-error" role="alert" style={{ marginTop: 4, fontSize: 'var(--font-control)', color: 'var(--red-300)', fontWeight: 600 }}>タスク名を入力してください</div>}
+            {titleMissing && <div id="quick-add-title-error" role="alert" style={{ marginTop: 4, fontSize: 'var(--font-control)', color: 'var(--red-300)', fontWeight: 600 }}>{nameLabel}を入力してください</div>}
             {submitError && <div id="quick-add-submit-error" role="alert" style={{ marginTop: 8, padding: '10px 12px', borderRadius: 8, border: '1px solid var(--red-500)', background: 'var(--red-950)', color: 'var(--red-200)', fontSize: 'var(--font-control)', lineHeight: 1.6 }}>
               <strong>追加を完了できませんでした。</strong> {submitError}
-              {title.trim() && <div>入力は残っています。接続・保存状況を確認してから「追加」で再試行できます。</div>}
+              {title.trim() && <div>入力は残っています。追加先で保存状況を確認してから「追加」で再試行できます。</div>}
             </div>}
-            {restoredDraft && (
+            {!appending && !mail && restoredDraft && (
               <div role="status" style={{ marginTop: 4, display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.72rem', color: 'var(--amber-300)' }}>
                 前回の書きかけを戻しました
                 <button
                   type="button"
                   onClick={() => {
-                    setTitle('')
+                    setTaskTitle('')
+                    setPasted(false)
                     setDescription('')
                     setMemo('')
                     setRestoredDraft(false)
@@ -359,28 +550,63 @@ export function QuickAddModal({
               </div>
             )}
             <div style={{ marginTop: 4, fontSize: '0.7rem', color: 'var(--text-subtle)' }}>
-              Enter で追加・Shift+Enter で改行。複数行にすると1行ずつ別のタスクになります
-              {titles.length > 1 && <span style={{ color: 'var(--blue-300)', fontWeight: 700 }}>（{titles.length}件）</span>}
+              {mail ? 'Enter で1件追加。貼り付けた内容は下書きに残りません。' : 'Enter で追加・Shift+Enter で改行。複数行は1行ずつ追加します。'}
+              {titles.length > 1 && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
+                  <strong style={{ color: 'var(--blue-300)' }}>行ごとに{titles.length}件</strong>
+                  <button type="button" onClick={() => toggleMail(title)} style={presetButtonStyle(false)}>1件にまとめる</button>
+                </div>
+              )}
             </div>
           </div>
 
+          {(appending || mail) ? (
+            <>
+              {mail && <>
+                {!appending && <>
+                  <label>
+                    <input type="checkbox" checked={mailPersonal} onChange={(event) => { setMailPersonal(event.target.checked); setMail({ ...mail, includeText: false }) }} />
+                    {users.length ? ' 自分だけ（自分と管理者に表示）' : ' 自分だけ（報告・集計の対象外）'}
+                  </label>
+                  {users.length > 0 && !mailPersonal && (
+                    <div>
+                      <span style={labelStyle}>チーム全員に表示・担当者</span>
+                      <AssigneePicker label="担当者" users={users} value={mailAssignee} onChange={setMailAssignee} />
+                    </div>
+                  )}
+                </>}
+                {!teamView && (mail.text || mail.includeText) && <>
+                  <label>
+                    <input type="checkbox" checked={mail.includeText} onChange={(event) => setMail({ ...mail, includeText: event.target.checked })} />
+                    貼り付けた原文も説明に含める
+                  </label>
+                  {mail.includeText && <textarea aria-label="説明に含める原文" rows={4} style={selectStyle}
+                    value={mail.text} onChange={(event) => setMail({ ...mail, text: event.target.value })} />}
+                </>}
+                <label style={labelStyle}>元メールのリンク（任意）
+                  <input type="url" value={mail.link} style={selectStyle} placeholder="https://…"
+                    aria-invalid={linkInvalid} onChange={(event) => setMail({ ...mail, link: event.target.value })} />
+                </label>
+                {linkInvalid && <span role="alert">http または https のリンクを入力してください。</span>}
+                {users.length > 0 && (appending ? destination && !destination.is_personal : !mailPersonal) && (
+                  <span role="status" style={{ color: 'var(--amber-300)' }}>件名や説明、リンクをチームに共有してよいか確認してください。</span>
+                )}
+              </>}
+              <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+                <label style={labelStyle}>開始日（任意）
+                  <input type="date" value={captureStart} onChange={(event) => setCaptureStart(event.target.value)} style={selectStyle} />
+                </label>
+                <button type="button" style={{ ...presetButtonStyle(Boolean(captureStart)), alignSelf: 'end' }} onClick={() => setCaptureStart(captureStart ? '' : toDateKey(new Date()))}>{captureStart ? '日付なし' : '今日から'}</button>
+                {!appending && <label style={labelStyle}>期限（任意）
+                  <input type="date" value={mailDue} onChange={(event) => setMailDue(event.target.value)} style={selectStyle} />
+                </label>}
+              </div>
+              {appending && !captureStart && <span style={{ color: 'var(--text-subtle)', fontSize: 'var(--font-control)' }}>日付なしでリストに保存します。「今日やること」には表示されません。</span>}
+              {isDateRangeInvalid && <span role="alert">期限が開始日より前になっています。</span>}
+            </>
+          ) : <>
           <div>
-            <span style={labelStyle}>種類</span>
-            <div role="radiogroup" aria-label="種類" onKeyDown={(event) => {
-              if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
-              event.preventDefault()
-              const next = event.key === 'Home' ? false : event.key === 'End' ? true : !listMode
-              setListMode(next)
-              event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]')[next ? 1 : 0]?.focus()
-            }} style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-              <button type="button" role="radio" tabIndex={listMode ? -1 : 0} aria-checked={!listMode} onClick={() => setListMode(false)} style={presetButtonStyle(!listMode)} title="開始日と期限を決めて進め、終わったら完了にします">
-                タスク
-              </button>
-              <button type="button" role="radio" tabIndex={listMode ? 0 : -1} aria-checked={listMode} onClick={() => setListMode(true)} style={presetButtonStyle(listMode)} title="毎日・毎週のチェックや細かいやることをまとめるリストです">
-                ToDoリスト
-              </button>
-            </div>
-            <label style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 8 }}>
+            <label style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
               <input type="checkbox" checked={personal} onChange={(event) => setPersonal(event.target.checked)} />
               {users.length > 0 ? '自分だけ（自分と管理者に表示。報告・集計の対象外）' : '自分だけ（報告・集計の対象外）'}
             </label>
@@ -544,6 +770,7 @@ export function QuickAddModal({
             </div>
           )}
 
+          </>}
           {/* 「詳しく設定」を開いて小窓が長くなっても、追加・キャンセルは下に見えたままにする */}
           <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', alignItems: 'center', marginTop: 2, flexWrap: 'wrap', position: 'sticky', bottom: -20, margin: '2px -20px -20px', padding: '10px 20px 16px', background: 'var(--slate-800)', borderTop: '1px solid var(--slate-700)', borderRadius: '0 0 12px 12px', zIndex: 1 }}>
             <label style={{ marginRight: 'auto', display: 'flex', alignItems: 'center', gap: 6, color: 'var(--slate-400)', fontSize: '0.78rem', cursor: 'pointer' }}>
@@ -569,7 +796,7 @@ export function QuickAddModal({
             </button>
             <button
               type="submit"
-              disabled={submitting || isDateRangeInvalid}
+              disabled={blocked}
               aria-disabled={!canSubmit || undefined}
               style={{
                 padding: '8px 16px',
@@ -610,5 +837,3 @@ function presetButtonStyle(active: boolean): React.CSSProperties {
     whiteSpace: 'nowrap'
   }
 }
-
-import { confirmAction } from '../lib/confirm'

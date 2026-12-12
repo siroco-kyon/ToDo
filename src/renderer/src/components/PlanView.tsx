@@ -2,6 +2,9 @@
 import type { AddDailyPlanItemOptions, DailyPlanItem, Todo, UpdateDailyPlanItemInput } from '../types'
 import { checklistBadgeText, hasRemainingToday, type ChecklistSummary } from '../lib/todoList'
 import { dataInk } from '../lib/theme'
+import { formatShortDate } from '../lib/dueDate'
+import { dueHoldReviews, setHoldReviewDate, type ReviewUserId } from '../lib/holdReview'
+import { useHoldReviewRevision } from './HoldReview'
 
 // 優先度の表記（ほかの画面の「低・中・高」とそろえる）
 const PRIORITY_LABELS: Record<number, string> = { 1: '最低', 2: '低', 3: '中', 4: '高', 5: '最高' }
@@ -10,6 +13,7 @@ interface Props {
   date: string
   planItems: DailyPlanItem[]
   todos: Todo[]
+  currentUserId: ReviewUserId
   runningTodoId: string | null
   onSelectTodo: (id: string) => void
   onAddTodo: (todoId: string, options?: AddDailyPlanItemOptions) => Promise<DailyPlanItem>
@@ -639,10 +643,47 @@ function UnscheduledCard({
     </div>
   )
 }
+function HoldReviewList({ todos, currentUserId, date, onSelectTodo, onShowToast }:
+  Pick<Props, 'todos' | 'currentUserId' | 'date' | 'onSelectTodo' | 'onShowToast'>
+): React.JSX.Element | null {
+  const revision = useHoldReviewRevision()
+  const today = getTodayKey()
+  const reviews = useMemo(() => dueHoldReviews(todos, currentUserId, date, today), [todos, currentUserId, date, today, revision])
+  if (!reviews.length) return null
+
+  const changeReview = (todo: Todo, next: string | null): void => {
+    if (setHoldReviewDate(todo, currentUserId, next)) {
+      onShowToast?.(next ? '再確認日を明日に延期しました' : '再確認日を解除しました')
+    } else {
+      onShowToast?.('この端末に再確認日を保存できませんでした', 'error')
+    }
+  }
+  return (
+    <Section title={`保留中の再確認（${reviews.length}件）`} subtitle="タスク名から再開や日付の変更ができます。">
+      <div style={{ display: 'grid', gap: 10 }}>
+        {reviews.map(({ todo, date: reviewDate }) => (
+          <div key={todo.id} style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+            <button type="button" onClick={() => onSelectTodo(todo.id)}
+              style={{ flex: '1 1 140px', minWidth: 0, textAlign: 'left', overflowWrap: 'anywhere', cursor: 'pointer', background: 'none', border: 0, padding: 0, color: 'var(--blue-300)', fontSize: 'var(--font-control)', fontWeight: 700 }}>
+              {todo.title}
+            </button>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <time dateTime={reviewDate} style={{ color: 'var(--purple-300)', fontSize: 'var(--font-caption)' }}>{reviewDate === today ? '今日' : formatShortDate(reviewDate)}</time>
+              <button type="button" aria-label={`「${todo.title}」の再確認を明日に延期`} onClick={() => changeReview(todo, shiftDateKey(getTodayKey(), 1))} style={miniActionBtn('var(--purple-950)', 'var(--purple-300)')}>明日へ</button>
+              <button type="button" aria-label={`「${todo.title}」の再確認日を解除`} onClick={() => changeReview(todo, null)} style={miniActionBtn('var(--slate-800)', 'var(--slate-300)')}>解除</button>
+            </span>
+          </div>
+        ))}
+      </div>
+    </Section>
+  )
+}
+
 export function PlanView({
   date,
   planItems,
   todos,
+  currentUserId,
   runningTodoId,
   onSelectTodo,
   onAddTodo,
@@ -1755,6 +1796,7 @@ export function PlanView({
           </Section>
         </div>
         <div style={{ flex: '0.9 1 270px', display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}>
+          <HoldReviewList todos={todos} currentUserId={currentUserId} date={date} onSelectTodo={onSelectTodo} onShowToast={onShowToast} />
           <Section title="時刻が未定のタスク" subtitle="まだ時刻を決めていないタスクです。ドラッグかクリックで時間割に置けます。">
             <div role="status" style={addedNotice ? { marginBottom: 10, padding: '6px 10px', borderRadius: 8, background: 'var(--green-950)', border: '1px solid var(--green-700)', color: 'var(--green-200)', fontSize: '0.78rem', lineHeight: 1.5 } : { position: 'fixed', top: 0, left: 0, width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>
               {addedNotice}

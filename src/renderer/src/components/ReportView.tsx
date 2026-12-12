@@ -639,12 +639,13 @@ function dueChangeText(summary: ChangeSummary): string | null {
   // （過去の期間を選んだとき、その後の変更と混ぜないため）
   const first = summary.dueChanges[0].old_value
   const end = summary.dueChanges[summary.dueChanges.length - 1].new_value
-  const route = `${formatShortDate(first)} → ${formatShortDate(end)}`
+  const reason = summary.dueChanges.some((change) => change.change_reason === 'dependency') ? '・依存関係で連動' : ''
+  const route = `${formatShortDate(first)} → ${formatShortDate(end)}${reason}`
   if (summary.postponedCount > 0) return `延期${summary.postponedCount}回（${route}）`
   // 入れてから外した・変えてから戻したなど、期間の始めと同じ期限に戻っているなら出さない
   if ((first?.slice(0, 10) ?? null) === (end?.slice(0, 10) ?? null)) return null
   if (first && end && end.slice(0, 10) < first.slice(0, 10)) return `前倒し（${route}）`
-  if (!first && end) return `期限を設定（${formatShortDate(end)}）`
+  if (!first && end) return `期限を設定（${formatShortDate(end)}${reason}）`
   if (first && !end) return `期限を外した（${formatShortDate(first)} → なし）`
   return `期限を変更（${route}）`
 }
@@ -2869,21 +2870,6 @@ const myDoneStyle: React.CSSProperties = {
   background: 'var(--green-950)',
   color: 'var(--green-200)',
   fontSize: 'var(--font-control)'
-}
-
-const jumpChipStyle: React.CSSProperties = {
-  display: 'inline-flex',
-  alignItems: 'center',
-  gap: 5,
-  padding: '3px 9px',
-  borderRadius: 999,
-  border: '1px solid var(--slate-700)',
-  background: 'var(--c-0b1220)',
-  color: 'var(--slate-200)',
-  cursor: 'pointer',
-  fontSize: 'var(--font-caption)',
-  fontWeight: 700,
-  whiteSpace: 'nowrap'
 }
 
 function collapseButtonStyle(collapsed: boolean): React.CSSProperties {

@@ -14,12 +14,28 @@ module.exports = function checkTaskData(api) {
   assert.deepEqual(bar('C'), ['2026-10-07', '2026-10-11'])
   assert.deepEqual(bar('D'), ['2026-10-12', '2026-10-13'], '全前工程の更新後に合流先を計算する')
   assert.deepEqual(bar('E'), ['2026-10-14', '2026-10-14'])
+  const changes = () => api.getTodoChangesByRange('2000-01-01', '2099-12-31')
+  const root = api.getTodoChangeHistory(tasks.A.id)[0]
+  assert.ok(root.operation_id)
+  assert.equal(root.change_reason, 'direct')
+  const batch = changes().filter((entry) => entry.operation_id === root.operation_id)
+  assert.equal(batch.length, 9, '起点の期限と後続4件の開始日・期限を記録する')
+  for (const key of ['B', 'C', 'D', 'E']) {
+    const moved = batch.filter((entry) => entry.todo_id === tasks[key].id)
+    assert.deepEqual(moved.map((entry) => entry.field).sort(), ['due_date', 'start_date'], '合流先も重複しない')
+    assert.ok(moved.every((entry) => entry.change_reason === 'dependency'))
+    assert.equal(moved.find((entry) => entry.field === 'due_date').new_value, bar(key)[1])
+  }
   api.updateTodoDependency(dependencies[3].id, 2)
   assert.deepEqual(bar('D'), ['2026-10-14', '2026-10-15'])
   assert.deepEqual(bar('E'), ['2026-10-16', '2026-10-16'])
   api.deleteTodoDependency(dependencies[3].id)
   assert.deepEqual(bar('D'), ['2026-10-08', '2026-10-09'])
   assert.deepEqual(bar('E'), ['2026-10-10', '2026-10-10'])
+  const dueHistory = api.getTodoChangeHistory(tasks.D.id).filter((entry) => entry.field === 'due_date')
+  assert.deepEqual(dueHistory.map((entry) => entry.new_value), ['2026-10-09', '2026-10-15', '2026-10-13', '2026-10-08', '2026-10-04'])
+  assert.equal(new Set(dueHistory.map((entry) => entry.operation_id)).size, 5, '依存追加、待機日数の変更と依存解除は別操作')
+  assert.ok(dueHistory.every((entry) => entry.change_reason === 'dependency'))
   const untouched = api.createTodo({ title: '無関係なタスク', start_date: '2026-11-01', due_date: '2026-11-02' })
   api.updateTodo(tasks.A.id, { due_date: '2026-10-10' })
   assert.equal(api.getTodoById(untouched.id).due_date, '2026-11-02')
@@ -88,6 +104,11 @@ module.exports = function checkTaskData(api) {
     assert.throws(() => api.createSubTask(parent.id, { title: '失敗する追加', due_date: '2026-10-31' }), /fixture failure/)
     assert.equal(api.getSubTasksByTodo(parent.id).length, 1)
   } finally { api.getDb().exec('DROP TRIGGER fail_parent_due') }
+  assert.equal(changes().some((entry) => entry.subtask_id === rollbackChild.id), false, '失敗した変更の履歴も残さない')
+  api.updateSubTask(rollbackChild.id, { due_date: '2026-10-31' })
+  const extension = api.getTodoChangeHistory(parent.id)[0]
+  assert.equal(extension.change_reason, 'subtask')
+  assert.equal(changes().find((entry) => entry.subtask_id === rollbackChild.id).operation_id, extension.operation_id)
 
   const toDelete = api.createTodo({ title: '削除途中の失敗', status: 'active' })
   const deletingChild = api.createSubTask(toDelete.id, { title: '残す子' })

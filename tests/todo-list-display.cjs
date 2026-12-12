@@ -12,6 +12,30 @@ const sandbox = { module: { exports: {} }, Date }
 vm.runInNewContext(bundle, sandbox)
 const lib = sandbox.module.exports
 
+const capture = { module: { exports: {} }, URL }
+vm.runInNewContext(buildSync({
+  entryPoints: [path.join(__dirname, '../src/renderer/src/lib/quickAdd.ts')],
+  bundle: true, write: false, format: 'cjs', platform: 'node'
+}).outputFiles[0].text, capture)
+const quick = capture.module.exports
+const raw = 'To: member\r\nSubject: Review\r\n\r\nPrivate text'
+const mail = quick.makeMailDraft(raw, false)
+assert.equal(mail.title, 'Review')
+assert.equal(quick.mailDescription(mail), '')
+assert.equal(quick.mailDescription({ ...mail, includeText: true }), raw)
+assert.equal(quick.makeMailDraft(raw, true).text, '')
+assert.equal(quick.makeMailDraft('確認依頼\n> 件名: 引用', false).title, '確認依頼')
+assert.equal(quick.makeMailDraft('宛先：担当者\n-----Original Message-----\nSubject: 過去の件名', false).title, '')
+assert.equal(quick.validMailLink('https://example.org/mail/1'), true)
+assert.equal(quick.validMailLink('https://user:password@example.org/'), false)
+assert.equal(quick.validMailLink('file:///local'), false)
+const personalList = { id: 'p', list_mode: 1, status: 'active', is_personal: 1, personal_owner_id: 'member' }
+assert.equal(quick.canAppend(personalList, 'member', false), true)
+assert.equal(quick.canAppend(personalList, 'member', true), false)
+assert.equal(quick.canAppend(personalList, 'admin', false), false)
+assert.notEqual(quick.pinnedListKey('member'), quick.pinnedListKey('admin'))
+assert.notEqual(quick.listTarget(personalList), quick.listTarget({ ...personalList, is_personal: 0 }))
+
 // 表記
 assert.equal(lib.repeatLabel({ recurrence: 'daily', recurrence_workdays: 0, recurrence_day: null }), '毎日')
 assert.equal(lib.repeatLabel({ recurrence: 'daily', recurrence_workdays: 1, recurrence_day: null }), '平日')
