@@ -16,6 +16,8 @@ async function main() {
       import { createRoot } from 'react-dom/client'
       import { flushSync } from 'react-dom'
       import { GanttView } from './src/renderer/src/components/GanttView'
+      import './src/renderer/src/styles/theme.css'
+      import './src/renderer/src/styles/gantt-neumorphic.css'
       const RealDate = Date
       window.Date = class extends RealDate { constructor(...args) { super(...(args.length ? args : ['2026-10-09T03:00:00Z'])) } static now() { return RealDate.parse('2026-10-09T03:00:00Z') } }
       const makeTodo = (id, title, start_date, due_date, sort_order) => ({id,title,start_date,due_date,sort_order,
@@ -25,7 +27,7 @@ async function main() {
       window.rows = [makeTodo('A','バー検査','2026-01-01','2027-12-31',0), makeTodo('B','他の予定','2026-10-01','2026-10-10',1)]
       window.listeners = new Set(); window.updates = []; window.held = []; window.holdSubtasks = false
       window.api = { subtaskGetAll: () => window.holdSubtasks ? new Promise(resolve => window.held.push(resolve)) : Promise.resolve([]),
-        todoDependencyGetAll: async () => [], progressNoteGetByRange: async () => [],
+        todoDependencyGetAll: async () => window.edges ?? [], progressNoteGetByRange: async () => [],
         progressNoteGetOpenDiscussions: async () => [], progressNoteGetLastActivity: async () => [],
         todoGetAll: async () => window.rows,
         onDataChanged: (callback) => { window.listeners.add(callback); return () => window.listeners.delete(callback) } }
@@ -38,7 +40,7 @@ async function main() {
           window.updates.push({id,data}); flushSync(() => setRows(window.rows))
           if (notify) for (const callback of window.listeners) callback('todo')
         }
-        return <GanttView todos={rows} categories={[]} onSelectTodo={() => {}}
+        return <GanttView todos={rows} categories={[]} currentUserId={null} onSelectTodo={() => {}}
           onUpdateTodo={async (id,data) => window.update(id,data,true)}/>
       }
       window.mount = (snapshot) => {
@@ -53,6 +55,14 @@ async function main() {
       window.scrollChart = (left) => { const e=window.chart(); e.scrollLeft=left; e.dispatchEvent(new Event('scroll')); }
       window.click = text => { const e=Array.from(document.querySelectorAll('button')).find(e=>e.textContent===text); if(!e) throw new Error('Missing button '+text);e.click() }
       window.flush = () => flushSync(() => {})
+      window.inspectGrip = () => {
+        const el=window.grip=document.querySelector('.hakobi-column-resize')
+        const rect=el.getBoundingClientRect()
+        const x=rect.left+1, y=rect.top+rect.height/2
+        return {width:rect.width, x, hit:document.elementFromPoint(x,y)===el,
+          background:getComputedStyle(el).backgroundColor, line:getComputedStyle(el,'::before').width,
+          column:Number(el.getAttribute('aria-valuenow'))}
+      }
       window.resizeBar = (edge, delta) => {
         const bar=Array.from(document.querySelectorAll('div')).find(e=>e.title.includes('バー検査')&&e.style.cursor==='grab')
         if (!bar) throw new Error('Missing task bar')
@@ -65,7 +75,7 @@ async function main() {
     outfile: path.join(temporary, 'renderer.js'), bundle: true, platform: 'browser', format: 'iife',
     define: { 'process.env.NODE_ENV': '"development"' }
   })
-  fs.writeFileSync(path.join(temporary, 'index.html'), '<!doctype html><html><body style="margin:0"><div id="root"></div><script src="renderer.js"></script></body></html>')
+  fs.writeFileSync(path.join(temporary, 'index.html'), '<!doctype html><html><head><link rel="stylesheet" href="renderer.css"></head><body style="margin:0"><div id="root"></div><script src="renderer.js"></script></body></html>')
   const runner = path.join(temporary, 'run.cjs')
   fs.writeFileSync(runner, `
     const assert = require('node:assert/strict')
@@ -80,7 +90,7 @@ async function main() {
     const settle = async () => { await delay(80);await js('window.flush()');await delay(80) }
     const until = async (expression, label) => {
       const deadline=Date.now()+8000
-      while (!await js(expression)) { if(Date.now()>deadline) throw new Error(label+': '+await js('document.body.innerText'));await delay(30) }
+      while (!await js(expression)) { if(Date.now()>deadline) throw new Error(label+': '+await js('document.body.innerText.slice(0,500)'));await delay(30) }
     }
     const snapshot = () => js('window.snapshot()')
     const click = async text => { await js('window.click('+JSON.stringify(text)+')');await settle() }
@@ -103,6 +113,34 @@ async function main() {
       await js('window.scrollChart(410*window.snapshot().unitWidth+11);void(window.originalChart=window.chart())');await settle()
       const future=await snapshot()
       assert.ok(future.leftDate>'2027-01-01','Fixture must view a future date away from today: '+JSON.stringify(future)+' geometry '+await js('JSON.stringify({left:window.chart().scrollLeft,width:window.chart().scrollWidth,client:window.chart().clientWidth})'))
+      // The visible divider is thin, but even the outer edge of the transparent hit area must resize the column.
+      const grip=await js('window.inspectGrip()')
+      assert.equal(grip.width,24)
+      assert.equal(grip.background,'rgba(0, 0, 0, 0)')
+      assert.equal(grip.line,'2px')
+      assert.ok(grip.hit)
+      // Forced colors previously painted the full hit area white over the adjacent label.
+      const debuggerClient=win.webContents.debugger
+      debuggerClient.attach('1.3')
+      try {
+        await debuggerClient.sendCommand('Emulation.setEmulatedMedia',{features:[{name:'forced-colors',value:'active'}]})
+        assert.ok(await js('matchMedia("(forced-colors: active)").matches'))
+        const forced=await js('window.inspectGrip()')
+        assert.equal(forced.background,grip.background)
+        assert.equal(forced.line,grip.line)
+      } finally {
+        await debuggerClient.sendCommand('Emulation.setEmulatedMedia',{features:[]})
+        debuggerClient.detach()
+      }
+      const columnWidth=()=>js('Number(window.grip.getAttribute("aria-valuenow"))')
+      await js('window.grip.dispatchEvent(new PointerEvent("pointerdown",{bubbles:true,clientX:'+grip.x+'}))');await settle()
+      assert.equal(await js('getComputedStyle(window.grip,"::before").width'),'4px')
+      await js('window.dispatchEvent(new PointerEvent("pointermove",{clientX:'+(grip.x+10)+'}))');await settle()
+      await js('window.dispatchEvent(new PointerEvent("pointerup"))');await settle()
+      assert.equal(await columnWidth(),grip.column+10)
+      assert.equal((await snapshot()).leftDate,future.leftDate,'Resizing a column preserves the date')
+      await js('window.grip.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowLeft",bubbles:true}))');await settle()
+      assert.equal(await columnWidth(),grip.column,'Keyboard resizing restores the original width')
       await drag('end',5)
       assert.equal((await snapshot()).leftDate,future.leftDate,'Extending the final task cannot return to today')
       assert.equal((await snapshot()).scrollLeft,future.scrollLeft,'Extending right range preserves horizontal offset')
@@ -147,9 +185,21 @@ async function main() {
       assert.equal((await snapshot()).leftDate,stored.leftDate,'Reopening restores saved dates')
       await js('window.unmount();window.mount('+JSON.stringify({...stored,unitWidth:undefined})+')')
       await until('Boolean(window.chart())&&window.snapshot()?.leftDate==="2027-03-12"','Legacy saved viewport was not restored')
+      await js('window.unmount(); window.edges=[{id:"AB",predecessor_todo_id:"A",successor_todo_id:"B",lag_days:0}];window.mount(null)')
+      await until('!!document.querySelector("[data-gantt-row-title]")','Task row not visible')
+      await js('document.querySelector("[data-gantt-row-title]").dispatchEvent(new FocusEvent("focusin",{bubbles:true}))')
+      await until('document.querySelectorAll("[data-related]").length===2','Related tasks not highlighted')
+      await js('window.update("A",{status:"on_hold",on_hold_since:"2026-10-09T00:00:00Z"})')
+      await until('!!document.querySelector("button[title=再確認日を設定]")','Missing hold review action')
+      await js('document.querySelector("button[title=再確認日を設定]").click()')
+      await until('!!document.querySelector("dialog[open]")','Hold review dialog not visible')
+      await js('Array.from(document.querySelectorAll("dialog button")).find(e=>e.innerText==="明日").click()')
+      await until('document.querySelector("dialog input").value==="2026-10-10"','Reminder date was not saved')
+      await js('document.querySelector("dialog").close()')
+      assert.equal(await js('window.rows.find(row=>row.id==="A").status'),'on_hold')
       assert.deepEqual(await js('window.unhandled'),[])
       await js('window.unmount()')
-      console.log('Gantt scroll regressions passed: real bar resize, range shifts, refresh, window resize, zoom, display units, explicit today and saved viewport')
+      console.log('Gantt scroll regressions passed: column resize, forced colors, real bar resize, range shifts, refresh, window resize, zoom, display units, explicit today and saved viewport')
       win.destroy();app.exit(0)
     }
     run().catch(error=>{console.error(error.stack||error);if(win&&!win.isDestroyed())win.destroy();app.exit(1)})

@@ -168,12 +168,12 @@ export function importDesktopDb(options: ImportOptions): ImportResult {
        VALUES (?, ?, ?, ?, ?, ?)`
     )
     const insertTodoChange = webDb.prepare(
-      `INSERT OR IGNORE INTO TodoChangeLogs (id, todo_id, user_id, field, old_value, new_value, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
+      `INSERT OR IGNORE INTO TodoChangeLogs (id, todo_id, user_id, field, old_value, new_value, created_at, operation_id, change_reason)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     const insertSubTaskChange = webDb.prepare(
-      `INSERT OR IGNORE INTO SubTaskChangeLogs (id, subtask_id, todo_id, user_id, field, old_value, new_value, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT OR IGNORE INTO SubTaskChangeLogs (id, subtask_id, todo_id, user_id, field, old_value, new_value, created_at, operation_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     const findSubTask = webDb.prepare('SELECT todo_id FROM SubTasks WHERE id = ?')
 
@@ -441,7 +441,8 @@ export function importDesktopDb(options: ImportOptions): ImportResult {
       }
       result.todoChanges += insertTodoChange.run(
         asText(change.id), todoId, targetUserId, asText(change.field), asStoredText(change.old_value),
-        asStoredText(change.new_value), asNullableText(change.created_at) ?? now
+        asStoredText(change.new_value), asNullableText(change.created_at) ?? now,
+        asNullableText(change.operation_id), asNullableText(change.change_reason)
       ).changes
     }
     for (const change of srcSubTaskChanges) {
@@ -454,7 +455,8 @@ export function importDesktopDb(options: ImportOptions): ImportResult {
       }
       result.subTaskChanges += insertSubTaskChange.run(
         asText(change.id), subTaskId, todoId, targetUserId, asText(change.field), asStoredText(change.old_value),
-        asStoredText(change.new_value), asNullableText(change.created_at) ?? now
+        asStoredText(change.new_value), asNullableText(change.created_at) ?? now,
+        asNullableText(change.operation_id)
       ).changes
     }
 

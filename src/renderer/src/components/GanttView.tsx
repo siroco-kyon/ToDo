@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Category, CreateSubTaskInput, ProgressNote, PublicUser, SubTask, Todo, TodoDependency, TodoStatus, UpdateSubTaskInput, UpdateTodoInput } from '../types'
 import { discussionBadgeStyle } from './ProgressNoteThread'
+import { HoldReviewDate } from './HoldReview'
+import { canReviewHold } from '../lib/holdReview'
 import { buildChecklistSummaries, checklistBadgeText } from '../lib/todoList'
 import { autoScrollNearEdge, dropPositionOf, moveIdBy, moveIdTo, type DropPosition } from '../lib/reorder'
 import { dataInk } from '../lib/theme'
@@ -12,6 +14,7 @@ interface Props {
   todos: Todo[]
   categories: Category[]
   users?: PublicUser[]
+  currentUserId?: string | null
   onSelectTodo: (id: string) => void
   onUpdateTodo: (id: string, data: UpdateTodoInput) => Promise<void>
   onReorderTodos?: (orderedIds: string[]) => Promise<void>
@@ -995,6 +998,7 @@ function GanttViewContent({
   todos,
   categories,
   users = [],
+  currentUserId,
   onSelectTodo,
   onUpdateTodo,
   onReorderTodos,
@@ -3094,6 +3098,30 @@ function GanttViewContent({
   const visibleDependencies = useMemo(() => (
     dependencies.filter((dependency) => todoById.has(dependency.predecessor_todo_id) && todoById.has(dependency.successor_todo_id))
   ), [dependencies, todoById])
+
+  const [reviewId, setReviewId] = useState<string | null>(null)
+  const reviewDialog = useRef<HTMLDialogElement>(null)
+  const reviewTodo = reviewId ? todoById.get(reviewId) : undefined
+  useEffect(() => {
+    if (reviewTodo && canReviewHold(reviewTodo, currentUserId)) reviewDialog.current?.showModal()
+    else setReviewId(null)
+  }, [reviewTodo, currentUserId])
+
+  const [focusedRow, setFocusedRow] = useState<string | null>(null)
+  const related = useMemo(() => {
+    const selected = focusedRow ?? focusTodoId
+    const rows = new Set<string>()
+    const lines = new Set<string>()
+    if (selected) {
+      for (const edge of visibleDependencies) {
+        if (edge.predecessor_todo_id !== selected && edge.successor_todo_id !== selected) continue
+        rows.add(edge.predecessor_todo_id)
+        rows.add(edge.successor_todo_id)
+        lines.add(edge.id)
+      }
+    }
+    return { rows, lines }
+  }, [focusedRow, focusTodoId, visibleDependencies])
   const setDependencySourceHandleRef = useCallback((todoId: string, node: HTMLDivElement | null): void => {
     if (node) dependencySourceHandleRefs.current.set(todoId, node)
     else dependencySourceHandleRefs.current.delete(todoId)
@@ -3298,6 +3326,17 @@ function GanttViewContent({
 
   return (
     <div className="tarbo-gantt" style={{ height: '100%', overflow: 'auto', padding: 10, display: 'flex', flexDirection: 'column', gap: 8, position: 'relative', background: GANTT_SURFACE, color: GANTT_TEXT }}>
+      {reviewTodo && canReviewHold(reviewTodo, currentUserId) && (
+        <dialog ref={reviewDialog} aria-labelledby="hold-review-title" onClose={() => setReviewId(null)}
+          onKeyDown={(event) => event.stopPropagation()}
+          style={{ background: 'var(--slate-900)', color: GANTT_TEXT, border: '1px solid var(--slate-700)', borderRadius: 10, maxWidth: 'min(90vw, 440px)' }}>
+          <h3 id="hold-review-title" style={{ marginTop: 0, overflowWrap: 'anywhere' }}>保留中の再確認　{reviewTodo.title}</h3>
+          <HoldReviewDate todo={reviewTodo} currentUserId={currentUserId} />
+          <form method="dialog" style={{ textAlign: 'right', marginTop: 16 }}>
+            <button style={toolButtonStyle(false)}>閉じる</button>
+          </form>
+        </dialog>
+      )}
       {/* 見出しは1段の道具バー。期間・単位・ズームの操作をここに出し、件数や凡例は表示設定の中へ */}
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginRight: 4 }}>
@@ -3834,7 +3873,7 @@ function GanttViewContent({
                             setLeftColumnWidths((previous) => ({ ...previous, [column.key]: width }))
                           }}
                           onPointerDown={(event) => beginLeftColumnResize(column.key, event)}
-                          style={leftColumnResizeHandleStyle(resizingLeftColumn?.column === column.key)}
+                          data-resizing={resizingLeftColumn?.column === column.key || undefined}
                           title={`${column.label}列の幅を変更（ドラッグ・← →。Shiftで大きく調整、Home/Endで最小/最大）`}
                         />
                       </div>
@@ -3890,11 +3929,11 @@ function GanttViewContent({
                         fill="none"
                         // SVG の属性では var() が効かないので、色は style で渡す
                         style={{ stroke: 'var(--amber-500)' }}
-                        strokeWidth="2"
+                        strokeWidth={related.lines.has(dependency.id) ? 3 : 2}
+                        opacity={related.lines.size && !related.lines.has(dependency.id) ? 0.35 : 0.92}
                         strokeLinecap="round"
                         strokeLinejoin="round"
                         markerEnd="url(#ganttDependencyArrow)"
-                        opacity="0.92"
                       />
                     ))}
                     {dependencyPreviewPath && (
@@ -4078,7 +4117,8 @@ function GanttViewContent({
                 const parentTitleWidth = (Array.from(parentTitleText).reduce((sum, char) => sum + (char.charCodeAt(0) < 0x2000 ? 7 : 11.5), 0) + 24) * Math.max(1, textScale)
                 // 期間の左に切れていて、見えている部分が名前より短いときも外に出す（「者・70%…」のように名前が欠けていた）
                 const clippedAtLeft = barLeft < settledScrollLeft && barEnd > settledScrollLeft && barEnd - settledScrollLeft < parentTitleWidth + 90
-                const parentLabelOutside = Boolean(displayedTodoBar && todoVisible && !todoOutsideRange && (barWidth < parentTitleWidth || clippedAtLeft))
+                const parentLabelOutside = Boolean(displayedTodoBar && todoVisible && !todoOutsideRange && (barWidth <= 56 || barWidth < parentTitleWidth || clippedAtLeft))
+                const progressInside = !listMode && !clippedAtLeft && barWidth >= 56 * Math.max(1, textScale)
                 const parentLabelLeft = discussionCount > 0
                   ? discussionMarkerLeft + 64
                   : overdueTail ? overdueTail.left + overdueTail.width + 8 : barEnd + 22
@@ -4108,6 +4148,9 @@ function GanttViewContent({
                     <div
                       className="tarbo-gantt-row"
                       data-gantt-todo-id={group.todo.id}
+                      data-related={related.rows.has(group.todo.id) || undefined}
+                      onFocus={() => setFocusedRow(group.todo.id)}
+                      onBlur={() => setFocusedRow(null)}
                       onDragOver={(event) => { void handleReorderDragOver(group.todo.id, event) }}
                       onDrop={(event) => { void handleReorderDrop(group.todo.id, event) }}
                       onDragEnd={() => {
@@ -4203,7 +4246,7 @@ function GanttViewContent({
                               // 保留中のタスクだけ紫の「再開」ボタンを常に出す。
                               // 保留していないタスクの「保留する」ボタンは、行にマウスを乗せたときだけ控えめに出す
                               <button
-                                className={[group.todo.status === 'on_hold' ? null : 'tarbo-gantt-hold-toggle', compactRowTools ? 'tarbo-gantt-compact-tool' : null].filter(Boolean).join(' ') || undefined}
+                                className={group.todo.status === 'on_hold' ? undefined : compactRowTools ? 'tarbo-gantt-hold-toggle tarbo-gantt-compact-tool' : 'tarbo-gantt-hold-toggle'}
                                 onClick={() => {
                                   const todo = group.todo
                                   const previousStatus = todo.status
@@ -4225,6 +4268,16 @@ function GanttViewContent({
                                 tabIndex={rowTabbable ? 0 : -1}
                                 style={{ ...subTaskAddButtonStyle(false), color: group.todo.status === 'on_hold' ? 'var(--purple-300)' : 'var(--slate-400)' }}
                               >{group.todo.status === 'on_hold' ? '▶' : <span aria-hidden="true" style={{ fontSize: '0.62em', letterSpacing: '-0.1em' }}>❚❚</span>}</button>
+                            )}
+                            {canReviewHold(group.todo, currentUserId) && (
+                              <button type="button" className="tarbo-gantt-compact-tool"
+                                onClick={() => setReviewId(group.todo.id)} tabIndex={rowTabbable ? 0 : -1}
+                                aria-label={`「${group.todo.title}」の再確認日を設定`} title="再確認日を設定"
+                                style={{ ...subTaskAddButtonStyle(false), color: 'var(--purple-300)' }}>
+                                <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
+                                  <rect x="2" y="3" width="12" height="11" rx="2" /><path d="M2 7H14M5 1V5M11 1V5M6 10L8 12L11 9" />
+                                </svg>
+                              </button>
                             )}
                             <button
                               onClick={(event) => {
@@ -4415,8 +4468,8 @@ function GanttViewContent({
                             >
                               {todoOutsideRange ? (
                                 <span style={{ fontSize: 'var(--font-caption)', fontWeight: 800, whiteSpace: 'nowrap' }}>{todoOutsideRange === 'before' ? '← 期間前' : '期間後 →'}</span>
-              ) : parentLabelOutside ? (
-                                barWidth > 36 && <span style={{ fontSize: 'var(--font-caption)', fontWeight: 700, whiteSpace: 'nowrap', textShadow: 'var(--bar-label-shadow)' }}>{listMode ? '☑' : `${progress}%`}</span>
+                              ) : parentLabelOutside ? (
+                                progressInside && <span style={{ fontSize: 'var(--font-caption)', fontWeight: 700, whiteSpace: 'nowrap', textShadow: 'var(--bar-label-shadow)' }}>{progress}%</span>
                               ) : barWidth > 56 && (
                                 // 開始日が画面の左外にあっても、見えている範囲の左端にタスク名を出し続ける
                                 <span style={{ position: 'sticky', left: leftTableWidth + 10, display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0, maxWidth: '100%', overflow: 'hidden', whiteSpace: 'nowrap', textShadow: 'var(--bar-label-shadow)' }}>
@@ -4444,9 +4497,9 @@ function GanttViewContent({
                             aria-hidden="true"
                             style={{ position: 'absolute', left: parentLabelLeft, top: 0, height: PARENT_ROW_HEIGHT, display: 'flex', alignItems: 'center', gap: 6, fontSize: 'var(--font-caption)', fontWeight: 700, color: GANTT_TEXT, whiteSpace: 'nowrap', pointerEvents: 'none', zIndex: 1 }}
                           >
-                            {parentTitleText}
+                            <span style={{ maxWidth: '32ch', overflow: 'hidden', textOverflow: 'ellipsis' }}>{parentTitleText}</span>
                             <span style={{ fontSize: 'var(--font-caption)', fontWeight: 600, color: GANTT_MUTED }}>
-                              {[group.todo.assignee_name, listMode ? checklistText : `${progress}%`, scheduleStatusText].filter(Boolean).join('・')}
+                              {[group.todo.assignee_name, listMode ? checklistText : progressInside ? null : `${progress}%`, scheduleStatusText].filter(Boolean).join('・')}
                             </span>
                           </span>
                         )}
@@ -5021,25 +5074,6 @@ const leftHeaderLabelStyle: React.CSSProperties = {
   overflow: 'hidden',
   textOverflow: 'ellipsis',
   whiteSpace: 'nowrap'
-}
-
-function leftColumnResizeHandleStyle(active: boolean): React.CSSProperties {
-  return {
-    position: 'absolute',
-    top: 2,
-    right: -12,
-    width: 24,
-    padding: '0 8px',
-    boxSizing: 'border-box',
-    backgroundClip: 'content-box',
-    height: 27,
-    cursor: 'col-resize',
-    borderRadius: 4,
-    background: active ? 'var(--sky-400)' : 'var(--slate-600)',
-    opacity: active ? 1 : 0.9,
-    boxShadow: active ? '0 0 0 1px color-mix(in srgb, var(--sky-400) 35%, transparent)' : 'none',
-    zIndex: 2
-  }
 }
 
 function assigneeInitial(name: string | null | undefined): string {

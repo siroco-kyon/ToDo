@@ -13,6 +13,7 @@ import { NoteMenu, ProgressNoteThread } from './ProgressNoteThread'
 import { MentionTextarea } from './MentionTextarea'
 import { ON_TRACK_NOTE, ProgressNoteHelpers, cleanProgressNote, withProgressNoteTemplate } from './ProgressNoteHelpers'
 import { TodoChecklist } from './TodoChecklist'
+import { HoldReviewDate } from './HoldReview'
 import { isListTodo } from '../lib/todoList'
 import { autoScrollNearEdge, dropTargetAt, moveIdBy, moveIdTo, scrollParentOf, type DropPosition } from '../lib/reorder'
 import { copyTextToClipboard } from '../lib/clipboard'
@@ -1848,6 +1849,9 @@ export function TodoDetail({
       </div>
 
       <div ref={detailBodyRef} style={{ flex: 1, overflowY: 'auto', padding: '12px 20px 20px', display: 'flex', flexDirection: 'column', gap: 16 }}>
+      {!editing && todo.status === 'on_hold' && (
+        <HoldReviewDate todo={todo} currentUserId={currentUser?.id ?? (users.length ? undefined : null)} />
+      )}
       {saveError && <div role="alert" style={{ padding: 10, color: 'var(--red-200)', border: '1px solid var(--red-500)', borderRadius: 8 }}>{saveError}</div>}
       {todo.status === 'archived' && (
         // アーカイブしたタスクは、何ができる状態かを先に書き、戻す操作をここに置く（知らせの「元に戻す」を逃しても戻せるように）
@@ -1986,7 +1990,7 @@ function TodoHistory({ todoId, refreshKey }: { todoId: string; refreshKey: strin
           {entries.map((entry) => (
             <div key={entry.id} style={{ background: 'var(--slate-800)', borderRadius: 6, padding: '6px 10px', fontSize: 'var(--font-control)', color: 'var(--slate-200)', lineHeight: 1.5 }}>
               <span style={{ color: 'var(--slate-400)', marginRight: 8, whiteSpace: 'nowrap' }}>{formatHistoryTime(entry.created_at)}{entry.user_name ? `　${entry.user_name}` : ''}</span>
-              <span style={{ overflowWrap: 'anywhere' }}>{historyText(entry)}</span>
+              <span style={{ overflowWrap: 'anywhere' }}>{historyText(entry)}{entry.change_reason === 'dependency' ? '（依存関係で連動）' : entry.change_reason === 'subtask' ? '（サブタスクに合わせて延長）' : ''}</span>
             </div>
           ))}
           {hasMore && (

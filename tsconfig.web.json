@@ -1,6 +1,6 @@
 {
   "extends": "@electron-toolkit/tsconfig/tsconfig.web.json",
-  "include": ["src/renderer/src/**/*", "src/shared/**/*"],
+  "include": ["src/renderer/src/**/*", "src/shared/**/*", "src/preload/index.ts", "src/main/db.ts", "src/main/config.ts", "server/src/shared/**/*"],
   "compilerOptions": {
     "composite": true
   }

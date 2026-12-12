@@ -31,6 +31,13 @@ import { CommandPalette, type PaletteCommand } from './components/CommandPalette
 import { confirmAction } from './lib/confirm'
 import { ConfirmHost } from './components/ConfirmDialog'
 
+interface QuickAddDefaults {
+  categoryId?: string | null
+  assigneeId?: string | null
+  listMode?: boolean
+  entry?: 'listItem' | 'mail'
+}
+
 // 最初に開くガント・タスク一覧・詳細以外の画面と、設定などの小窓は、開いたときに読み込む（起動を軽くする）
 const SettingsModal = lazy(() => import('./components/SettingsModal').then((module) => ({ default: module.SettingsModal })))
 const UserManagementModal = lazy(() => import('./components/UserManagementModal').then((module) => ({ default: module.UserManagementModal })))
@@ -273,7 +280,7 @@ export function App(): React.JSX.Element {
   })
   const [showQuickAdd, setShowQuickAdd] = useState(false)
   // 追加画面の初期値（ガントの見出しの「＋」から開いたときなど）。null は左の選択状態から決める
-  const [quickAddDefaults, setQuickAddDefaults] = useState<{ categoryId?: string | null; assigneeId?: string | null; listMode?: boolean } | null>(null)
+  const [quickAddDefaults, setQuickAddDefaults] = useState<QuickAddDefaults | null>(null)
   const [showSettings, setShowSettings] = useState(false)
   const [showGettingStarted, setShowGettingStarted] = useState(false)
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => {
@@ -1039,6 +1046,10 @@ export function App(): React.JSX.Element {
     () => lensTodos.filter((todo) => isActiveList(todo) && isMyList(todo, listItemsByTodo.get(todo.id) ?? [], listUserId)),
     [lensTodos, listItemsByTodo, listUserId]
   )
+  const quickAddLists = useMemo(() => myListTodos.filter((todo) =>
+    todo.status !== 'on_hold' && (!todo.personal_owner_id || todo.personal_owner_id === listUserId)
+  ), [myListTodos, listUserId])
+  const reviewUserId = multiUser ? currentUser?.id : null
   const todayKeyForLists = getTodayKey()
   const myTodayGroups = useMemo(
     () => buildTodayGroups(myListTodos, listItemsByTodo, listUserId, todayKeyForLists),
@@ -1203,7 +1214,7 @@ export function App(): React.JSX.Element {
     const first = created[0]
     const hiddenByLens = scopeLens === 'team' && Boolean(first.is_personal)
     const hidden = hiddenByLens || !matchesListFilters(first)
-    const label = created.length === 1 ? `「${first.title}」を追加しました` : `${created.length}件のタスクを追加しました`
+    const label = hiddenByLens ? '自分だけのタスクを追加しました' : created.length === 1 ? `「${first.title}」を追加しました` : `${created.length}件のタスクを追加しました`
     if (!hidden) {
       showToast(label, 'success', { label: '開く', run: () => { openTodoDetailRef.current(first.id); window.setTimeout(requestTaskDetailFocus, 30) } })
       return
@@ -1225,7 +1236,7 @@ export function App(): React.JSX.Element {
   // 新しいタスクの担当の初期値: 一覧を特定の人で絞っていればその人、未割り当てで絞っていれば未割り当て、それ以外は自分。
   // 追加した直後に一覧から消えたように見えないようにする
   const defaultNewTaskAssigneeId = selectedAssigneeId === null ? currentUser?.id ?? null : selectedAssigneeId === '' ? null : selectedAssigneeId
-  const openQuickAdd = useCallback((defaults?: { categoryId?: string | null; assigneeId?: string | null; listMode?: boolean }): void => {
+  const openQuickAdd = useCallback((defaults?: QuickAddDefaults): void => {
     setQuickAddDefaults(defaults ?? null)
     setShowQuickAdd(true)
   }, [])
@@ -1493,27 +1504,6 @@ export function App(): React.JSX.Element {
     return planItem
   }, [loadTodos, showToast])
 
-  const handleUpdateTodayPlanItem = useCallback(async (id: string, data: UpdateDailyPlanItemInput) => {
-    await window.api.dailyPlanUpdate(id, data)
-    await loadTodos()
-  }, [loadTodos])
-
-  const handleShiftTodayPlanItem = useCallback(async (id: string, deltaMinutes: number) => {
-    await window.api.dailyPlanShift(id, deltaMinutes)
-    await loadTodos()
-  }, [loadTodos])
-
-  const handleRemoveTodayPlanItem = useCallback(async (id: string) => {
-    await window.api.dailyPlanDelete(id)
-    await loadTodos()
-    showToast('今日の計画から外しました')
-  }, [loadTodos, showToast])
-
-  const handleReorderTodayPlan = useCallback(async (orderedIds: string[]) => {
-    await window.api.dailyPlanReorder(getTodayKey(), orderedIds)
-    await loadTodos()
-  }, [loadTodos])
-
   const applyTaskView = useCallback((view: SavedTaskView): void => {
     setSearchQuery(view.searchQuery)
     setSelectedCategoryId(view.categoryId)
@@ -1695,6 +1685,7 @@ export function App(): React.JSX.Element {
           <GanttView
             categories={categories}
             users={users}
+            currentUserId={reviewUserId}
             todos={filteredTodos}
             onSelectTodo={(id) => {
               void window.api.windowOpenTodo(id)
@@ -1800,6 +1791,11 @@ export function App(): React.JSX.Element {
       }
     })),
     { key: 'add', group: '操作', label: 'タスクを追加', keywords: 'new add 新規', run: () => openQuickAdd() },
+    ...(quickAddLists.length > 0 ? [{
+      key: 'add-list-item', group: '操作' as const, label: 'ToDoリストに項目を追加', keywords: '追記 やること',
+      run: () => openQuickAdd({ entry: 'listItem' })
+    }] : []),
+    { key: 'add-mail', group: '操作', label: 'メールから1件追加', keywords: 'Outlook 依頼 貼り付け', run: () => openQuickAdd({ entry: 'mail' }) },
     // ガントの表示の切り替え（ガントを開いてから切り替える）
     ...([
       { key: 'day', label: 'ガントを日表示にする', keywords: 'day 日 にち ひょうじ', request: { timeScale: 'day' } },
@@ -2132,6 +2128,7 @@ export function App(): React.JSX.Element {
             <GanttView
               categories={categories}
               users={users}
+              currentUserId={reviewUserId}
               todos={filteredTodos}
               onSelectTodo={selectTodoStable}
               onUpdateTodo={handleUpdate}
@@ -2169,6 +2166,7 @@ export function App(): React.JSX.Element {
           ) : activeView === 'plan' ? (
             <PlanView
               date={planDate}
+              currentUserId={reviewUserId}
               planItems={lensSelectedPlanItems}
               todos={filteredTodos}
               runningTodoId={runningTodoId}
@@ -2381,8 +2379,22 @@ export function App(): React.JSX.Element {
 
       {showQuickAdd && initialDataLoaded && (
         <QuickAddModal
-          key={currentUser?.id ?? 'local'}
+          key={`${currentUser?.id ?? 'local'}:${scopeLens}`}
           userId={currentUser?.id ?? null}
+          lists={quickAddLists}
+          teamView={scopeLens === 'team'}
+          initialEntry={quickAddDefaults?.entry}
+          usePinnedList={quickAddDefaults === null}
+          onListItemAdded={(item) => handleListItemsChange(item.todo_id, (rows) =>
+            rows.some((row) => row.id === item.id) ? rows : [...rows, item]
+          )}
+          onListAdded={(list, count) => showToast(`「${list.title}」に${count}件追加しました`, 'success', {
+            label: '開く',
+            run: () => {
+              void openTodoDetailRef.current(list.id)
+              window.setTimeout(requestTaskDetailFocus, 30)
+            }
+          })}
           categories={categories}
           users={users}
           defaultCategoryId={quickAddDefaults?.categoryId !== undefined ? quickAddDefaults.categoryId : selectedCategoryId}

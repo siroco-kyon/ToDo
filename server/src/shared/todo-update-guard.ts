@@ -26,6 +26,16 @@ function canonical(field: string, value: unknown): unknown {
   return value ?? null
 }
 
+/** 入力中に追加先が通常タスクに変わったり、公開範囲が変わったときは追記しない。 */
+export function assertListDestination(
+  todo: { list_mode: number; status: string; is_personal?: number } | undefined,
+  expectedPersonal: boolean
+): void {
+  if (!todo?.list_mode || !['not_started', 'active'].includes(todo.status) || Boolean(todo.is_personal) !== expectedPersonal) {
+    throw new Error('追加先の状態または公開範囲が変わりました。ToDoリストを選び直してください')
+  }
+}
+
 /** Compare edited fields inside the same DB transaction as their update. */
 export function assertExpectedValues(current: object, input: object, kind: 'todo' | 'subtask' = 'todo'): void {
   const update = input as Record<string, unknown>

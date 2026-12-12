@@ -16,6 +16,32 @@
 /* ネイティブの日付選択アイコンも、両方のテーマで読める色にする。 */
 input[type="date"], input[type="time"], input[type="datetime-local"] { color-scheme: var(--native-scheme); }
 
+/* ガント列幅の操作範囲は広く保ち、見出しに重ならない細い線だけを描く。 */
+.hakobi-column-resize {
+  position: absolute;
+  top: 2px;
+  right: -12px;
+  width: 24px;
+  height: 27px;
+  display: grid;
+  place-items: center;
+  cursor: col-resize;
+  touch-action: none;
+  z-index: 2;
+}
+
+.hakobi-column-resize::before {
+  content: '';
+  height: 19px;
+  border-left: 2px solid var(--slate-500);
+  border-radius: 2px;
+}
+
+.hakobi-column-resize:is(:hover, :focus-visible, [data-resizing])::before {
+  height: 23px;
+  border-left: 4px solid var(--sky-400);
+}
+
 .hakobi-column-resize:focus-visible {
   outline: 2px solid var(--sky-400);
   outline-offset: 2px;
@@ -33,7 +59,7 @@ input[type="date"], input[type="time"], input[type="datetime-local"] { color-sch
     outline: 2px dashed Highlight !important;
     outline-offset: -3px !important;
   }
-  .hakobi-column-resize { background-color: ButtonText !important; }
+  .hakobi-column-resize::before { border-left-color: ButtonText; }
   .tarbo-gantt button[aria-hidden="true"]:disabled { visibility: hidden; }
   button:disabled { color: GrayText !important; }
 }

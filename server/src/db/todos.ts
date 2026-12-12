@@ -13,8 +13,7 @@ import {
   getNormalizedTodoBar,
   getTodoDurationDays,
   normalizeDateKey,
-  parseDateKey,
-  type TodoBar
+  parseDateKey
 } from './helpers'
 import type { CreateTodoInput, Todo, TodoCoAssignee, TodoDependency, UpdateTodoInput } from './types'
 
@@ -105,15 +104,19 @@ function todoChangeSnapshot(todo: Todo): Record<string, string | null> {
   }
 }
 
-function recordTodoChanges(before: Todo, after: Todo, userId: string | null, createdAt: string): void {
+function recordTodoChanges(
+  before: Todo, after: Todo, userId: string | null, createdAt: string,
+  operationId: string = crypto.randomUUID(), reason: 'direct' | 'dependency' | 'subtask' = 'direct'
+): void {
   const beforeValues = todoChangeSnapshot(before)
   const afterValues = todoChangeSnapshot(after)
   const insert = getDb().prepare(
-    'INSERT INTO TodoChangeLogs (id, todo_id, user_id, field, old_value, new_value, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    `INSERT INTO TodoChangeLogs (id, todo_id, user_id, field, old_value, new_value, created_at, operation_id, change_reason)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
   )
   for (const field of Object.keys(afterValues)) {
     if (beforeValues[field] === afterValues[field]) continue
-    insert.run(crypto.randomUUID(), after.id, userId, field, beforeValues[field], afterValues[field], createdAt)
+    insert.run(crypto.randomUUID(), after.id, userId, field, beforeValues[field], afterValues[field], createdAt, operationId, reason)
   }
 }
 
@@ -188,7 +191,8 @@ function keepTodoDueDateAfterSubTasks(id: string, data: UpdateTodoInput, listMod
   return { ...data, due_date: maxSubTaskDueDate }
 }
 
-function shiftTodoToStart(todoId: string, nextStartDate: string, updatedAt: string): TodoBar {
+// 日程が動いたときだけ変更前のタスクを返し、連動した変更の記録に使う。
+function shiftTodoToStart(todoId: string, nextStartDate: string, updatedAt: string): Todo | null {
   const current = getTodoById(todoId)
   if (current.list_mode) return shiftListToStart(current, nextStartDate, updatedAt)
   const currentBar = getNormalizedTodoBar(current)
@@ -197,43 +201,40 @@ function shiftTodoToStart(todoId: string, nextStartDate: string, updatedAt: stri
     const maxSubTaskDueDate = getMaxSubTaskDueDate(todoId)
     const nextEndDate = maxSubTaskDueDate && maxSubTaskDueDate > nextStartDate ? maxSubTaskDueDate : nextStartDate
     applyTodoUpdate(todoId, { start_date: nextStartDate, due_date: nextEndDate }, updatedAt)
-    return { startDate: nextStartDate, endDate: nextEndDate }
+    return current
   }
 
-  if (currentBar.startDate === nextStartDate) return currentBar
+  if (currentBar.startDate === nextStartDate) return null
 
   const durationDays = getTodoDurationDays(current)
   const calculatedEndDate = addDays(nextStartDate, durationDays)
   const maxSubTaskDueDate = getMaxSubTaskDueDate(todoId)
   const nextEndDate = maxSubTaskDueDate && maxSubTaskDueDate > calculatedEndDate ? maxSubTaskDueDate : calculatedEndDate
   applyTodoUpdate(todoId, { start_date: nextStartDate, due_date: nextEndDate }, updatedAt)
-  return { startDate: nextStartDate, endDate: nextEndDate }
+  return current
 }
 
 /**
  * ToDoリストの依存関係の再計算。期限のないリストは開始日だけずらし、期限を入れない。
  * 期限のあるリストは期間を保ってずらす（項目の期限に合わせて延ばしはしない）
  */
-function shiftListToStart(current: Todo, nextStartDate: string, updatedAt: string): TodoBar {
+function shiftListToStart(current: Todo, nextStartDate: string, updatedAt: string): Todo | null {
   const currentBar = getNormalizedTodoBar(current)
   if (!normalizeDateKey(current.due_date)) {
-    if (normalizeDateKey(current.start_date) !== nextStartDate) applyTodoUpdate(current.id, { start_date: nextStartDate }, updatedAt)
-    return { startDate: nextStartDate, endDate: nextStartDate }
+    if (normalizeDateKey(current.start_date) === nextStartDate) return null
+    applyTodoUpdate(current.id, { start_date: nextStartDate }, updatedAt)
+    return current
   }
-  if (currentBar && currentBar.startDate === nextStartDate) return currentBar
+  if (currentBar && currentBar.startDate === nextStartDate) return null
   const nextEndDate = addDays(nextStartDate, getTodoDurationDays(current))
   applyTodoUpdate(current.id, { start_date: nextStartDate, due_date: nextEndDate }, updatedAt)
-  return { startDate: nextStartDate, endDate: nextEndDate }
+  return current
 }
 
-function enforcePredecessorConstraints(todoId: string, updatedAt: string): TodoBar | null {
+function enforcePredecessorConstraints(todoId: string, updatedAt: string): Todo | null {
   const predecessorRows = getDb()
     .prepare('SELECT predecessor_todo_id, lag_days FROM TodoDependencies WHERE successor_todo_id = ? ORDER BY created_at ASC')
     .all(todoId) as Array<{ predecessor_todo_id: string; lag_days: number }>
-
-  if (predecessorRows.length === 0) {
-    return getNormalizedTodoBar(getTodoById(todoId))
-  }
 
   let requiredStart: string | null = null
   for (const row of predecessorRows) {
@@ -243,14 +244,22 @@ function enforcePredecessorConstraints(todoId: string, updatedAt: string): TodoB
     if (!requiredStart || candidate > requiredStart) requiredStart = candidate
   }
 
-  if (!requiredStart) return getNormalizedTodoBar(getTodoById(todoId))
+  if (!requiredStart) return null
   return shiftTodoToStart(todoId, requiredStart, updatedAt)
 }
 
-function resolveDependencyCascade(todoId: string, updatedAt: string): void {
+function resolveDependencyCascade(todoId: string, updatedAt: string, userId: string | null, editOperationId?: string): void {
+  const operationId = editOperationId ?? crypto.randomUUID()
   const edges = getDb().prepare('SELECT predecessor_todo_id, successor_todo_id FROM TodoDependencies ORDER BY created_at ASC')
     .all() as Array<{ predecessor_todo_id: string; successor_todo_id: string }>
-  for (const id of dependencyCascadeOrder(todoId, edges)) enforcePredecessorConstraints(id, updatedAt)
+  for (const id of dependencyCascadeOrder(todoId, edges)) {
+    const before = enforcePredecessorConstraints(id, updatedAt)
+    // 直接編集した起点は updateTodo で補正後の最終値との差だけを記録する。
+    // 依存関係を編集したときは、最初の後続も連動の対象。
+    if (before && !(editOperationId && id === todoId)) {
+      recordTodoChanges(before, getTodoById(id), userId, updatedAt, operationId, 'dependency')
+    }
+  }
 }
 
 function dependencyCreatesCycle(predecessorTodoId: string, successorTodoId: string): boolean {
@@ -434,7 +443,7 @@ function spawnNextRecurrence(source: Todo): void {
   }
 }
 
-export function updateTodo(id: string, data: UpdateTodoInput, changedByUserId: string | null = null): Todo {
+export function updateTodo(id: string, data: UpdateTodoInput, changedByUserId: string | null = null, subTaskOperationId?: string): Todo {
   assertAssignableUser(data.assignee_id)
   const db = getDb()
   const now = new Date().toISOString()
@@ -470,9 +479,10 @@ export function updateTodo(id: string, data: UpdateTodoInput, changedByUserId: s
     if (before.list_mode && data.list_mode !== undefined && !data.list_mode) {
       db.prepare('UPDATE SubTasks SET recurrence = NULL, recurrence_workdays = 0, recurrence_day = NULL WHERE todo_id = ?').run(id)
     }
-    resolveDependencyCascade(id, now)
+    const operationId = subTaskOperationId ?? crypto.randomUUID()
+    resolveDependencyCascade(id, now, changedByUserId, operationId)
     const updated = getTodoById(id)
-    recordTodoChanges(before, updated, changedByUserId, now)
+    recordTodoChanges(before, updated, changedByUserId, now, operationId, subTaskOperationId ? 'subtask' : 'direct')
     if (before.status !== 'done' && updated.status === 'done' && updated.recurrence && !updated.list_mode) {
       spawnNextRecurrence(updated)
     }
@@ -481,7 +491,7 @@ export function updateTodo(id: string, data: UpdateTodoInput, changedByUserId: s
 }
 
 /** サブタスクの期限に合わせて親タスクの期限を延ばす。変更履歴はサブタスクを操作した人の変更として残す */
-export function syncTodoDueDateWithSubTasks(todoId: string, changedByUserId: string | null = null): string | null {
+export function syncTodoDueDateWithSubTasks(todoId: string, changedByUserId: string | null = null, operationId: string = crypto.randomUUID()): string | null {
   const maxSubTaskDueDate = getMaxSubTaskDueDate(todoId)
   if (!maxSubTaskDueDate) return null
 
@@ -491,7 +501,7 @@ export function syncTodoDueDateWithSubTasks(todoId: string, changedByUserId: str
   const normalizedTodoDueDate = normalizeDateKey(todo.due_date)
   if (normalizedTodoDueDate && normalizedTodoDueDate >= maxSubTaskDueDate) return null
 
-  updateTodo(todoId, { due_date: maxSubTaskDueDate }, changedByUserId)
+  updateTodo(todoId, { due_date: maxSubTaskDueDate }, changedByUserId, operationId)
   return maxSubTaskDueDate
 }
 
@@ -535,7 +545,7 @@ export function getAllTodoDependencies(): TodoDependency[] {
     .all() as TodoDependency[]
 }
 
-export function createTodoDependency(predecessorTodoId: string, successorTodoId: string, lagDays = 0): TodoDependency {
+export function createTodoDependency(predecessorTodoId: string, successorTodoId: string, lagDays = 0, userId: string | null = null): TodoDependency {
   if (isPersonalTodo(predecessorTodoId) || isPersonalTodo(successorTodoId)) throw new Error('自分だけのタスクには依存関係を付けられません')
   const db = getDb()
   if (predecessorTodoId === successorTodoId) {
@@ -568,13 +578,13 @@ export function createTodoDependency(predecessorTodoId: string, successorTodoId:
       `INSERT INTO TodoDependencies (id, predecessor_todo_id, successor_todo_id, type, lag_days, created_at)
        VALUES (?, ?, ?, 'finish_to_start', ?, ?)`
     ).run(id, predecessorTodoId, successorTodoId, normalizedLagDays, now)
-    resolveDependencyCascade(successorTodoId, now)
+    resolveDependencyCascade(successorTodoId, now, userId)
   })()
 
   return db.prepare('SELECT * FROM TodoDependencies WHERE id = ?').get(id) as TodoDependency
 }
 
-export function updateTodoDependency(id: string, lagDays: number): TodoDependency {
+export function updateTodoDependency(id: string, lagDays: number, userId: string | null = null): TodoDependency {
   const db = getDb()
   const current = db.prepare('SELECT * FROM TodoDependencies WHERE id = ?').get(id) as TodoDependency | undefined
   if (!current) {
@@ -585,13 +595,13 @@ export function updateTodoDependency(id: string, lagDays: number): TodoDependenc
   const normalizedLagDays = clampDependencyLagDays(lagDays)
   db.transaction(() => {
     db.prepare('UPDATE TodoDependencies SET lag_days = ? WHERE id = ?').run(normalizedLagDays, id)
-    resolveDependencyCascade(current.successor_todo_id, now)
+    resolveDependencyCascade(current.successor_todo_id, now, userId)
   })()
 
   return db.prepare('SELECT * FROM TodoDependencies WHERE id = ?').get(id) as TodoDependency
 }
 
-export function deleteTodoDependency(id: string): void {
+export function deleteTodoDependency(id: string, userId: string | null = null): void {
   const db = getDb()
   const current = db.prepare('SELECT * FROM TodoDependencies WHERE id = ?').get(id) as TodoDependency | undefined
   if (!current) return
@@ -599,6 +609,6 @@ export function deleteTodoDependency(id: string): void {
   const now = new Date().toISOString()
   db.transaction(() => {
     db.prepare('DELETE FROM TodoDependencies WHERE id = ?').run(id)
-    resolveDependencyCascade(current.successor_todo_id, now)
+    resolveDependencyCascade(current.successor_todo_id, now, userId)
   })()
 }
