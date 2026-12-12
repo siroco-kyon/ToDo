@@ -153,6 +153,7 @@ export interface CreateTodoInput {
 }
 
 export interface UpdateTodoInput {
+  gantt_schedule?: { move: boolean; expected: string }
   expected_values?: Record<string, unknown>
   title?: string
   description?: string

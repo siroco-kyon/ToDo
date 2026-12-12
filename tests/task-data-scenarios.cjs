@@ -15,6 +15,9 @@ module.exports = function checkTaskData(api) {
   assert.deepEqual(bar('D'), ['2026-10-12', '2026-10-13'], '全前工程の更新後に合流先を計算する')
   assert.deepEqual(bar('E'), ['2026-10-14', '2026-10-14'])
   const changes = () => api.getTodoChangesByRange('2000-01-01', '2099-12-31')
+  const preview = (task, mode, previewStartDate, previewEndDate) => api.buildPreview(
+    api.getAllTodos(), api.getAllTodoDependencies(), api.getAllSubTasks(), { targetId: task.id, mode, previewStartDate, previewEndDate }
+  )
   const root = api.getTodoChangeHistory(tasks.A.id)[0]
   assert.ok(root.operation_id)
   assert.equal(root.change_reason, 'direct')
@@ -39,6 +42,40 @@ module.exports = function checkTaskData(api) {
   const untouched = api.createTodo({ title: '無関係なタスク', start_date: '2026-11-01', due_date: '2026-11-02' })
   api.updateTodo(tasks.A.id, { due_date: '2026-10-10' })
   assert.equal(api.getTodoById(untouched.id).due_date, '2026-11-02')
+
+  const origin = api.createTodo({ title: '変更を予告', start_date: '2026-12-01', due_date: '2026-12-04' })
+  const next = api.createTodo({ title: '後続', start_date: '2026-12-05', due_date: '2026-12-06' })
+  const item = api.createSubTask(origin.id, { title: '親と移動', start_date: '2026-12-02', due_date: '2026-12-04' })
+  const link = api.createTodoDependency(origin.id, next.id, 1)
+  const blocked = preview(origin, 'resizeEnd', '2026-12-01', '2026-12-02')
+  assert.equal(blocked.tasks.size, 0, '子の期限より短くしない')
+  const stale = preview(origin, 'move', '2026-12-02', '2026-12-05')
+  api.updateTodoDependency(link.id, 2)
+  assert.throws(() => api.updateTodo(origin.id, stale.update), /予告/, '予告後の同時編集を上書きしない')
+  assert.equal(api.getTodoById(origin.id).due_date, '2026-12-04')
+  const confirmed = preview(origin, 'move', '2026-12-02', '2026-12-05')
+  assert.equal(confirmed.tasks.get(next.id).after.start_date, '2026-12-08')
+  assert.equal(confirmed.children.get(item.id).after.due_date, '2026-12-05')
+  api.getDb().exec(`CREATE TEMP TRIGGER fail_child_move BEFORE UPDATE OF due_date ON SubTasks WHEN NEW.id = '${item.id}' BEGIN SELECT RAISE(ABORT, 'move failure'); END`)
+  try {
+    assert.throws(() => api.updateTodo(origin.id, confirmed.update), /move failure/)
+    assert.equal(api.getTodoById(origin.id).due_date, '2026-12-04')
+    assert.equal(api.getTodoById(next.id).start_date, '2026-12-07')
+    assert.equal(api.getTodoChangeHistory(origin.id).length, 0)
+  } finally { api.getDb().exec('DROP TRIGGER fail_child_move') }
+  api.updateTodo(origin.id, confirmed.update)
+  for (const [id, change] of confirmed.tasks) {
+    assert.equal(api.getTodoById(id).due_date, change.after.due_date)
+    assert.equal(api.getTodoById(id).start_date, change.after.start_date)
+  }
+  assert.equal(api.getSubTasksByTodo(origin.id)[0].due_date, '2026-12-05')
+  const moved = changes().filter(entry => entry.operation_id === api.getTodoChangeHistory(origin.id)[0].operation_id)
+  assert.equal(moved.length, 5, '親・後続・子の履歴は同じ操作')
+  api.updateTodo(origin.id, confirmed.undo)
+  assert.equal(api.getTodoById(origin.id).due_date, '2026-12-04')
+  assert.equal(api.getTodoById(next.id).start_date, '2026-12-07')
+  assert.equal(api.getSubTasksByTodo(origin.id)[0].due_date, '2026-12-04')
+  assert.throws(() => api.updateTodo(origin.id, confirmed.undo), /予告/, '古い取り消しは実行しない')
 
   // Vary branching, merge depth and insertion order against an independent date oracle.
   const date = (offset) => new Date(Date.UTC(2026, 9, 1 + offset)).toISOString().slice(0, 10)

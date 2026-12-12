@@ -1,5 +1,3 @@
-import type { Todo } from './types'
-
 export function getTodayKey(): string {
   const now = new Date()
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
@@ -89,23 +87,4 @@ export function clampDependencyLagDays(value: number | null | undefined): number
 export function clampProgress(value: number | null | undefined): number {
   if (typeof value !== 'number' || Number.isNaN(value)) return 0
   return Math.max(0, Math.min(100, Math.round(value)))
-}
-
-export interface TodoBar {
-  startDate: string
-  endDate: string
-}
-
-export function getNormalizedTodoBar(todo: Pick<Todo, 'start_date' | 'due_date'>): TodoBar | null {
-  const start = normalizeDateKey(todo.start_date)
-  const end = normalizeDateKey(todo.due_date)
-  if (!start && !end) return null
-  if (start && end) return start <= end ? { startDate: start, endDate: end } : { startDate: end, endDate: start }
-  const singleDay = start ?? end!
-  return { startDate: singleDay, endDate: singleDay }
-}
-
-export function getTodoDurationDays(todo: Pick<Todo, 'start_date' | 'due_date'>): number {
-  const bar = getNormalizedTodoBar(todo)
-  return bar ? Math.max(diffCalendarDays(bar.endDate, bar.startDate), 0) : 0
 }

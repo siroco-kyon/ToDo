@@ -13,12 +13,13 @@ function run(executable, args, extraEnv) {
   if (result.error || result.status !== 0) throw result.error ?? new Error(`Task data test failed (${result.status})`)
 }
 try {
+  buildSync({ entryPoints: [path.join(root, 'src/renderer/src/lib/ganttPreview.ts')], outfile: path.join(dir, 'preview.cjs'), platform: 'node', format: 'cjs', bundle: true })
   const source = fs.readFileSync(path.join(root, 'src/main/db.ts'), 'utf8')
   const configImport = "import { getDataDir } from './config'"
   if (!source.includes(configImport)) throw new Error('Missing config import')
   buildSync({ stdin: { contents: source.replace(configImport, `const getDataDir = () => ${JSON.stringify(path.join(dir, 'local'))}`), resolveDir: path.join(root, 'src/main'), loader: 'ts', sourcefile: 'db.ts' }, outfile: path.join(dir, 'db.cjs'), platform: 'node', format: 'cjs', bundle: true, packages: 'external' })
   fs.writeFileSync(path.join(dir, 'local.cjs'), `
-    const api=require('./db.cjs'); api.initDb();
+    const api={...require('./db.cjs'), ...require('./preview.cjs')}; api.initDb();
     try { require(${JSON.stringify(path.join(__dirname, 'task-data-scenarios.cjs'))})({...api,getTodoById:(id)=>api.getAllTodos().find(t=>t.id===id)}); console.log('Local task data regressions passed'); }
     finally {api.getDb().close()}
   `)
@@ -38,7 +39,7 @@ try {
     try {
       const now=new Date().toISOString();
       conn.getDb().prepare('INSERT INTO Users(id,username,display_name,password_hash,created_at,updated_at) VALUES(?,?,?,?,?,?)').run('test-user','test','Test','unused',now,now);
-      require(${JSON.stringify(path.join(__dirname, 'task-data-scenarios.cjs'))})({...conn,...todos,...subtasks,...logs,getTodoChangeHistory:progress.getTodoChangeHistory,getTodoChangesByRange:progress.getTodoChangesByRange,startTimer:(id)=>timer.startTimer('test-user',id),stopTimer:()=>timer.stopTimer('test-user')});
+      require(${JSON.stringify(path.join(__dirname, 'task-data-scenarios.cjs'))})({...require('./preview.cjs'),...conn,...todos,...subtasks,...logs,getTodoChangeHistory:progress.getTodoChangeHistory,getTodoChangesByRange:progress.getTodoChangesByRange,startTimer:(id)=>timer.startTimer('test-user',id),stopTimer:()=>timer.stopTimer('test-user')});
       console.log('Server task data regressions passed');
     } finally {conn.getDb().close()}
   `)

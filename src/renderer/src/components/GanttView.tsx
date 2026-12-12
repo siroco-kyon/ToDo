@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import type { Category, CreateSubTaskInput, ProgressNote, PublicUser, SubTask, Todo, TodoDependency, TodoStatus, UpdateSubTaskInput, UpdateTodoInput } from '../types'
 import { discussionBadgeStyle } from './ProgressNoteThread'
 import { HoldReviewDate } from './HoldReview'
+import { buildPreview } from '../lib/ganttPreview'
 import { canReviewHold } from '../lib/holdReview'
 import { buildChecklistSummaries, checklistBadgeText } from '../lib/todoList'
 import { autoScrollNearEdge, dropPositionOf, moveIdBy, moveIdTo, type DropPosition } from '../lib/reorder'
@@ -12,6 +13,8 @@ import { BEHIND_THRESHOLD_OPTIONS, DEFAULT_BEHIND_THRESHOLD_DAYS, GANTT_VIEW_SET
 
 interface Props {
   todos: Todo[]
+  /** 一覧で絞る前の、表示を許されたタスク。依存先の確認に使う。 */
+  visibleTodos?: Todo[]
   categories: Category[]
   users?: PublicUser[]
   currentUserId?: string | null
@@ -599,30 +602,9 @@ function shiftDateByScale(dateStr: string, scale: TimeScale, amount: number): st
   return formatDateKey(date)
 }
 
-function shiftOptionalDate(dateStr: string | null, days: number): string | null {
-  return dateStr ? addDays(dateStr, days) : null
-}
-
-function shiftBarByDays(bar: TodoBar, days: number): TodoBar {
-  return {
-    startDate: addDays(bar.startDate, days),
-    endDate: addDays(bar.endDate, days)
-  }
-}
-
-function getPureScheduleShiftDays(previous: TodoScheduleSnapshot, latest: Todo | undefined): number | null {
-  if (!latest) return null
-
-  const nextStart = latest.start_date?.slice(0, 10) ?? null
-  const nextDue = latest.due_date?.slice(0, 10) ?? null
-  const startDelta = previous.startDate && nextStart ? diffCalendarDays(nextStart, previous.startDate) : null
-  const dueDelta = previous.dueDate && nextDue ? diffCalendarDays(nextDue, previous.dueDate) : null
-
-  if (startDelta != null && dueDelta != null) return startDelta === dueDelta && startDelta !== 0 ? startDelta : null
-  if (startDelta != null && previous.dueDate == null && nextDue == null) return startDelta !== 0 ? startDelta : null
-  if (dueDelta != null && previous.startDate == null && nextStart == null) return dueDelta !== 0 ? dueDelta : null
-
-  return null
+function previewBar(dates: { start_date: string | null; due_date: string | null } | undefined): TodoBar | null {
+  if (!dates || (!dates.start_date && !dates.due_date)) return null
+  return normalizeBar(dates.start_date ?? dates.due_date!, dates.due_date ?? dates.start_date!)
 }
 
 function isTodoBar(value: unknown): value is TodoBar {
@@ -996,6 +978,7 @@ function areDependencyPathsEqual(previous: DependencyPath[], next: DependencyPat
 
 function GanttViewContent({
   todos,
+  visibleTodos = todos,
   categories,
   users = [],
   currentUserId,
@@ -1021,6 +1004,8 @@ function GanttViewContent({
   const [timeScale, setTimeScale] = useState<TimeScale>(initialSettings.timeScale)
   const [subTasks, setSubTasks] = useState<SubTask[]>([])
   const [dependencies, setDependencies] = useState<TodoDependency[]>([])
+  const [scheduleLoaded, setScheduleLoaded] = useState(false)
+  const scheduleRequest = useRef(0)
   const [interaction, setInteraction] = useState<InteractionState | null>(null)
   const [dependencyDrag, setDependencyDrag] = useState<DependencyDragState | null>(null)
   const [dependencyPaths, setDependencyPaths] = useState<DependencyPath[]>([])
@@ -1094,6 +1079,23 @@ function GanttViewContent({
   const [newSubTaskDraft, setNewSubTaskDraft] = useState<NewSubTaskDraft>({ title: '', startDate: '', dueDate: '' })
   const [creatingSubTask, setCreatingSubTask] = useState(false)
   const [groupMode, setGroupMode] = useState<GroupMode>(initialSettings.groupMode)
+  // 表示の切り替えでは絞り込み・日付・ユーザーが調整した列幅に触れない。
+  const layout = { timeScale, zoom, groupMode, showSubtasks, showScheduleSignals, visibleLeftColumns }
+  const [previousLayout, setPreviousLayout] = useState<typeof layout | null>(null)
+  const applyLayout = (next: typeof layout): void => {
+    setTimeScale(next.timeScale)
+    setZoom(next.zoom)
+    setGroupMode(next.groupMode)
+    setShowSubtasks(next.showSubtasks)
+    setShowScheduleSignals(next.showScheduleSignals)
+    setVisibleLeftColumns(next.visibleLeftColumns)
+  }
+  const switchLayout = (team: boolean): void => {
+    setPreviousLayout(previous => previous ?? layout)
+    applyLayout(team
+      ? { timeScale: 'week', zoom: 'compact', groupMode: 'assignee', showSubtasks: false, showScheduleSignals: true, visibleLeftColumns: ['due', 'progress', 'assignee'] }
+      : { timeScale: 'day', zoom: 'normal', groupMode: 'category', showSubtasks: true, showScheduleSignals: true, visibleLeftColumns: ['due', 'progress'] })
+  }
   // 行の Tab の止まる所は1行だけ（最後に触った行。なければ先頭）。ほかの行へは ↑↓/Home/End で移る。
   // 以前は1行ごとに名前・保留・＋で Tab が3回止まり、本文だけで100か所を超えていた
   const [activeGanttRowId, setActiveGanttRowId] = useState<string | null>(null)
@@ -1187,15 +1189,20 @@ function GanttViewContent({
   }), [visibleLeftColumns])
 
   const loadGanttData = useCallback(async (): Promise<void> => {
+    const request = ++scheduleRequest.current
     // 更新中もチャートを残し、バーの編集や同期でスクロール領域を作り直さない。
     try {
       const [nextSubTasks, nextDependencies] = await Promise.all([
         window.api.subtaskGetAll(),
         window.api.todoDependencyGetAll()
       ])
+      if (request !== scheduleRequest.current) return
+      setScheduleLoaded(true)
       setSubTasks(nextSubTasks)
       setDependencies(nextDependencies)
     } catch {
+      if (request !== scheduleRequest.current) return
+      setScheduleLoaded(false)
       setSubTasks([])
       setDependencies([])
     } finally {
@@ -2225,18 +2232,6 @@ function GanttViewContent({
     }
   }, [subTaskById])
 
-  const snapshotSubTaskSchedulesForTodos = useCallback((todoIds: string[]): SubTaskScheduleSnapshot[] => {
-    const todoIdSet = new Set(todoIds)
-    return subTasks
-      .filter((subTask) => todoIdSet.has(subTask.todo_id) && (subTask.start_date || subTask.due_date))
-      .map((subTask) => ({
-        id: subTask.id,
-        todoId: subTask.todo_id,
-        startDate: subTask.start_date?.slice(0, 10) ?? null,
-        dueDate: subTask.due_date?.slice(0, 10) ?? null
-      }))
-  }, [subTasks])
-
   const restoreTodoSchedules = useCallback(async (snapshots: TodoScheduleSnapshot[]): Promise<void> => {
     if (snapshots.length === 0) return
 
@@ -2258,51 +2253,18 @@ function GanttViewContent({
     })
   }, [])
 
-  const restoreSubTaskSchedules = useCallback(async (snapshots: SubTaskScheduleSnapshot[]): Promise<void> => {
-    for (const snapshot of snapshots) {
-      await window.api.subtaskUpdate(snapshot.id, {
-        start_date: snapshot.startDate,
-        due_date: snapshot.dueDate
-      })
+  const commitSchedule = useCallback(async (id: string, preview: NonNullable<ReturnType<typeof buildPreview>>, label: string): Promise<() => Promise<void>> => {
+    const undo = async (): Promise<void> => {
+      await onUpdateTodo(id, preview.undo)
+      await loadGanttData()
     }
-  }, [])
-
-  const shiftSubTasksForMovedTodos = useCallback(async (
-    previousTodoSnapshots: TodoScheduleSnapshot[],
-    previousSubTaskSnapshots: SubTaskScheduleSnapshot[],
-    latestTodos: Todo[]
-  ): Promise<void> => {
-    if (previousSubTaskSnapshots.length === 0) return
-
-    const previousTodoById = new Map(previousTodoSnapshots.map((snapshot) => [snapshot.id, snapshot]))
-    const latestTodoById = new Map(latestTodos.map((todo) => [todo.id, todo]))
-    const updates = previousSubTaskSnapshots
-      .map((snapshot) => {
-        const previousTodo = previousTodoById.get(snapshot.todoId)
-        if (!previousTodo) return null
-        const shiftDays = getPureScheduleShiftDays(previousTodo, latestTodoById.get(snapshot.todoId))
-        if (!shiftDays) return null
-
-        return {
-          snapshot,
-          startDate: shiftOptionalDate(snapshot.startDate, shiftDays),
-          dueDate: shiftOptionalDate(snapshot.dueDate, shiftDays)
-        }
-      })
-      .filter((entry): entry is { snapshot: SubTaskScheduleSnapshot; startDate: string | null; dueDate: string | null } => Boolean(entry))
-
-    for (const update of updates) {
-      await window.api.subtaskUpdate(update.snapshot.id, {
-        start_date: update.startDate,
-        due_date: update.dueDate
-      })
-    }
-
-    if (updates.length > 0) {
-      const latestSubTasks = await window.api.subtaskGetAll()
-      setSubTasks(latestSubTasks)
-    }
-  }, [])
+    await onUpdateTodo(id, preview.update)
+    setLastUndoEntry({ label, run: undo, toastKey: 'gantt-schedule:' + id })
+    await loadGanttData()
+    const moved = visibleTodos.filter(todo => preview.tasks.has(todo.id)).map(todo => ({ ...todo, ...preview.tasks.get(todo.id)!.after }))
+    ensureRangeIncludesTodos([...preview.tasks.keys()], moved)
+    return undo
+  }, [onUpdateTodo, ensureRangeIncludesTodos, loadGanttData, visibleTodos])
 
   // 行のタスク名で Alt+→ / Alt+← を押すと期限を1日ずらす。Shift も押すと開始日ごと（日程を）ずらす。
   // バーのドラッグと同じく、後続のタスクとサブタスクも動き、「1つ戻る」（Ctrl+Z）で戻せる
@@ -2333,23 +2295,23 @@ function GanttViewContent({
       }
       update.due_date = nextDue
     }
-    const affectedTodoIds = collectDependentTodoIds([todo.id])
-    const previousSnapshots = snapshotTodoSchedules(affectedTodoIds)
-    const previousSubTaskSnapshots = moveWhole ? snapshotSubTaskSchedulesForTodos(affectedTodoIds) : []
-    const label = `${moveWhole ? '日程の移動' : '期限の変更'}: ${todo.title}`
-    const undo = async (): Promise<void> => {
-      await restoreTodoSchedules(previousSnapshots)
-      await restoreSubTaskSchedules(previousSubTaskSnapshots)
-    }
-    void onUpdateTodo(todo.id, update).then(async () => {
-      const latestTodos = await window.api.todoGetAll()
-      await shiftSubTasksForMovedTodos(previousSnapshots, previousSubTaskSnapshots, latestTodos)
-      ensureRangeIncludesTodos(affectedTodoIds, latestTodos)
-      const toastKey = `gantt-schedule:${todo.id}`
-      if (previousSnapshots.length > 0) setLastUndoEntry({ label, run: undo, toastKey })
+    let plan: ReturnType<typeof buildPreview> = null
+    try {
+      if (scheduleLoaded) plan = buildPreview(visibleTodos, dependencies, subTasks, {
+        targetId: todo.id, mode: moveWhole ? 'move' : 'resizeEnd',
+        previewStartDate: update.start_date ?? start ?? due!,
+        previewEndDate: update.due_date ?? due ?? start!
+      })
+    } catch { /* 非表示の依存先を推測しない */ }
+    if (!plan) { notify('関連する日程を確認できません。最新の情報を確認してください。', 'error'); return }
+    if (!plan.tasks.size) { notify('先行または子の日程により変更できません。', 'info'); return }
+    const label = (moveWhole ? '日程の移動' : '期限の変更') + '　' + todo.title
+    const toastKey = 'gantt-schedule:' + todo.id
+    const saved = plan.tasks.get(todo.id)?.after ?? todo
+    void commitSchedule(todo.id, plan, label).then(undo => {
       const range = moveWhole
-        ? `${update.start_date ? formatShortDate(update.start_date) : '—'}〜${update.due_date ? formatShortDate(update.due_date) : '—'}`
-        : formatShortDate(update.due_date!)
+        ? `${saved.start_date ? formatShortDate(saved.start_date) : '—'}〜${saved.due_date ? formatShortDate(saved.due_date) : '—'}`
+        : formatShortDate(saved.due_date!)
       notify(`「${todo.title}」の${moveWhole ? '日程' : '期限'}を${range}にしました`, 'success', {
         key: toastKey,
         label: '元に戻す',
@@ -2359,7 +2321,7 @@ function GanttViewContent({
         }
       })
     }, (error) => notify(error instanceof Error ? error.message : '日程を変えられませんでした', 'error'))
-  }, [collectDependentTodoIds, ensureRangeIncludesTodos, onShowToast, onUpdateTodo, restoreSubTaskSchedules, restoreTodoSchedules, shiftSubTasksForMovedTodos, snapshotSubTaskSchedulesForTodos, snapshotTodoSchedules])
+  }, [commitSchedule, dependencies, onShowToast, scheduleLoaded, subTasks, visibleTodos])
 
   const performUndo = useCallback(async (): Promise<void> => {
     if (!lastUndoEntry || undoPending) return
@@ -2600,6 +2562,12 @@ function GanttViewContent({
     }
   }, [hasScrollableChart, scrollStateReady, timeScale, timelineStart, totalUnits, unitWidth])
 
+  const preview = useMemo(() => {
+    if (!scheduleLoaded || interaction?.targetType !== 'todo' || !interaction.moved) return null
+    try { return buildPreview(visibleTodos, dependencies, subTasks, interaction) }
+    catch { return null }
+  }, [interaction, visibleTodos, dependencies, subTasks, scheduleLoaded])
+
   useEffect(() => {
     if (!interaction || !isTimelineEditable) return
 
@@ -2608,12 +2576,14 @@ function GanttViewContent({
       if (!current) return
 
       const deltaUnits = Math.round((event.clientX - current.originClientX) / unitWidth)
+      if (current.previewStartDate === current.originalStartDate && current.previewEndDate === current.originalEndDate && !deltaUnits) return
       setInteraction((previous) => {
         if (!previous) return null
 
         if (previous.mode === 'move') {
           const nextStartDate = shiftDateByScale(previous.originalStartDate, timeScale, deltaUnits)
           const nextEndDate = shiftDateByScale(previous.originalEndDate, timeScale, deltaUnits)
+          if (previous.previewStartDate === nextStartDate && previous.previewEndDate === nextEndDate) return previous
           return {
             ...previous,
             previewStartDate: nextStartDate,
@@ -2624,6 +2594,7 @@ function GanttViewContent({
 
         if (previous.mode === 'resizeStart') {
           const nextStartDate = shiftDateByScale(previous.originalStartDate, timeScale, deltaUnits)
+          if (previous.previewStartDate === (nextStartDate <= previous.originalEndDate ? nextStartDate : previous.originalEndDate)) return previous
           return {
             ...previous,
             previewStartDate: nextStartDate <= previous.originalEndDate ? nextStartDate : previous.originalEndDate,
@@ -2632,6 +2603,7 @@ function GanttViewContent({
         }
 
         const nextEndDate = shiftDateByScale(previous.originalEndDate, timeScale, deltaUnits)
+        if (previous.previewEndDate === (nextEndDate >= previous.originalStartDate ? nextEndDate : previous.originalStartDate)) return previous
         return {
           ...previous,
           previewEndDate: nextEndDate >= previous.originalStartDate ? nextEndDate : previous.originalStartDate,
@@ -2652,26 +2624,20 @@ function GanttViewContent({
       }
       if (current.previewStartDate === current.originalStartDate && current.previewEndDate === current.originalEndDate) return
       if (current.targetType === 'todo') {
-        const affectedTodoIds = collectDependentTodoIds([current.targetId])
-        const previousSnapshots = snapshotTodoSchedules(affectedTodoIds)
-        const previousSubTaskSnapshots = current.mode === 'move' ? snapshotSubTaskSchedulesForTodos(affectedTodoIds) : []
+        const failure = (message: string): void => {
+          if (onShowToast) onShowToast(message, 'error')
+          else window.alert(message)
+        }
+        if (!preview) {
+          failure('関連する日程を確認できないため保存していません。最新の予定を確認してください。')
+          void loadGanttData()
+          return
+        }
+        if (!preview.tasks.size) return
         const todoTitle = todoById.get(current.targetId)?.title ?? 'タスク'
-        void onUpdateTodo(current.targetId, {
-          start_date: current.previewStartDate,
-          due_date: current.previewEndDate
-        }).then(async () => {
-          const latestTodos = await window.api.todoGetAll()
-          await shiftSubTasksForMovedTodos(previousSnapshots, previousSubTaskSnapshots, latestTodos)
-          ensureRangeIncludesTodos(affectedTodoIds, latestTodos)
-          if (previousSnapshots.length > 0) {
-            setLastUndoEntry({
-              label: `タスク移動: ${todoTitle}`,
-              run: async () => {
-                await restoreTodoSchedules(previousSnapshots)
-                await restoreSubTaskSchedules(previousSubTaskSnapshots)
-              }
-            })
-          }
+        void commitSchedule(current.targetId, preview, '日程の変更　' + todoTitle).catch(error => {
+          failure(error instanceof Error ? error.message : '日程を更新できませんでした。最新の予定を確認してください。')
+          void loadGanttData()
         })
         return
       }
@@ -2707,13 +2673,17 @@ function GanttViewContent({
       })
     }
 
+    const cancel = (): void => { interactionRef.current = null; setInteraction(null) }
+    const escape = (event: KeyboardEvent): void => { if (event.key === 'Escape') cancel() }
+    window.addEventListener('keydown', escape)
     window.addEventListener('pointermove', handlePointerMove)
     window.addEventListener('pointerup', handlePointerUp)
-    window.addEventListener('pointercancel', handlePointerUp)
+    window.addEventListener('pointercancel', cancel)
     return () => {
+      window.removeEventListener('keydown', escape)
       window.removeEventListener('pointermove', handlePointerMove)
       window.removeEventListener('pointerup', handlePointerUp)
-      window.removeEventListener('pointercancel', handlePointerUp)
+      window.removeEventListener('pointercancel', cancel)
     }
   }, [
     collectDependentTodoIds,
@@ -2722,11 +2692,12 @@ function GanttViewContent({
     isTimelineEditable,
     onUpdateTodo,
     restoreSubTaskSchedule,
-    restoreSubTaskSchedules,
+    commitSchedule,
     restoreTodoSchedules,
-    shiftSubTasksForMovedTodos,
+    preview,
+    onShowToast,
+    loadGanttData,
     snapshotSubTaskSchedule,
-    snapshotSubTaskSchedulesForTodos,
     snapshotTodoSchedules,
     timeScale,
     todoById,
@@ -3037,18 +3008,11 @@ function GanttViewContent({
 
     for (const group of chartGroups) {
       if (!group.todoBar) continue
-      const activeState = interaction?.targetType === 'todo' && interaction.targetId === group.todo.id ? interaction : null
-      next.set(
-        group.todo.id,
-        normalizeBar(
-          activeState ? activeState.previewStartDate : group.todoBar.startDate,
-          activeState ? activeState.previewEndDate : group.todoBar.endDate
-        )
-      )
+      next.set(group.todo.id, previewBar(preview?.tasks.get(group.todo.id)?.after) ?? group.todoBar)
     }
 
     return next
-  }, [chartGroups, interaction])
+  }, [chartGroups, preview])
   const rowLayout = useMemo(() => {
     const positions = new Map<string, { centerY: number }>()
     let top = 0
@@ -3326,6 +3290,11 @@ function GanttViewContent({
 
   return (
     <div className="tarbo-gantt" style={{ height: '100%', overflow: 'auto', padding: 10, display: 'flex', flexDirection: 'column', gap: 8, position: 'relative', background: GANTT_SURFACE, color: GANTT_TEXT }}>
+      {interaction?.targetType === 'todo' && interaction.moved && (
+        <div role="status" data-schedule-preview="" style={{ position: 'absolute', zIndex: 30, bottom: 18, left: '50%', transform: 'translateX(-50%)', maxWidth: '90%', width: 'max-content', overflowWrap: 'anywhere', border: '1px solid var(--sky-400)', background: 'var(--slate-900)', color: GANTT_TEXT, borderRadius: 10, padding: '8px 14px', pointerEvents: 'none', fontSize: 'var(--font-control)' }}>
+          {preview ? preview.summary : '関連する日程を確認できません。保存されません'}　Esc で中止
+        </div>
+      )}
       {reviewTodo && canReviewHold(reviewTodo, currentUserId) && (
         <dialog ref={reviewDialog} aria-labelledby="hold-review-title" onClose={() => setReviewId(null)}
           onKeyDown={(event) => event.stopPropagation()}
@@ -3501,6 +3470,15 @@ function GanttViewContent({
               </div>
             </div>
 
+            <div style={settingsSectionStyle}>
+              <span style={controlLabelStyle}>表示の切り替え</span>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                <button style={chipStyle(false)} onClick={() => switchLayout(false)}>自分の作業</button>
+                {users.length > 0 && <button style={chipStyle(false)} onClick={() => switchLayout(true)}>全体の確認</button>}
+                {previousLayout && <button style={chipStyle(false)} onClick={() => { applyLayout(previousLayout); setPreviousLayout(null) }}>元の表示に戻す</button>}
+              </div>
+              <small style={{ color: GANTT_MUTED }}>自分の作業は日単位でサブタスクまで表示。{users.length > 0 && '全体は週単位で担当者別に表示。'}絞り込みはそのままです。</small>
+            </div>
             <div style={settingsSectionStyle}>
               <label style={controlLabelStyle}>左の表に出す列</label>
               <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
@@ -4062,12 +4040,10 @@ function GanttViewContent({
                 const isDependencyTarget = dependencyDrag?.hoverSuccessorTodoId === group.todo.id
                 const isReorderDragSource = isReorderMode && draggingTodoId === group.todo.id
                 const isReorderDragTarget = isReorderMode && dragOverTodoId === group.todo.id && draggingTodoId !== group.todo.id
-                const displayedTodoBar = todoBar
-                  ? normalizeBar(
-                    activeState ? activeState.previewStartDate : todoBar.startDate,
-                    activeState ? activeState.previewEndDate : todoBar.endDate
-                  )
-                  : null
+                const displayedTodoBar = todoBar ? displayedTodoBarsById.get(group.todo.id) ?? todoBar : null
+                const original = preview?.tasks.has(group.todo.id) && todoBar && intersectsRange(todoBar.startDate, todoBar.endDate, normalizedRange.start, normalizedRange.end)
+                  ? { start: clamp(diffUnits(todoBar.startDate, timelineStart, timeScale), 0, totalUnits - 1),
+                      end: clamp(diffUnits(todoBar.endDate, timelineStart, timeScale), 0, totalUnits - 1) } : null
                 const todoVisible = displayedTodoBar
                   ? showOutOfRange || intersectsRange(displayedTodoBar.startDate, displayedTodoBar.endDate, normalizedRange.start, normalizedRange.end)
                   : false
@@ -4492,6 +4468,13 @@ function GanttViewContent({
                             )}
                           </div>
                         )}
+                        {original && (
+                          <div data-previous-schedule="" aria-hidden="true" style={{
+                            position: 'absolute', pointerEvents: 'none', zIndex: 3, border: '2px dashed var(--sky-400)',
+                            left: original.start * unitWidth + 4, width: Math.max((original.end - original.start + 1) * unitWidth - 8, 24),
+                            top: (PARENT_ROW_HEIGHT - PARENT_BAR_HEIGHT) / 2 - 2, height: PARENT_BAR_HEIGHT + 4, borderRadius: 5, boxSizing: 'border-box'
+                          }} />
+                        )}
                         {parentLabelOutside && (
                           <span
                             aria-hidden="true"
@@ -4566,13 +4549,9 @@ function GanttViewContent({
                       const subTaskProgress = clamp(Boolean(subTask.done) ? 100 : subTask.progress ?? 0, 0, 100)
                       const baselineBar = showBaseline ? baselineSnapshot?.subTasks[subTask.id] ?? null : null
                       const subTaskActiveState = interaction?.targetType === 'subtask' && interaction.targetId === subTask.id ? interaction : null
-                      const parentMoveState = interaction?.targetType === 'todo' && interaction.targetId === group.todo.id && interaction.mode === 'move' ? interaction : null
-                      const parentShiftDays = parentMoveState ? diffCalendarDays(parentMoveState.previewStartDate, parentMoveState.originalStartDate) : 0
                       const displayedBar = subTaskActiveState
                         ? normalizeBar(subTaskActiveState.previewStartDate, subTaskActiveState.previewEndDate)
-                        : parentShiftDays !== 0
-                          ? shiftBarByDays(bar, parentShiftDays)
-                          : bar
+                        : previewBar(preview?.children.get(subTask.id)?.after) ?? bar
                       const actualSubTaskStartIndex = diffUnits(displayedBar.startDate, timelineStart, timeScale)
                       const actualSubTaskEndIndex = diffUnits(displayedBar.endDate, timelineStart, timeScale)
                       const subTaskOutsideRange = outOfRangeDirection(displayedBar, normalizedRange.start, normalizedRange.end)
