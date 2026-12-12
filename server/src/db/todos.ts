@@ -5,13 +5,11 @@ import { stopTimer } from './timer'
 import HolidayJp from '@holiday-jp/holiday_jp'
 import { getDb } from './connection'
 import { assertExpectedValues } from '../shared/todo-update-guard'
-import { dependencyCascadeOrder } from '../shared/dependency-order'
+import { saveSchedule } from '../shared/save-schedule'
 import { isTodoRecurrence, nextRecurrenceDateKey, normalizeTodoRecurrence, type TodoRecurrence } from '../shared/todo-recurrence'
 import {
   addDays,
   clampDependencyLagDays,
-  getNormalizedTodoBar,
-  getTodoDurationDays,
   normalizeDateKey,
   parseDateKey
 } from './helpers'
@@ -191,75 +189,19 @@ function keepTodoDueDateAfterSubTasks(id: string, data: UpdateTodoInput, listMod
   return { ...data, due_date: maxSubTaskDueDate }
 }
 
-// 日程が動いたときだけ変更前のタスクを返し、連動した変更の記録に使う。
-function shiftTodoToStart(todoId: string, nextStartDate: string, updatedAt: string): Todo | null {
-  const current = getTodoById(todoId)
-  if (current.list_mode) return shiftListToStart(current, nextStartDate, updatedAt)
-  const currentBar = getNormalizedTodoBar(current)
-
-  if (!currentBar) {
-    const maxSubTaskDueDate = getMaxSubTaskDueDate(todoId)
-    const nextEndDate = maxSubTaskDueDate && maxSubTaskDueDate > nextStartDate ? maxSubTaskDueDate : nextStartDate
-    applyTodoUpdate(todoId, { start_date: nextStartDate, due_date: nextEndDate }, updatedAt)
-    return current
-  }
-
-  if (currentBar.startDate === nextStartDate) return null
-
-  const durationDays = getTodoDurationDays(current)
-  const calculatedEndDate = addDays(nextStartDate, durationDays)
-  const maxSubTaskDueDate = getMaxSubTaskDueDate(todoId)
-  const nextEndDate = maxSubTaskDueDate && maxSubTaskDueDate > calculatedEndDate ? maxSubTaskDueDate : calculatedEndDate
-  applyTodoUpdate(todoId, { start_date: nextStartDate, due_date: nextEndDate }, updatedAt)
-  return current
-}
-
-/**
- * ToDoリストの依存関係の再計算。期限のないリストは開始日だけずらし、期限を入れない。
- * 期限のあるリストは期間を保ってずらす（項目の期限に合わせて延ばしはしない）
- */
-function shiftListToStart(current: Todo, nextStartDate: string, updatedAt: string): Todo | null {
-  const currentBar = getNormalizedTodoBar(current)
-  if (!normalizeDateKey(current.due_date)) {
-    if (normalizeDateKey(current.start_date) === nextStartDate) return null
-    applyTodoUpdate(current.id, { start_date: nextStartDate }, updatedAt)
-    return current
-  }
-  if (currentBar && currentBar.startDate === nextStartDate) return null
-  const nextEndDate = addDays(nextStartDate, getTodoDurationDays(current))
-  applyTodoUpdate(current.id, { start_date: nextStartDate, due_date: nextEndDate }, updatedAt)
-  return current
-}
-
-function enforcePredecessorConstraints(todoId: string, updatedAt: string): Todo | null {
-  const predecessorRows = getDb()
-    .prepare('SELECT predecessor_todo_id, lag_days FROM TodoDependencies WHERE successor_todo_id = ? ORDER BY created_at ASC')
-    .all(todoId) as Array<{ predecessor_todo_id: string; lag_days: number }>
-
-  let requiredStart: string | null = null
-  for (const row of predecessorRows) {
-    const predecessorBar = getNormalizedTodoBar(getTodoById(row.predecessor_todo_id))
-    if (!predecessorBar) continue
-    const candidate = addDays(predecessorBar.endDate, 1 + clampDependencyLagDays(row.lag_days))
-    if (!requiredStart || candidate > requiredStart) requiredStart = candidate
-  }
-
-  if (!requiredStart) return null
-  return shiftTodoToStart(todoId, requiredStart, updatedAt)
-}
-
-function resolveDependencyCascade(todoId: string, updatedAt: string, userId: string | null, editOperationId?: string): void {
+function resolveDependencyCascade(todoId: string, updatedAt: string, userId: string | null, editOperationId?: string, drag?: UpdateTodoInput): void {
   const operationId = editOperationId ?? crypto.randomUUID()
-  const edges = getDb().prepare('SELECT predecessor_todo_id, successor_todo_id FROM TodoDependencies ORDER BY created_at ASC')
-    .all() as Array<{ predecessor_todo_id: string; successor_todo_id: string }>
-  for (const id of dependencyCascadeOrder(todoId, edges)) {
-    const before = enforcePredecessorConstraints(id, updatedAt)
-    // 直接編集した起点は updateTodo で補正後の最終値との差だけを記録する。
-    // 依存関係を編集したときは、最初の後続も連動の対象。
-    if (before && !(editOperationId && id === todoId)) {
-      recordTodoChanges(before, getTodoById(id), userId, updatedAt, operationId, 'dependency')
-    }
+  const start_date = normalizeDateKey(drag?.start_date)
+  const due_date = normalizeDateKey(drag?.due_date)
+  if (drag && (!drag.gantt_schedule || typeof drag.gantt_schedule.move !== 'boolean' || (!start_date && !due_date))) {
+    throw new Error('ガントの日程が不正です')
   }
+  saveSchedule(getDb(), todoId, getTodoById, getMaxSubTaskDueDate, (before, dates) => {
+    applyTodoUpdate(before.id, dates, updatedAt)
+    // 通常の編集では起点の履歴を updateTodo で記録する。
+    if (editOperationId && before.id === todoId) return
+    recordTodoChanges(before, getTodoById(before.id), userId, updatedAt, operationId, drag && before.id === todoId ? 'direct' : 'dependency')
+  }, operationId, updatedAt, userId, drag?.gantt_schedule && { ...drag.gantt_schedule, start_date, due_date })
 }
 
 function dependencyCreatesCycle(predecessorTodoId: string, successorTodoId: string): boolean {
@@ -451,6 +393,10 @@ export function updateTodo(id: string, data: UpdateTodoInput, changedByUserId: s
     const before = getTodoById(id)
     if (!before) throw new Error('タスクが見つかりません。再読み込みしてください')
     assertExpectedValues(before, data)
+    if (data.gantt_schedule !== undefined) {
+      resolveDependencyCascade(id, now, changedByUserId, undefined, data)
+      return
+    }
     const owner = data.is_personal === undefined ? before.personal_owner_id : data.is_personal ? before.personal_owner_id ?? changedByUserId : null
     if (data.is_personal && !owner) throw new Error('自分だけのタスクには持ち主が必要です')
     if (owner) {

@@ -1,6 +1,7 @@
 ﻿import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { AddDailyPlanItemOptions, DailyPlanItem, Todo, UpdateDailyPlanItemInput } from '../types'
-import { checklistBadgeText, hasRemainingToday, type ChecklistSummary } from '../lib/todoList'
+import type { AddDailyPlanItemOptions, DailyPlanItem, Todo, TodoDependency, UpdateDailyPlanItemInput } from '../types'
+import { planSuggestions } from '../lib/planSuggestions'
+import { checklistBadgeText, type ChecklistSummary } from '../lib/todoList'
 import { dataInk } from '../lib/theme'
 import { formatShortDate } from '../lib/dueDate'
 import { dueHoldReviews, setHoldReviewDate, type ReviewUserId } from '../lib/holdReview'
@@ -13,6 +14,7 @@ interface Props {
   date: string
   planItems: DailyPlanItem[]
   todos: Todo[]
+  visibleTodos?: Todo[]
   currentUserId: ReviewUserId
   runningTodoId: string | null
   onSelectTodo: (id: string) => void
@@ -30,11 +32,6 @@ interface Props {
   listFilters?: React.ReactNode
   /** ToDoリストの項目の進み具合。今日の分が残っているリストを候補に出す（ToDoリストを使う人だけ） */
   checklistSummaries?: Map<string, ChecklistSummary>
-}
-
-interface SuggestedGroup {
-  title: string
-  items: Todo[]
 }
 
 interface TimelineBlock extends DailyPlanItem {
@@ -683,6 +680,7 @@ export function PlanView({
   date,
   planItems,
   todos,
+  visibleTodos = todos,
   currentUserId,
   runningTodoId,
   onSelectTodo,
@@ -844,30 +842,32 @@ export function PlanView({
     [availableTodos, plannedCountByTodoId]
   )
 
-  const suggestions = useMemo(() => {
-    const staleLimit = Date.now() - 7 * 86400000
-    const todayListTodos = unplannedTodos.filter((todo) => {
-      const summary = todo.list_mode ? checklistSummaries?.get(todo.id) : undefined
-      return summary != null && hasRemainingToday(summary)
-    })
-    const groups: SuggestedGroup[] = [
-      // ToDoリストは今日の計画の日だけ。ほかの日の計画では出さない
-      ...(date === getTodayKey() && todayListTodos.length > 0
-        ? [{ title: 'ToDoリスト（今日の分が残っている）', items: todayListTodos.slice(0, 4) }]
-        : []),
-      { title: '期限が今日', items: unplannedTodos.filter((todo) => todo.due_date === date).slice(0, 4) },
-      {
-        title: '期限が近い',
-        items: unplannedTodos
-          .filter((todo) => todo.due_date && todo.due_date !== date && diffCalendarDays(todo.due_date, date) > 0 && diffCalendarDays(todo.due_date, date) <= 3)
-          .slice(0, 4)
-      },
-      { title: '優先度が高い', items: unplannedTodos.filter((todo) => todo.priority >= 4).slice(0, 4) },
-      { title: 'しばらく触っていない', items: unplannedTodos.filter((todo) => new Date(todo.updated_at).getTime() <= staleLimit).slice(0, 4) }
-    ]
-
-    return groups.filter((group) => group.items.length > 0)
-  }, [checklistSummaries, date, unplannedTodos])
+  const [edges, setEdges] = useState<TodoDependency[] | null | undefined>(undefined)
+  const [retry, setRetry] = useState(0)
+  useEffect(() => {
+    let request = 0
+    const load = async (): Promise<void> => {
+      const id = ++request
+      try {
+        const result = await window.api.todoDependencyGetAll()
+        if (id === request) setEdges(result)
+      } catch { if (id === request) setEdges(null) }
+    }
+    void load()
+    const unsubscribe = window.api.onDataChanged(scope => { if (scope === 'todo') void load() })
+    return () => { request++; unsubscribe() }
+  }, [retry])
+  const today = getTodayKey()
+  const { ready, waiting } = useMemo(() => planSuggestions(edges ? unplannedTodos : [], visibleTodos, edges ?? [], date, today, checklistSummaries),
+    [edges, unplannedTodos, visibleTodos, date, today, checklistSummaries])
+  const candidate = ({ todo, reason }: typeof ready[number]): React.JSX.Element => (
+    <CandidateCard key={todo.id} todo={todo} todayKey={date}
+      note={todo.list_mode && checklistSummaries?.get(todo.id) && date === today ? reason + ' ・ ' + checklistBadgeText(checklistSummaries.get(todo.id)!) : reason}
+      onAdd={addUnscheduled}
+      onSchedule={(draft) => { setPlacementDraft(draft); setPlacementTarget(null) }}
+      onPrepareDrag={clearPlacement}
+      placementActive={placementDraft?.source === 'todo' && placementDraft.id === todo.id} />
+  )
 
   const filteredBacklog = useMemo(() => {
     const query = searchQuery.trim().toLowerCase()
@@ -1826,30 +1826,27 @@ export function PlanView({
 
           <Section title="候補" subtitle={`「${addToDayLabel(date)}」は時刻未定で追加。「時間に置く」は押したあと、時間割の空き時間を選びます。`}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              {suggestions.length === 0 ? (
-                <EmptyState label="おすすめのタスクはありません。「タスクを探す」から計画に追加してください。" />
-              ) : (
-                suggestions.map((group) => (
-                  <div key={group.title} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    <div style={{ fontSize: '0.78rem', color: 'var(--slate-400)', fontWeight: 700 }}>{group.title}</div>
-                    {group.items.map((todo) => (
-                      <CandidateCard
-                        key={`${group.title}-${todo.id}`}
-                        todo={todo}
-                        todayKey={date}
-                        note={todo.list_mode && checklistSummaries?.get(todo.id) ? `ToDoリスト: ${checklistBadgeText(checklistSummaries.get(todo.id)!)}` : undefined}
-                        onAdd={addUnscheduled}
-                        onSchedule={(draft) => {
-                          setPlacementDraft(draft)
-                          setPlacementTarget(null)
-                        }}
-                        onPrepareDrag={clearPlacement}
-                        placementActive={placementDraft?.source === 'todo' && placementDraft.id === todo.id}
-                      />
-                    ))}
+              {edges === undefined ? <span>先行を確認中…</span> : edges === null ? (
+                <div role="alert">先行を確認できません。「タスクを探す」から手動で追加できます。
+                  <button onClick={() => setRetry(value => value + 1)} style={miniActionBtn('var(--slate-800)', 'var(--slate-300)')}>再試行</button>
+                </div>
+              ) : ready.length === 0 ? <EmptyState label="今の候補はありません。「タスクを探す」から追加できます。" /> : ready.slice(0, 3).map(candidate)}
+              {ready.length > 3 && <details>
+                <summary style={{ cursor: 'pointer' }}>ほかの候補（{ready.length - 3}件）{ready.slice(3).some(item => item.overdue) && '・期限超過あり'}</summary>
+                <div style={{ display: 'grid', gap: 8, marginTop: 8 }}>{ready.slice(3).map(candidate)}</div>
+              </details>}
+              {waiting.length > 0 && <details>
+                <summary style={{ cursor: 'pointer' }}>待ち・先行を確認（{waiting.length}件）{waiting.some(item => item.overdue) && '・期限超過あり'}</summary>
+                {waiting.map(({ todo, reason, predecessor, overdue }) => (
+                  <div key={todo.id} style={{ marginTop: 10, fontSize: 'var(--font-control)', overflowWrap: 'anywhere' }}>
+                    <button onClick={() => onSelectTodo(todo.id)} style={miniActionBtn('var(--slate-800)', 'var(--slate-200)')}>{todo.title}</button>
+                    <div style={{ color: overdue ? 'var(--amber-300)' : 'var(--text-subtle)' }}>
+                      {overdue && '期限超過 ・ '}{reason}
+                      {predecessor && <button onClick={() => onSelectTodo(predecessor.id)} style={miniActionBtn('var(--blue-950)', 'var(--blue-200)')}>先行を開く　{predecessor.title}</button>}
+                    </div>
                   </div>
-                ))
-              )}
+                ))}
+              </details>}
             </div>
           </Section>
 

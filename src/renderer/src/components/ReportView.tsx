@@ -10,6 +10,8 @@ import { behindDaysLabel, behindDaysOf, isBehindSchedule, isScheduleTracked, loa
 import { ProgressNoteThread, discussionBadgeStyle } from './ProgressNoteThread'
 import { ProgressSlider } from './ProgressSlider'
 import { ReportSettingsPanel } from './ReportSettingsPanel'
+import { MeetingChanges } from './MeetingChanges'
+import { meetingKey, readCheckpoint } from '../lib/meetingChanges'
 import { MeetingMode, createMeetingState, resumeMeetingState, type MeetingGroup, type MeetingState } from './MeetingMode'
 import { getOnHoldInfo } from '../lib/onHold'
 import {
@@ -60,6 +62,7 @@ import { confirmAction } from '../lib/confirm'
 // 報告が止まっているタスクを鮮度バッジで一目で分かるようにする。
 
 interface Props {
+  meetingScope?: string
   /** 画面表示中のタスク一覧（検索・カテゴリ・担当・レンズ適用済み） */
   todos: Todo[]
   subTasks: SubTask[]
@@ -890,7 +893,7 @@ function reportToCsv(groups: ReportGroup[], subTaskMode: ReportSubTaskMode, peri
 
 // ─── 画面 ─────────────────────────────────────────────────────
 
-export function ReportView({ todos, subTasks, categories, users, currentUser, onSelectTodo, onUpdateTodo, onUpdateSubTask, onCreateSubTask, onShowToast, listFilters, onCreateTodo, initialUnreportedAssigneeId = null }: Props): React.JSX.Element {
+export function ReportView({ meetingScope, todos, subTasks, categories, users, currentUser, onSelectTodo, onUpdateTodo, onUpdateSubTask, onCreateSubTask, onShowToast, listFilters, onCreateTodo, initialUnreportedAssigneeId = null }: Props): React.JSX.Element {
   const multiUser = users.length > 0
   const settingsUserId = currentUser?.id ?? null
   const [preset, setPreset] = useState<PeriodPreset>(loadPreset)
@@ -1556,6 +1559,25 @@ export function ReportView({ todos, subTasks, categories, users, currentUser, on
     if (effectiveGroupMode === 'assignee') return groupKey ? `担当: ${label}` : '担当: なし'
     return `カテゴリ: ${groupKey ? label : 'なし'}・担当: 自分`
   }
+  const checkpointKey = useMemo(() => meetingKey(settingsUserId, [
+    meetingScope, effectiveAssigneeFilter, selectedUserId, excludeCoAssigned, effectiveQuickFilter,
+    settings.scope, settings.statuses, [...settings.hiddenCategoryKeys].sort(), [...settings.hiddenTodoIds].sort()
+  ]), [meetingScope, settingsUserId, effectiveAssigneeFilter, selectedUserId, excludeCoAssigned, effectiveQuickFilter, settings])
+  const meetingTodos = useMemo(() => {
+    if (!meetingOpen) return []
+    const shown = rows.map(row => row.todo)
+    const last = readCheckpoint(checkpointKey)
+    // 前回の会議から報告期間の開始までに完了したタスクも差分に含める。
+    if (!last || effectiveQuickFilter !== 'all' || settings.scope !== 'all' || !settings.statuses.doneInPeriod) return shown
+    const ids = new Set(shown.map(todo => todo.id))
+    return shown.concat(todos.filter(todo =>
+      !ids.has(todo.id) && todo.status === 'done' && todo.completed_at && Date.parse(todo.completed_at) >= last.through &&
+      !hiddenTodoIdSet.has(todo.id) && !hiddenCategoryKeySet.has(todo.category_id ?? '') &&
+      (selectedUserId == null || (isMyTask(todo, effectiveAssigneeFilter === 'mineWithSubTasks' ? subTasksByTodo.get(todo.id) ?? [] : [], selectedUserId)
+        && (!excludeCoAssigned || todo.assignee_id === selectedUserId)))
+    ))
+  }, [meetingOpen, rows, checkpointKey, effectiveQuickFilter, settings, todos, hiddenTodoIdSet, hiddenCategoryKeySet, selectedUserId, effectiveAssigneeFilter, subTasksByTodo, excludeCoAssigned])
+
   const openMeeting = (): void => {
     const first = meetingGroups[0]
     setMeetingState((previous) => previous ? resumeMeetingState(previous) : createMeetingState(Date.now(), first ? { key: first.key, label: first.label } : undefined))
@@ -1607,7 +1629,7 @@ export function ReportView({ todos, subTasks, categories, users, currentUser, on
                 data-meeting-open=""
                 title="担当者を1人ずつ大きく表示し、持ち時間を計りながら進めます"
                 onClick={openMeeting}
-                disabled={loading || !loaded || Boolean(loadError) || groups.length === 0}
+                disabled={loading || !loaded || Boolean(loadError) || (groups.length === 0 && !readCheckpoint(checkpointKey))}
                 style={{ ...secondaryButtonStyle, borderColor: 'var(--indigo-600)', color: 'var(--indigo-200)' }}
               >
                 {meetingState ? '定例モードに戻る' : '定例モード'}
@@ -1666,7 +1688,7 @@ export function ReportView({ todos, subTasks, categories, users, currentUser, on
               <button
                 data-meeting-open=""
                 onClick={openMeeting}
-                disabled={loading || !loaded || Boolean(loadError) || groups.length === 0}
+                disabled={loading || !loaded || Boolean(loadError) || (groups.length === 0 && !readCheckpoint(checkpointKey))}
                 title="担当者を1人ずつ大きく表示し、持ち時間を計りながら進めます。決まったことはその場でタスクにでき、終わったら議事録をコピーできます"
                 style={{ ...secondaryButtonStyle, borderColor: 'var(--indigo-600)', color: 'var(--indigo-200)' }}
               >
@@ -1847,6 +1869,7 @@ export function ReportView({ todos, subTasks, categories, users, currentUser, on
 
         {meetingOpen && meetingState && (
           <MeetingMode
+            overview={<MeetingChanges key={checkpointKey} storageKey={checkpointKey} visible={meetingTodos} from={range.from} to={range.to} />}
             groups={meetingGroups}
             state={meetingState}
             onStateChange={(updater) => setMeetingState((previous) => previous ? updater(previous) : previous)}

@@ -1683,6 +1683,7 @@ export function App(): React.JSX.Element {
         </div>
         <div style={{ flex: 1, minHeight: 0 }}>
           <GanttView
+            visibleTodos={lensTodos}
             categories={categories}
             users={users}
             currentUserId={reviewUserId}
@@ -2126,6 +2127,7 @@ export function App(): React.JSX.Element {
             />
           ) : activeView === 'gantt' ? (
             <GanttView
+              visibleTodos={lensTodos}
               categories={categories}
               users={users}
               currentUserId={reviewUserId}
@@ -2165,6 +2167,7 @@ export function App(): React.JSX.Element {
             </div>
           ) : activeView === 'plan' ? (
             <PlanView
+              visibleTodos={lensTodos}
               date={planDate}
               currentUserId={reviewUserId}
               planItems={lensSelectedPlanItems}
@@ -2199,6 +2202,7 @@ export function App(): React.JSX.Element {
           ) : activeView === 'report' ? (
             <ReportView
               todos={reportTodos}
+              meetingScope={JSON.stringify([selectedCategoryId, q, showArchived])}
               listFilters={categoryAndSearchFilters}
               subTasks={allSubTasks}
               categories={categories}

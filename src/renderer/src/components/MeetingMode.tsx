@@ -88,6 +88,7 @@ function activeMeetingMs(state: MeetingState, now: number): number {
 }
 
 interface Props {
+  overview?: React.ReactNode
   groups: MeetingGroup[]
   state: MeetingState
   onStateChange: (updater: (previous: MeetingState) => MeetingState) => void
@@ -175,7 +176,7 @@ export function meetingMinutesMarkdown(groups: MeetingGroup[], state: MeetingSta
 
 // 定例モード。報告タブの担当者（カテゴリ）を1人ずつ大きく表示し、持ち時間を計りながら進める。
 // 決まったことはその場でタスクにでき、終わったら議事録をコピーできる
-export function MeetingMode({ groups, state, onStateChange, periodLabel, renderBody, onCreateTask, createTaskHint, onShowToast, onClose }: Props): React.JSX.Element {
+export function MeetingMode({ overview, groups, state, onStateChange, periodLabel, renderBody, onCreateTask, createTaskHint, onShowToast, onClose }: Props): React.JSX.Element {
   const dialogRef = useRef<HTMLDivElement>(null)
   useDialogFocus(dialogRef)
   // 開いたら「次の人」へフォーカスを置く（先頭の「持ち時間」の選択欄だと、矢印キーで持ち時間が変わり、Esc も2回要った）。
@@ -303,6 +304,7 @@ export function MeetingMode({ groups, state, onStateChange, periodLabel, renderB
         <button onClick={close} title="定例モードを閉じます（Esc）。進み具合は残ります" style={navButtonStyle(false)}>閉じる</button>
       </div>
 
+      {overview}
       {group ? (
         <div style={{ flex: 1, minHeight: 0, display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(260px, 340px)', gap: 0 }}>
           <div style={{ overflowY: 'auto', padding: '16px 20px 40px' }}>

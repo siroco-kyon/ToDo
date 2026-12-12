@@ -1,0 +1,86 @@
+import { dependencyCascadeOrder } from './dependency-order'
+
+type Dates = { start_date: string | null; due_date: string | null }
+type Task = Dates & { id: string; list_mode: number }
+type Edge = { predecessor_todo_id: string; successor_todo_id: string; lag_days: number }
+export type DatedChild = Dates & { id: string; todo_id: string }
+export type ScheduleChange = { id: string; before: Dates; after: Dates }
+export type ScheduleEdit = Dates & { move: boolean }
+export type ScheduleImpact = { tasks: ScheduleChange[]; children: ScheduleChange[] }
+
+const day = (value: string): number => Date.parse(value.slice(0, 10) + 'T00:00:00Z') / 86400000
+const plus = (value: string, days: number): string => new Date((day(value) + days) * 86400000).toISOString().slice(0, 10)
+const dates = (value: Dates): Dates => ({ start_date: value.start_date?.slice(0, 10) || null, due_date: value.due_date?.slice(0, 10) || null })
+const later = (a: string | null, b: string | null): string | null => !b || (a && a > b) ? a : b
+
+function shiftDays(before: Dates, after: Dates): number {
+  const start = before.start_date && after.start_date ? day(after.start_date) - day(before.start_date) : null
+  const end = before.due_date && after.due_date ? day(after.due_date) - day(before.due_date) : null
+  if (start !== null && end !== null) return start === end ? start : 0
+  if (!before.start_date && !after.start_date) return end ?? 0
+  if (!before.due_date && !after.due_date) return start ?? 0
+  return 0
+}
+
+// 画面と両DBで同じ順序・日付計算を使う。依存先を読むときは計算済みの値を優先。
+export function scheduleImpact(
+  root: string, edges: Edge[], lookup: (id: string) => Task | undefined,
+  latestChildDue: (id: string) => string | null, childrenOf: (id: string) => DatedChild[],
+  edit?: ScheduleEdit
+): ScheduleImpact {
+  const incoming = new Map<string, Edge[]>()
+  for (const edge of edges) {
+    if (!incoming.has(edge.successor_todo_id)) incoming.set(edge.successor_todo_id, [])
+    incoming.get(edge.successor_todo_id)!.push(edge)
+  }
+  const result: ScheduleImpact = { tasks: [], children: [] }
+  const calculated = new Map<string, Dates>()
+  const read = (id: string): Task => {
+    const task = lookup(id)
+    if (!task) throw new Error('関連する日程を確認できません。表示範囲や最新の情報を確認してください。')
+    return task
+  }
+  for (const id of dependencyCascadeOrder(root, edges)) {
+    const task = read(id)
+    const before = dates(task)
+    const after = edit && id === root ? dates(edit) : { ...before }
+    let required: string | null = null
+    for (const edge of incoming.get(id) ?? []) {
+      const prior = calculated.get(edge.predecessor_todo_id) ?? dates(read(edge.predecessor_todo_id))
+      const end = later(prior.start_date, prior.due_date)
+      if (end) required = later(required, plus(end, 1 + Math.max(0, Math.min(60, Math.round(edge.lag_days || 0)))))
+    }
+    const first = after.start_date && after.due_date && after.due_date < after.start_date
+      ? after.due_date : after.start_date ?? after.due_date
+    const constrained = required && first !== required
+    if (required && constrained) {
+      const duration = after.start_date && after.due_date ? Math.abs(day(after.due_date) - day(after.start_date)) : 0
+      after.start_date = required
+      if (!task.list_mode || after.due_date) after.due_date = plus(required, duration)
+    }
+    const delta = edit?.move ? shiftDays(before, after) : 0
+    if (!task.list_mode && (constrained || (edit && id === root))) {
+      const max = latestChildDue(id)
+      after.due_date = later(after.due_date, max && delta ? plus(max, delta) : max)
+    }
+    calculated.set(id, after)
+    if (before.start_date === after.start_date && before.due_date === after.due_date) continue
+    result.tasks.push({ id, before, after })
+    if (delta) {
+      for (const child of childrenOf(id)) {
+        if (!child.start_date && !child.due_date) continue
+        result.children.push({ id: child.id, before: dates(child), after: {
+          start_date: child.start_date && plus(child.start_date, delta),
+          due_date: child.due_date && plus(child.due_date, delta)
+        } })
+      }
+    }
+  }
+  return result
+}
+
+// 保存するIDや日付をクライアントに決めさせず、DBの再計算結果と比較するだけに使う。
+export function scheduleSignature(impact: ScheduleImpact): string {
+  const ordered = (changes: ScheduleChange[]): ScheduleChange[] => changes.slice().sort((a, b) => a.id < b.id ? -1 : a.id === b.id ? 0 : 1)
+  return JSON.stringify([ordered(impact.tasks), ordered(impact.children)])
+}
