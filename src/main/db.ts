@@ -1,5 +1,5 @@
 import { runBatch, type BatchRequest, type BatchPreview } from '../../server/src/shared/batch'
-import { applyStepDecision, installSteps } from '../../server/src/shared/steps'
+import { resetRecurringSteps, applyStepDecision, installSteps } from '../../server/src/shared/steps'
 export interface DesktopDownloadStat {
   version: string
   downloadCount: number
@@ -1226,6 +1226,7 @@ function isListTodoId(todoId: string): boolean {
  * 日付が変わったときの点検と、サブタスクの読み書きの前に呼ぶ。チェックの記録（SubTaskChecks）は残す。
  */
 export function resetRecurringSubTasks(now: Date = new Date()): number {
+  resetRecurringSteps(db, now)
   const rows = db.prepare(
     // 終えた（完了・アーカイブ）ToDoリストの項目はそのままにしておく
     `SELECT st.id, st.recurrence, st.recurrence_workdays, st.recurrence_day, st.completed_at

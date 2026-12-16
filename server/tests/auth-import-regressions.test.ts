@@ -54,6 +54,11 @@ function createDesktopFixture(file: string, legacy = false): void {
       CREATE TABLE StepAuto(sub TEXT);
       CREATE TABLE StepPins(item TEXT,actor TEXT,today TEXT);
       INSERT INTO WorkSteps VALUES('step','import-task','import-sub','手順',1,1);
+      ALTER TABLE Todos ADD COLUMN list_mode INTEGER DEFAULT 0;
+      UPDATE Todos SET list_mode=1 WHERE id='import-task-2';
+      INSERT INTO SubTasks VALUES('list-item','import-task-2','リストの項目',0,'2025-04-01T01:02:03.000Z');
+      ALTER TABLE WorkSteps ADD COLUMN checked_at TEXT;
+      INSERT INTO WorkSteps VALUES('list-step','import-task-2','list-item','点検',1,1,'2025-04-01T02:00:00.000Z');
       INSERT INTO StepAuto VALUES('import-sub');
       INSERT INTO StepPins VALUES('step','local','2026-12-17');
       CREATE TABLE ProgressNotes (id TEXT PRIMARY KEY, todo_id TEXT, user_id TEXT, body TEXT, needs_discussion INTEGER, created_at TEXT, updated_at TEXT);
@@ -257,8 +262,9 @@ test('WebSocket authentication, account lifecycle and legacy imports', { timeout
       assert.equal(db!.prepare("SELECT title FROM WorkSteps WHERE subtask_id='import-sub'").pluck().get(),'手順')
       assert.equal(db!.prepare("SELECT actor FROM StepPins WHERE item='step'").pluck().get(),member.id)
       assert.ok(db!.prepare("SELECT 1 FROM StepAuto WHERE sub='import-sub'").get())
+      assert.equal(db!.prepare("SELECT checked_at FROM WorkSteps WHERE subtask_id='list-item'").pluck().get(), '2025-04-01T02:00:00.000Z')
       const result = await imported.json()
-      assert.deepEqual([result.categories, result.todos, result.subTasks, result.dependencies, result.workLogs, result.planItems], [1, 2, 1, 1, 1, 1])
+      assert.deepEqual([result.categories, result.todos, result.subTasks, result.dependencies, result.workLogs, result.planItems], [1, 2, 2, 1, 1, 1])
       assert.deepEqual([result.progressNotes, result.progressComments, result.progressReactions, result.todoChanges, result.subTaskChanges], [2, 3, 2, 1, 1])
       assert.ok(result.skippedOrphans > 0)
       assert.deepEqual(result.categoryConflicts, ['Shared category'])

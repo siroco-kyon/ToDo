@@ -167,3 +167,58 @@
   background: var(--slate-800);
   color: var(--slate-200);
 }
+
+
+/* 種類を名前と一緒に固定し、狭い列は行の高さを変えずに2段で表示する。 */
+.tarbo-gantt .gantt-task-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  line-height: 1.15;
+}
+.tarbo-gantt .gantt-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  padding: 2px 5px;
+  border-radius: 4px;
+  font-size: var(--font-caption);
+  font-weight: 700;
+  line-height: 1.1;
+  color: var(--slate-300);
+  background: var(--slate-800);
+}
+.tarbo-gantt .gantt-kind.list {
+  color: var(--indigo-200);
+  background: color-mix(in srgb, var(--indigo-500) 20%, var(--slate-900));
+}
+.tarbo-gantt .gantt-kind > span {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+.tarbo-gantt .gantt-name-text {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tarbo-gantt .gantt-task-name.stacked {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+}
+.tarbo-gantt .stacked .gantt-kind {
+  font-size: 10px;
+  padding: 1px 3px;
+}
+.tarbo-gantt .gantt-name-compact .flow-chip.steps {
+  padding-inline: 2px;
+  max-width: 35%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tarbo-gantt .gantt-name-compact:not(:hover):not(:focus-within) .flow-step-empty {
+  position: absolute;
+  pointer-events: none;
+}

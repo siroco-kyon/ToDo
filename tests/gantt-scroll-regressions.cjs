@@ -108,6 +108,15 @@ async function main() {
       win.webContents.on('console-message',(_event,level,message)=>{ if(level>=3) console.error(message) })
       await win.loadFile(path.join(temporary,'index.html'));await js('window.mount(null)')
       await until('Boolean(window.chart())&&window.snapshot()?.unitWidth','Gantt did not load');await settle()
+      await js('window.update("B",{list_mode:1})')
+      win.setContentSize(920,800);await settle()
+      const kinds=await js(\`Array.from(document.querySelectorAll('[data-gantt-row-title] .gantt-kind')).map(kind=>{
+        const button=kind.closest('button'), text=button.querySelector('.gantt-name-text')
+        return [kind.textContent, kind.offsetWidth>0 && kind.getBoundingClientRect().right<=button.getBoundingClientRect().right+1 && text.offsetWidth>0]
+      })\`)
+      assert.deepEqual(kinds, [['タスク',true],['ToDoリスト',true]])
+      await js('window.update("B",{list_mode:0})')
+      win.setContentSize(1300,850);await settle()
       await js("window.click('一括変更')")
       await until('!!document.querySelector("dialog.hakobi-flow")','Missing batch panel')
       await js("window.click('表示中をすべて選択')")

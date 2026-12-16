@@ -10,6 +10,7 @@ import { QuickCheckItem } from './TodoChecklist'
 // ToDo タブと、右の「今日の予定」パネルの両方で使う。ToDoリストを使っていない人には出さない。
 
 interface ItemsProps {
+  renderSteps?: (todo: Todo, item: SubTask) => React.ReactNode
   groups: TodayListGroup[]
   pendingIds: Set<string>
   onToggle: (item: SubTask) => void
@@ -18,7 +19,7 @@ interface ItemsProps {
   showAssignee?: boolean
 }
 
-export function TodayTodoItems({ groups, pendingIds, onToggle, onOpenList, showAssignee = false }: ItemsProps): React.JSX.Element {
+export function TodayTodoItems({ renderSteps, groups, pendingIds, onToggle, onOpenList, showAssignee = false }: ItemsProps): React.JSX.Element {
   const todayKey = toDateKey(new Date())
   if (groups.length === 0) {
     return <div style={{ fontSize: 'var(--font-control)', color: 'var(--text-subtle)', lineHeight: 1.5 }}>今日やる項目はありません。</div>
@@ -41,6 +42,7 @@ export function TodayTodoItems({ groups, pendingIds, onToggle, onOpenList, showA
                     {items.map((item) => (
                       <QuickCheckItem
                         key={item.id}
+                        steps={renderSteps?.(todo, item)}
                         item={item}
                         pending={pendingIds.has(item.id)}
                         todayKey={todayKey}

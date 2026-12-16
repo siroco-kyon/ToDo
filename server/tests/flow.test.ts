@@ -89,6 +89,25 @@ test('checklists, dependency-aware batches, response assignments and access boun
     assert.equal((await call('owner', '/todos/' + b.id, 'PUT', { list_mode: 1 })).status, 400)
     await post('/todos/' + b.id, { status: 'done', stepDecision: { expected: JSON.stringify(open), finish: true } }, 'PUT')
     assert.ok((await getRows()).every((row: { done: number }) => row.done))
+    const list = await create('/todos', { title: '日課', status: 'active', list_mode: 1 })
+    const item = await create('/todos/' + list.id + '/subtasks', { title: '点検', recurrence: 'daily' })
+    const listEdit = { todo: list.id, sub: item.id, expected: '[]' }
+    const added = await post('/steps', { ...listEdit, action: { kind: 'add', titles: ['準備', '確認'] } })
+    const checked = await post('/steps', { ...listEdit, expected: JSON.stringify(added),
+      action: { kind: 'check', id: added[0].id, done: true } })
+    assert.deepEqual(checked.map((s: { done: number }) => s.done), [1, 0])
+    await post('/todos/' + list.id, { title: '日課を編集', list_mode: 1 }, 'PUT')
+    for (const action of [{ kind: 'auto', enabled: true }, { kind: 'promote', id: added[0].id },
+      { kind: 'move', id: added[0].id, target: null }, { kind: 'move', id: added[0].id, target: child.id }]) {
+      assert.equal((await call('owner', '/steps', 'POST', { ...listEdit, expected: JSON.stringify(checked), action })).status, 400)
+    }
+    await post('/subtasks/' + item.id, { done: true, stepDecision: { expected: JSON.stringify(checked), finish: true } }, 'PUT')
+    const listRows = () => getDb().prepare('SELECT done FROM WorkSteps WHERE todo_id=? ORDER BY rank').pluck().all(list.id)
+    assert.deepEqual(listRows(), [1, 1])
+    const { resetRecurringSubTasks } = await import('../src/db/subtasks')
+    resetRecurringSubTasks(new Date(Date.now() + 36 * 3600000))
+    assert.deepEqual(listRows(), [0, 0])
+    assert.equal(getDb().prepare('SELECT COUNT(*) FROM SubTaskChecks WHERE subtask_id=?').pluck().get(item.id), 1)
     await create('/dependencies', { predecessorTodoId: a.id, successorTodoId: b.id })
     const batch = { kind: 'shift', ids: [b.id, a.id], days: 2, business: false }
     const preview = await post('/batch-todos', batch)

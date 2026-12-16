@@ -1,4 +1,6 @@
 import React, { useState } from 'react'
+import { StepButton, type useSteps } from './WorkSteps'
+import { withSteps } from '../lib/stepCompletion'
 import type { PublicUser, SubTask, Todo, UpdateSubTaskInput } from '../types'
 import { getDueDateColor, toDateKey } from '../lib/dueDate'
 import { dropPositionOf, moveIdTo, type DropPosition } from '../lib/reorder'
@@ -29,6 +31,8 @@ import { confirmAction } from '../lib/confirm'
 // 繰り返しの項目は周期が変わると未チェックに戻り、繰り返さない項目はチェックすると「済み」に移る。
 
 interface Props {
+  stepStore: ReturnType<typeof useSteps>
+  viewer?: string | null
   todo: Todo
   /** このタスクのサブタスク（並び順どおり） */
   items: SubTask[]
@@ -74,7 +78,7 @@ function orderOpenItems(items: SubTask[], todayKey: string): SubTask[] {
   return [...overdue, ...items.filter((item) => !overdueIds.has(item.id))]
 }
 
-export function TodoChecklist({ todo, items, users, disabled = false, compact = false, onItemsChange, onDelete, onShowToast }: Props): React.JSX.Element {
+export function TodoChecklist({ stepStore, viewer, todo, items, users, disabled = false, compact = false, onItemsChange, onDelete, onShowToast }: Props): React.JSX.Element {
   const [title, setTitle] = useState('')
   const [repeat, setRepeat] = useState<ItemRepeatChoice>('')
   const [repeatDay, setRepeatDay] = useState<number | null>(null)
@@ -115,7 +119,7 @@ export function TodoChecklist({ todo, items, users, disabled = false, compact = 
     if (pendingIds.has(item.id)) return false
     setPendingIds((previous) => new Set(previous).add(item.id))
     try {
-      replaceItem(await window.api.subtaskUpdate(item.id, data))
+      replaceItem(await window.api.subtaskUpdate(item.id, await withSteps(todo.id, item.id, data)))
       return true
     } catch (error) {
       onShowToast(error instanceof Error ? error.message : failure, 'error')
@@ -216,7 +220,7 @@ export function TodoChecklist({ todo, items, users, disabled = false, compact = 
 
   const clearOldDone = async (): Promise<void> => {
     if (oldDone.length === 0 || clearing) return
-    if (!(await confirmAction(`${RECENT_DONE_DAYS}日より前に済んだやること ${oldDone.length}件を削除しますか？\n報告タブの「期間中に済んだやること」にも出なくなります。元には戻せません。`, { confirmLabel: '削除する', danger: true }))) return
+    if (!(await confirmAction(`${RECENT_DONE_DAYS}日より前に済んだやること ${oldDone.length}件を削除しますか？\n報告タブの「期間中に済んだやること」にも出なくなります。チェックリストの手順はリスト直下に残ります。元には戻せません。`, { confirmLabel: '削除する', danger: true }))) return
     setClearing(true)
     const removed: string[] = []
     try {
@@ -297,6 +301,7 @@ export function TodoChecklist({ todo, items, users, disabled = false, compact = 
         <ItemRow
           item={item}
           todayKey={todayKey}
+          steps={<StepButton store={stepStore} todo={todo} childrenList={items} sub={item.id} viewer={viewer} compact />}
           draggable={draggable}
           disabled={disabled || pendingIds.has(item.id)}
           onToggle={() => toggle(item)}
@@ -308,6 +313,12 @@ export function TodoChecklist({ todo, items, users, disabled = false, compact = 
 
   return (
     <section>
+      {stepStore.byTodo.get(todo.id)?.some(step => !step.subtask_id) && (
+        <div className="flow-row">
+          削除した項目の手順
+          <StepButton store={stepStore} todo={todo} childrenList={items} viewer={viewer} />
+        </div>
+      )}
       {!compact && (
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, fontSize: 'var(--font-control)', color: 'var(--text-subtle)', fontWeight: 700, marginBottom: 8, letterSpacing: '0.05em' }}>
           ToDoリスト
@@ -317,7 +328,7 @@ export function TodoChecklist({ todo, items, users, disabled = false, compact = 
       <div style={{ background: 'var(--slate-800)', borderRadius: 10, padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
         {!compact && (
           <div style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)', lineHeight: 1.5 }}>
-            繰り返しの項目は決めた日が来ると未チェックに戻り、繰り返さない項目はチェックすると「済み」に移ります。項目名か ✎ を押すと編集、⠿ をドラッグすると並べ替えられます。
+            繰り返しの項目は決めた日が来ると未チェックに戻り、繰り返さない項目はチェックすると「済み」に移ります。☑＋ から手順を追加できます。項目名か ✎ を押すと編集、⠿ をドラッグすると並べ替えられます。
           </div>
         )}
 
@@ -548,9 +559,10 @@ function ItemGroup({ label, note, children }: { label: string; note?: string; ch
   )
 }
 
-function ItemRow({ item, todayKey, draggable, disabled, onToggle, onEdit }: {
+function ItemRow({ steps, item, todayKey, draggable, disabled, onToggle, onEdit }: {
   item: SubTask
   todayKey: string
+  steps: React.ReactNode
   draggable: boolean
   disabled: boolean
   onToggle: () => void
@@ -564,7 +576,7 @@ function ItemRow({ item, todayKey, draggable, disabled, onToggle, onEdit }: {
   const notStarted = !done && item.start_date != null && item.start_date.slice(0, 10) > todayKey
   const checkedAt = done ? formatCheckedAt(item.completed_at) : null
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '5px 6px', borderRadius: 8, background: done ? 'transparent' : overdue ? 'color-mix(in srgb, var(--red-950) 40%, transparent)' : 'color-mix(in srgb, var(--slate-900) 50.2%, transparent)' }}>
+    <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, padding: '5px 6px', borderRadius: 8, background: done ? 'transparent' : overdue ? 'color-mix(in srgb, var(--red-950) 40%, transparent)' : 'color-mix(in srgb, var(--slate-900) 50.2%, transparent)' }}>
       <span
         aria-hidden="true"
         title={draggable ? 'ドラッグして並べ替え' : undefined}
@@ -583,10 +595,11 @@ function ItemRow({ item, todayKey, draggable, disabled, onToggle, onEdit }: {
       <button
         onClick={onEdit}
         title="押すと編集できます"
-        style={{ flex: 1, minWidth: 0, background: 'none', border: 'none', padding: 0, textAlign: 'left', cursor: 'pointer', color: done ? 'var(--slate-500)' : 'var(--slate-200)', textDecoration: done ? 'line-through' : 'none', fontSize: '0.86rem', overflowWrap: 'anywhere' }}
+        style={{ flex: 1, minWidth: 0, background: 'none', border: 'none', padding: 0, textAlign: 'left', cursor: 'pointer', color: done ? 'var(--slate-500)' : 'var(--slate-200)', textDecoration: done ? 'line-through' : 'none', fontSize: '0.86rem', flexBasis: '7em', overflowWrap: 'anywhere' }}
       >
         {item.title}
       </button>
+      {steps}
       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0, fontSize: 'var(--font-caption)' }}>
         {item.assignee_name && <span style={{ color: dataInk(item.assignee_color ?? 'var(--slate-400)') }}>{item.assignee_name}</span>}
         {period && (
@@ -613,8 +626,9 @@ function ItemRow({ item, todayKey, draggable, disabled, onToggle, onEdit }: {
  * ほかの画面（右の「今日のToDo」・タスク一覧の展開）で使う、チェックだけできる小さな行。
  * 名前を押すと、その ToDoリストの詳細を開く。
  */
-export function QuickCheckItem({ item, pending, todayKey, listTitle, showAssignee = false, onToggle, onOpen }: {
+export function QuickCheckItem({ steps, item, pending, todayKey, listTitle, showAssignee = false, onToggle, onOpen }: {
   item: SubTask
+  steps?: React.ReactNode
   pending: boolean
   todayKey: string
   /** どの ToDoリストの項目か（ツールチップ用） */
@@ -657,6 +671,7 @@ export function QuickCheckItem({ item, pending, todayKey, listTitle, showAssigne
       >
         {item.title}
       </button>
+      {steps}
       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexShrink: 0, fontSize: 'var(--font-caption)' }}>
         {showAssignee && item.assignee_name && <span style={{ color: dataInk(item.assignee_color ?? 'var(--slate-400)') }}>{item.assignee_name}</span>}
         {period && (

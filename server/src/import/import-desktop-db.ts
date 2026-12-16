@@ -207,7 +207,7 @@ export function importDesktopDb(options: ImportOptions): ImportResult {
     }
 
     // Todos
-    const newTasks = new Set<string>()
+    const newTasks = new Map<string, { list: boolean }>()
     for (const todo of srcTodos) {
       const srcCategoryId = asNullableText(todo.category_id)
       const mappedCategoryId = srcCategoryId ? categoryMap.get(srcCategoryId) ?? null : null
@@ -245,7 +245,7 @@ export function importDesktopDb(options: ImportOptions): ImportResult {
         personalOwner,
         legacyExcluded ? 1 : 0
       ).changes
-      if (changes && !asInt(todo.list_mode,0)) newTasks.add(asText(todo.id))
+      if (changes) newTasks.set(asText(todo.id), { list: asInt(todo.list_mode, 0) === 1 })
       result.todos += changes
       const stored = webDb.prepare('SELECT personal_owner_id FROM Todos WHERE id = ?').get(asText(todo.id)) as { personal_owner_id: string | null } | undefined
       if (!stored || stored.personal_owner_id !== personalOwner) validTodoIds.delete(asText(todo.id))
@@ -282,20 +282,21 @@ export function importDesktopDb(options: ImportOptions): ImportResult {
     }
 
     // 新規のタスクだけに手順を引き継ぎ、再取り込みで削除済みの項目を復活させない。
-    const insertStep = webDb.prepare('INSERT INTO WorkSteps (id,todo_id,subtask_id,title,done,rank) VALUES(?,?,?,?,?,?)')
+    const insertStep = webDb.prepare('INSERT INTO WorkSteps (id,todo_id,subtask_id,title,done,rank,checked_at) VALUES(?,?,?,?,?,?,?)')
     const importedSteps = new Set<string>()
     const stepParents = new Set<string>()
     for (const row of readAll(source, 'WorkSteps')) {
       const todo = asText(row.todo_id)
       const sub = asNullableText(row.subtask_id)
-      if (!newTasks.has(todo)) continue
+      const parent = newTasks.get(todo)
+      if (!parent) continue
       if (sub && (!validSubTaskIds.has(sub) || (findSubTask.get(sub) as {todo_id:string}).todo_id !== todo)) {
         result.skippedOrphans++
         continue
       }
-      insertStep.run(asText(row.id),todo,sub,asText(row.title),asInt(row.done,0)===1?1:0,asInt(row.rank,0))
+      insertStep.run(asText(row.id),todo,sub,asText(row.title),asInt(row.done,0)===1?1:0,asInt(row.rank,0),asNullableText(row.checked_at))
       importedSteps.add(asText(row.id))
-      if (sub) stepParents.add(sub)
+      if (sub && !parent.list) stepParents.add(sub)
     }
     for (const row of readAll(source, 'StepAuto')) {
       if (stepParents.has(asText(row.sub))) webDb.prepare('INSERT OR IGNORE INTO StepAuto VALUES(?)').run(asText(row.sub))

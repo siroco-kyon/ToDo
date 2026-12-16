@@ -237,4 +237,20 @@ module.exports = function checkTodoList(api) {
   insertCheck.run('check-year', yearlyReport.id, yearlyList.id, '2025-04-01', local(2025, 4, 3).toISOString())
   assert.deepEqual(keysOf(yearlyReport.id, '2025-01-01', '2026-06-30'), { periods: ['2024-04-01', '2025-04-01', '2026-04-01'], checked: ['2025-04-01'] },
     '毎年は4/1始まりの年で数える')
+
+  // リストの項目を完了していなくても、手順は周期ごとに戻す。単発の手順は維持する。
+  const stepList = api.createTodo({ title: '点検', status: 'active', list_mode: 1 })
+  const dailyItem = api.createSubTask(stepList.id, { title: '始業', recurrence: 'daily', recurrence_workdays: 1 })
+  const onceItem = api.createSubTask(stepList.id, { title: '初期設定' })
+  const stepInsert = db.prepare('INSERT INTO WorkSteps(id,todo_id,subtask_id,title,rank,done,checked_at) VALUES(?,?,?,?,0,1,?)')
+  for (const item of [dailyItem, onceItem]) {
+    stepInsert.run(item.id, stepList.id, item.id, '確認', local(2026, 10, 9).toISOString())
+  }
+  const stepDone = item => db.prepare('SELECT done FROM WorkSteps WHERE subtask_id=?').pluck().get(item.id)
+  api.resetRecurringSubTasks(local(2026, 10, 12))
+  assert.equal(stepDone(dailyItem), 1, '祝日は前営業日のチェックを保つ')
+  api.resetRecurringSubTasks(local(2026, 10, 13))
+  assert.equal(stepDone(dailyItem), 0)
+  assert.equal(stepDone(onceItem), 1)
+  assert.equal(countChecks(dailyItem.id), 0, '手順のチェックだけでは親の完了記録を作らない')
 }

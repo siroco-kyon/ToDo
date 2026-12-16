@@ -1291,7 +1291,8 @@ export function App(): React.JSX.Element {
     setAllSubTasks((previous) => previous.map((subTask) => subTask.id === item.id
       ? { ...subTask, done: nextDone, progress: nextDone ? 100 : 0, completed_at: nextDone ? new Date().toISOString() : null }
       : subTask))
-    void window.api.subtaskUpdate(item.id, { done: Boolean(nextDone), expected_values: { done: Boolean(item.done) } })
+    void withSteps(item.todo_id, item.id, { done: Boolean(nextDone), expected_values: { done: Boolean(item.done) } })
+      .then((patch) => window.api.subtaskUpdate(item.id, patch))
       .then((updated) => setAllSubTasks((previous) => previous.map((subTask) => subTask.id === updated.id ? updated : subTask)))
       .catch((error) => {
         setAllSubTasks((previous) => previous.map((subTask) => subTask.id === item.id ? item : subTask))
