@@ -1,0 +1,135 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { once } from 'node:events'
+import test from 'node:test'
+import express from 'express'
+import cookieParser from 'cookie-parser'
+
+test('checklists, dependency-aware batches, response assignments and access boundaries', async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hakobi-personal-'))
+  process.env.TODO_DATA_DIR = dataDir
+  const { initDb, getDb } = await import('../src/db/connection')
+  const { attachUser, createSession } = await import('../src/auth')
+  const { createUser } = await import('../src/db/users')
+  const { dataRouter } = await import('../src/routes/data')
+  const { SESSION_COOKIE } = await import('../src/config')
+  initDb()
+  const owner = createUser({ username: 'owner', display_name: '持ち主', password_hash: 'fixture' })
+  const member = createUser({ username: 'member', display_name: '別メンバー', password_hash: 'fixture' })
+  const admin = createUser({ username: 'admin', display_name: '管理者', role: 'admin', password_hash: 'fixture' })
+  const token = { owner: createSession(owner.id), member: createSession(member.id), admin: createSession(admin.id) }
+  const app = express()
+  app.use(express.json(), cookieParser(), attachUser)
+  app.use('/api', dataRouter)
+  const listener = app.listen(0, '127.0.0.1')
+  await once(listener, 'listening')
+  const port = (listener.address() as { port: number }).port
+  const call = (role: keyof typeof token, route: string, method = 'GET', body?: unknown): Promise<Response> =>
+    fetch(`http://127.0.0.1:${port}/api${route}`, {
+      method,
+      headers: { Cookie: `${SESSION_COOKIE}=${token[role]}`, 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body)
+    })
+  const create = async (route: string, body: unknown): Promise<{ id: string }> => {
+    const response = await call('owner', route, 'POST', body)
+    const data = await response.json()
+    assert.equal(response.status, 200, JSON.stringify(data))
+    return data
+  }
+  try {
+    const post = async (route: string, body: unknown, method = 'POST') => {
+      const response = await call('owner', route, method, body)
+      const result = await response.json()
+      assert.equal(response.status, 200, JSON.stringify(result))
+      return result
+    }
+    const a = await create('/todos', { title: '設計', start_date: '2026-12-14', due_date: '2026-12-15' })
+    const b = await create('/todos', { title: '製造', start_date: '2026-12-16', due_date: '2026-12-17' })
+    const child = await create('/todos/' + b.id + '/subtasks', {
+      title: '組立',
+      start_date: '2026-12-16',
+      due_date: '2026-12-17'
+    })
+    const privateTask = await create('/todos', { title: '秘密', is_personal: 1 })
+    const secret = { todo: privateTask.id, sub: null, expected: '[]', action: { kind: 'add', titles: ['非公開の項目'] } }
+    await post('/steps', secret)
+    assert.equal((await call('admin', '/steps', 'POST', secret)).status, 403)
+    assert.equal((await call('member', '/steps', 'POST', secret)).status, 404)
+    assert.deepEqual(await (await call('member', '/steps')).json(), [])
+    assert.equal((await call('owner', '/steps', 'POST', { ...secret, todo: a.id, sub: child.id })).status, 400)
+    const getRows = async () => await (await call('owner', '/steps?todo=' + b.id)).json()
+    const edit = async (action: unknown, sub: string | null = child.id) =>
+      post('/steps', { todo: b.id, sub, expected: JSON.stringify(await getRows()), action })
+    const rows = await edit({ kind: 'add', titles: ['組む', '検査'] })
+    assert.equal(rows.length, 2)
+    await edit({ kind: 'pin', id: rows[0].id, date: '2026-12-16' })
+    assert.equal((await (await call('member', '/steps?todo=' + b.id)).json())[0].today, null)
+    assert.equal(
+      (await call('owner', '/steps', 'POST', { todo: b.id, sub: child.id, expected: '[]', action: { kind: 'finish' } }))
+        .status,
+      400
+    )
+    await edit({ kind: 'auto', enabled: true })
+    await edit({ kind: 'check', id: rows[0].id, done: true })
+    const readChild = () => getDb().prepare('SELECT progress FROM SubTasks WHERE id=?').pluck().get(child.id)
+    assert.equal(readChild(), 50)
+    assert.equal((await call('owner', '/subtasks/' + child.id, 'PUT', { progress: 99 })).status, 400)
+    await edit({ kind: 'order', id: rows[1].id, to: rows[0].id })
+    assert.equal((await getRows())[0].id, rows[1].id)
+    await edit({ kind: 'rename', id: rows[1].id, title: '検査する' })
+    await edit({ kind: 'move', id: rows[1].id, target: null })
+    assert.equal(readChild(), 100)
+    await edit({ kind: 'promote', id: rows[1].id }, null)
+    const id = getDb().prepare("SELECT id FROM SubTasks WHERE title='検査する'").pluck().get() as string
+    await edit({ kind: 'demote', title: '検査する' }, id)
+    const open = await getRows()
+    assert.equal(open.length, 2)
+    assert.equal((await call('owner', '/todos/' + b.id, 'PUT', { list_mode: 1 })).status, 400)
+    await post('/todos/' + b.id, { status: 'done', stepDecision: { expected: JSON.stringify(open), finish: true } }, 'PUT')
+    assert.ok((await getRows()).every((row: { done: number }) => row.done))
+    await create('/dependencies', { predecessorTodoId: a.id, successorTodoId: b.id })
+    const batch = { kind: 'shift', ids: [b.id, a.id], days: 2, business: false }
+    const preview = await post('/batch-todos', batch)
+    assert.equal(preview.changes.length, 3)
+    const due = () => getDb().prepare('SELECT due_date FROM SubTasks WHERE id=?').pluck().get(child.id)
+    assert.equal(due(), '2026-12-17')
+    await post('/batch-todos', { ...batch, expected: preview.signature, reason: '納期調整' })
+    assert.equal(due(), '2026-12-19')
+    assert.equal((await call('owner', '/batch-todos', 'POST', { ...batch, expected: preview.signature })).status, 400)
+    assert.equal((await call('member', '/batch-todos', 'POST', { ...batch, ids: [a.id, privateTask.id] })).status, 404)
+    assert.equal(
+      getDb().prepare("SELECT COUNT(DISTINCT operation_id) FROM TodoChangeLogs WHERE reason_text='納期調整'").pluck().get(),
+      1
+    )
+    const assign = { kind: 'assign', ids: batch.ids, value: member.id }
+    await post('/batch-todos', { ...assign, expected: (await post('/batch-todos', assign)).signature })
+    assert.equal(getDb().prepare('SELECT COUNT(*) FROM Todos WHERE assignee_id=?').pluck().get(member.id), 2)
+    // 子を消しても項目は親と一緒に残り、親の削除で消える。
+    assert.equal((await call('owner', '/subtasks/' + child.id, 'DELETE')).status, 200)
+    assert.equal((await getRows()).filter((s: { subtask_id: string | null }) => s.subtask_id === null).length, 2)
+    const current = await post('/batch-todos', batch)
+    const before = getDb().prepare('SELECT id,due_date FROM Todos ORDER BY id').all()
+    getDb().exec(
+      "CREATE TRIGGER batch_fail BEFORE UPDATE ON Todos WHEN OLD.title='製造' BEGIN SELECT RAISE(ABORT,'fail'); END"
+    )
+    assert.equal((await call('owner', '/batch-todos', 'POST', { ...batch, expected: current.signature })).status, 400)
+    assert.deepEqual(getDb().prepare('SELECT id,due_date FROM Todos ORDER BY id').all(), before)
+    getDb().exec('DROP TRIGGER batch_fail')
+    const note = await create('/todos/' + a.id + '/progress-notes', { body: '確認依頼' })
+    const path = '/progress-notes/' + note.id
+    assert.equal((await post(path + '/responder', { responder: member.id }, 'PUT')).responder, member.id)
+    const answer = async () => call('member', path + '/comments', 'POST', { body: '確認しました', resolve: true })
+    const result = await (await answer()).json()
+    assert.equal(result.needs_discussion, 0)
+    assert.ok(result.resolved_at)
+    assert.equal((await answer()).status, 400)
+    assert.equal((await post(path + '/discussion', { value: true }, 'PUT')).resolved_at, null)
+    assert.equal(getDb().prepare('SELECT COUNT(*) FROM ProgressNoteComments').pluck().get(), 1)
+  } finally {
+    await new Promise<void>((resolve, reject) => listener.close((err) => (err ? reject(err) : resolve())))
+    getDb().close()
+    fs.rmSync(dataDir, { recursive: true, force: true })
+  }
+})

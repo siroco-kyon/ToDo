@@ -1,3 +1,4 @@
+import { applyStepDecision } from '../shared/steps'
 import { assertAssignableUser } from './users'
 import crypto from 'crypto'
 import HolidayJp from '@holiday-jp/holiday_jp'
@@ -233,6 +234,7 @@ export function updateSubTask(id: string, data: UpdateSubTaskInput, changedByUse
     if (!current) throw new Error('サブタスクが見つかりません。再読み込みしてください')
     assertPersonalSubTaskAssignee(current.todo_id, data.assignee_id)
     assertExpectedValues(current, data, 'subtask')
+    if(data.stepDecision && (data.done || data.progress===100)) applyStepDecision(db,changedByUserId ?? '',current.todo_id,id,data.stepDecision,{create:createSubTask,update:(key,patch)=>updateSubTask(key,patch,changedByUserId),remove:deleteSubTask})
 
     if (data.title !== undefined) {
       db.prepare('UPDATE SubTasks SET title = ? WHERE id = ?').run(data.title, id)

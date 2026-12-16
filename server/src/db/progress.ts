@@ -19,7 +19,9 @@ import type {
   TodoReportActivity
 } from './types'
 
-const NOTE_SELECT = `SELECT pn.id, pn.todo_id, pn.user_id, pn.body, pn.needs_discussion, pn.created_at, pn.updated_at,
+const NOTE_SELECT = `SELECT pn.id, pn.todo_id, pn.user_id, pn.body, pn.needs_discussion,
+              (SELECT responder FROM DiscussionState WHERE note=pn.id) AS responder,
+              (SELECT resolved_at FROM DiscussionState WHERE note=pn.id) AS resolved_at, pn.created_at, pn.updated_at,
               t.title AS todo_title, c.name AS category_name, c.color AS category_color,
               u.display_name AS author_name, u.color AS author_color,
               COUNT(pnc.id) AS comment_count,
@@ -226,7 +228,7 @@ export function getTodoChangeHistory(todoId: string, options: { limit?: number; 
       `SELECT l.id, l.field,
               CASE WHEN l.field IN ('description', 'memo') THEN NULL ELSE l.old_value END AS old_value,
               CASE WHEN l.field IN ('description', 'memo') THEN NULL ELSE l.new_value END AS new_value,
-              l.created_at, l.operation_id, l.change_reason, u.display_name AS user_name
+              l.created_at, l.operation_id, l.change_reason, l.reason_text, u.display_name AS user_name
        FROM TodoChangeLogs l
        LEFT JOIN Users u ON u.id = l.user_id
        WHERE l.todo_id = ?

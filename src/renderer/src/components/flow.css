@@ -1,0 +1,112 @@
+.hakobi-flow {
+  color: var(--slate-100);
+  background: var(--slate-900);
+  border: 1px solid var(--slate-600);
+  border-radius: 12px;
+  max-height: 85vh;
+  overflow: auto;
+  padding: 16px;
+  margin: auto;
+  font-size: var(--font-control);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  box-shadow: 0 14px 50px #0004;
+}
+.hakobi-flow::backdrop {
+  background: #060e1d80;
+}
+.hakobi-flow header,
+.flow-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0;
+}
+.hakobi-flow header {
+  margin: 0 0 12px;
+  font-size: 1rem;
+}
+.hakobi-flow :is(button, input:not([type='checkbox']), select, textarea),
+.flow-chip {
+  background: var(--slate-800);
+  color: var(--slate-100);
+  border: 1px solid var(--slate-600);
+  padding: 5px 8px;
+  font: inherit;
+  border-radius: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+.hakobi-flow button,
+.flow-chip {
+  cursor: pointer;
+}
+.hakobi-flow button:hover,
+.flow-chip:hover {
+  border-color: var(--blue-400);
+  color: var(--blue-200);
+}
+.hakobi-flow :is(button[aria-pressed='true'], .primary),
+.flow-chip[aria-pressed='true'] {
+  background: var(--blue-600);
+  color: var(--white);
+}
+.hakobi-flow :disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.hakobi-flow label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.hakobi-flow fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.hakobi-flow summary {
+  cursor: pointer;
+  color: var(--blue-300);
+  margin: 10px 0;
+}
+.hakobi-flow textarea {
+  width: 100%;
+  resize: vertical;
+  box-sizing: border-box;
+}
+.hakobi-flow [role='alert'],
+.flow-error {
+  color: var(--red-300);
+}
+.flow-chip {
+  white-space: nowrap;
+  font-size: var(--font-caption);
+  padding: 2px 6px;
+  flex: none;
+}
+.flow-chip.steps {
+  color: var(--indigo-200);
+}
+.flow-item {
+  padding: 8px 0;
+  border-top: 1px solid var(--slate-700);
+  overflow-wrap: anywhere;
+}
+.flow-item small {
+  color: var(--slate-400);
+}
+.flow-step-empty {
+  opacity: 0;
+}
+:is([data-subtask-row], tr, div):hover > .flow-step-empty,
+.flow-step-empty:focus-visible {
+  opacity: 1;
+}
+@media (hover: none) {
+  .flow-step-empty {
+    opacity: 1;
+  }
+}

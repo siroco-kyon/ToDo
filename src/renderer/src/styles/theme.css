@@ -1,3 +1,4 @@
+@import '../components/flow.css';
 /*
  * 色のトークン（⑦）。画面の部品は色を直書きせず、var(--slate-500) などのトークンを使う。
  * 名前は Tailwind の色の名前（slate-500 など）。Tailwind にない色は --c-<16進> にしている。
@@ -437,4 +438,27 @@ input[type="date"], input[type="time"], input[type="datetime-local"] { color-sch
   --c-e9f1f7: #132634;
   --c-f0ba70: #985e10;
   --c-ffb7aa: #891500;
+}
+
+/* 押下中の濃淡は動きを減らす設定でも残す。表のセル・ドラッグ用つまみは移動させない。 */
+button:disabled, button[aria-disabled="true"] { cursor:not-allowed !important; }
+button[aria-busy="true"], .hakobi-flow fieldset[aria-busy="true"] button { cursor:progress !important; }
+button:enabled:not([aria-disabled="true"], [draggable="true"]):active {
+  box-shadow:inset 0 2px 5px rgb(0 0 0 / 24%) !important;
+}
+@media (forced-colors:none) {
+  button:focus-visible {outline:2px solid var(--blue-400) !important; outline-offset:2px;}
+}
+:is(button[data-ripple],.hakobi-view-tabs button,.hakobi-flow button.primary) {position:relative}
+:is(button[data-ripple],.hakobi-view-tabs button,.hakobi-flow button.primary)::after {
+  content:''; position:absolute; inset:0; border-radius:inherit;
+  background:currentColor; pointer-events:none; opacity:0;
+}
+@media (prefers-reduced-motion:no-preference) and (forced-colors:none) {
+  :is(button[data-ripple],.hakobi-view-tabs button,.hakobi-flow button,.flow-chip):enabled:not([aria-disabled=true]) {
+    transition:scale 140ms ease-out, background-color 100ms ease, box-shadow 110ms ease;
+  }
+  :is(button[data-ripple],.hakobi-view-tabs button,.hakobi-flow button,.flow-chip):enabled:not([aria-disabled=true]):active {
+    scale:.975; transition-duration:45ms;
+  }
 }

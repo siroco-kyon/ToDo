@@ -1,3 +1,4 @@
+import { installSteps } from '../shared/steps'
 import Database from 'better-sqlite3'
 import { DB_PATH, ensureDataDir } from '../config'
 import { createSchema, runMigrations, insertDefaultSettings } from './schema'
@@ -18,5 +19,6 @@ export function initDb(): void {
   createSchema(db)
   runMigrations(db)
   installTodoRecurrenceConstraint(db)
+  installSteps(db)
   insertDefaultSettings(db)
 }

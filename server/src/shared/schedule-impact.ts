@@ -26,7 +26,7 @@ function shiftDays(before: Dates, after: Dates): number {
 export function scheduleImpact(
   root: string, edges: Edge[], lookup: (id: string) => Task | undefined,
   latestChildDue: (id: string) => string | null, childrenOf: (id: string) => DatedChild[],
-  edit?: ScheduleEdit
+  edit?: ScheduleEdit, edits?: Map<string, ScheduleEdit>
 ): ScheduleImpact {
   const incoming = new Map<string, Edge[]>()
   for (const edge of edges) {
@@ -40,10 +40,15 @@ export function scheduleImpact(
     if (!task) throw new Error('関連する日程を確認できません。表示範囲や最新の情報を確認してください。')
     return task
   }
-  for (const id of dependencyCascadeOrder(root, edges)) {
+  // 複数の起点を仮の頂点につなぎ、合流する後続も一度だけ計算する。
+  const order = edits ? dependencyCascadeOrder('', [...edges,...Array.from(edits.keys(), id=>({
+    predecessor_todo_id:'',successor_todo_id:id,lag_days:0
+  }))]).slice(1) : dependencyCascadeOrder(root,edges)
+  for (const id of order) {
+    const direct=edits?.get(id) ?? (id===root ? edit : undefined)
     const task = read(id)
     const before = dates(task)
-    const after = edit && id === root ? dates(edit) : { ...before }
+    const after = direct ? dates(direct) : { ...before }
     let required: string | null = null
     for (const edge of incoming.get(id) ?? []) {
       const prior = calculated.get(edge.predecessor_todo_id) ?? dates(read(edge.predecessor_todo_id))
@@ -58,8 +63,8 @@ export function scheduleImpact(
       after.start_date = required
       if (!task.list_mode || after.due_date) after.due_date = plus(required, duration)
     }
-    const delta = edit?.move ? shiftDays(before, after) : 0
-    if (!task.list_mode && (constrained || (edit && id === root))) {
+    const delta = (edits || edit?.move) ? shiftDays(before, after) : 0
+    if (!task.list_mode && (constrained || direct)) {
       const max = latestChildDue(id)
       after.due_date = later(after.due_date, max && delta ? plus(max, delta) : max)
     }

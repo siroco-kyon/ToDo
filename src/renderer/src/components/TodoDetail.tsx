@@ -1,3 +1,6 @@
+import { Responder } from './GanttFocus'
+import { withSteps } from '../lib/stepCompletion'
+import { StepButton, useSteps } from './WorkSteps'
 import { LinkedText, TextLinks } from './LinkedText'
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { Category, CreateSubTaskInput, DailyPlanItem, ProgressNote, PublicUser, SubTask, Todo, TodoDependency, TodoHistoryEntry, UpdateSubTaskInput, UpdateTodoInput, WorkLog } from '../types'
@@ -284,6 +287,7 @@ export function TodoDetail({
   const initializedTodoIdRef = useRef<string | undefined>(undefined)
 
   const todoId = todo?.id
+  const stepStore = useSteps(todoId)
   // 「編集」を開いたらタスク名の欄へ、保存・やめたら「編集」ボタンへフォーカスを移す（キーボードで迷子にならないように）
   const editTitleInputRef = useRef<HTMLInputElement>(null)
   const editButtonRef = useRef<HTMLButtonElement>(null)
@@ -606,7 +610,8 @@ export function TodoDetail({
 
   const handleDeleteSubTask = async (subTaskId: string): Promise<void> => {
     const target = subTasks.find((item) => item.id === subTaskId)
-    if (!(await confirmAction(`サブタスク「${target?.title ?? ''}」を削除しますか？`, { confirmLabel: '削除する', danger: true }))) return
+    const hasSteps = stepStore.byTodo.get(todoId ?? '')?.some(item=>item.subtask_id===subTaskId)
+    if (!(await confirmAction(`サブタスク「${target?.title ?? ''}」を削除しますか？` + (hasSteps?'\nチェック項目はタスク直下に残ります。元に戻す場合も項目は手動で移動してください。':''), { confirmLabel: '削除する', danger: true }))) return
     if (!target || !todoId) return
     const originalIndex = subTasks.findIndex((item) => item.id === subTaskId)
     const remainingIds = subTasks.filter((item) => item.id !== subTaskId).map((item) => item.id)
@@ -738,7 +743,9 @@ export function TodoDetail({
         }}
         onMove={(direction) => handleMoveSubTask(subTask.id, direction)}
       />
-      <div style={{ flex: 1, minWidth: 0 }}>{content}</div>
+      <div style={{ flex: 1, minWidth: 0 }}>{content}
+        {todo && !editing && <StepButton store={stepStore} todo={todo} sub={subTask.id} childrenList={subTasks} viewer={currentUser?.id} />}
+      </div>
     </div>
   )
 
@@ -792,7 +799,7 @@ export function TodoDetail({
       }
       // Remember successful parts so a retry only saves the remaining drafts.
       for (const { draft, patch } of changedSubTasks) {
-        updatedSubTasks.push(await window.api.subtaskUpdate(draft.id, patch))
+        updatedSubTasks.push(await window.api.subtaskUpdate(draft.id, await withSteps(todo.id,draft.id,patch)))
         subTaskBasesRef.current.set(draft.id, draft)
         savedChildren++
       }
@@ -1063,6 +1070,11 @@ export function TodoDetail({
       {todo.description && <p style={{ whiteSpace: 'pre-wrap' }}>{todo.description}</p>}
       {todo.memo && <p style={{ whiteSpace: 'pre-wrap' }}>{todo.memo}</p>}
       {subTasks.length > 0 && <ul>{subTasks.map((item) => <li key={item.id}>{item.title}</li>)}</ul>}
+      {stepStore.byTodo.get(todo.id)?.map(step => (
+        <div key={step.id}>
+          {step.done ? '☑' : '☐'} {[subTasks.find(child => child.id === step.subtask_id)?.title, step.title].filter(Boolean).join(' › ')}
+        </div>
+      ))}
       {progressNotes.length > 0 && <section aria-label="進捗ログ">
         {progressNotes.map((note) => <ProgressNoteThread key={note.id} note={note} />)}
       </section>}
@@ -1521,6 +1533,7 @@ export function TodoDetail({
                   <div style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>{noteDraft.length}文字</div>
                   <button
                     onClick={() => void handleAddProgressNote()}
+                    data-ripple="" aria-busy={noteSaving}
                     disabled={!noteDraft.trim() || noteSaving}
                     style={buttonStyle(!noteDraft.trim() || noteSaving ? 'var(--slate-800)' : 'var(--indigo-500)', !noteDraft.trim() || noteSaving ? 'var(--slate-500)' : 'var(--on-fill-white)')}
                   >
@@ -1530,8 +1543,8 @@ export function TodoDetail({
                 {progressNotes.length > 0 && (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                     {progressNotes.map((note) => (
+                      <div key={note.id}>
                       <ProgressNoteThread
-                        key={note.id}
                         note={note}
                         onToggleReaction={(noteId, emoji) => void runNoteAction(`reaction:${noteId}:${emoji}`, () => window.api.progressNoteReactionToggle(noteId, emoji), 'リアクションを更新できませんでした')}
                         onToggleCommentReaction={(commentId, emoji) => void runNoteAction(`reaction:${commentId}:${emoji}`, () => window.api.progressNoteCommentReactionToggle(commentId, emoji), 'リアクションを更新できませんでした')}
@@ -1542,6 +1555,8 @@ export function TodoDetail({
                         onUpdate={handleUpdateProgressNote}
                         onDelete={(noteId) => void handleDeleteProgressNote(noteId)}
                       />
+                      {!todo.is_personal&&!todo.legacy_excluded&&<Responder note={note} users={users}/>}
+                      </div>
                     ))}
                   </div>
                 )}
@@ -1555,6 +1570,8 @@ export function TodoDetail({
     <>
           {!listMode && (
           <fieldset disabled={saving} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+            {stepStore.error&&<span role="alert">{stepStore.error}</span>}
+            <StepButton store={stepStore} todo={todo} childrenList={subTasks} viewer={currentUser?.id} />
             <h3 style={sectionTitleStyle}>サブタスク {subTasks.length > 0 && `(${doneCount}/${subTasks.length})`}</h3>
             <div role="status" style={visuallyHiddenStyle}>{subTaskAnnouncement}</div>
             <div
@@ -1585,12 +1602,12 @@ export function TodoDetail({
                           const restoreProgress = nextDone ? undefined : progressBeforeDoneRef.current.get(subTask.id)
                           if (nextDone) progressBeforeDoneRef.current.set(subTask.id, subTask.progress)
                           else progressBeforeDoneRef.current.delete(subTask.id)
-                          void window.api.subtaskUpdate(subTask.id, { done: nextDone, ...(restoreProgress !== undefined ? { progress: restoreProgress } : {}), expected_values: { done: Boolean(subTask.done) } })
+                          void withSteps(todo.id,subTask.id, { done: nextDone, ...(restoreProgress !== undefined ? { progress: restoreProgress } : {}), expected_values: { done: Boolean(subTask.done) } }).then(data=>window.api.subtaskUpdate(subTask.id,data))
                             .then((updated) => setSubTasks((previous) => previous.map((item) => item.id === updated.id ? updated : item)))
                             .catch((error) => onShowToast(error instanceof Error ? error.message : 'サブタスクを更新できませんでした', 'error'))
                         }}
                         onSave={async (data) => {
-                          const updated = await window.api.subtaskUpdate(subTask.id, data)
+                          const updated = await window.api.subtaskUpdate(subTask.id, await withSteps(todo.id,subTask.id,data))
                           setSubTasks((previous) => previous.map((item) => item.id === updated.id ? updated : item))
                           if (updated.parent_due_date_extended_to) onShowToast(`親タスクの期限を${updated.parent_due_date_extended_to}まで延長しました`)
                         }}
@@ -1723,7 +1740,7 @@ export function TodoDetail({
 
   const historySection = (
     <>
-          {!editing && <TodoHistory todoId={todo.id} refreshKey={todo.updated_at} />}
+          {!editing && <TodoHistory notes={progressNotes} logs={logs} todoId={todo.id} refreshKey={todo.updated_at} />}
     </>
   )
   const twoColumns = !editing && detailBodyWidth / Math.max(1, textScale) >= TWO_COLUMN_MIN_WIDTH
@@ -1838,7 +1855,7 @@ export function TodoDetail({
                   label: '完全に削除する…',
                   onSelect: () => {
                     void confirmAction(`「${todo.title}」を完全に削除しますか？
-サブタスク・進捗ログ・作業ログも消え、元に戻せません。`, { confirmLabel: '完全に削除する', danger: true })
+チェック項目・サブタスク・進捗ログ・作業ログも消え、元に戻せません。`, { confirmLabel: '完全に削除する', danger: true })
                       .then((ok) => { if (ok) void onDelete(todo.id) })
                   }
                 }] : [])
@@ -1947,7 +1964,8 @@ function formatHistoryTime(iso: string): string {
 }
 
 // このタスクの変更履歴（いつ・誰が・何を変えたか）。新しい順に20件ずつ
-function TodoHistory({ todoId, refreshKey }: { todoId: string; refreshKey: string }): React.JSX.Element {
+function TodoHistory({ todoId, refreshKey,notes,logs }: { todoId: string; refreshKey: string;notes:ProgressNote[];logs:WorkLog[] }): React.JSX.Element {
+  const [combined,setCombined]=useState(false)
   const [entries, setEntries] = useState<TodoHistoryEntry[]>([])
   const [hasMore, setHasMore] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -1975,22 +1993,39 @@ function TodoHistory({ todoId, refreshKey }: { todoId: string; refreshKey: strin
     void load(0)
   }, [load, refreshKey])
 
+  const events=entries.map(e=>({id:e.id,at:e.created_at,author:e.user_name,text:historyText(e)+(e.change_reason==='dependency'?'（依存関係で連動）':e.change_reason==='subtask'?'（サブタスクに合わせて延長）':'')+(e.reason_text?' ／ '+e.reason_text:'')}))
+  if(combined){
+    const replies=(list:ProgressNote['comments']):void=>{
+      for(const reply of list){
+        events.push({id:reply.id,at:reply.created_at,author:reply.author_name,text:'返信　'+reply.body})
+        replies(reply.replies)
+      }
+    }
+    for(const note of notes){
+      events.push({id:note.id,at:note.created_at,author:note.author_name,text:'進捗ログ　'+note.body})
+      if(note.resolved_at)events.push({id:note.id+'-resolved',at:note.resolved_at,author:null,text:'相談を解決　'+note.body})
+      replies(note.comments)
+    }
+    for(const log of logs)events.push({id:log.id,at:log.end_time,author:null,text:'作業 '+Math.round(log.duration_seconds/60)+'分　'+(log.note||'')})
+    events.sort((a,b)=>Date.parse(b.at)-Date.parse(a.at))
+  }
   return (
     <section>
+      <button className="flow-chip" aria-pressed={combined} onClick={()=>setCombined(v=>!v)}>経過（進捗ログ・返信・作業ログを含む）</button>
       <SectionHeading title="変更履歴" summary="いつ・誰が変えたか" />
       {error ? (
         <div role="alert" style={{ fontSize: 'var(--font-control)', color: 'var(--red-300)' }}>
           {error}
           <button type="button" onClick={() => void load(0)} style={{ marginLeft: 8, padding: '2px 8px', borderRadius: 6, border: '1px solid var(--red-500)', background: 'var(--red-950)', color: 'var(--red-200)', cursor: 'pointer', fontSize: 'var(--font-control)' }}>再試行</button>
         </div>
-      ) : entries.length === 0 ? (
+      ) : events.length === 0 ? (
         <div style={{ color: 'var(--slate-400)', fontSize: '0.85rem' }}>{loading ? '読み込み中…' : '変更はまだありません'}</div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-          {entries.map((entry) => (
+          {events.map((entry) => (
             <div key={entry.id} style={{ background: 'var(--slate-800)', borderRadius: 6, padding: '6px 10px', fontSize: 'var(--font-control)', color: 'var(--slate-200)', lineHeight: 1.5 }}>
-              <span style={{ color: 'var(--slate-400)', marginRight: 8, whiteSpace: 'nowrap' }}>{formatHistoryTime(entry.created_at)}{entry.user_name ? `　${entry.user_name}` : ''}</span>
-              <span style={{ overflowWrap: 'anywhere' }}>{historyText(entry)}{entry.change_reason === 'dependency' ? '（依存関係で連動）' : entry.change_reason === 'subtask' ? '（サブタスクに合わせて延長）' : ''}</span>
+              <span style={{ color: 'var(--slate-400)', marginRight: 8, whiteSpace: 'nowrap' }}>{formatHistoryTime(entry.at)}{entry.author ? `　${entry.author}` : ''}</span>
+              <span style={{ overflowWrap: 'anywhere' }}>{entry.text}</span>
             </div>
           ))}
           {hasMore && (

@@ -1,3 +1,4 @@
+import { withSteps } from './lib/stepCompletion'
 import React, { lazy, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import type { AddDailyPlanItemOptions, Category, CreateSubTaskInput, CreateTodoInput, DailyPlanItem, PublicUser, SubTask, Todo, UpdateDailyPlanItemInput, UpdateSubTaskInput, UpdateTodoInput, UserNotification } from './types'
@@ -12,6 +13,7 @@ import { Toast } from './components/Toast'
 import type { ToastMessage } from './components/Toast'
 import { FONT_FAMILY_DEFAULT, FONT_SCALE_DEFAULT } from './lib/fontSettings'
 import './styles/theme.css'
+import { installButtonFeedback } from './lib/buttonFeedback'
 import type { ProgressTimelineFocusTarget } from './components/ProgressTimeline'
 import { TodayFlowRail } from './components/TodayFlowRail'
 import { GanttView } from './components/GanttView'
@@ -233,6 +235,7 @@ function getDateKeyFromIso(iso: string | null | undefined): string {
 }
 
 export function App(): React.JSX.Element {
+  useEffect(installButtonFeedback, [])
   const isStandaloneGanttWindow = window.location.hash === '#gantt-only'
   const isStandaloneTaskReportWindow = window.location.hash === '#task-report-only'
   // 画面と開いているタスクは URL（?view=…&task=…）にも出す。開いた URL の画面とタスクで始める（ほかの窓では使わない）
@@ -1255,7 +1258,7 @@ export function App(): React.JSX.Element {
       scheduleWatchRef.current = { editedId: id, before: new Map(todosRef.current.map((todo) => [todo.id, scheduleKeyOf(todo)])) }
     }
     try {
-      await window.api.todoUpdate(id, data)
+      await window.api.todoUpdate(id, await withSteps(id,null,data))
     } catch (error) {
       scheduleWatchRef.current = null
       throw error
@@ -1331,9 +1334,10 @@ export function App(): React.JSX.Element {
 
   // サブタスクの期限は親タスクの期限を延長することがあるので、タスクも取り直す
   const handleUpdateSubTask = useCallback(async (id: string, data: UpdateSubTaskInput) => {
-    await window.api.subtaskUpdate(id, data)
+    const parent=allSubTasks.find(item=>item.id===id)?.todo_id
+    await window.api.subtaskUpdate(id, parent ? await withSteps(parent,id,data) : data)
     await Promise.all([loadAllSubTasks(), loadTodos()])
-  }, [loadAllSubTasks, loadTodos])
+  }, [allSubTasks, loadAllSubTasks, loadTodos])
 
   const handleCreateSubTask = useCallback(async (todoId: string, data: CreateSubTaskInput) => {
     await window.api.subtaskCreate(todoId, data)
@@ -1383,7 +1387,7 @@ export function App(): React.JSX.Element {
     // 繰り返しタスクの次回分はDB層が完了時に自動生成する
     const changedAt = new Date().toISOString()
     try {
-      await window.api.todoUpdate(todo.id, { status: newStatus })
+      await window.api.todoUpdate(todo.id, await withSteps(todo.id,null,{ status: newStatus }))
     } catch (error) {
       // 進捗ログと同じく、知らせからそのまま送り直せるようにする
       showToast(error instanceof Error ? error.message : '状態を変えられませんでした', 'error', { label: '再試行', run: () => { void handleToggleDoneRef.current(todo) } })
@@ -1426,7 +1430,7 @@ export function App(): React.JSX.Element {
   const handleKanbanMove = useCallback(async (todo: Todo, status: Todo['status']) => {
     if (todo.status === status) return
     try {
-      await window.api.todoUpdate(todo.id, { status })
+      await window.api.todoUpdate(todo.id, await withSteps(todo.id,null,{ status }))
     } catch (error) {
       showToast(error instanceof Error ? error.message : '状態を変えられませんでした', 'error')
       return
@@ -2217,7 +2221,7 @@ export function App(): React.JSX.Element {
               initialUnreportedAssigneeId={reportFocusAssigneeId}
             />
           ) : activeView === 'todo' ? (
-            <TodoListsView
+            <TodoListsView childrenList={allSubTasks}
               todos={sortedLensTodos}
               itemsByTodo={listItemsByTodo}
               users={users}

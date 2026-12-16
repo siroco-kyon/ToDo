@@ -1,3 +1,5 @@
+import { runBatch, type BatchRequest, type BatchPreview } from '../../server/src/shared/batch'
+import { applyStepDecision, installSteps } from '../../server/src/shared/steps'
 export interface DesktopDownloadStat {
   version: string
   downloadCount: number
@@ -37,6 +39,7 @@ export function switchDatabase(dir: string, commit?: () => void): void {
     createTables()
     migrateDb()
     installTodoRecurrenceConstraint(db)
+    installSteps(db)
     insertDefaultSettings()
     commit?.()
   } catch (error) {
@@ -908,6 +911,7 @@ export function updateTodo(id: string, data: UpdateTodoInput, subTaskOperationId
     const before = getTodoById(id)
     if (!before) throw new Error('タスクが見つかりません。再読み込みしてください')
     assertExpectedValues(before, data)
+    if(data.stepDecision && (data.status==='done' || data.progress===100)) applyStepDecision(db,'local',id,null,data.stepDecision,{create:createSubTask,update:updateSubTask,remove:deleteSubTask})
     if (data.gantt_schedule !== undefined) {
       resolveDependencyCascade(id, now, undefined, data)
       return
@@ -1393,6 +1397,7 @@ export function updateSubTask(id: string, data: UpdateSubTaskInput): SubTask {
     const current = db.prepare('SELECT * FROM SubTasks WHERE id = ?').get(id) as SubTask | undefined
     if (!current) throw new Error('サブタスクが見つかりません。再読み込みしてください')
     assertExpectedValues(current, data, 'subtask')
+    if(data.stepDecision && (data.done || data.progress===100)) applyStepDecision(db,'local',current.todo_id,id,data.stepDecision,{create:createSubTask,update:updateSubTask,remove:deleteSubTask})
 
     if (data.title !== undefined) {
       db.prepare('UPDATE SubTasks SET title = ? WHERE id = ?').run(data.title, id)
@@ -1906,7 +1911,9 @@ export function setSetting(key: string, value: string): void {
 // Desktop is single-user: notes carry no author (user_id stays NULL) and the
 // digest collapses to one bucket. Kept here so the shared UI works in both modes.
 
-const PROGRESS_NOTE_SELECT = `SELECT pn.id, pn.todo_id, pn.user_id, pn.body, pn.needs_discussion, pn.created_at, pn.updated_at,
+const PROGRESS_NOTE_SELECT = `SELECT pn.id, pn.todo_id, pn.user_id, pn.body, pn.needs_discussion,
+              (SELECT responder FROM DiscussionState WHERE note=pn.id) AS responder,
+              (SELECT resolved_at FROM DiscussionState WHERE note=pn.id) AS resolved_at, pn.created_at, pn.updated_at,
               t.title AS todo_title, c.name AS category_name, c.color AS category_color,
               NULL AS author_name, NULL AS author_color,
               COUNT(pnc.id) AS comment_count,
@@ -2062,7 +2069,7 @@ export function getTodoChangeHistory(todoId: string, options: { limit?: number; 
       `SELECT id, field,
               CASE WHEN field IN ('description', 'memo') THEN NULL ELSE old_value END AS old_value,
               CASE WHEN field IN ('description', 'memo') THEN NULL ELSE new_value END AS new_value,
-              created_at, operation_id, change_reason, NULL AS user_name
+              created_at, operation_id, change_reason, reason_text, NULL AS user_name
        FROM TodoChangeLogs
        WHERE todo_id = ?
        ORDER BY created_at DESC, rowid DESC
@@ -2460,6 +2467,7 @@ export interface TodoChangeEntry {
  * user_name はサーバー版で変えた人（デスクトップ版・記録のない古い変更は null）。説明・メモは本文を返さず、変えたことだけを出す
  */
 export interface TodoHistoryEntry {
+  reason_text?: string | null
   operation_id: string | null
   change_reason: 'direct' | 'dependency' | 'subtask' | null
   id: string
@@ -2494,6 +2502,8 @@ export interface ProgressNote {
   last_activity_at: string
   last_reply_at: string | null
   /** 1 のとき「要相談」。報告タブで担当者ごとの先頭に集める */
+  responder?: string | null
+  resolved_at?: string | null
   needs_discussion: number
   comment_count: number
   comments: ProgressNoteComment[]
@@ -2737,6 +2747,7 @@ export interface CreateSubTaskInput {
 }
 
 export interface UpdateSubTaskInput {
+  stepDecision?: { expected: string; finish: boolean }
   expected_values?: Record<string, unknown>
   title?: string
   description?: string
@@ -2804,6 +2815,7 @@ export interface CreateTodoInput {
 }
 
 export interface UpdateTodoInput {
+  stepDecision?: { expected: string; finish: boolean }
   gantt_schedule?: { move: boolean; expected: string }
   expected_values?: Record<string, unknown>
   title?: string
@@ -2979,4 +2991,11 @@ export interface OverviewData {
   activityFrom: string
   activityTo: string
   memberActivity: ProgressDigestUser[]
+}
+
+export function batchTodos(req:BatchRequest): BatchPreview {
+  return runBatch(getDb(),req,getTodoById,(before,patch,op,now,direct)=>{
+    applyTodoUpdate(before.id,patch,now)
+    recordTodoChanges(before,getTodoById(before.id),now,op,direct?'direct':'dependency')
+  })
 }
