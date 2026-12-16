@@ -1,3 +1,4 @@
+import { steps, editSteps } from '../shared/steps'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -16,6 +17,7 @@ import {
   reorderCategories
 } from '../db/categories'
 import {
+  batchTodos,
   getAllTodos,
   getTodoById,
   createTodo,
@@ -326,7 +328,7 @@ dataRouter.put('/todos/:id', (req, res) =>
     const updated = updateTodo(req.params.id, req.body, req.user!.id)
     notifyNewAssignments(req.user!.id, before, updated)
     return updated
-  }, 'todo'))
+  }, req.body?.stepDecision ? ['todo', 'subtask'] : 'todo'))
 dataRouter.post('/todos/reorder', (req, res) => run(res, () => {
   for (const id of req.body.orderedIds) requireTodoAccess(req.user!, id, true)
   return reorderTodos(req.body.orderedIds)
@@ -354,6 +356,29 @@ dataRouter.put('/dependencies/:id', (req, res) =>
 dataRouter.delete('/dependencies/:id', (req, res) => run(res, () => deleteTodoDependency(req.params.id, req.user!.id), 'todo'))
 
 // ─── SubTasks ─────────────────────────────────────────────────
+dataRouter.post('/batch-todos',(req,res)=>run(res,()=>{
+  const actor=req.user!
+  const assigned=new Map<string, Set<string>>()
+  const result=batchTodos(req.body,actor.id,id=>{
+    requireTodoAccess(actor,id,true)
+    if(req.body.expected && req.body.kind==='assign')assigned.set(id,assignedUserIds(getTodoById(id)))
+  })
+  for(const [id,before] of assigned)notifyNewAssignments(actor.id,before,getTodoById(id))
+  return result
+},req.body?.expected?['todo','subtask']:undefined))
+dataRouter.get('/steps', (req, res) => run(res, () => {
+  const todo = req.query.todo ? String(req.query.todo) : undefined
+  if (todo) requireTodoAccess(req.user!, todo, false)
+  return visibleRows(req.user!, steps(getDb(), req.user!.id, todo))
+}))
+dataRouter.post('/steps', (req, res) => run(res, () => {
+  const actor = req.user!
+  requireTodoAccess(actor, req.body.todo, true)
+  return editSteps(getDb(), actor.id, req.body, {
+    create: (todo, data) => createSubTask(todo, data, actor.id),
+    update: (id, data) => updateSubTask(id, data, actor.id), remove: deleteSubTask
+  })
+}, ['subtask','todo']))
 dataRouter.get('/subtasks', (req, res) => run(res, () => visibleRows(req.user!, getAllSubTasks())))
 dataRouter.get('/subtasks/calendar', (req, res) => run(res, () => visibleRows(req.user!, getSubTasksForCalendar())))
 dataRouter.get('/subtask-checks/summary', (req, res) =>
@@ -426,8 +451,8 @@ dataRouter.delete('/plan/:id', (req, res) => run(res, () => deleteDailyPlanItem(
 // ─── Markdown export ──────────────────────────────────────────
 dataRouter.get('/markdown', (req, res) => run(res, () => ({ markdown: generateDailyMarkdown(req.user!.id) })))
 
-// ─── Settings (themeMode/fontFamily/fontScale are per-user; everything else is global) ──
-const PER_USER_SETTING_KEYS = new Set(['themeMode', 'fontFamily', 'fontScale'])
+// ─── Settings（表示設定と手順テンプレートは利用者ごと） ──
+const PER_USER_SETTING_KEYS = new Set(['themeMode', 'fontFamily', 'fontScale', 'workStepTemplates'])
 
 dataRouter.get('/settings/:key', (req, res) =>
   run(res, () => {
@@ -503,6 +528,23 @@ dataRouter.get('/progress-notes/last-activity', (req, res) =>
 dataRouter.get('/progress-notes/discussions', (req, res) =>
   run(res, () => visibleRows(req.user!, getOpenDiscussionNotes(req.user!.id)).filter((note) => !excludedFromTeamReport(note.todo_id))))
 // 要相談の付け外しは会議で誰でも行えるようにする（投稿者以外が「相談済み」にすることがある）
+dataRouter.put('/progress-notes/:id/responder',(req,res)=>run(res,()=>{
+  const {responder}=req.body
+  const actor=req.user!.id
+  const before=getProgressNote(req.params.id,actor)
+  if(!before || excludedFromTeamReport(before.todo_id)) throw new Error('この相談には回答者を指定できません')
+  if(responder!==null && (typeof responder!=='string'|| !getUserById(responder)?.is_active))throw new Error('回答者を選び直してください')
+  const note=getDb().transaction(()=>{
+    getDb().prepare('INSERT INTO DiscussionState(note,responder) VALUES(?,?) ON CONFLICT(note) DO UPDATE SET responder=excluded.responder').run(req.params.id,responder)
+    return setProgressNoteNeedsDiscussion(req.params.id,true,actor)
+  })()
+  if(responder && responder!==actor && (before.responder!==responder||!before.needs_discussion)){
+    const notification=createNotification({userId:responder,type:'mention',actorUserId:actor,todoId:note.todo_id,
+      progressNoteId:note.id,title:'回答を依頼されました',body:'「'+note.todo_title+'」の相談を確認してください'})
+    if(notification)notifyUnreadChanged([responder])
+  }
+  return note
+},'progress'))
 dataRouter.put('/progress-notes/:id/discussion', (req, res) =>
   run(res, () => setProgressNoteNeedsDiscussion(req.params.id, Boolean(req.body.value), req.user!.id), 'progress'))
 // タスク詳細の変更履歴（新しい順）
@@ -543,7 +585,13 @@ dataRouter.post('/progress-notes/:id/comments', (req, res) =>
     const parentComment = req.body.parentCommentId
       ? getProgressNoteComment(req.body.parentCommentId)
       : undefined
-    const created = createProgressNoteCommentWithId(req.params.id, req.user!.id, req.body.body, req.body.parentCommentId)
+    const created = getDb().transaction(()=>{
+      const actor=req.user!.id
+      if(req.body.resolve && !note?.needs_discussion)throw new Error('相談はすでに解決済みです')
+      const result=createProgressNoteCommentWithId(req.params.id, actor, req.body.body, req.body.parentCommentId)
+      if(req.body.resolve)result.note=setProgressNoteNeedsDiscussion(req.params.id,false,actor)
+      return result
+    })()
     const notified = notifyProgressReply(req.user!.id, note, parentComment, created.commentId)
     if (note) {
       const mentioned = notifyMentions(req.user!.id, req.body.body, note, created.commentId, notified)

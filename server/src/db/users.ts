@@ -130,6 +130,7 @@ export function deleteUser(id: string, actorId: string, confirmationUsername: un
     if (db.prepare('SELECT 1 FROM RunningState WHERE user_id = ?').get(id)) stopTimer(id, 'メンバーを削除したため計測を停止しました')
     const now = new Date().toISOString()
     db.prepare('UPDATE Todos SET assignee_id = NULL, updated_at = ? WHERE assignee_id = ?').run(now, id)
+    db.prepare('UPDATE DiscussionState SET responder=NULL WHERE responder=?').run(id)
     db.prepare('UPDATE SubTasks SET assignee_id = NULL WHERE assignee_id = ?').run(id)
     db.prepare('DELETE FROM TodoCoAssignees WHERE user_id = ?').run(id)
     db.prepare('DELETE FROM Sessions WHERE user_id = ?').run(id)

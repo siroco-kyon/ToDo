@@ -5,6 +5,9 @@ export function migrateChangeHistory(db: { prepare(sql: string): { all(): unknow
     if (!columns.some((column) => column.name === 'operation_id')) {
       db.prepare(`ALTER TABLE ${table} ADD COLUMN operation_id TEXT`).run()
     }
+    if (table === 'TodoChangeLogs' && !columns.some(column=>column.name==='reason_text')) {
+      db.prepare('ALTER TABLE TodoChangeLogs ADD COLUMN reason_text TEXT').run()
+    }
     if (table === 'TodoChangeLogs' && !columns.some((column) => column.name === 'change_reason')) {
       db.prepare('ALTER TABLE TodoChangeLogs ADD COLUMN change_reason TEXT').run()
     }

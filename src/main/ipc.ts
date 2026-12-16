@@ -1,3 +1,5 @@
+import { batchTodos, getDb as stepDb } from './db'
+import { steps, editSteps, type StepEdit } from '../../server/src/shared/steps'
 import { ipcMain, dialog, BrowserWindow } from 'electron'
 import type { NativeImage } from 'electron'
 import {
@@ -127,7 +129,12 @@ export function registerIpcHandlers(
   // Todos
   ipcMain.handle('todo:getAll', () => getAllTodos())
   ipcMain.handle('todo:create', handleMutation('todo', (data) => createTodo(data)))
-  ipcMain.handle('todo:update', handleMutation('todo', (id: string, data) => updateTodo(id, data)))
+  ipcMain.handle('todo:update', (_, id: string, data: Parameters<typeof updateTodo>[1]) => {
+    const updated = updateTodo(id, data)
+    broadcastDataChange('todo')
+    if (data.stepDecision) broadcastDataChange('subtask')
+    return updated
+  })
   ipcMain.handle('todo:archive', handleMutation('todo', (id: string) => archiveTodo(id)))
   ipcMain.handle('todo:unarchive', handleMutation('todo', (id: string, status?: 'not_started' | 'active' | 'on_hold' | 'done') => unarchiveTodo(id, status)))
   ipcMain.handle('todo:delete', handleMutation('todo', (id: string) => deleteTodo(id)))
@@ -137,6 +144,14 @@ export function registerIpcHandlers(
   ipcMain.handle('todoDependency:update', handleMutation('todo', (id: string, lagDays: number) => updateTodoDependency(id, lagDays)))
   ipcMain.handle('todoDependency:delete', handleMutation('todo', (id: string) => deleteTodoDependency(id)))
 
+  ipcMain.handle('todo:batch', (_,request:Parameters<typeof batchTodos>[0])=>{
+    const result=batchTodos(request)
+    if(request.expected){broadcastDataChange('todo');broadcastDataChange('subtask')}
+    return result
+  })
+  ipcMain.handle('steps:get', (_, todo?: string) => steps(stepDb(), 'local', todo))
+  ipcMain.handle('steps:edit', handleMutation(['subtask','todo'], (edit: StepEdit) =>
+    editSteps(stepDb(), 'local', edit, { create: createSubTask, update: updateSubTask, remove: deleteSubTask })))
   // SubTasks
   ipcMain.handle('subtask:getByTodo', (_, todoId: string) => getSubTasksByTodo(todoId))
   ipcMain.handle('subtask:getAll', () => getAllSubTasks())
@@ -198,6 +213,12 @@ export function registerIpcHandlers(
   ipcMain.handle('progressNote:getTimeline', (_, from: string, to: string) => getProgressTimeline(from, to))
   ipcMain.handle('progressNote:getLastActivity', () => getTodoReportActivity())
   ipcMain.handle('progressNote:getOpenDiscussions', () => getOpenDiscussionNotes())
+  ipcMain.handle('discussion:assign',handleMutation('progress',(id:string)=>setProgressNoteNeedsDiscussion(id,true)))
+  ipcMain.handle('discussion:resolve',handleMutation('progress',(id:string,body:string)=>stepDb().transaction(()=>{
+    if(!stepDb().prepare('SELECT 1 FROM ProgressNotes WHERE id=? AND needs_discussion=1').get(id))throw new Error('相談はすでに解決済みです')
+    createProgressNoteComment(id,body)
+    return setProgressNoteNeedsDiscussion(id,false)
+  })()))
   ipcMain.handle('progressNote:setNeedsDiscussion', handleMutation('progress', (id: string, value: boolean) => setProgressNoteNeedsDiscussion(id, value)))
   ipcMain.handle('todoChange:getByRange', (_, from: string, to: string) => getTodoChangesByRange(from, to))
   ipcMain.handle('todoChange:getByTodo', (_, todoId: string, options?: { limit?: number; offset?: number }) => getTodoChangeHistory(todoId, options ?? {}))

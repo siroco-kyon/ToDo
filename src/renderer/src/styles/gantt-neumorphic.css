@@ -46,8 +46,13 @@
   transition: transform 120ms ease, box-shadow 120ms ease, border-color 120ms ease, background-color 120ms ease;
 }
 
-.tarbo-gantt button:hover:not(:disabled) {
-  transform: translateY(-1px);
+@media (prefers-reduced-motion:no-preference) {
+  .tarbo-gantt button:hover:not(:disabled,[draggable=true],[data-gantt-row-title]) {
+    transform: translateY(-1px);
+  }
+}
+@media (prefers-reduced-motion:reduce) {
+  .tarbo-gantt button {transition:none}
 }
 
 .tarbo-gantt button:active:not(:disabled) {

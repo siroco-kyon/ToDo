@@ -1,3 +1,4 @@
+import { TodaySteps } from './WorkSteps'
 import React, { useMemo, useState } from 'react'
 import type { PublicUser, SubTask, Todo } from '../types'
 import { getDueDateColor, toDateKey } from '../lib/dueDate'
@@ -24,6 +25,7 @@ type ShowToast = (message: string, type?: 'success' | 'error', action?: { label:
 type Scope = 'mine' | 'all'
 
 interface Props {
+  childrenList: SubTask[]
   /** 画面表示中のタスク（レンズ適用済み・並び順どおり） */
   todos: Todo[]
   /** ToDoリストの項目（タスクIDごと・並び順どおり） */
@@ -49,7 +51,7 @@ function readScope(key: string): Scope {
   }
 }
 
-export function TodoListsView({ todos, itemsByTodo, users, currentUser, pendingIds, onToggleItem, onItemsChange, onSelectTodo, onCreateList, onCreateListWithDetails, onShowToast }: Props): React.JSX.Element {
+export function TodoListsView({ todos, childrenList, itemsByTodo, users, currentUser, pendingIds, onToggleItem, onItemsChange, onSelectTodo, onCreateList, onCreateListWithDetails, onShowToast }: Props): React.JSX.Element {
   const multiUser = users.length > 0
   const userId = multiUser ? currentUser?.id ?? null : null
   const scopeKey = `todoView.scope:${userId ?? 'local'}`
@@ -142,6 +144,7 @@ export function TodoListsView({ todos, itemsByTodo, users, currentUser, pendingI
           <NewListForm onCreate={onCreateList} onCreateWithDetails={onCreateListWithDetails} multiUser={users.length > 0} />
         </div>
 
+        <TodaySteps todos={todos} childrenList={childrenList} today={todayKey} />
         {showIntro && (
           <section aria-label="ToDoリストとは" style={{ ...cardStyle, display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ fontSize: '0.92rem', fontWeight: 800, color: 'var(--indigo-100)' }}>ToDoリストを使ってみる</div>

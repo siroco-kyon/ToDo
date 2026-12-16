@@ -26,7 +26,7 @@ async function main() {
         recurrence_copy_subtasks:0,created_at:'2026-10-01T00:00:00Z',updated_at:'2026-10-01T00:00:00Z'})
       window.rows = [makeTodo('A','バー検査','2026-01-01','2027-12-31',0), makeTodo('B','他の予定','2026-10-01','2026-10-10',1)]
       window.listeners = new Set(); window.updates = []; window.held = []; window.holdSubtasks = false
-      window.api = { subtaskGetAll: () => window.holdSubtasks ? new Promise(resolve => window.held.push(resolve)) : Promise.resolve([]),
+      window.api = { stepsGet: async () => [], subtaskGetAll: () => window.holdSubtasks ? new Promise(resolve => window.held.push(resolve)) : Promise.resolve([]),
         todoDependencyGetAll: async () => window.edges ?? [], progressNoteGetByRange: async () => [],
         progressNoteGetOpenDiscussions: async () => [], progressNoteGetLastActivity: async () => [],
         todoGetAll: async () => window.rows,
@@ -108,6 +108,18 @@ async function main() {
       win.webContents.on('console-message',(_event,level,message)=>{ if(level>=3) console.error(message) })
       await win.loadFile(path.join(temporary,'index.html'));await js('window.mount(null)')
       await until('Boolean(window.chart())&&window.snapshot()?.unitWidth','Gantt did not load');await settle()
+      await js("window.click('一括変更')")
+      await until('!!document.querySelector("dialog.hakobi-flow")','Missing batch panel')
+      await js("window.click('表示中をすべて選択')")
+      await until('document.querySelector("dialog.hakobi-flow")?.innerText.includes("2件選択中")','Missing selected tasks')
+      await js("document.querySelector('dialog.hakobi-flow header button').click()")
+      await js("window.click('条件')")
+      await until('!!document.querySelector("dialog.hakobi-flow")','Missing filter panel')
+      await js("window.click('進行中 2')")
+      await js("window.click('ガントを見る')")
+      await until('!!document.querySelector("[aria-label=追加条件を解除]")','No active conditions')
+      await js("document.querySelector('[aria-label=追加条件を解除]').click()")
+      await settle()
       const initial=await snapshot()
       assert.ok(initial.leftDate>='2026-09-20'&&initial.leftDate<='2026-10-09','Initial view opens around today')
       await js('window.scrollChart(410*window.snapshot().unitWidth+11);void(window.originalChart=window.chart())');await settle()

@@ -1,3 +1,5 @@
+import type { BatchRequest, BatchPreview } from '../../server/src/shared/batch'
+import type { Step, StepEdit } from '../../server/src/shared/steps'
 import { contextBridge, ipcRenderer } from 'electron'
 import type {
   Category,
@@ -133,6 +135,9 @@ const api = {
     ipcRenderer.invoke('todoDependency:update', id, lagDays),
   todoDependencyDelete: (id: string): Promise<void> => ipcRenderer.invoke('todoDependency:delete', id),
 
+  batchTodos: (request: BatchRequest): Promise<BatchPreview> => ipcRenderer.invoke('todo:batch', request),
+  stepsGet: (todo?: string): Promise<Step[]> => ipcRenderer.invoke('steps:get', todo),
+  stepsEdit: (edit: StepEdit): Promise<Step[]> => ipcRenderer.invoke('steps:edit', edit),
   // SubTasks
   subtaskGetByTodo: (todoId: string): Promise<SubTask[]> => ipcRenderer.invoke('subtask:getByTodo', todoId),
   subtaskGetAll: (): Promise<SubTask[]> => ipcRenderer.invoke('subtask:getAll'),
@@ -225,6 +230,8 @@ const api = {
     ipcRenderer.invoke('progressNote:getLastActivity'),
   progressNoteGetOpenDiscussions: (): Promise<ProgressNote[]> =>
     ipcRenderer.invoke('progressNote:getOpenDiscussions'),
+  discussionAssign: (id:string,responder:string|null):Promise<ProgressNote> => ipcRenderer.invoke('discussion:assign',id,responder),
+  discussionResolve: (id:string,body:string):Promise<ProgressNote> => ipcRenderer.invoke('discussion:resolve',id,body),
   progressNoteSetNeedsDiscussion: (id: string, value: boolean): Promise<ProgressNote> =>
     ipcRenderer.invoke('progressNote:setNeedsDiscussion', id, value),
   todoChangeGetByRange: (from: string, to: string): Promise<TodoChangeEntry[]> =>

@@ -364,6 +364,9 @@ export const api: Api = {
   todoDependencyDelete: (id) => del<void>(`/dependencies/${id}`),
 
   // SubTasks
+  batchTodos: request=>post('/batch-todos',request),
+  stepsGet: (todo) => get('/steps', todo ? { todo } : undefined),
+  stepsEdit: (edit) => post('/steps', edit),
   subtaskGetByTodo: (todoId) => get<SubTask[]>(`/todos/${todoId}/subtasks`),
   subtaskGetAll: () => get<SubTask[]>('/subtasks'),
   subtaskGetForCalendar: () => get<CalendarSubTask[]>('/subtasks/calendar'),
@@ -395,6 +398,8 @@ export const api: Api = {
   progressNoteGetTimeline: (from, to) => get<ProgressNote[]>('/progress-notes/activity-timeline', { from, to }),
   progressNoteGetLastActivity: () => get<TodoReportActivity[]>('/progress-notes/last-activity'),
   progressNoteGetOpenDiscussions: () => get<ProgressNote[]>('/progress-notes/discussions'),
+  discussionAssign: (id,responder)=>put<ProgressNote>(`/progress-notes/${id}/responder`,{responder}),
+  discussionResolve: (id,body)=>post<ProgressNote>(`/progress-notes/${id}/comments`,{body,resolve:true}),
   progressNoteSetNeedsDiscussion: (id, value) => put<ProgressNote>(`/progress-notes/${id}/discussion`, { value }),
   todoChangeGetByRange: (from, to) => get<TodoChangeEntry[]>('/todo-changes', { from, to }),
   todoChangeGetByTodo: (todoId, options) => get<TodoHistoryEntry[]>(`/todos/${encodeURIComponent(todoId)}/changes`, { limit: options?.limit, offset: options?.offset }),

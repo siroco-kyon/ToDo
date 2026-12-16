@@ -168,8 +168,8 @@ export function importDesktopDb(options: ImportOptions): ImportResult {
        VALUES (?, ?, ?, ?, ?, ?)`
     )
     const insertTodoChange = webDb.prepare(
-      `INSERT OR IGNORE INTO TodoChangeLogs (id, todo_id, user_id, field, old_value, new_value, created_at, operation_id, change_reason)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT OR IGNORE INTO TodoChangeLogs (id, todo_id, user_id, field, old_value, new_value, created_at, operation_id, change_reason, reason_text)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     const insertSubTaskChange = webDb.prepare(
       `INSERT OR IGNORE INTO SubTaskChangeLogs (id, subtask_id, todo_id, user_id, field, old_value, new_value, created_at, operation_id)
@@ -207,6 +207,7 @@ export function importDesktopDb(options: ImportOptions): ImportResult {
     }
 
     // Todos
+    const newTasks = new Set<string>()
     for (const todo of srcTodos) {
       const srcCategoryId = asNullableText(todo.category_id)
       const mappedCategoryId = srcCategoryId ? categoryMap.get(srcCategoryId) ?? null : null
@@ -244,6 +245,7 @@ export function importDesktopDb(options: ImportOptions): ImportResult {
         personalOwner,
         legacyExcluded ? 1 : 0
       ).changes
+      if (changes && !asInt(todo.list_mode,0)) newTasks.add(asText(todo.id))
       result.todos += changes
       const stored = webDb.prepare('SELECT personal_owner_id FROM Todos WHERE id = ?').get(asText(todo.id)) as { personal_owner_id: string | null } | undefined
       if (!stored || stored.personal_owner_id !== personalOwner) validTodoIds.delete(asText(todo.id))
@@ -277,6 +279,31 @@ export function importDesktopDb(options: ImportOptions): ImportResult {
       ).changes
       const stored = findSubTask.get(asText(sub.id)) as { todo_id: string } | undefined
       if (stored?.todo_id === todoId) validSubTaskIds.add(asText(sub.id))
+    }
+
+    // 新規のタスクだけに手順を引き継ぎ、再取り込みで削除済みの項目を復活させない。
+    const insertStep = webDb.prepare('INSERT INTO WorkSteps (id,todo_id,subtask_id,title,done,rank) VALUES(?,?,?,?,?,?)')
+    const importedSteps = new Set<string>()
+    const stepParents = new Set<string>()
+    for (const row of readAll(source, 'WorkSteps')) {
+      const todo = asText(row.todo_id)
+      const sub = asNullableText(row.subtask_id)
+      if (!newTasks.has(todo)) continue
+      if (sub && (!validSubTaskIds.has(sub) || (findSubTask.get(sub) as {todo_id:string}).todo_id !== todo)) {
+        result.skippedOrphans++
+        continue
+      }
+      insertStep.run(asText(row.id),todo,sub,asText(row.title),asInt(row.done,0)===1?1:0,asInt(row.rank,0))
+      importedSteps.add(asText(row.id))
+      if (sub) stepParents.add(sub)
+    }
+    for (const row of readAll(source, 'StepAuto')) {
+      if (stepParents.has(asText(row.sub))) webDb.prepare('INSERT OR IGNORE INTO StepAuto VALUES(?)').run(asText(row.sub))
+    }
+    for (const row of readAll(source, 'StepPins')) {
+      if (row.actor==='local' && importedSteps.has(asText(row.item))) {
+        webDb.prepare('INSERT OR IGNORE INTO StepPins VALUES(?,?,?)').run(asText(row.item),targetUserId,asText(row.today))
+      }
     }
 
     const insertCheck = webDb.prepare('INSERT OR IGNORE INTO SubTaskChecks (id, subtask_id, todo_id, period_key, user_id, checked_at) VALUES (?, ?, ?, ?, ?, ?)')
@@ -371,6 +398,13 @@ export function importDesktopDb(options: ImportOptions): ImportResult {
       else result.skippedOrphans += 1
     }
 
+    for (const state of readAll(source, 'DiscussionState')) {
+      if (validNoteIds.has(asText(state.note)) && state.resolved_at) {
+        webDb.prepare('INSERT OR IGNORE INTO DiscussionState(note,resolved_at) VALUES(?,?)')
+          .run(asText(state.note), asText(state.resolved_at))
+      }
+    }
+
     // Insert parents before replies without depending on SQLite's source row order.
     // Missing parents, cross-note links and cycles are skipped with their descendants.
     const pendingComments = new Map<string, Row>()
@@ -442,7 +476,7 @@ export function importDesktopDb(options: ImportOptions): ImportResult {
       result.todoChanges += insertTodoChange.run(
         asText(change.id), todoId, targetUserId, asText(change.field), asStoredText(change.old_value),
         asStoredText(change.new_value), asNullableText(change.created_at) ?? now,
-        asNullableText(change.operation_id), asNullableText(change.change_reason)
+        asNullableText(change.operation_id), asNullableText(change.change_reason), asNullableText(change.reason_text)
       ).changes
     }
     for (const change of srcSubTaskChanges) {

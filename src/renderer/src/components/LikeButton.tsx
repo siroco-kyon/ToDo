@@ -71,7 +71,7 @@ function ReactionChip({ emoji, reaction, onClick }: {
       onFocus={() => setTooltipVisible(true)}
       onBlur={() => setTooltipVisible(false)}
     >
-      <button
+      <button data-bounce=""
         onClick={onClick}
         disabled={!onClick}
         aria-pressed={onClick ? active : undefined}

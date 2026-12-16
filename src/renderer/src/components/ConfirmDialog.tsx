@@ -45,7 +45,7 @@ function ConfirmDialog({ request, onDone }: { request: ConfirmRequest; onDone: (
           </div>
         )}
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
-          <button
+          <button data-ripple=""
             type="button"
             autoFocus
             onClick={() => answer(false)}
@@ -53,7 +53,7 @@ function ConfirmDialog({ request, onDone }: { request: ConfirmRequest; onDone: (
           >
             {request.cancelLabel}
           </button>
-          <button
+          <button data-ripple=""
             type="button"
             onClick={() => answer(true)}
             style={{

@@ -50,6 +50,12 @@ function createDesktopFixture(file: string, legacy = false): void {
     source.prepare('INSERT INTO WorkLogs VALUES (?, ?, ?, ?, ?, ?, ?)').run('import-log', 'import-task', created, created, 30, 'Work note', created)
     source.prepare('INSERT INTO DailyPlanItems VALUES (?, ?, ?, ?, ?)').run('import-plan', '2025-04-01', 'import-task', created, created)
     source.exec(`
+      CREATE TABLE WorkSteps(id TEXT,todo_id TEXT,subtask_id TEXT,title TEXT,done INTEGER,rank INTEGER);
+      CREATE TABLE StepAuto(sub TEXT);
+      CREATE TABLE StepPins(item TEXT,actor TEXT,today TEXT);
+      INSERT INTO WorkSteps VALUES('step','import-task','import-sub','手順',1,1);
+      INSERT INTO StepAuto VALUES('import-sub');
+      INSERT INTO StepPins VALUES('step','local','2026-12-17');
       CREATE TABLE ProgressNotes (id TEXT PRIMARY KEY, todo_id TEXT, user_id TEXT, body TEXT, needs_discussion INTEGER, created_at TEXT, updated_at TEXT);
       CREATE TABLE ProgressNoteComments (id TEXT PRIMARY KEY, note_id TEXT, parent_comment_id TEXT, user_id TEXT, body TEXT, created_at TEXT, updated_at TEXT);
       CREATE TABLE ProgressNoteReactions (id TEXT PRIMARY KEY, note_id TEXT, user_id TEXT, actor_key TEXT, emoji TEXT, created_at TEXT);
@@ -248,6 +254,9 @@ test('WebSocket authentication, account lifecycle and legacy imports', { timeout
       assert.equal(db!.prepare('SELECT 1 FROM Categories WHERE name = ?').get('Private import'), undefined)
       const imported = await upload()
       assert.equal(imported.status, 200)
+      assert.equal(db!.prepare("SELECT title FROM WorkSteps WHERE subtask_id='import-sub'").pluck().get(),'手順')
+      assert.equal(db!.prepare("SELECT actor FROM StepPins WHERE item='step'").pluck().get(),member.id)
+      assert.ok(db!.prepare("SELECT 1 FROM StepAuto WHERE sub='import-sub'").get())
       const result = await imported.json()
       assert.deepEqual([result.categories, result.todos, result.subTasks, result.dependencies, result.workLogs, result.planItems], [1, 2, 1, 1, 1, 1])
       assert.deepEqual([result.progressNotes, result.progressComments, result.progressReactions, result.todoChanges, result.subTaskChanges], [2, 3, 2, 1, 1])

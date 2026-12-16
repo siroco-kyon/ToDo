@@ -248,7 +248,7 @@ export function Toolbar({
         flexWrap: 'wrap'
       }}
     >
-      <button ref={addButtonRef} onClick={onOpenQuickAdd} aria-label="タスクを追加" title="タスクを追加" style={primaryButtonStyle}>
+      <button data-ripple="" ref={addButtonRef} onClick={onOpenQuickAdd} aria-label="タスクを追加" title="タスクを追加" style={primaryButtonStyle}>
         ＋ <span className="hakobi-toolbar-wide-only">タスクを</span>追加
       </button>
 

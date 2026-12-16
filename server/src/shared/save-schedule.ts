@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3'
 import crypto from 'node:crypto'
-import { scheduleImpact, scheduleSignature, type DatedChild, type ScheduleEdit } from './schedule-impact'
+import { scheduleImpact, scheduleSignature, type ScheduleImpact, type DatedChild, type ScheduleEdit } from './schedule-impact'
 
 type Task = { id: string; list_mode: number; start_date: string | null; due_date: string | null }
 
@@ -20,6 +20,10 @@ export function saveSchedule<T extends Task>(
     throw new Error('予告から日程が変わったため保存していません。最新の予定を確認してもう一度操作してください。')
   }
   for (const change of impact.tasks) update(lookup(change.id), change.after)
+  moveChildren(db,impact,operationId,now,userId)
+}
+
+export function moveChildren(db:Database.Database, impact:ScheduleImpact, operationId:string,now:string,userId?:string|null):void {
   if (!impact.children.length) return
   const move = db.prepare('UPDATE SubTasks SET start_date = ?, due_date = ? WHERE id = ?')
   const log = db.prepare(userId === undefined

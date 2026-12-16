@@ -796,6 +796,7 @@ export function QuickAddModal({
             </button>
             <button
               type="submit"
+              data-ripple="" aria-busy={submitting}
               disabled={blocked}
               aria-disabled={!canSubmit || undefined}
               style={{

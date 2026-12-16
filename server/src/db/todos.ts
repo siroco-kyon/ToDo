@@ -1,3 +1,6 @@
+import { runBatch, type BatchRequest, type BatchPreview } from '../shared/batch'
+import { applyStepDecision } from '../shared/steps'
+import { createSubTask,updateSubTask,deleteSubTask } from './subtasks'
 import { assertAssignableUser } from './users'
 import crypto from 'crypto'
 import { assertCanMakePersonal, isPersonalTodo } from './todo-access'
@@ -393,6 +396,7 @@ export function updateTodo(id: string, data: UpdateTodoInput, changedByUserId: s
     const before = getTodoById(id)
     if (!before) throw new Error('タスクが見つかりません。再読み込みしてください')
     assertExpectedValues(before, data)
+    if(data.stepDecision && (data.status==='done' || data.progress===100)) applyStepDecision(db,changedByUserId ?? '',id,null,data.stepDecision,{create:createSubTask,update:(key,patch)=>updateSubTask(key,patch,changedByUserId),remove:deleteSubTask})
     if (data.gantt_schedule !== undefined) {
       resolveDependencyCascade(id, now, changedByUserId, undefined, data)
       return
@@ -403,6 +407,7 @@ export function updateTodo(id: string, data: UpdateTodoInput, changedByUserId: s
       if (!before.personal_owner_id) {
         if (before.assignee_id && before.assignee_id !== owner) throw new Error('他のメンバーの担当タスクは自分だけに変更できません')
         assertCanMakePersonal(id, owner)
+        db.prepare('UPDATE DiscussionState SET responder=NULL WHERE note IN (SELECT id FROM ProgressNotes WHERE todo_id=?)').run(id)
         db.prepare('DELETE FROM TodoSubscriptions WHERE todo_id = ? AND user_id <> ?').run(id, owner)
         db.prepare('DELETE FROM Notifications WHERE todo_id = ? AND user_id <> ?').run(id, owner)
       }
@@ -557,4 +562,14 @@ export function deleteTodoDependency(id: string, userId: string | null = null): 
     db.prepare('DELETE FROM TodoDependencies WHERE id = ?').run(id)
     resolveDependencyCascade(current.successor_todo_id, now, userId)
   })()
+}
+
+export function batchTodos(req:BatchRequest, user:string, access:(id:string)=>void): BatchPreview {
+  return runBatch(getDb(),req,id=>{
+    access(id)
+    return getTodoById(id)
+  },(before,patch,op,now,direct)=>{
+    applyTodoUpdate(before.id,patch,now)
+    recordTodoChanges(before,getTodoById(before.id),user,now,op,direct?'direct':'dependency')
+  },user)
 }

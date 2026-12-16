@@ -153,6 +153,7 @@ export interface CreateTodoInput {
 }
 
 export interface UpdateTodoInput {
+  stepDecision?: { expected: string; finish: boolean }
   gantt_schedule?: { move: boolean; expected: string }
   expected_values?: Record<string, unknown>
   title?: string
@@ -232,6 +233,7 @@ export interface CreateSubTaskInput {
 }
 
 export interface UpdateSubTaskInput {
+  stepDecision?: { expected: string; finish: boolean }
   expected_values?: Record<string, unknown>
   title?: string
   description?: string
@@ -514,6 +516,7 @@ export interface TodoChangeEntry {
  * user_name はサーバー版で変えた人（デスクトップ版・記録のない古い変更は null）。説明・メモは本文を返さず、変えたことだけを出す
  */
 export interface TodoHistoryEntry {
+  reason_text?: string | null
   operation_id: string | null
   change_reason: 'direct' | 'dependency' | 'subtask' | null
   id: string
@@ -548,6 +551,8 @@ export interface ProgressNote {
   last_activity_at: string
   last_reply_at: string | null
   /** 1 のとき「要相談」。報告タブで担当者ごとの先頭に集める */
+  responder?: string | null
+  resolved_at?: string | null
   needs_discussion: number
   comment_count: number
   comments: ProgressNoteComment[]

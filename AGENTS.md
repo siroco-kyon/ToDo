@@ -117,6 +117,9 @@ server/scripts/publish-desktop.ts npm run publish:desktop の本体（dist/ を�
 - 「@名前」の判定はサーバーの `server/src/mention.ts` と画面の `lib/progressActivity.ts`（`mentionsUser`・`MENTION_BEFORE`）で同じ規則にする（片方だけ直さない）。入力欄の候補は `MentionTextarea`
 - 進捗ログ・返信のリアクションは `ReactionBar`（`LikeButton.tsx`）。👍 は常に出し、🎉 👀 🙏 は「☺＋」から。サーバー・デスクトップの DB は任意の絵文字を受け付ける
 
+- 通常タスクの手順は `server/src/shared/steps.ts` の WorkSteps に保存。独立した ToDoリスト（list_mode）と分け、ガント行や依存は作らない。StepPins は利用者単位、StepAuto はサブタスク単位。自動計算でも既存の更新・履歴処理を通す
+- 一括日程変更は `server/src/shared/batch.ts` と `schedule-impact.ts` を両モードで共有。複数起点をまとめ、DB トランザクション内で予告と照合する。相談の回答者はメンションと別に指定する。回帰確認は `npm run test:flow`、両ビルド後に `npm run test:quality` と `npm run test:gantt-scroll`
+
 ## 注意点
 
 - `better-sqlite3` を使うので、依存インストール後にネイティブ再ビルドが必要

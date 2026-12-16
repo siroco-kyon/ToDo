@@ -1,3 +1,9 @@
+import { Discussions, useGanttFocus } from './GanttFocus'
+import { FlowPanel } from './FlowPanel'
+import { BatchPanel } from './BatchPanel'
+import { ProgressSlider } from './ProgressSlider'
+import { withSteps } from '../lib/stepCompletion'
+import { StepButton, useSteps } from './WorkSteps'
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Category, CreateSubTaskInput, ProgressNote, PublicUser, SubTask, Todo, TodoDependency, TodoStatus, UpdateSubTaskInput, UpdateTodoInput } from '../types'
 import { discussionBadgeStyle } from './ProgressNoteThread'
@@ -420,6 +426,7 @@ interface PersistedGanttScrollState {
 }
 
 interface EditingTodoCell {
+  original: string | number | null | undefined
   todoId: string
   field: EditableTodoField
   value: string
@@ -1002,6 +1009,7 @@ function GanttViewContent({
   const initialScrollState = useMemo(() => loadGanttScrollState(), [])
   const [zoom, setZoom] = useState<ZoomMode>(initialSettings.zoom)
   const [timeScale, setTimeScale] = useState<TimeScale>(initialSettings.timeScale)
+  const stepStore = useSteps()
   const [subTasks, setSubTasks] = useState<SubTask[]>([])
   const [dependencies, setDependencies] = useState<TodoDependency[]>([])
   const [scheduleLoaded, setScheduleLoaded] = useState(false)
@@ -1126,6 +1134,10 @@ function GanttViewContent({
   // バーのツールチップ・要相談マーク用
   const [latestNoteByTodo, setLatestNoteByTodo] = useState<Map<string, ProgressNote>>(() => new Map())
   const [lastReportByTodo, setLastReportByTodo] = useState<Map<string, string>>(() => new Map())
+  const [openNotes,setOpenNotes]=useState<ProgressNote[]>([])
+  const [signalsReady,setSignalsReady]=useState(false)
+  const [discussionTask,setDiscussionTask]=useState('')
+  const [batch,setBatch]=useState(false)
   const [discussionCountByTodo, setDiscussionCountByTodo] = useState<Map<string, number>>(() => new Map())
   const scrollRef = useRef<HTMLDivElement>(null)
   const chartCanvasRef = useRef<HTMLDivElement>(null)
@@ -1210,7 +1222,9 @@ function GanttViewContent({
     }
   }, [])
 
+  const signalRequest=useRef(0)
   const loadProgressSignals = useCallback(async (): Promise<void> => {
+    const request=++signalRequest.current
     try {
       const today = getTodayKey()
       const [notes, discussions, activity] = await Promise.all([
@@ -1230,10 +1244,15 @@ function GanttViewContent({
         const last = [item.last_note_at, item.last_memo_at].filter((value): value is string => Boolean(value)).sort().pop()
         if (last) lastReports.set(item.todo_id, last)
       }
+      if(request!==signalRequest.current)return
+      setOpenNotes(discussions)
+      setSignalsReady(true)
       setLatestNoteByTodo(latest)
       setDiscussionCountByTodo(discussionCounts)
       setLastReportByTodo(lastReports)
     } catch {
+      if(request!==signalRequest.current)return
+      setSignalsReady(false)
       // ツールチップと要相談マークのための補助情報なので、取れなくてもガントは表示する
     }
   }, [])
@@ -1598,7 +1617,7 @@ function GanttViewContent({
             : todo.assignee_id ?? ''
 
     setEditingSubTaskCell(null)
-    setEditingTodoCell({ todoId: todo.id, field, value })
+    setEditingTodoCell({ todoId: todo.id, field, value, original: todo[field] })
   }, [editingTodoCellSaving, isReorderMode])
 
   const cancelTodoCellEdit = useCallback((): void => {
@@ -1651,15 +1670,32 @@ function GanttViewContent({
     setEditingTodoCellSaving(true)
     setEditingTodoCell(null)
     try {
-      await onUpdateTodo(todo.id, update)
+      await onUpdateTodo(todo.id,{...update,expected_values:{[edit.field]:edit.original}})
+    } catch(error) {
+      onShowToast?.(error instanceof Error?error.message:'更新できませんでした','error')
     } finally {
       setEditingTodoCellSaving(false)
     }
-  }, [editingTodoCell, editingTodoCellSaving, onUpdateTodo, todoById])
+  }, [editingTodoCell, editingTodoCellSaving, onUpdateTodo, todoById,onShowToast])
 
   const handleTodoCellEditorKeyDown = useCallback((event: React.KeyboardEvent<HTMLInputElement | HTMLSelectElement>): void => {
     event.stopPropagation()
-    if (event.key === 'Enter') {
+    if (event.key === 'Tab') {
+      const row=event.currentTarget.parentElement
+      const index=row ? Array.from(row.children).indexOf(event.currentTarget) : -1
+      if(row && index>0) {
+        const fields=Array.from(row.children).map((node,i)=>({node,i})).filter(({node,i})=>i>0 && node instanceof HTMLElement && node.offsetWidth>0)
+        const next=fields[fields.findIndex(item=>item.i===index)+(event.shiftKey?-1:1)]
+        if(next){
+          event.preventDefault()
+          void commitTodoCellEdit().then(()=>requestAnimationFrame(()=>{
+            const cell=row.children[next.i]
+            const button=cell?.matches('button')?cell:cell?.querySelector('button')
+            if(button instanceof HTMLButtonElement){button.focus();button.click()}
+          }))
+        }
+      }
+    } else if (event.key === 'Enter') {
       event.preventDefault()
       void commitTodoCellEdit()
     } else if (event.key === 'Escape') {
@@ -1752,7 +1788,7 @@ function GanttViewContent({
     setEditingSubTaskCellSaving(true)
     setEditingSubTaskCell(null)
     try {
-      const updated = await window.api.subtaskUpdate(subTask.id, update)
+      const updated = await window.api.subtaskUpdate(subTask.id, await withSteps(subTask.todo_id,subTask.id,update))
       setSubTasks((previous) => previous.map((item) => item.id === updated.id ? updated : item))
     } finally {
       setEditingSubTaskCellSaving(false)
@@ -1770,10 +1806,18 @@ function GanttViewContent({
     }
   }, [cancelSubTaskCellEdit, commitSubTaskCellEdit])
 
-  const ganttTodos = useMemo(() => (
+  const focusCandidates = useMemo(() => (
     todoSelectionCandidates.filter((todo) => selectedTodoIds.length === 0 || selectedTodoIds.includes(todo.id))
   ), [selectedTodoIds, todoSelectionCandidates])
 
+  const focus=useGanttFocus({tasks:focusCandidates,visible:visibleTodos,users,viewer:currentUserId,edges:dependencies,
+    ready:scheduleLoaded,notes:openNotes,reports:lastReportByTodo,today:todayKey,signals:signalsReady})
+  const ganttTodos=focus.result
+  const waitingForMe=useMemo(()=>currentUserId && signalsReady
+    ? visibleTodos.filter(t=>t.status!=='archived'&&openNotes.some(n=>n.todo_id===t.id&&n.responder===currentUserId))
+    : [],[currentUserId,visibleTodos,openNotes,signalsReady])
+  const [inbox,setInbox]=useState(false)
+  const discussionTodo=visibleTodos.find(t=>t.id===discussionTask)
   const groups = useMemo(() => {
     const subTasksByTodo = new Map<string, SubTask[]>()
 
@@ -3290,9 +3334,19 @@ function GanttViewContent({
 
   return (
     <div className="tarbo-gantt" style={{ height: '100%', overflow: 'auto', padding: 10, display: 'flex', flexDirection: 'column', gap: 8, position: 'relative', background: GANTT_SURFACE, color: GANTT_TEXT }}>
+      {inbox&&<FlowPanel title="自分の回答待ち" close={()=>setInbox(false)}>
+        <p>一覧の絞り込みに関係なく、回答を依頼されたタスクを表示します。</p>
+        {waitingForMe.map(t=><div key={t.id} className="flow-item">
+          <button onClick={()=>{setInbox(false);setDiscussionTask(t.id)}}>{t.title}</button>
+          {openNotes.filter(n=>n.todo_id===t.id&&n.responder===currentUserId).map(n=><p key={n.id}>{n.body}</p>)}
+        </div>)}
+      </FlowPanel>}
+      {discussionTodo&&<Discussions key={discussionTodo.id} todo={discussionTodo} visible={visibleTodos} users={users} edges={dependencies} close={()=>setDiscussionTask('')}/>}
+      {batch&&<BatchPanel tasks={chartGroups.map(group=>group.todo).filter(t=>!t.personal_owner_id||t.personal_owner_id===currentUserId)} categories={categories} users={users}
+        close={()=>setBatch(false)} finish={n=>{setBatch(false);setLastUndoEntry(null);onShowToast?.(n+'件を変更しました','success')}}/>}
       {interaction?.targetType === 'todo' && interaction.moved && (
         <div role="status" data-schedule-preview="" style={{ position: 'absolute', zIndex: 30, bottom: 18, left: '50%', transform: 'translateX(-50%)', maxWidth: '90%', width: 'max-content', overflowWrap: 'anywhere', border: '1px solid var(--sky-400)', background: 'var(--slate-900)', color: GANTT_TEXT, borderRadius: 10, padding: '8px 14px', pointerEvents: 'none', fontSize: 'var(--font-control)' }}>
-          {preview ? preview.summary : '関連する日程を確認できません。保存されません'}　Esc で中止
+          {preview ? preview.summary + '　' + [...new Set(visibleTodos.filter(t=>preview.tasks.has(t.id)).map(t=>t.assignee_name).filter(Boolean))].join('・') : '関連する日程を確認できません。保存されません'}　Esc で中止
         </div>
       )}
       {reviewTodo && canReviewHold(reviewTodo, currentUserId) && (
@@ -3339,6 +3393,10 @@ function GanttViewContent({
           </span>
         )}
 
+        {focus.controls}
+        {waitingForMe.length>0&&<button className="flow-chip" onClick={()=>setInbox(true)}>自分の回答待ち {waitingForMe.length}</button>}
+        <button className="flow-chip" disabled={!chartGroups.length||!scheduleLoaded||isReorderMode} onClick={()=>setBatch(true)}>一括変更</button>
+        {stepStore.error&&<span role="alert">{stepStore.error}</span>}
         {/* 押すと、その状態のタスクだけに絞る。もう一度押すと戻す */}
         {showScheduleSignals && (healthChipCounts.overdue > 0 || healthFilter === 'overdue') && (
           <button
@@ -3813,7 +3871,7 @@ function GanttViewContent({
             </div>
             <div style={{ display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap', justifyContent: 'center' }}>
               {onAddTodo && <button onClick={() => onAddTodo()} style={{ ...headerActionButtonStyle, background: 'var(--blue-700)', borderColor: 'var(--blue-600)', color: 'var(--on-fill-blue-50)' }}>＋ タスクを追加</button>}
-              <button onClick={() => { setTaskQuery(''); setStatusFilter('all'); setShowOutOfRange(true); setShowUnscheduled(true); setHealthFilter(null) }} style={headerActionButtonStyle}>ガントの絞り込みを解除</button>
+              <button onClick={() => { focus.reset(); setTaskQuery(''); setStatusFilter('all'); setShowOutOfRange(true); setShowUnscheduled(true); setHealthFilter(null) }} style={headerActionButtonStyle}>ガントの絞り込みを解除</button>
               <button onClick={() => setRangeMode('auto')} style={headerActionButtonStyle}>期間を自動に戻す</button>
             </div>
           </div>
@@ -4218,6 +4276,7 @@ function GanttViewContent({
                             >
                               {group.todo.is_personal ? <span title="自分だけのタスク">🔒 </span> : null}{group.todo.title}
                             </button>
+                            <StepButton store={stepStore} todo={group.todo} childrenList={subTasks} viewer={currentUserId} compact />
                             {group.todo.status !== 'done' && group.todo.status !== 'archived' && (
                               // 保留中のタスクだけ紫の「再開」ボタンを常に出す。
                               // 保留していないタスクの「保留する」ボタンは、行にマウスを乗せたときだけ控えめに出す
@@ -4322,9 +4381,15 @@ function GanttViewContent({
                             listMode ? (
                               <span title={`ToDoリストの項目: ${checklistText ?? ''}（詳細か ToDo タブでチェックします）`} style={{ ...tableCellButtonStyle, cursor: 'default', color: 'var(--indigo-300)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{checklistText}</span>
                             ) : (
+                            <div style={{display:'flex',flexDirection:'column-reverse',alignItems:'stretch',justifyContent:'center',minWidth:0,gap:0,position:'relative'}}>
+                            <div style={{position:'absolute',bottom:-7,left:4,right:4}}>
+                              <ProgressSlider showValue={false} height={5} value={progress} label={group.todo.title+'の進捗率'}
+                                disabled={isReorderMode||!!group.todo.personal_owner_id&&group.todo.personal_owner_id!==currentUserId}
+                                onCommit={value=>onUpdateTodo(group.todo.id,{progress:value,expected_values:{progress:group.todo.progress}}).catch(e=>onShowToast?.(e.message,'error'))}/>
+                            </div>
                             <button
                               onClick={() => beginTodoCellEdit(group.todo, 'progress')}
-                              style={tableCellButtonStyle}
+                              style={{...tableCellButtonStyle,paddingBottom:9}}
                               title={showScheduleSignals && scheduleHealth ? scheduleHealth.label : undefined}
                             >
                               {showScheduleSignals && scheduleHealth && scheduleHealth.status !== 'onTrack' && (
@@ -4332,6 +4397,7 @@ function GanttViewContent({
                               )}
                               {progress}%
                             </button>
+                            </div>
                             )
                           )}
                           {editingTodoCell?.todoId === group.todo.id && editingTodoCell.field === 'assignee_id' ? (
@@ -4345,7 +4411,7 @@ function GanttViewContent({
                                   return
                                 }
                                 setEditingTodoCellSaving(true)
-                                void onUpdateTodo(group.todo.id, { assignee_id: value || null }).finally(() => {
+                                void onUpdateTodo(group.todo.id, { assignee_id: value || null,expected_values:{assignee_id:editingTodoCell.original} }).catch(e=>onShowToast?.(e.message,'error')).finally(() => {
                                   setEditingTodoCell(null)
                                   setEditingTodoCellSaving(false)
                                 })
@@ -4487,12 +4553,12 @@ function GanttViewContent({
                           </span>
                         )}
                         {discussionCount > 0 && displayedTodoBar && todoVisible && !todoOutsideRange && (
-                          <span
-                            title={`要相談 ${discussionCount}件（報告タブの担当者ごとの先頭にまとめて表示されます）`}
-                            style={{ ...discussionBadgeStyle, position: 'absolute', left: discussionMarkerLeft, top: (PARENT_ROW_HEIGHT - 16) / 2, lineHeight: '14px', background: 'var(--c-0b1220)', zIndex: 2 }}
+                          <button type="button" onPointerDown={e=>e.stopPropagation()} onClick={e=>{e.stopPropagation();setDiscussionTask(group.todo.id)}}
+                            title={`要相談 ${discussionCount}件を開いて返信`}
+                            style={{ ...discussionBadgeStyle, cursor:'pointer',pointerEvents:'auto',position: 'absolute', left: discussionMarkerLeft, top: (PARENT_ROW_HEIGHT - 16) / 2, lineHeight: '14px', background: 'var(--c-0b1220)', zIndex: 2 }}
                           >
                             要相談{discussionCount > 1 ? ` ${discussionCount}` : ''}
-                          </span>
+                          </button>
                         )}
                         {barEditable && !todoOutsideRange && dependencyGeometry && (
                           <>
@@ -4644,6 +4710,7 @@ function GanttViewContent({
                                 >
                                   {subTask.title}
                                 </button>
+                                <StepButton store={stepStore} todo={group.todo} sub={subTask.id} childrenList={subTasks} viewer={currentUserId} compact />
                                 </>
                               )}
                               </div>
