@@ -1,4 +1,4 @@
-import { TodaySteps } from './WorkSteps'
+import { StepButton, TodaySteps, useSteps } from './WorkSteps'
 import React, { useMemo, useState } from 'react'
 import type { PublicUser, SubTask, Todo } from '../types'
 import { getDueDateColor, toDateKey } from '../lib/dueDate'
@@ -52,6 +52,7 @@ function readScope(key: string): Scope {
 }
 
 export function TodoListsView({ todos, childrenList, itemsByTodo, users, currentUser, pendingIds, onToggleItem, onItemsChange, onSelectTodo, onCreateList, onCreateListWithDetails, onShowToast }: Props): React.JSX.Element {
+  const stepStore = useSteps()
   const multiUser = users.length > 0
   const userId = multiUser ? currentUser?.id ?? null : null
   const scopeKey = `todoView.scope:${userId ?? 'local'}`
@@ -95,7 +96,9 @@ export function TodoListsView({ todos, childrenList, itemsByTodo, users, current
   const deleteItem = async (todo: Todo, id: string): Promise<void> => {
     const items = itemsByTodo.get(todo.id) ?? []
     const target = items.find((item) => item.id === id)
-    if (!target || !(await confirmAction(`「${target.title}」を削除しますか？`, { confirmLabel: '削除する', danger: true }))) return
+    const hasSteps = stepStore.byTodo.get(todo.id)?.some(step => step.subtask_id === id)
+    const warning = hasSteps ? '\nチェック項目はリスト直下に残ります。元に戻した後は手動で移動してください。' : ''
+    if (!target || !(await confirmAction(`「${target.title}」を削除しますか？` + warning, { confirmLabel: '削除する', danger: true }))) return
     const originalIndex = items.findIndex((item) => item.id === id)
     const remainingIds = items.filter((item) => item.id !== id).map((item) => item.id)
     try {
@@ -144,7 +147,7 @@ export function TodoListsView({ todos, childrenList, itemsByTodo, users, current
           <NewListForm onCreate={onCreateList} onCreateWithDetails={onCreateListWithDetails} multiUser={users.length > 0} />
         </div>
 
-        <TodaySteps todos={todos} childrenList={childrenList} today={todayKey} />
+        <TodaySteps store={stepStore} todos={todos} childrenList={childrenList} today={todayKey} />
         {showIntro && (
           <section aria-label="ToDoリストとは" style={{ ...cardStyle, display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ fontSize: '0.92rem', fontWeight: 800, color: 'var(--indigo-100)' }}>ToDoリストを使ってみる</div>
@@ -173,6 +176,10 @@ export function TodoListsView({ todos, childrenList, itemsByTodo, users, current
           </div>
           <TodayTodoItems
             groups={todayGroups}
+            renderSteps={(todo, item) => (
+              <StepButton store={stepStore} todo={todo} childrenList={itemsByTodo.get(todo.id) ?? []}
+                sub={item.id} viewer={userId} compact />
+            )}
             pendingIds={pendingIds}
             onToggle={onToggleItem}
             onOpenList={onSelectTodo}
@@ -205,6 +212,8 @@ export function TodoListsView({ todos, childrenList, itemsByTodo, users, current
                     <span style={{ fontSize: '0.7rem', color: 'var(--indigo-300)', marginLeft: 'auto' }}>{checklistBadgeText(summarizeChecklist(items, todayKey))}</span>
                   </div>
                   <TodoChecklist
+                    stepStore={stepStore}
+                    viewer={userId}
                     key={todo.id}
                     todo={todo}
                     items={items}

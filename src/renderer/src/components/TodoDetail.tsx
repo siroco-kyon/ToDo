@@ -611,7 +611,7 @@ export function TodoDetail({
   const handleDeleteSubTask = async (subTaskId: string): Promise<void> => {
     const target = subTasks.find((item) => item.id === subTaskId)
     const hasSteps = stepStore.byTodo.get(todoId ?? '')?.some(item=>item.subtask_id===subTaskId)
-    if (!(await confirmAction(`サブタスク「${target?.title ?? ''}」を削除しますか？` + (hasSteps?'\nチェック項目はタスク直下に残ります。元に戻す場合も項目は手動で移動してください。':''), { confirmLabel: '削除する', danger: true }))) return
+    if (!(await confirmAction(`${todo?.list_mode ? '項目' : 'サブタスク'}「${target?.title ?? ''}」を削除しますか？` + (hasSteps?'\nチェック項目は親の直下に残ります。元に戻す場合も項目は手動で移動してください。':''), { confirmLabel: '削除する', danger: true }))) return
     if (!target || !todoId) return
     const originalIndex = subTasks.findIndex((item) => item.id === subTaskId)
     const remainingIds = subTasks.filter((item) => item.id !== subTaskId).map((item) => item.id)
@@ -1196,6 +1196,8 @@ export function TodoDetail({
           {/* ToDoリストは中の項目を毎日使うので、いちばん上に出す */}
           {listMode && (
             <TodoChecklist
+              stepStore={stepStore}
+              viewer={currentUser?.id}
               todo={todo}
               items={subTasks}
               users={users}

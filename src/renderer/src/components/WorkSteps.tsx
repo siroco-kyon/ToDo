@@ -5,6 +5,7 @@ import { toDateKey } from '../lib/dueDate'
 import { FlowPanel } from './FlowPanel'
 
 export function useSteps(todo?: string) {
+  const today = toDateKey(new Date())
   const [revision, refresh] = useState(0)
   const [rows, setRows] = useState<Step[]>([])
   const [error, setError] = useState('')
@@ -34,7 +35,7 @@ export function useSteps(todo?: string) {
       window.clearTimeout(timer)
       off()
     }
-  }, [todo, revision])
+  }, [todo, revision, today])
   const byTodo = useMemo(() => {
     const map = new Map<string, Step[]>()
     for (const row of rows) {
@@ -61,15 +62,16 @@ type Display = {
 export function StepButton(props: Display): React.JSX.Element | null {
   const { store, todo, sub, compact, viewer } = props
   const [open, setOpen] = useState(false)
-  if (todo.list_mode || (todo.personal_owner_id && todo.personal_owner_id !== viewer)) return null
+  if (todo.personal_owner_id && todo.personal_owner_id !== viewer) return null
   const items = (store.byTodo.get(todo.id) ?? []).filter((row) => row.subtask_id === (sub ?? null))
+  if (todo.list_mode && !sub && !items.length) return null
   const count = items.filter((row) => row.done).length
   const label = 'チェックリスト ' + (sub ? props.childrenList.find((t) => t.id === sub)?.title : todo.title)
   return (
     <>
       <button
         type="button"
-        className={'flow-chip steps' + (!items.length && compact ? ' flow-step-empty' : '')}
+        className={'flow-chip steps' + (!items.length && compact && !todo.list_mode ? ' flow-step-empty' : '')}
         title={label}
         aria-label={label}
         onClick={(e) => {
@@ -94,6 +96,7 @@ function StepPanel({ todo, sub, childrenList, store, close }: Display & { close:
   const all = store.byTodo.get(todo.id) ?? []
   const items = all.filter((s) => s.subtask_id === (sub ?? null))
   const children = childrenList.filter((s) => s.todo_id === todo.id)
+  const recovered = !!todo.list_mode && !sub
   const child = children.find((s) => s.id === sub)
   const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState(false)
@@ -176,7 +179,7 @@ function StepPanel({ todo, sub, childrenList, store, close }: Display & { close:
           <strong>
             {completed}/{items.length} 完了
           </strong>
-          {sub && items.length > 0 && (
+          {!todo.list_mode && sub && items.length > 0 && (
             <label>
               <input
                 type="checkbox"
@@ -194,6 +197,15 @@ function StepPanel({ todo, sub, childrenList, store, close }: Display & { close:
             value={completed}
             style={{ width: '100%', height: 6, accentColor: 'var(--blue-500)' }}
           />
+        )}
+        {!!todo.list_mode && (
+          <small>
+            {recovered
+              ? '削除した項目の手順です。各手順の「•••」から別の項目に移動できます。'
+              : child?.recurrence
+                ? '次の周期にチェックだけが戻ります。項目自体は別にチェックしてください。'
+                : 'すべての手順が済んだら、項目自体もチェックしてください。'}
+          </small>
         )}
         {items.map((s, i) => (
           <div
@@ -272,7 +284,7 @@ function StepPanel({ todo, sub, childrenList, store, close }: Display & { close:
                   <option value="" disabled>
                     移動先…
                   </option>
-                  {sub && <option value="parent">タスク直下</option>}
+                  {!todo.list_mode && sub && <option value="parent">タスク直下</option>}
                   {children
                     .filter((t) => t.id !== sub)
                     .map((t) => (
@@ -281,7 +293,7 @@ function StepPanel({ todo, sub, childrenList, store, close }: Display & { close:
                       </option>
                     ))}
                 </select>
-                <button onClick={() => void run({ kind: 'promote', id: s.id })}>サブタスクに昇格</button>
+                {!todo.list_mode && <button onClick={() => void run({ kind: 'promote', id: s.id })}>サブタスクに昇格</button>}
                 <button onClick={() => (remove === s.id ? void run({ kind: 'remove', id: s.id }) : setRemove(s.id))}>
                   {remove === s.id ? '削除を確定' : '削除'}
                 </button>
@@ -289,53 +301,57 @@ function StepPanel({ todo, sub, childrenList, store, close }: Display & { close:
             )}
           </div>
         ))}
-        <textarea
-          ref={addRef}
-          autoFocus={!items.length}
-          aria-label="チェック項目を追加"
-          rows={2}
-          placeholder="項目を入力してEnterで追加・複数行の貼り付けもできます"
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-              e.preventDefault()
-              add()
-            }
-          }}
-        />
-        <div className="flow-row">
-          <button className="primary" disabled={!draft.trim()} onClick={add}>
-            {busy ? '保存中…' : '追加'}
-          </button>
-          {completed < items.length && <button onClick={() => void run({ kind: 'finish' })}>まとめて完了</button>}
-        </div>
-        <details>
-          <summary>自分のテンプレート</summary>
-          {templates.map((t, i) => (
-            <div key={i} className="flow-row">
-              <button onClick={() => setDraft([draft, ...t.titles].filter(Boolean).join('\n'))}>
-                {t.name}（{t.titles.length}件）を入力
-              </button>
-              <button onClick={() => void saveTemplates(templates.filter((x) => x !== t))}>削除</button>
-            </div>
-          ))}
-          <div className="flow-row">
-            <input
-              aria-label="テンプレート名"
-              placeholder="テンプレート名"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
+        {!recovered && (
+          <>
+            <textarea
+              ref={addRef}
+              autoFocus={!items.length}
+              aria-label="チェック項目を追加"
+              rows={2}
+              placeholder="項目を入力してEnterで追加・複数行の貼り付けもできます"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault()
+                  add()
+                }
+              }}
             />
-            <button
-              disabled={!ready || !name.trim() || !items.length || templates.some((t) => t.name === name.trim())}
-              onClick={() => void saveTemplates([...templates, { name: name.trim(), titles: items.map((s) => s.title) }])}
-            >
-              項目名を保存
-            </button>
-          </div>
-        </details>
-        {child && !items.length && (
+            <div className="flow-row">
+              <button className="primary" disabled={!draft.trim()} onClick={add}>
+                {busy ? '保存中…' : '追加'}
+              </button>
+              {completed < items.length && <button onClick={() => void run({ kind: 'finish' })}>まとめて完了</button>}
+            </div>
+            <details>
+              <summary>自分のテンプレート</summary>
+              {templates.map((t, i) => (
+                <div key={i} className="flow-row">
+                  <button onClick={() => setDraft([draft, ...t.titles].filter(Boolean).join('\n'))}>
+                    {t.name}（{t.titles.length}件）を入力
+                  </button>
+                  <button onClick={() => void saveTemplates(templates.filter((x) => x !== t))}>削除</button>
+                </div>
+              ))}
+              <div className="flow-row">
+                <input
+                  aria-label="テンプレート名"
+                  placeholder="テンプレート名"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                />
+                <button
+                  disabled={!ready || !name.trim() || !items.length || templates.some((t) => t.name === name.trim())}
+                  onClick={() => void saveTemplates([...templates, { name: name.trim(), titles: items.map((s) => s.title) }])}
+                >
+                  項目名を保存
+                </button>
+              </div>
+            </details>
+          </>
+        )}
+        {!todo.list_mode && child && !items.length && (
           <details>
             <summary>タスク直下のチェック項目に変換</summary>
             日程・担当・説明・途中の進捗・履歴がない場合のみ、サブタスクを項目に置き換えます。
@@ -348,15 +364,17 @@ function StepPanel({ todo, sub, childrenList, store, close }: Display & { close:
 }
 
 export function TodaySteps({
+  store,
   todos,
   childrenList,
   today
 }: {
+  store: ReturnType<typeof useSteps>
   todos: Todo[]
   childrenList: SubTask[]
   today: string
 }): React.JSX.Element | null {
-  const { byTodo, error, accept, reload } = useSteps()
+  const { byTodo, error, accept, reload } = store
   const [message, setMessage] = useState('')
   const rows = todos.flatMap((todo) =>
     (byTodo.get(todo.id) ?? []).filter((s) => s.today === today).map((item) => ({ todo, item }))

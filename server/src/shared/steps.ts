@@ -1,5 +1,7 @@
 import type Database from 'better-sqlite3'
 import crypto from 'node:crypto'
+import HolidayJp from '@holiday-jp/holiday_jp'
+import { isCheckStale, isItemRecurrence } from './recurring-period'
 
 export type Step = {
   id: string
@@ -43,6 +45,7 @@ export function installSteps(db: Database.Database): void {
       title TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0, rank INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS work_steps_owner ON WorkSteps(todo_id,subtask_id,rank);
+    CREATE INDEX IF NOT EXISTS work_steps_checked ON WorkSteps(subtask_id) WHERE done=1;
     CREATE TABLE IF NOT EXISTS StepPins (
       item TEXT NOT NULL REFERENCES WorkSteps(id) ON DELETE CASCADE,
       actor TEXT NOT NULL, today TEXT NOT NULL, PRIMARY KEY(item,actor)
@@ -50,8 +53,9 @@ export function installSteps(db: Database.Database): void {
     CREATE TABLE IF NOT EXISTS StepAuto (
       sub TEXT PRIMARY KEY REFERENCES SubTasks(id) ON DELETE CASCADE
     );
-    CREATE TRIGGER IF NOT EXISTS steps_list_guard BEFORE UPDATE OF list_mode ON Todos
-      WHEN NEW.list_mode=1 AND EXISTS(SELECT 1 FROM WorkSteps WHERE todo_id=NEW.id)
+    DROP TRIGGER IF EXISTS steps_list_guard;
+    CREATE TRIGGER IF NOT EXISTS steps_list_conversion_guard BEFORE UPDATE OF list_mode ON Todos
+      WHEN OLD.list_mode=0 AND NEW.list_mode=1 AND EXISTS(SELECT 1 FROM WorkSteps WHERE todo_id=NEW.id)
       BEGIN SELECT RAISE(ABORT,'チェックリストのあるタスクは種類を変更できません'); END;
     CREATE TRIGGER IF NOT EXISTS steps_manual_guard BEFORE UPDATE OF progress,done ON SubTasks
       WHEN EXISTS(SELECT 1 FROM StepAuto WHERE sub=NEW.id)
@@ -60,9 +64,29 @@ export function installSteps(db: Database.Database): void {
         SELECT 1 FROM WorkSteps WHERE subtask_id=NEW.id AND done=0))
       BEGIN SELECT RAISE(ABORT,'チェックリストで進捗を自動計算中です。手動に切り替えてください'); END;
   `)
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('WorkSteps') WHERE name='checked_at'").get()) {
+    db.exec('ALTER TABLE WorkSteps ADD COLUMN checked_at TEXT')
+  }
+}
+
+// 項目自体が未完了でも、手順ごとのチェック日時を基準に同じ周期で戻す。
+export function resetRecurringSteps(db: Database.Database, now = new Date()): void {
+  const rows = db.prepare(`
+    SELECT w.id, w.checked_at, s.recurrence, s.recurrence_workdays, s.recurrence_day
+    FROM SubTasks s JOIN Todos t ON t.id=s.todo_id JOIN WorkSteps w ON w.subtask_id=s.id
+    WHERE t.list_mode=1 AND t.status NOT IN ('done','archived') AND s.recurrence IS NOT NULL AND w.done=1
+  `).all() as Array<{
+    id: string; checked_at: string | null; recurrence: string; recurrence_workdays: number; recurrence_day: number | null
+  }>
+  const stale = rows.filter(row => isItemRecurrence(row.recurrence) &&
+    isCheckStale(row.recurrence, !!row.recurrence_workdays, row.checked_at, now, d => HolidayJp.isHoliday(d), row.recurrence_day))
+  if (!stale.length) return
+  const reset = db.prepare('UPDATE WorkSteps SET done=0, checked_at=NULL WHERE id=? AND checked_at IS ?')
+  db.transaction(() => { for (const row of stale) reset.run(row.id, row.checked_at) })()
 }
 
 export function steps(db: Database.Database, actor: string, todo?: string): Step[] {
+  resetRecurringSteps(db)
   return db
     .prepare(
       `SELECT s.*,p.today, a.sub IS NOT NULL AS auto FROM WorkSteps s
@@ -99,7 +123,11 @@ function clean(title: string): string {
 export function editSteps(db: Database.Database, actor: string, edit: StepEdit, hooks: Hooks): Step[] {
   return db.transaction(() => {
     const { todo, sub, action: op } = edit
-    if (!todo || !db.prepare('SELECT 1 FROM Todos WHERE id=? AND list_mode=0').get(todo)) return invalid()
+    const parent = db.prepare('SELECT list_mode FROM Todos WHERE id=?').get(todo) as { list_mode: number } | undefined
+    if (!parent) return invalid()
+    // リストでは完了履歴は項目のチェックで記録する。進捗率や種類の変換は使わない。
+    if (parent.list_mode && (op.kind === 'auto' || op.kind === 'demote' || op.kind === 'promote' ||
+      (op.kind === 'add' && !sub) || (op.kind === 'move' && !op.target))) return invalid()
     const child = (id: string): Child =>
       (db.prepare('SELECT * FROM SubTasks WHERE id=? AND todo_id=?').get(id, todo) as Child) || invalid()
     if (sub !== null) child(sub)
@@ -124,7 +152,8 @@ export function editSteps(db: Database.Database, actor: string, edit: StepEdit, 
       for (const title of op.titles) add(sub, title)
     } else if (op.kind === 'finish') {
       const includeChildren = !sub && op.includeChildren === true
-      db.prepare('UPDATE WorkSteps SET done=1 WHERE todo_id=? AND (? OR subtask_id IS ?)').run(
+      db.prepare('UPDATE WorkSteps SET done=1, checked_at=? WHERE done=0 AND todo_id=? AND (? OR subtask_id IS ?)').run(
+        new Date().toISOString(),
         todo,
         Number(includeChildren),
         sub
@@ -155,7 +184,9 @@ export function editSteps(db: Database.Database, actor: string, edit: StepEdit, 
       switch (op.kind) {
         case 'check':
           if (typeof op.done !== 'boolean') return invalid()
-          db.prepare('UPDATE WorkSteps SET done=? WHERE id=?').run(Number(op.done), item.id)
+          db.prepare('UPDATE WorkSteps SET done=?, checked_at=? WHERE id=?').run(
+            Number(op.done), op.done ? new Date().toISOString() : null, item.id
+          )
           break
         case 'pin':
           if (op.date === null) db.prepare('DELETE FROM StepPins WHERE item=? AND actor=?').run(item.id, actor)
@@ -222,7 +253,8 @@ export function applyStepDecision(
   if (decision.finish && sub) {
     // 子の進捗と履歴は呼び出し元が保存する。二重に更新しない。
     if (JSON.stringify(steps(db, actor, todo)) !== decision.expected) return invalid()
-    db.prepare('UPDATE WorkSteps SET done=1 WHERE todo_id=? AND subtask_id=?').run(todo, sub)
+    db.prepare('UPDATE WorkSteps SET done=1, checked_at=? WHERE done=0 AND todo_id=? AND subtask_id=?')
+      .run(new Date().toISOString(), todo, sub)
   } else if (decision.finish) {
     editSteps(
       db,

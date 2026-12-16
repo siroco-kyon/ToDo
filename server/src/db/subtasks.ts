@@ -1,4 +1,4 @@
-import { applyStepDecision } from '../shared/steps'
+import { resetRecurringSteps, applyStepDecision } from '../shared/steps'
 import { assertAssignableUser } from './users'
 import crypto from 'crypto'
 import HolidayJp from '@holiday-jp/holiday_jp'
@@ -35,6 +35,7 @@ function isListTodoId(todoId: string): boolean {
  */
 export function resetRecurringSubTasks(now: Date = new Date()): number {
   const db = getDb()
+  resetRecurringSteps(db, now)
   const rows = db.prepare(
     // 終えた（完了・アーカイブ）ToDoリストの項目はそのままにしておく
     `SELECT st.id, st.recurrence, st.recurrence_workdays, st.recurrence_day, st.completed_at
