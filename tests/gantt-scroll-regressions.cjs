@@ -26,7 +26,7 @@ async function main() {
         recurrence_copy_subtasks:0,created_at:'2026-10-01T00:00:00Z',updated_at:'2026-10-01T00:00:00Z'})
       window.rows = [makeTodo('A','バー検査','2026-01-01','2027-12-31',0), makeTodo('B','他の予定','2026-10-01','2026-10-10',1)]
       window.listeners = new Set(); window.updates = []; window.held = []; window.holdSubtasks = false
-      window.api = { stepsGet: async () => [], subtaskGetAll: () => window.holdSubtasks ? new Promise(resolve => window.held.push(resolve)) : Promise.resolve([]),
+      window.api = { stepsGet: async () => [], subtaskGetAll: () => window.holdSubtasks ? new Promise(resolve => window.held.push(resolve)) : Promise.resolve(window.childrenForTest ?? []),
         todoDependencyGetAll: async () => window.edges ?? [], progressNoteGetByRange: async () => [],
         progressNoteGetOpenDiscussions: async () => [], progressNoteGetLastActivity: async () => [],
         todoGetAll: async () => window.rows,
@@ -43,8 +43,8 @@ async function main() {
         return <GanttView todos={rows} categories={[]} currentUserId={null} onSelectTodo={() => {}}
           onUpdateTodo={async (id,data) => window.update(id,data,true)}/>
       }
-      window.mount = (snapshot) => {
-        window.localStorage.setItem('gantt-view-settings', JSON.stringify({zoom:'detail',timeScale:'day',statusFilter:'all',rangeMode:'auto'}))
+      window.mount = (snapshot, restoreSettings = false) => {
+        if (!restoreSettings) window.localStorage.setItem('gantt-view-settings', JSON.stringify({zoom:'detail',timeScale:'day',statusFilter:'all',rangeMode:'auto'}))
         if (snapshot === null) window.localStorage.removeItem('gantt-scroll-state')
         else if (snapshot) window.localStorage.setItem('gantt-scroll-state',JSON.stringify(snapshot))
         activeRoot = createRoot(document.getElementById('root')); flushSync(() => activeRoot.render(<React.StrictMode><Probe/></React.StrictMode>))
@@ -115,7 +115,31 @@ async function main() {
         return [kind.textContent, kind.offsetWidth>0 && kind.getBoundingClientRect().right<=button.getBoundingClientRect().right+1 && text.offsetWidth>0]
       })\`)
       assert.deepEqual(kinds, [['タスク',true],['ToDoリスト',true]])
-      await js('window.update("B",{list_mode:0})')
+      await js('window.childrenForTest=[{id:"child",todo_id:"B",title:"日次点検",start_date:"2026-10-09",done:0}];window.listeners.forEach(cb=>cb("subtask"))')
+      await until('document.body.innerText.includes("日次点検")','List child missing before hiding')
+      await click('表示設定')
+      const listToggle='Array.from(document.querySelectorAll("#gantt-view-settings label")).find(e=>e.textContent==="ToDoリストを表示").querySelector("input")'
+      assert.equal(await js(listToggle+'.checked'),true,'Old settings must keep lists visible')
+      const dateBeforeHiding=(await snapshot()).leftDate
+      await js(listToggle+'.click()');await settle()
+      assert.equal((await snapshot()).leftDate,dateBeforeHiding)
+      assert.equal(await js('document.querySelectorAll("[data-gantt-row-title]").length'),1)
+      assert.equal(await js('document.body.innerText.includes("日次点検") || document.body.innerText.includes("他の予定")'),false)
+      assert.equal(await js('JSON.parse(localStorage.getItem("gantt-view-settings")).showTodoLists'),false)
+      await js('window.unmount();window.mount(null,true)')
+      await until('!!document.querySelector("[data-gantt-row-title]")','No normal task after remount')
+      assert.equal(await js(listToggle+'.checked'),false)
+      assert.equal(await js('!!document.querySelector(".gantt-kind.list")'),false)
+      await click('閉じる')
+      await click('一括変更');await click('表示中をすべて選択')
+      assert.ok(await js('document.querySelector("dialog.hakobi-flow").innerText.includes("1件選択中")'))
+      await js('document.querySelector("dialog.hakobi-flow header button").click()')
+      await js('window.update("A",{list_mode:1})')
+      await until('document.body.innerText.includes("ToDoリストを再表示")','Missing recovery for list-only view')
+      await click('ToDoリストを再表示')
+      await until('document.querySelectorAll(".gantt-kind.list").length===2 && document.body.innerText.includes("日次点検")','Missing restored lists')
+      await js('window.childrenForTest=[];window.update("A",{list_mode:0});window.update("B",{list_mode:0},true)')
+      await settle()
       win.setContentSize(1300,850);await settle()
       await js("window.click('一括変更')")
       await until('!!document.querySelector("dialog.hakobi-flow")','Missing batch panel')
