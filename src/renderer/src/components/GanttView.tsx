@@ -403,6 +403,7 @@ interface PersistedGanttViewSettings {
   behindThresholdDays: number
   workingDaysOnly: boolean
   statusFilter: StatusFilter
+  showTodoLists: boolean
   showSubtasks: boolean
   showOutOfRange: boolean
   showUnscheduled: boolean
@@ -522,6 +523,7 @@ function defaultGanttViewSettings(): PersistedGanttViewSettings {
     behindThresholdDays: DEFAULT_BEHIND_THRESHOLD_DAYS,
     workingDaysOnly: false,
     statusFilter: 'active',
+    showTodoLists: true,
     showSubtasks: true,
     showOutOfRange: true,
     showUnscheduled: true,
@@ -559,6 +561,7 @@ function loadGanttViewSettings(): PersistedGanttViewSettings {
       statusFilter: parsed.statusFilter === 'on_hold' || parsed.statusFilter === 'active' || parsed.statusFilter === 'done' || parsed.statusFilter === 'all'
         ? parsed.statusFilter
         : defaults.statusFilter,
+      showTodoLists: typeof parsed.showTodoLists === 'boolean' ? parsed.showTodoLists : defaults.showTodoLists,
       showSubtasks: typeof parsed.showSubtasks === 'boolean' ? parsed.showSubtasks : defaults.showSubtasks,
       showOutOfRange: typeof parsed.showOutOfRange === 'boolean' ? parsed.showOutOfRange : defaults.showOutOfRange,
       showUnscheduled: typeof parsed.showUnscheduled === 'boolean' ? parsed.showUnscheduled : defaults.showUnscheduled,
@@ -1019,6 +1022,10 @@ function GanttViewContent({
   const [dependencyPaths, setDependencyPaths] = useState<DependencyPath[]>([])
   const [loading, setLoading] = useState(true)
   const [statusFilter, setStatusFilter] = useState<StatusFilter>(initialSettings.statusFilter)
+  const [showTodoLists, setShowTodoLists] = useState(initialSettings.showTodoLists)
+  // 表示対象だけを絞る。依存関係の再計算・元に戻す処理には非表示のタスクも必要。
+  const rowTodos = useMemo(() => showTodoLists ? todos : todos.filter(todo => !todo.list_mode), [showTodoLists, todos])
+  const rowTodoIds = useMemo(() => new Set(rowTodos.map(todo => todo.id)), [rowTodos])
   const [showSubtasks, setShowSubtasks] = useState(initialSettings.showSubtasks)
   const [showOutOfRange, setShowOutOfRange] = useState(initialSettings.showOutOfRange)
   const [showUnscheduled, setShowUnscheduled] = useState(initialSettings.showUnscheduled)
@@ -1292,16 +1299,16 @@ function GanttViewContent({
   }, [])
 
   useEffect(() => {
-    setSelectedTodoIds((previous) => previous.filter((id) => todos.some((todo) => todo.id === id)))
-  }, [todos])
+    setSelectedTodoIds((previous) => previous.filter((id) => rowTodoIds.has(id)))
+  }, [rowTodoIds])
 
   useEffect(() => {
     setDependencyDraft((previous) => ({
-      predecessorTodoId: todos.some((todo) => todo.id === previous.predecessorTodoId) ? previous.predecessorTodoId : '',
-      successorTodoId: todos.some((todo) => todo.id === previous.successorTodoId) ? previous.successorTodoId : '',
+      predecessorTodoId: rowTodoIds.has(previous.predecessorTodoId) ? previous.predecessorTodoId : '',
+      successorTodoId: rowTodoIds.has(previous.successorTodoId) ? previous.successorTodoId : '',
       lagDays: previous.lagDays
     }))
-  }, [todos])
+  }, [rowTodoIds])
 
   useEffect(() => {
     setCollapsedTodoIds((previous) => previous.filter((id) => todos.some((todo) => todo.id === id)))
@@ -1328,6 +1335,7 @@ function GanttViewContent({
       behindThresholdDays,
       workingDaysOnly,
       statusFilter,
+      showTodoLists,
       showSubtasks,
       showOutOfRange,
       showUnscheduled,
@@ -1353,6 +1361,7 @@ function GanttViewContent({
     selectedCategoryKeys,
     showBaseline,
     showScheduleSignals,
+    showTodoLists,
     showSubtasks,
     showOutOfRange,
     showUnscheduled,
@@ -1578,12 +1587,12 @@ function GanttViewContent({
   ), [users])
 
   const categoryFilteredTodos = useMemo(() => (
-    todos.filter((todo) => {
+    rowTodos.filter((todo) => {
       if (selectedCategoryKeys.length === 0) return true
       const key = (todo.category_id ?? NO_CATEGORY_KEY) as CategoryFilterKey
       return selectedCategoryKeys.includes(key)
     })
-  ), [selectedCategoryKeys, todos])
+  ), [selectedCategoryKeys, rowTodos])
 
   const todoOrderById = useMemo(() => new Map(todos.map((todo, index) => [todo.id, index])), [todos])
 
@@ -3104,8 +3113,8 @@ function GanttViewContent({
     return next
   }, [chartGroups, displayedTodoBarsById, normalizedRange.end, normalizedRange.start, rowLayout, timeScale, timelineStart, totalUnits, unitWidth])
   const visibleDependencies = useMemo(() => (
-    dependencies.filter((dependency) => todoById.has(dependency.predecessor_todo_id) && todoById.has(dependency.successor_todo_id))
-  ), [dependencies, todoById])
+    dependencies.filter((dependency) => rowTodoIds.has(dependency.predecessor_todo_id) && rowTodoIds.has(dependency.successor_todo_id))
+  ), [dependencies, rowTodoIds])
 
   const [reviewId, setReviewId] = useState<string | null>(null)
   const reviewDialog = useRef<HTMLDialogElement>(null)
@@ -3646,6 +3655,10 @@ function GanttViewContent({
               />
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <label style={toggleLabelStyle}>
+                  <input type="checkbox" checked={showTodoLists} onChange={(event) => setShowTodoLists(event.target.checked)} />
+                  <span>ToDoリストを表示</span>
+                </label>
+                <label style={toggleLabelStyle}>
                   <input type="checkbox" checked={showSubtasks} onChange={(event) => setShowSubtasks(event.target.checked)} />
                   <span>サブタスクを表示</span>
                 </label>
@@ -3871,6 +3884,9 @@ function GanttViewContent({
             </div>
             <div style={{ display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap', justifyContent: 'center' }}>
               {onAddTodo && <button onClick={() => onAddTodo()} style={{ ...headerActionButtonStyle, background: 'var(--blue-700)', borderColor: 'var(--blue-600)', color: 'var(--on-fill-blue-50)' }}>＋ タスクを追加</button>}
+              {rowTodos.length < todos.length && (
+                <button onClick={() => setShowTodoLists(true)} style={headerActionButtonStyle}>ToDoリストを再表示</button>
+              )}
               <button onClick={() => { focus.reset(); setTaskQuery(''); setStatusFilter('all'); setShowOutOfRange(true); setShowUnscheduled(true); setHealthFilter(null) }} style={headerActionButtonStyle}>ガントの絞り込みを解除</button>
               <button onClick={() => setRangeMode('auto')} style={headerActionButtonStyle}>期間を自動に戻す</button>
             </div>
