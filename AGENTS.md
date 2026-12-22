@@ -1,6 +1,14 @@
 ﻿# AGENTS.md
 
-このファイルは、このリポジトリを扱うエージェント向けの簡易メモです。
+このリポジトリを扱うエージェント（Claude Code・Codex など）向けの共通の指示です。
+
+## 作業の進め方
+
+- 変更した箇所に関係するテストを1回実行し、全体のテスト（下の「回帰確認」）は最後に1回だけ実行する。頼まれていないベンチマーク、新旧の比較、通ったテストの再実行はしない
+- 再現しにくい不具合や、DB の移行のような危険の大きい変更では、必要なだけ確認してよい
+- 頼まれたことだけを行う。ほかに気づいた点は直さず、最後に列挙する
+- サブエージェントやほかのエージェントの報告はうのみにせず、自分で確かめて判断する
+- 指示はこのファイルに書く。`CLAUDE.md` はこのファイルを読み込むだけなので、書き足さない
 
 ## コマンド
 
@@ -22,11 +30,14 @@ npm run publish:desktop       # npm run dist の後、dist/ のインストー�
 
 Web 版の型チェックは `npx tsc --noEmit -p web/tsconfig.json`。ルートに `typecheck` スクリプトは無い。
 
+回帰確認は、両ビルド（`npm run build`・`npm run build:web`）の後に `npm run test:quality`（`test:flow` を含む）と `npm run test:gantt-scroll`。機能ごとのテストは `package.json` の `test:*`。
+
 ## アプリの方向性
 
 - 現在はガントチャート中心のアプリ
 - `カレンダー` と `概要` はメイン導線から外している
 - 依存関係は Finish to Start を採用
+- 詳細で待機日数を変えた・依存関係を外したときは、後続が何件動いたかを「元に戻す」付きで知らせる（`DependencyList`）。依存関係で後続が自動で動いたことは、まだ変更履歴に残らない
 - 依存関係はガント画面とタスク詳細画面の両方から編集できる
 - データの動作モードは 2 つ。個人用（Electron・ローカル DB）と、チーム用（社内 LAN・サーバー DB）。チーム用はブラウザと HAKOBI デスクトップ版の両方から利用できる
 - チーム接続の機能: 担当者割り当て、チームダッシュボード（今/期限）、管理者によるアカウント発行、リアルタイム同期。ブラウザとデスクトップ版で共通
@@ -51,9 +62,10 @@ src/main/index.ts          Electron 起動とウィンドウ管理
 src/main/db.ts             SQLite アクセスと依存関係の連鎖処理
 src/main/ipc.ts            IPC ハンドラ
 src/main/config.ts         データ保存先
-src/main/desktop-controller.ts チーム接続のウィンドウ・タイマー管理
-src/main/desktop-config.ts 接続先・デスクトップ設定
 src/main/shortcuts.ts      グローバルショートカット
+src/main/desktop-controller.ts チーム接続のウィンドウ・タイマー・トレイ・OS 通知・タスクバー
+src/main/desktop-config.ts 接続先・デスクトップ設定
+src/main/desktop-glyphs.ts 未読バッジ・トレイの赤丸・タスクバーのボタン画像を生成（DB に依存しない icon-pixels.ts を使う）
 
 src/preload/index.ts       renderer に公開する API（Api 契約の定義元）
 src/preload/desktop.ts     チーム画面に公開するデスクトップ機能
@@ -63,17 +75,31 @@ src/renderer/src/components/GanttView.tsx     ガント本体
 src/renderer/src/components/TodoDetail.tsx    タスク詳細
 src/renderer/src/components/PlanView.tsx      今日の計画
 src/renderer/src/components/WorkLogSummary.tsx 作業ログ
-src/renderer/src/components/UserManagementModal.tsx 管理者用ユーザー管理（サーバー版）
+src/renderer/src/components/ReportView.tsx    報告タブ（定例用。担当者別に進捗ログを返信まで全文表示・鮮度判定）
+src/renderer/src/components/ReportSettingsPanel.tsx 報告タブの表示設定（カテゴリ・状態・対象・サブタスク・小見出し・隠したタスク）
+src/renderer/src/lib/reportViewSettings.ts     報告タブの表示設定の型と保存（見ている人ごと。キーにユーザーID）
+src/renderer/src/components/MeetingMode.tsx    報告タブの定例モード（1人ずつ表示・持ち時間・その場でタスク作成・議事録のコピー）
+src/renderer/src/components/ProgressNoteHelpers.tsx 進捗ログの投稿欄の「ひな形」「予定どおり」（詳細・報告タブ・進捗タブで共通）
+src/renderer/src/components/ProgressNoteThread.tsx 進捗ログ＋返信スレッドの表示（報告タブ・概要で共通。コールバックを渡すと、いいね・編集・削除が有効になる）
+src/renderer/src/components/LikeButton.tsx    いいねボタンと押した人のツールチップ（進捗タブ・報告タブ・概要で共通）
+src/renderer/src/components/ProgressSlider.tsx ドラッグ・キー操作で進捗率を変えるバー（離したときに1回だけ保存）
+src/renderer/src/styles/theme.css    色のトークン（ダーク・ライトの値）
+src/renderer/src/lib/theme.ts                利用者が選んだ色を文字に使うときの dataInk()
+src/renderer/src/lib/dueDate.ts               日付のみ文字列のローカル解釈と期限色分けの共通ヘルパー
+src/renderer/src/components/TodoChecklist.tsx ToDoリスト（中の項目をチェックして使うタスク）の項目の表示・チェック・追加・編集
+src/renderer/src/lib/todoList.ts              ToDoリストの項目の繰り返しの選択肢と「今回 3/5・残り2」の集計
+src/renderer/src/lib/todoListReport.ts        報告タブの ToDoリストの実施状況（終わった回と今の回を分けて数える。React 非依存）
+server/src/shared/recurring-period.ts         ToDoリストの項目の周期の計算（サーバー版・デスクトップ版で共通）
 src/renderer/src/lib/desktopRelease.ts        配布中のデスクトップ版の取得・検証とバージョン比較（React 非依存）
+src/renderer/src/components/UserManagementModal.tsx 管理者用ユーザー管理（サーバー版）
 
 web/main.tsx               window.api を HTTP/WS 実装で差し替える Web エントリ
 web/lib/client.ts          Api 契約の HTTP/WebSocket 実装
 web/auth/                  ログイン画面・認証ゲート・セッション
-web/desktop/               デスクトップ版のタイマー・進捗入力画面
+web/desktop/DesktopCompanion.tsx 非表示のメイン画面で動き、トレイの状態・OS 通知・トレイからの計測操作を担当
 web/desktop/desktopFeed.ts OS 通知に出す新着の判定と、トレイ・タスクバーに出すタスクの選定
 web/desktop/DesktopUpdateNotice.tsx 新しい版のお知らせ（デスクトップ版のメイン画面だけ。左下のカード）
 web/download/DesktopDownloadPage.tsx ログイン不要のダウンロードページ（/download）
-src/main/desktop-glyphs.ts 未読バッジ・トレイの赤丸・タスクバーのボタン画像を生成（DB に依存しない icon-pixels.ts を使う）
 
 server/src/index.ts        サーバー起動・静的配信・ルートのマウント
 server/src/config.ts       ポート・データ保存先・管理者・セッション設定
@@ -83,42 +109,35 @@ server/src/db/             マルチユーザー対応の SQLite アクセス層
 server/src/routes/         auth / data / users の REST ルート
 server/src/desktopRelease.ts latest.yml の解析とインストーラーの検証（サイズ・sha512）、結果のキャッシュ
 server/src/routes/desktopRelease.ts /api/desktop-release（ログイン不要。配布中の版の情報とダウンロード）
+server/src/backup.ts       DB のバックアップ（1日1回の自動バックアップと古いものの削除、管理者のダウンロード用のスナップショット）
 server/scripts/publish-desktop.ts npm run publish:desktop の本体（dist/ を検証して配布フォルダへ公開）
 ```
 
 ## 実装メモ
 
+### 分野ごとのメモ（触る前に読む）
+
+次の部分を変えるときは、先に該当するメモを読む。関係のない作業では読まなくてよい。
+
+- [docs/dev-notes/gantt.md](docs/dev-notes/gantt.md): ガントの表示・操作、遅れ判定、一括日程変更
+- [docs/dev-notes/progress-report.md](docs/dev-notes/progress-report.md): 進捗タブ、報告タブ、進捗レポート、変更履歴、メンション、リマインド
+- [docs/dev-notes/todo-list.md](docs/dev-notes/todo-list.md): ToDoリスト（`list_mode`）、項目の繰り返しと実施状況、通常タスクの手順（WorkSteps）
+- [docs/dev-notes/desktop-and-server.md](docs/dev-notes/desktop-and-server.md): OS 通知・トレイ、`DesktopBridge`、`/api/desktop-release`、`/download`、更新のお知らせ、自動バックアップ
+- [docs/dev-notes/ui.md](docs/dev-notes/ui.md): 絞り込み、タスク追加、設定画面、知らせ（Toast）、フォーカス、色とテーマ、遅延読み込みと再描画
+
+### 全体に関わる決まり
+
 - タスク日付変更時は `db.ts` 側で依存関係の連鎖を再計算する
 - 依存関係の追加、待機日数変更、削除でも後続タスクを再計算する
-- ガントの表示設定は `localStorage` に保存している
-- ガントは初回表示と「今日に戻る」の操作で今日へ移動する。編集・同期・期間変更・ズーム・表示幅変更では、現在見ている日付を保つ
 - **`Api` 契約 = `typeof api`（`src/preload/index.ts`）。** メソッドを 1 つ足すと、`web/lib/client.ts` も実装しないとコンパイルが通らない（左右対称が型で強制される）。`src/main/ipc.ts` のハンドラも対で要る
 - 型定義は二重管理: `src/main/db.ts`（Api 契約の元）と `src/renderer/src/types.ts`（renderer 用の独立コピー）。両者を同一構造に保つ
 - 現在ユーザーの取得は `window.api.authGetCurrentUser()` を使う（個人用では `null`、チーム接続では認証済みユーザーを返す）。`web/auth` の `useCurrentUser()` は Web エントリ専用なので共通の `App.tsx` からは使わない
 - マルチユーザー判定は `users.length > 0`、管理者判定は `currentUser?.role === 'admin'`。個人用ではどちらも false、デスクトップ版のチーム接続ではブラウザと同じ判定を使う
 - 依存連鎖ロジックはサーバー版 `server/src/db/todos.ts` に同じものを移植している（両方を直す）
-- チーム接続のデスクトップ版の OS 通知・未読バッジ・トレイのタスク一覧は、非表示のメイン画面の `DesktopCompanion` が判定して `window.desktop` へ渡す。main 側はサーバー API を呼ばない。新着かどうかは端末の localStorage（`hakobi-desktop-notified:<userId>`）で判定し、初回は既存の通知を出さない
-- サーバーが配信する画面とインストール済みのデスクトップ版は別々に更新される。`DesktopBridge` に足したメソッドは任意（`notify?`）にして存在を確かめてから呼び、`DesktopState` に足した項目は古い画面が送らない前提で扱う
-- デスクトップ版の配布（`/api/desktop-release`）はログイン不要。`server/src/index.ts` で `/api/health` の直後、`/api/auth`・`/api/users`・`dataRouter`（`/api` 以下はすべて認証必須）と SPA のフォールバックより前にマウントする。配布できない理由（配布フォルダのパスを含む）は管理者にだけ返す
-- 配信するのは、検証済みの `latest.yml` に書かれた exe 1つだけ（ファイル名のパターン・サイズ・sha512 を確認）。リクエストのパスからファイル名を作らない。`latest.yml` やインストーラーが差し替わると、サーバーを再起動せずに読み直す
-- 公開は `npm run publish:desktop`（`server/scripts/publish-desktop.ts`）だけで行う。インストーラーを先に置き、`latest.yml` を最後に差し替える。古いインストーラーは消さない。`electron-builder.yml` の `publish:` は `dist/latest.yml` を出力させるために残す（自動更新はしない）
-- `DesktopContext.appVersion`（`src/shared/desktop.ts`）は任意。1.0.4 以前のアプリは送らないので、無いときは 1.0.4 以前として扱う（`LAST_VERSION_WITHOUT_APP_VERSION`）
-- `/download` はログイン不要のページ。`web/main.tsx` で `AuthGate` より前に分岐して描画する
-- 更新のお知らせ（`DesktopUpdateNotice`）はデスクトップ版のメイン画面（`isDesktopMain`）だけで出し、`App.tsx` には入れない。「後で」で閉じた版は localStorage の `hakobi-desktop-update-dismissed` に保存する
-- タスク一覧の絞り込み（担当・カテゴリ・検索）はガント・カンバン・計画・概要・報告にも効く。効いているときは各画面の見出しの横に「絞り込み中」のチップ（`ListFilterChips`、`App.tsx` の `listFilters` を各画面に渡す）を出し、その場で解除できる。1行を取る帯にはしない。報告タブには一覧の担当絞り込みをかけず（`reportTodos`）、報告タブ自身の担当絞り込みで決める。進捗タブの投稿先の選択肢も絞り込み前のタスクから選ぶ
-- タスク追加（`QuickAddModal`）の初期値は、担当＝一覧の担当絞り込みの人（絞っていなければ自分）、カテゴリ＝左で選んでいるもの、開始日＝今日。追加したタスクが今の絞り込みで見えないときは、`handleAdded` が「絞り込みを解除して開く」付きで知らせる
-- 上部のタブは、表示中のタブをもう一度押しても画面を変えない（以前はタスク詳細へ戻るトグルだった）
-- 進捗率のバーは `ProgressSlider` に揃えている（タスク詳細・サブタスク・報告タブ）。ドラッグは要素の pointer イベントで受け、ウィンドウ全体にリスナーを付けない
-- ガントの保留ボタンは、保留中のタスクだけ紫の「▶」を常に出す。保留していない行の「Ⅱ」は `.tarbo-gantt-hold-toggle`（行にマウスを乗せたときだけ表示）
 - タスクの「自分だけ」は、チーム接続では持ち主と管理者だけが閲覧できる。管理者は閲覧のみ。チームの報告・集計から既定で除く。進捗レポートでは、本人は自分の分、管理者はチームの分を明示的に含めて集計できる。旧カテゴリに元からあったタスクは移行の判断が済むまで報告・集計から除外する。画面の「自分だけのタスクを隠す」でも非表示になる
 - 旧「集計外」のサーバーDBを移行するときは、新しいスキーマで起動後に `npm --prefix server run migrate:personal-todos` で候補を確認する。確認したDBに適用するときだけ `npm --prefix server run migrate:personal-todos -- --apply` を実行する。共有・集計対象に戻すタスクは `--keep-shared タスクID` を指定する
 - 用語は「期限」（締切と書かない）、「進捗ログ」（進捗メモと書かない）に揃える。説明＝目的、メモ＝今の状況（上書き）、進捗ログ＝日付つきで積み上がる報告
-- 進捗タブの「新着」は、前回タブを見た時刻（`progressTimeline.lastSeenAt:<userId>`、`lib/progressActivity.ts`）より後にほかの人が書いた投稿・返信。タブを開いた時点と離れる時点で `serverNow()` を書き込む。上部タブの件数は `useProgressUnseenCount`（サーバー版のみ、`onDataChanged('progress')` で取り直す）
-- 「@名前」の判定はサーバーの `server/src/mention.ts` と画面の `lib/progressActivity.ts`（`mentionsUser`・`MENTION_BEFORE`）で同じ規則にする（片方だけ直さない）。入力欄の候補は `MentionTextarea`
-- 進捗ログ・返信のリアクションは `ReactionBar`（`LikeButton.tsx`）。👍 は常に出し、🎉 👀 🙏 は「☺＋」から。サーバー・デスクトップの DB は任意の絵文字を受け付ける
-
-- 通常タスクの手順は `server/src/shared/steps.ts` の WorkSteps に保存。独立した ToDoリスト（list_mode）と分け、ガント行や依存は作らない。StepPins は利用者単位、StepAuto はサブタスク単位。自動計算でも既存の更新・履歴処理を通す
-- 一括日程変更は `server/src/shared/batch.ts` と `schedule-impact.ts` を両モードで共有。複数起点をまとめ、DB トランザクション内で予告と照合する。相談の回答者はメンションと別に指定する。回帰確認は `npm run test:flow`、両ビルド後に `npm run test:quality` と `npm run test:gantt-scroll`
+- 色は直書きせず、`src/renderer/src/styles/theme.css` のトークンを使う（詳細は `docs/dev-notes/ui.md`）
 
 ## 注意点
 
