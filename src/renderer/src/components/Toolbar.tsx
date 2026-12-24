@@ -28,7 +28,6 @@ interface Props {
   showScopeLens?: boolean
   showMembersPersonal?: boolean
   onToggleMembersPersonal: () => void
-  showPlanRail: boolean
   showCategoryPane: boolean
   showTaskPane: boolean
   showTeamButton?: boolean
@@ -50,8 +49,6 @@ interface Props {
   onToggleGanttView: () => void
   onToggleKanbanView: () => void
   onToggleTeamView: () => void
-  /** 右の「今日の予定」を出せる画面のときだけ渡す */
-  onTogglePlanRail?: () => void
   onToggleCategoryPane: () => void
   onToggleTaskPane: () => void
 }
@@ -98,7 +95,6 @@ export function Toolbar({
   onToggleMembersPersonal,
   onSetScopeLens,
   showScopeLens = false,
-  showPlanRail,
   showCategoryPane,
   showTaskPane,
   showTeamButton = false,
@@ -117,7 +113,6 @@ export function Toolbar({
   onToggleGanttView,
   onToggleKanbanView,
   onToggleTeamView,
-  onTogglePlanRail,
   onToggleCategoryPane,
   onToggleTaskPane
 }: Props): React.JSX.Element {
@@ -212,8 +207,7 @@ export function Toolbar({
       title: isGantt ? 'パネル（ガントの画面）' : 'パネル',
       items: [
         { key: 'category', label: 'カテゴリ一覧', description: '左のカテゴリ一覧を表示／非表示', checked: showCategoryPane, onSelect: onToggleCategoryPane },
-        { key: 'task', label: 'タスク一覧', description: '左のタスク一覧を表示／非表示', checked: showTaskPane, onSelect: onToggleTaskPane },
-        ...(onTogglePlanRail ? [{ key: 'today', label: '今日の予定', description: '右側の「今日の予定」を表示／非表示', checked: showPlanRail, onSelect: onTogglePlanRail }] : [])
+        { key: 'task', label: 'タスク一覧', description: '左のタスク一覧を表示／非表示', checked: showTaskPane, onSelect: onToggleTaskPane }
       ]
     },
     {
