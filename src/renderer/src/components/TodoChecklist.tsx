@@ -595,7 +595,7 @@ function ItemRow({ steps, item, todayKey, draggable, disabled, onToggle, onEdit 
       <button
         onClick={onEdit}
         title="押すと編集できます"
-        style={{ flex: 1, minWidth: 0, background: 'none', border: 'none', padding: 0, textAlign: 'left', cursor: 'pointer', color: done ? 'var(--slate-500)' : 'var(--slate-200)', textDecoration: done ? 'line-through' : 'none', fontSize: '0.86rem', flexBasis: '7em', overflowWrap: 'anywhere' }}
+        style={{ flex: 1, minWidth: 0, background: 'none', border: 'none', padding: 0, textAlign: 'left', cursor: 'pointer', color: done ? 'var(--slate-500)' : 'var(--slate-200)', textDecoration: done ? 'line-through' : 'none', fontSize: 'var(--font-control)', flexBasis: '7em', overflowWrap: 'anywhere' }}
       >
         {item.title}
       </button>
@@ -802,7 +802,7 @@ const inputStyle: React.CSSProperties = {
   border: '1px solid var(--slate-700)',
   borderRadius: 6,
   color: 'var(--slate-200)',
-  fontSize: '0.84rem',
+  fontSize: 'var(--font-note)',
   outline: 'none',
   boxSizing: 'border-box'
 }

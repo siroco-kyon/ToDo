@@ -132,7 +132,7 @@ export function TeamDashboard({ onSelectTodo, onSelectMember, onSelectMemberMetr
   return (
     <div style={{ height: '100%', overflowY: 'auto', padding: '20px 24px', display: 'flex', flexDirection: 'column', gap: 22 }}>
       <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-        <h1 style={{ margin: 0, fontSize: '1.2rem', color: 'var(--slate-50)' }}>チーム状況</h1>
+        <h1 style={{ margin: 0, fontSize: 'var(--font-heading)', color: 'var(--slate-50)' }}>チーム状況</h1>
         <button disabled={loading} onClick={() => void load()} style={refreshButtonStyle}>{loading ? '更新中…' : '更新'}</button>
       </div>
       {loadError && <div role="alert" style={{ padding: 16, border: '1px solid var(--red-500)', borderRadius: 10, color: 'var(--slate-200)' }}>
@@ -207,14 +207,14 @@ function SectionHeader({ title, accent, count }: { title: string; accent: string
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
       <span style={{ width: 8, height: 8, borderRadius: '50%', background: accent }} />
-      <span style={{ fontSize: '0.9rem', color: 'var(--slate-200)', fontWeight: 700 }}>{title}</span>
-      <span style={{ fontSize: '0.74rem', color: 'var(--text-subtle)' }}>{count}件</span>
+      <span style={{ fontSize: 'var(--font-control)', color: 'var(--slate-200)', fontWeight: 700 }}>{title}</span>
+      <span style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>{count}件</span>
     </div>
   )
 }
 
 function EmptyNote({ text }: { text: string }): React.JSX.Element {
-  return <div style={{ fontSize: '0.84rem', color: 'var(--text-subtle)', padding: '8px 0' }}>{text}</div>
+  return <div style={{ fontSize: 'var(--font-note)', color: 'var(--text-subtle)', padding: '8px 0' }}>{text}</div>
 }
 
 function NowCard({ item, extraSeconds, onSelectTodo }: { item: TeamNowItem; extraSeconds: number; onSelectTodo: (id: string) => void }): React.JSX.Element {
@@ -223,19 +223,19 @@ function NowCard({ item, extraSeconds, onSelectTodo }: { item: TeamNowItem; extr
     <div style={{ background: 'var(--c-0c1a12)', border: '1px solid var(--green-900)', borderRadius: 12, padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 8 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
         <span style={{ width: 12, height: 12, borderRadius: '50%', background: item.user_color, boxShadow: `0 0 0 3px color-mix(in srgb, ${item.user_color} 20%, transparent)` }} />
-        <span style={{ fontSize: '0.86rem', color: 'var(--green-50)', fontWeight: 700 }}>{item.display_name}</span>
-        <span style={{ marginLeft: 'auto', fontSize: '0.9rem', color: 'var(--green-400)', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
+        <span style={{ fontSize: 'var(--font-control)', color: 'var(--green-50)', fontWeight: 700 }}>{item.display_name}</span>
+        <span style={{ marginLeft: 'auto', fontSize: 'var(--font-control)', color: 'var(--green-400)', fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
           {formatElapsed(item.elapsed_seconds + extraSeconds)}
         </span>
       </div>
       {todoId ? <button
         onClick={() => onSelectTodo(todoId)}
-        style={{ background: 'transparent', border: 'none', padding: 0, textAlign: 'left', color: 'var(--slate-200)', cursor: 'pointer', fontSize: '0.84rem', fontWeight: 600 }}
+        style={{ background: 'transparent', border: 'none', padding: 0, textAlign: 'left', color: 'var(--slate-200)', cursor: 'pointer', fontSize: 'var(--font-note)', fontWeight: 600 }}
       >
         {item.todo_title}
       </button> : <span>{item.todo_title}</span>}
       {item.category_name && (
-        <span style={{ alignSelf: 'flex-start', fontSize: '0.68rem', padding: '1px 7px', borderRadius: 99, background: `color-mix(in srgb, ${item.category_color ?? 'var(--indigo-500)'} 18.8%, transparent)`, color: dataInk(item.category_color ?? 'var(--indigo-300)') }}>
+        <span style={{ alignSelf: 'flex-start', fontSize: 'var(--font-caption)', padding: '1px 7px', borderRadius: 99, background: `color-mix(in srgb, ${item.category_color ?? 'var(--indigo-500)'} 18.8%, transparent)`, color: dataInk(item.category_color ?? 'var(--indigo-300)') }}>
           {item.category_name}
         </span>
       )}
@@ -249,13 +249,13 @@ function DeadlineRow({ item, accent, label, onSelectTodo }: { item: TeamDeadline
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
         <button
           onClick={() => onSelectTodo(item.todo_id)}
-          style={{ flex: 1, minWidth: 0, background: 'transparent', border: 'none', padding: 0, textAlign: 'left', color: 'var(--slate-200)', cursor: 'pointer', fontSize: '0.84rem', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+          style={{ flex: 1, minWidth: 0, background: 'transparent', border: 'none', padding: 0, textAlign: 'left', color: 'var(--slate-200)', cursor: 'pointer', fontSize: 'var(--font-note)', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
         >
           {item.status === 'on_hold' && <span style={{ color: 'var(--purple-300)' }}>保留中 · </span>}{item.title}
         </button>
-        <span style={{ flexShrink: 0, fontSize: '0.72rem', color: accent, fontWeight: 700 }}>{label}</span>
+        <span style={{ flexShrink: 0, fontSize: 'var(--font-caption)', color: accent, fontWeight: 700 }}>{label}</span>
       </div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: '0.7rem', color: 'var(--slate-400)' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>
         <span>期限 {formatShortDate(item.due_date)}</span>
         {item.category_name && <span style={{ color: dataInk(item.category_color ?? 'var(--indigo-300)') }}>{item.category_name}</span>}
         <span>{item.progress}%</span>
@@ -272,7 +272,7 @@ function WorkloadCard({ member, behindCount, onSelect, onSelectMetric }: { membe
   const nameContent = (
     <>
       <span style={{ width: 11, height: 11, borderRadius: '50%', background: member.user_color, flexShrink: 0 }} />
-      <span style={{ fontSize: '0.86rem', color: 'var(--slate-200)', fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{member.display_name}</span>
+      <span style={{ fontSize: 'var(--font-control)', color: 'var(--slate-200)', fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{member.display_name}</span>
       {onSelect && <span aria-hidden="true" style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>→</span>}
     </>
   )
@@ -316,8 +316,8 @@ function WorkloadCard({ member, behindCount, onSelect, onSelectMetric }: { membe
 function Metric({ label, value, color, title, onClick, actionLabel }: { label: string; value: string; color: string; title?: string; onClick?: () => void; actionLabel?: string }): React.JSX.Element {
   const content = (
     <>
-      <span style={{ fontSize: '0.7rem', color: 'var(--text-subtle)' }}>{label}</span>
-      <span style={{ fontSize: '0.92rem', color, fontWeight: 700, fontVariantNumeric: 'tabular-nums', textDecoration: onClick ? 'underline' : 'none', textUnderlineOffset: 3 }}>{value}</span>
+      <span style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>{label}</span>
+      <span style={{ fontSize: 'var(--font-control)', color, fontWeight: 700, fontVariantNumeric: 'tabular-nums', textDecoration: onClick ? 'underline' : 'none', textUnderlineOffset: 3 }}>{value}</span>
     </>
   )
   if (onClick) {
@@ -342,6 +342,6 @@ const refreshButtonStyle: React.CSSProperties = {
   borderRadius: 8,
   color: 'var(--slate-400)',
   cursor: 'pointer',
-  fontSize: '0.78rem',
+  fontSize: 'var(--font-caption)',
   fontWeight: 700
 }

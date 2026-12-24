@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react'
 import type { WorkLogSummaryRow } from '../types'
 import { dataInk } from '../lib/theme'
+import { segmentButtonStyle } from '../lib/buttonStyles'
 
 interface Props {
   hiddenTodoIds?: Set<string>
@@ -114,10 +115,10 @@ export function WorkLogSummary({ hiddenTodoIds = NO_HIDDEN_TODOS }: Props): Reac
         display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0, flexWrap: 'wrap', gap: 10
       }}>
         <div>
-          <div style={{ fontSize: '1rem', color: 'var(--slate-200)', fontWeight: 'bold' }}>記録</div>
-          <div style={{ fontSize: '0.78rem', color: 'var(--text-subtle)', marginTop: 4 }}>タイマーで計測した作業時間</div>
+          <div style={{ fontSize: 'var(--font-title)', color: 'var(--slate-200)', fontWeight: 'bold' }}>記録</div>
+          <div style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', marginTop: 4 }}>タイマーで計測した作業時間</div>
           {!loading && !error && totalSeconds > 0 && (
-            <div style={{ fontSize: '0.78rem', color: 'var(--text-subtle)', marginTop: 2 }}>
+            <div style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', marginTop: 2 }}>
               合計 <span style={{ color: 'var(--green-400)', fontWeight: 'bold' }}>{formatDuration(totalSeconds)}</span>
               {' / '}{groups.length}タスク
             </div>
@@ -130,13 +131,7 @@ export function WorkLogSummary({ hiddenTodoIds = NO_HIDDEN_TODOS }: Props): Reac
               key={opt.value}
               onClick={() => setDays(opt.value)}
               aria-pressed={days === opt.value}
-              style={{
-                padding: '4px 10px', borderRadius: 6, fontSize: '0.8rem', cursor: 'pointer',
-                background: days === opt.value ? 'var(--indigo-500)' : 'var(--slate-800)',
-                border: `1px solid ${days === opt.value ? 'var(--indigo-500)' : 'var(--slate-700)'}`,
-                color: days === opt.value ? 'var(--on-fill-white)' : 'var(--slate-400)',
-                fontWeight: days === opt.value ? 'bold' : 'normal'
-              }}
+              style={segmentButtonStyle(days === opt.value)}
             >
               {opt.label}
             </button>
@@ -147,19 +142,19 @@ export function WorkLogSummary({ hiddenTodoIds = NO_HIDDEN_TODOS }: Props): Reac
       {/* コンテンツ */}
       <div style={{ flex: 1, overflowY: 'auto', padding: '12px 16px' }}>
         {error && <div role="alert" style={{ padding: 24, border: '1px solid var(--red-500)', borderRadius: 10, color: 'var(--slate-200)' }}>
-          <p>作業ログを読み込めませんでした。</p><p style={{ marginTop: 6, fontSize: '0.85rem' }}>{error}</p>
+          <p>作業ログを読み込めませんでした。</p><p style={{ marginTop: 6, fontSize: 'var(--font-control)' }}>{error}</p>
           <button onClick={() => void load(days)} style={{ marginTop: 12, padding: '8px 14px', borderRadius: 8, border: '1px solid var(--slate-600)', background: 'var(--slate-800)', color: 'var(--slate-100)', cursor: 'pointer' }}>再試行</button>
         </div>}
         {loading && (
-          <div style={{ color: 'var(--text-subtle)', textAlign: 'center', padding: 24, fontSize: '0.9rem' }}>
+          <div style={{ color: 'var(--text-subtle)', textAlign: 'center', padding: 24, fontSize: 'var(--font-control)' }}>
             読み込み中…
           </div>
         )}
 
         {!loading && !error && groups.length === 0 && (
-          <div style={{ color: 'var(--text-subtle)', textAlign: 'center', padding: 32, fontSize: '0.9rem' }}>
+          <div style={{ color: 'var(--text-subtle)', textAlign: 'center', padding: 32, fontSize: 'var(--font-control)' }}>
             この期間の作業ログはありません
-            <p style={{ marginTop: 10, lineHeight: 1.7, fontSize: '0.82rem' }}>タスクの詳細で「計測開始」を押し、作業後に「停止」すると記録されます。<br />過去の記録は上の期間を切り替えて確認できます。</p>
+            <p style={{ marginTop: 10, lineHeight: 1.7, fontSize: 'var(--font-note)' }}>タスクの詳細で「計測開始」を押し、作業後に「停止」すると記録されます。<br />過去の記録は上の期間を切り替えて確認できます。</p>
           </div>
         )}
 
@@ -192,16 +187,16 @@ export function WorkLogSummary({ hiddenTodoIds = NO_HIDDEN_TODOS }: Props): Reac
                   alignItems: 'center', gap: 10
                 }}
               >
-                <span style={{ color: 'var(--text-subtle)', fontSize: '0.8rem', flexShrink: 0 }}>
+                <span style={{ color: 'var(--text-subtle)', fontSize: 'var(--font-note)', flexShrink: 0 }}>
                   {expanded ? '▼' : '▶'}
                 </span>
                 <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontSize: '0.92rem', color: 'var(--slate-200)', fontWeight: 'bold', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  <div style={{ fontSize: 'var(--font-control)', color: 'var(--slate-200)', fontWeight: 'bold', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {group.title}
                   </div>
                   {group.category_name && (
                     <span style={{
-                      fontSize: '0.7rem', padding: '1px 6px', borderRadius: 99, marginTop: 3, display: 'inline-block',
+                      fontSize: 'var(--font-caption)', padding: '1px 6px', borderRadius: 99, marginTop: 3, display: 'inline-block',
                       background: `color-mix(in srgb, ${group.category_color ?? 'var(--indigo-500)'} 18.8%, transparent)`,
                       color: dataInk(group.category_color ?? 'var(--indigo-500)')
                     }}>
@@ -211,10 +206,10 @@ export function WorkLogSummary({ hiddenTodoIds = NO_HIDDEN_TODOS }: Props): Reac
                 </div>
                 {/* 合計時間バー */}
                 <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                  <div style={{ fontSize: '1rem', color: 'var(--green-400)', fontWeight: 'bold' }}>
+                  <div style={{ fontSize: 'var(--font-title)', color: 'var(--green-400)', fontWeight: 'bold' }}>
                     {formatDuration(group.total_seconds)}
                   </div>
-                  <div style={{ fontSize: '0.7rem', color: 'var(--text-subtle)' }}>
+                  <div style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>
                     {group.entries.length}件
                   </div>
                 </div>
@@ -233,12 +228,12 @@ export function WorkLogSummary({ hiddenTodoIds = NO_HIDDEN_TODOS }: Props): Reac
                           marginBottom: 4
                         }}>
                           <span style={{
-                            fontSize: '0.72rem', color: 'var(--indigo-500)', fontWeight: 'bold',
+                            fontSize: 'var(--font-caption)', color: 'var(--indigo-500)', fontWeight: 'bold',
                             background: 'color-mix(in srgb, var(--indigo-500) 8.2%, transparent)', padding: '2px 8px', borderRadius: 99
                           }}>
                             {dateLabel}
                           </span>
-                          <span style={{ fontSize: '0.75rem', color: 'var(--text-subtle)' }}>
+                          <span style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>
                             {formatDuration(dayTotal)}
                           </span>
                         </div>
@@ -252,14 +247,14 @@ export function WorkLogSummary({ hiddenTodoIds = NO_HIDDEN_TODOS }: Props): Reac
                               background: 'var(--slate-900)'
                             }}
                           >
-                            <span style={{ fontSize: '0.8rem', color: 'var(--slate-400)', fontFamily: 'monospace', flexShrink: 0 }}>
+                            <span style={{ fontSize: 'var(--font-note)', color: 'var(--slate-400)', fontFamily: 'monospace', flexShrink: 0 }}>
                               {formatTime(entry.start_time)}–{formatTime(entry.end_time)}
                             </span>
-                            <span style={{ fontSize: '0.8rem', color: 'var(--green-400)', flexShrink: 0 }}>
+                            <span style={{ fontSize: 'var(--font-note)', color: 'var(--green-400)', flexShrink: 0 }}>
                               {formatDuration(entry.duration_seconds)}
                             </span>
                             {entry.note && (
-                              <span style={{ fontSize: '0.78rem', color: 'var(--text-subtle)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              <span style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                 — {entry.note}
                               </span>
                             )}

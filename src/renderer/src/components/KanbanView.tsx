@@ -128,7 +128,7 @@ function KanbanCard({
         }
       }}
       style={{
-        background: 'var(--slate-900)',
+        background: 'var(--gray-900)',
         // 集計外のカードは薄くせず（文字が読みにくくなる）、枠を点線にして区別する
         border: `1px ${isPrivate ? 'dashed' : 'solid'} ${isRunning ? 'var(--green-900)' : isPrivate ? 'var(--slate-600)' : 'var(--slate-800)'}`,
         borderLeft: `3px solid ${isRunning ? 'var(--green-400)' : 'transparent'}`,
@@ -168,7 +168,7 @@ function KanbanCard({
       </div>
 
       <div style={{
-        fontSize: '0.84rem',
+        fontSize: 'var(--font-note)',
         color: isDone ? 'var(--text-subtle)' : 'var(--slate-200)',
         textDecoration: isDone ? 'line-through' : 'none',
         lineHeight: 1.4, wordBreak: 'break-word'
@@ -254,6 +254,14 @@ export function KanbanView({
     void Promise.resolve(onChangeStatus(todo, next.status)).then(() => setFocusAfterMoveId(todo.id))
   }
 
+  // 追加し終えたら「＋」へフォーカスを戻す。追加中はボタンが押せない（disabled）ので、解除が画面に反映されてから移す
+  const focusAfterAddRef = useRef<TodoStatus | null>(null)
+  useEffect(() => {
+    if (adding || !focusAfterAddRef.current) return
+    addButtonsRef.current.get(focusAfterAddRef.current)?.focus()
+    focusAfterAddRef.current = null
+  }, [adding])
+
   const submitAdd = async (status: TodoStatus): Promise<void> => {
     const title = addTitle.trim()
     if (!title || addingRef.current) return
@@ -264,7 +272,7 @@ export function KanbanView({
       await onCreateInColumn(title, status)
       setAddTitle('')
       setAddingStatus(null)
-      window.requestAnimationFrame(() => addButtonsRef.current.get(status)?.focus())
+      focusAfterAddRef.current = status
     } catch (error) {
       setAddError(error instanceof Error ? error.message : '追加できませんでした。入力を残しています。もう一度お試しください。')
     } finally {
@@ -295,7 +303,7 @@ export function KanbanView({
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 12px', borderBottom: '1px solid var(--slate-800)' }}>
               <span style={{ width: 9, height: 9, borderRadius: '50%', background: col.accent, flexShrink: 0 }} />
-              <h2 style={{ margin: 0, fontSize: '0.84rem', fontWeight: 700, color: 'var(--slate-200)' }}>{col.label}</h2>
+              <h2 style={{ margin: 0, fontSize: 'var(--font-note)', fontWeight: 700, color: 'var(--slate-200)' }}>{col.label}</h2>
               <span style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', background: 'var(--slate-900)', border: '1px solid var(--slate-800)', borderRadius: 99, padding: '1px 7px' }}>
                 {items.length}
               </span>
@@ -328,7 +336,7 @@ export function KanbanView({
                     if (e.key === 'Escape' && !addingRef.current) { e.preventDefault(); setAddingStatus(null); setAddTitle(''); addButtonsRef.current.get(col.status)?.focus() }
                   }}
                   placeholder="タスク名を入力して Enter"
-                  style={{ width: '100%', padding: '7px 9px', background: 'var(--slate-900)', border: '1px solid var(--blue-500)', borderRadius: 8, color: 'var(--slate-200)', fontSize: '0.82rem', outline: 'none', boxSizing: 'border-box' }}
+                  style={{ width: '100%', padding: '7px 9px', background: 'var(--slate-900)', border: '1px solid var(--blue-500)', borderRadius: 8, color: 'var(--slate-200)', fontSize: 'var(--font-note)', outline: 'none', boxSizing: 'border-box' }}
                 />
                 {addError && <p id="kanban-add-error" role="alert" style={{ color: 'var(--red-400)', fontSize: 'var(--font-control)', overflowWrap: 'anywhere' }}>{addError} 入力内容は残っています。</p>}
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>

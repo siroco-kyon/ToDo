@@ -56,6 +56,7 @@ import type {
 } from '../types'
 import { dataInk } from '../lib/theme'
 import { confirmAction } from '../lib/confirm'
+import { mainButtonStyle, segmentButtonStyle } from '../lib/buttonStyles'
 
 // 定例ミーティング向けの「報告」タブ。
 // 担当者ごとに、タスク・サブタスク・期限・進捗と、期間内の進捗ログ（返信込み）を全文で並べ、
@@ -1594,7 +1595,7 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
         {/* ─── 見出し・操作 ─── */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, flexWrap: 'wrap' }}>
-            <div style={{ fontSize: '1.15rem', color: 'var(--slate-50)', fontWeight: 800 }}>報告</div>
+            <div style={{ fontSize: 'var(--font-heading)', color: 'var(--slate-50)', fontWeight: 800 }}>報告</div>
             <div style={{ fontSize: 'var(--font-control)', color: 'var(--slate-400)', fontWeight: 700 }}>
               {formatShortDate(range.from)}（{weekdayLabel(range.from)}）～ {formatShortDate(range.to)}（{weekdayLabel(range.to)}）
             </div>
@@ -1846,7 +1847,7 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
         </div>
 
         {loadError && (
-          <div role="alert" style={{ padding: '10px 14px', border: '1px solid var(--red-700)', borderRadius: 10, background: 'var(--red-950)', color: 'var(--red-200)', fontSize: '0.82rem' }}>
+          <div role="alert" style={{ padding: '10px 14px', border: '1px solid var(--red-700)', borderRadius: 10, background: 'var(--red-950)', color: 'var(--red-200)', fontSize: 'var(--font-note)' }}>
             <p>報告データを読み込めませんでした。{loadError}</p>
             <p style={{ marginTop: 6 }}>{loaded ? '前回取得した内容を表示しています。' : 'この期間の報告はまだ取得できていません。'} 社内LANへの接続を確認して、もう一度お試しください。</p>
             <button disabled={loading} onClick={() => void load()} style={{ ...secondaryButtonStyle, marginTop: 8 }}>再試行</button>
@@ -1858,9 +1859,9 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
         {loaded && groups.length === 0 && (
           <div style={emptyStyle}>
             {effectiveQuickFilter === 'myNeedsReport'
-              ? <>この期間の自分の報告はすべて済んでいます。<button onClick={() => setQuickFilter('all')} style={{ ...inlineActionStyle, marginLeft: 8, fontSize: '0.82rem' }}>すべて表示</button></>
+              ? <>この期間の自分の報告はすべて済んでいます。<button onClick={() => setQuickFilter('all')} style={{ ...inlineActionStyle, marginLeft: 8, fontSize: 'var(--font-note)' }}>すべて表示</button></>
               : effectiveQuickFilter !== 'all'
-              ? <>条件に合うタスクはありません。<button onClick={() => setQuickFilter('all')} style={{ ...inlineActionStyle, marginLeft: 8, fontSize: '0.82rem' }}>すべて表示</button></>
+              ? <>条件に合うタスクはありません。<button onClick={() => setQuickFilter('all')} style={{ ...inlineActionStyle, marginLeft: 8, fontSize: 'var(--font-note)' }}>すべて表示</button></>
               : settingsChips.length > 0
                 ? '表示できるタスクがありません。「表示設定」の横に出ている条件も確認してください。'
                 : '表示できるタスクがありません。見出しの横の「絞り込み中」も確認してください。'}
@@ -1910,7 +1911,7 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
                 </button>
                 <span style={{ width: 11, height: 11, borderRadius: '50%', background: group.color ?? 'var(--slate-600)', flexShrink: 0 }} />
                 {/* 読み上げで担当者ごとに飛べるように見出しにする（見た目は変えない） */}
-                <h2 style={{ margin: 0, fontSize: '0.98rem', color: 'var(--slate-100)', fontWeight: 800 }}>{group.label}</h2>
+                <h2 style={{ margin: 0, fontSize: 'var(--font-title)', color: 'var(--slate-100)', fontWeight: 800 }}>{group.label}</h2>
                 {group.isMe && <span style={{ fontSize: 'var(--font-caption)', color: 'var(--indigo-200)', background: 'var(--indigo-900)', borderRadius: 999, padding: '1px 7px' }}>自分</span>}
                 <span style={{ fontSize: 'var(--font-control)', color: 'var(--slate-400)' }}>{group.rows.length}件</span>
                 <span style={{ fontSize: 'var(--font-control)', color: 'var(--green-300)' }}>報告あり {groupReported}</span>
@@ -1952,7 +1953,7 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
                         ▾
                       </button>
                       <span style={{ width: 9, height: 9, borderRadius: subGroupMode === 'category' ? 2 : '50%', background: subGroup.color ?? 'var(--slate-600)', flexShrink: 0 }} />
-                      <span style={{ fontSize: '0.86rem', color: 'var(--slate-200)', fontWeight: 800 }}>{subGroup.label}</span>
+                      <span style={{ fontSize: 'var(--font-control)', color: 'var(--slate-200)', fontWeight: 800 }}>{subGroup.label}</span>
                       <span style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>{subGroup.rows.length}件</span>
                       {subNeeds > 0 && <span style={{ fontSize: 'var(--font-caption)', color: 'var(--amber-200)', fontWeight: 700 }}>報告なし {subNeeds}</span>}
                       {subDiscussions > 0 && <span style={{ fontSize: 'var(--font-caption)', color: 'var(--c-d6b38a)' }}>要相談 {subDiscussions}</span>}
@@ -2557,7 +2558,7 @@ function ReportTaskCard({
 
         {todo.status === 'on_hold' && (
           <div style={{ background: 'var(--purple-950)', border: '1px solid var(--purple-500)', borderRadius: 10, padding: '12px 14px', color: 'var(--purple-200)', display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <strong style={{ fontSize: '0.92rem' }}>保留中 · {hold.durationLabel}</strong>
+            <strong style={{ fontSize: 'var(--font-control)' }}>保留中 · {hold.durationLabel}</strong>
             <div style={{ fontSize: 'var(--font-control)' }}>保留開始: {hold.sinceLabel}</div>
             <div style={{ fontSize: 'var(--font-caption)', color: 'var(--purple-300)' }}>作業を停止しています。保留理由や再開の条件をメモに残せます。</div>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
@@ -2760,7 +2761,7 @@ function ReportTaskCard({
               <span style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>メモ{lastMemoAt ? `（更新 ${formatDateTime(lastMemoAt)}）` : ''}</span>
               <button onClick={openMemoEditor} style={{ ...inlineActionStyle, marginLeft: 'auto' }}>編集</button>
             </div>
-            <div style={{ fontSize: '0.82rem', color: 'var(--slate-300)', whiteSpace: 'pre-wrap', wordBreak: 'break-word', lineHeight: 1.55 }}>
+            <div style={{ fontSize: 'var(--font-note)', color: 'var(--slate-300)', whiteSpace: 'pre-wrap', wordBreak: 'break-word', lineHeight: 1.55 }}>
               <LinkedText text={memo} />
             </div>
           </div>
@@ -2800,19 +2801,7 @@ const groupStyle: React.CSSProperties = {
   borderRadius: 10
 }
 
-function chipStyle(active: boolean): React.CSSProperties {
-  return {
-    padding: '5px 10px',
-    background: active ? 'var(--blue-600)' : 'transparent',
-    border: '1px solid transparent',
-    borderRadius: 7,
-    color: active ? 'var(--on-fill-blue-50)' : 'var(--slate-400)',
-    cursor: 'pointer',
-    fontSize: 'var(--font-control)',
-    fontWeight: 700,
-    whiteSpace: 'nowrap'
-  }
-}
+const chipStyle = segmentButtonStyle
 
 const secondaryButtonStyle: React.CSSProperties = {
   padding: '6px 11px',
@@ -2826,19 +2815,7 @@ const secondaryButtonStyle: React.CSSProperties = {
   whiteSpace: 'nowrap'
 }
 
-function primaryButtonStyle(enabled: boolean): React.CSSProperties {
-  return {
-    padding: '6px 14px',
-    background: enabled ? 'var(--blue-600)' : 'var(--slate-800)',
-    border: `1px solid ${enabled ? 'var(--blue-700)' : 'var(--slate-700)'}`,
-    borderRadius: 7,
-    color: enabled ? 'var(--on-fill-blue-50)' : 'var(--slate-500)',
-    cursor: enabled ? 'pointer' : 'default',
-    fontSize: 'var(--font-control)',
-    fontWeight: 700,
-    whiteSpace: 'nowrap'
-  }
-}
+const primaryButtonStyle = mainButtonStyle
 
 function reportButtonStyle(emphasized: boolean): React.CSSProperties {
   return {
@@ -3019,7 +2996,7 @@ const taskTitleButtonStyle: React.CSSProperties = {
   padding: 0,
   cursor: 'pointer',
   color: 'var(--slate-100)',
-  fontSize: '0.95rem',
+  fontSize: 'var(--font-title)',
   fontWeight: 800,
   textAlign: 'left',
   lineHeight: 1.45,
@@ -3028,6 +3005,6 @@ const taskTitleButtonStyle: React.CSSProperties = {
 
 const emptyStyle: React.CSSProperties = {
   color: 'var(--text-subtle)',
-  fontSize: '0.86rem',
+  fontSize: 'var(--font-control)',
   padding: '20px 4px'
 }

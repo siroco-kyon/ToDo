@@ -1610,7 +1610,7 @@ export function App(): React.JSX.Element {
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="タスク検索"
-            style={{ minWidth: 200, flex: '1 1 220px', padding: '7px 9px', background: 'var(--slate-900)', border: `1px solid ${searchQuery ? 'var(--indigo-500)' : 'var(--slate-700)'}`, borderRadius: 7, color: 'var(--slate-200)', fontSize: '0.82rem', outline: 'none' }}
+            style={{ minWidth: 200, flex: '1 1 220px', padding: '7px 9px', background: 'var(--slate-900)', border: `1px solid ${searchQuery ? 'var(--indigo-500)' : 'var(--slate-700)'}`, borderRadius: 7, color: 'var(--slate-200)', fontSize: 'var(--font-note)', outline: 'none' }}
           />
           {multiUser && (
             <select
@@ -1619,7 +1619,7 @@ export function App(): React.JSX.Element {
                 const v = e.target.value
                 setSelectedAssigneeId(v === '__all__' ? null : v === '__none__' ? '' : v)
               }}
-              style={{ padding: '7px 9px', background: 'var(--slate-900)', border: `1px solid ${selectedAssigneeId !== null ? 'var(--indigo-500)' : 'var(--slate-700)'}`, borderRadius: 7, color: 'var(--slate-200)', fontSize: '0.82rem', outline: 'none' }}
+              style={{ padding: '7px 9px', background: 'var(--slate-900)', border: `1px solid ${selectedAssigneeId !== null ? 'var(--indigo-500)' : 'var(--slate-700)'}`, borderRadius: 7, color: 'var(--slate-200)', fontSize: 'var(--font-note)', outline: 'none' }}
             >
               <option value="__all__">全員</option>
               <option value="__none__">未割り当て</option>
@@ -1649,7 +1649,7 @@ export function App(): React.JSX.Element {
                   }}
                   title={sortDirTitle(key, active ? sortDir : defaultSortDir(key), active)}
                   aria-pressed={active}
-                  style={{ padding: '6px 9px', borderRadius: 999, border: `1px solid ${active ? 'var(--blue-500)' : 'var(--slate-700)'}`, background: active ? 'var(--blue-950)' : 'var(--gray-900)', color: active ? 'var(--blue-100)' : 'var(--slate-400)', cursor: 'pointer', fontSize: '0.76rem', fontWeight: 700 }}
+                  style={{ padding: '6px 9px', borderRadius: 999, border: `1px solid ${active ? 'var(--blue-500)' : 'var(--slate-700)'}`, background: active ? 'var(--blue-950)' : 'var(--gray-900)', color: active ? 'var(--blue-100)' : 'var(--slate-400)', cursor: 'pointer', fontSize: 'var(--font-caption)', fontWeight: 700 }}
                 >
                   {label}{active && key !== 'sort_order' ? (sortDir === 'asc' ? ' ↑' : ' ↓') : ''}
                 </button>
@@ -1865,7 +1865,7 @@ export function App(): React.JSX.Element {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', overflow: 'hidden' }}>
       {serverDisconnected && (
-        <div role="status" style={{ flexShrink: 0, padding: '6px 16px', background: 'var(--amber-900)', borderBottom: '1px solid var(--amber-700)', color: 'var(--amber-100)', fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div role="status" style={{ flexShrink: 0, padding: '6px 16px', background: 'var(--amber-900)', borderBottom: '1px solid var(--amber-700)', color: 'var(--amber-100)', fontSize: 'var(--font-note)', display: 'flex', alignItems: 'center', gap: 8 }}>
           <span aria-hidden="true">⚠</span>
           サーバーに再接続しています… つながるまで、変更は保存できません。
         </div>
@@ -1952,7 +1952,7 @@ export function App(): React.JSX.Element {
                 border: `1px solid ${searchQuery ? 'var(--indigo-500)' : 'var(--slate-800)'}`,
                 borderRadius: 6,
                 color: 'var(--slate-200)',
-                fontSize: '0.8rem',
+                fontSize: 'var(--font-note)',
                 outline: 'none',
                 boxSizing: 'border-box'
               }}
@@ -1971,7 +1971,7 @@ export function App(): React.JSX.Element {
                   border: `1px solid ${selectedAssigneeId !== null ? 'var(--indigo-500)' : 'var(--slate-800)'}`,
                   borderRadius: 6,
                   color: selectedAssigneeId !== null ? 'var(--slate-200)' : 'var(--slate-400)',
-                  fontSize: '0.8rem',
+                  fontSize: 'var(--font-note)',
                   outline: 'none',
                   boxSizing: 'border-box'
                 }}
@@ -2013,7 +2013,7 @@ export function App(): React.JSX.Element {
                   title={sortDirTitle(key, active ? sortDir : defaultSortDir(key), active)}
                   aria-pressed={active}
                   style={{
-                    fontSize: '0.75rem',
+                    fontSize: 'var(--font-caption)',
                     padding: '2px 7px',
                     borderRadius: 99,
                     background: active ? 'color-mix(in srgb, var(--indigo-500) 12.5%, transparent)' : 'transparent',
@@ -2071,7 +2071,7 @@ export function App(): React.JSX.Element {
           {initialLoadError ? (
             <div role="alert" style={{ margin: 24, padding: 20, border: '1px solid var(--red-500)', borderRadius: 12, background: 'var(--red-950)', color: 'var(--red-200)' }}>
               <strong>データを読み込めませんでした</strong>
-              <div style={{ marginTop: 6, fontSize: '0.82rem' }}>{initialLoadError}</div>
+              <div style={{ marginTop: 6, fontSize: 'var(--font-note)' }}>{initialLoadError}</div>
               <button onClick={() => void loadInitialData().catch((error) => setInitialLoadError(error instanceof Error ? error.message : '再読み込みできませんでした'))} style={{ marginTop: 12, padding: '7px 12px', borderRadius: 7, border: '1px solid var(--red-500)', background: 'var(--red-900)', color: 'var(--white)', cursor: 'pointer' }}>再試行</button>
             </div>
           ) : activeView === 'overview' ? (
@@ -2123,7 +2123,7 @@ export function App(): React.JSX.Element {
           ) : activeView === 'plan' && selectedPlanError ? (
             <div role="alert" style={{ margin: 24, padding: 20, border: '1px solid var(--red-500)', borderRadius: 12, background: 'var(--red-950)', color: 'var(--red-200)' }}>
               <strong>{planDate} の計画を読み込めませんでした</strong>
-              <div style={{ marginTop: 6, fontSize: '0.82rem' }}>{selectedPlanError}</div>
+              <div style={{ marginTop: 6, fontSize: 'var(--font-note)' }}>{selectedPlanError}</div>
               <button onClick={() => void loadSelectedPlan(planDate).catch(() => undefined)} style={{ marginTop: 12, padding: '7px 12px', borderRadius: 7, border: '1px solid var(--red-500)', background: 'var(--red-900)', color: 'var(--white)', cursor: 'pointer' }}>再試行</button>
             </div>
           ) : activeView === 'plan' ? (
@@ -2497,7 +2497,7 @@ const resizeHandleStyle: React.CSSProperties = {
 
 const filterChipStyle: React.CSSProperties = {
   maxWidth: '100%', padding: '2px 6px', borderRadius: 999, border: '1px solid var(--indigo-600)',
-  background: 'var(--indigo-950)', color: 'var(--indigo-200)', cursor: 'pointer', fontSize: '0.75rem',
+  background: 'var(--indigo-950)', color: 'var(--indigo-200)', cursor: 'pointer', fontSize: 'var(--font-caption)',
   overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'
 }
 
@@ -2510,7 +2510,7 @@ function sideTabButtonStyle(active: boolean): React.CSSProperties {
     background: active ? 'var(--blue-700)' : 'var(--gray-900)',
     color: active ? 'var(--on-fill-blue-50)' : 'var(--slate-400)',
     cursor: 'pointer',
-    fontSize: '0.76rem',
+    fontSize: 'var(--font-caption)',
     fontWeight: 700
   }
 }
@@ -2523,7 +2523,7 @@ function auxButtonStyle(active: boolean): React.CSSProperties {
     background: active ? 'var(--blue-950)' : 'var(--gray-900)',
     color: active ? 'var(--blue-100)' : 'var(--slate-400)',
     cursor: 'pointer',
-    fontSize: '0.74rem',
+    fontSize: 'var(--font-caption)',
     fontWeight: 700
   }
 }

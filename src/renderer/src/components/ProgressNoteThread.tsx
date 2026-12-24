@@ -116,17 +116,17 @@ function CommentItem({
   return (
     <div style={{ marginLeft: Math.min(depth, MAX_INDENT_DEPTH) * 14 }}>
       <div style={{ borderLeft: `2px solid color-mix(in srgb, ${authorColor} 40%, transparent)`, paddingLeft: 9 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap', fontSize: '0.72rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap', fontSize: 'var(--font-caption)' }}>
           <span style={{ color: 'var(--text-subtle)' }}>↳</span>
           <span style={{ color: dataInk(authorColor), fontWeight: 700 }}>{getAuthorName(comment.author_name)}</span>
           <span style={{ color: 'var(--text-subtle)' }}>{formatDateTime(comment.created_at)}</span>
           {comment.updated_at !== comment.created_at && <span style={{ color: 'var(--text-subtle)' }}>編集済み</span>}
         </div>
-        <div style={{ marginTop: 2, fontSize: '0.8rem', color: 'var(--slate-300)', whiteSpace: 'pre-wrap', wordBreak: 'break-word', lineHeight: 1.55 }}>
+        <div style={{ marginTop: 2, fontSize: 'var(--font-note)', color: 'var(--slate-300)', whiteSpace: 'pre-wrap', wordBreak: 'break-word', lineHeight: 1.55 }}>
           <LinkedText text={comment.body} />
         </div>
         {/* リアクションと「返信」は本文のあと（読み上げで、本文より先に操作が読まれないように） */}
-        <div style={{ marginTop: 3, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', fontSize: '0.72rem' }}>
+        <div style={{ marginTop: 3, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', fontSize: 'var(--font-caption)' }}>
           <ReactionBar
             reactions={comment.reactions}
             onToggle={onToggleReaction ? (emoji) => onToggleReaction(comment.id, emoji) : undefined}
@@ -220,7 +220,7 @@ export function ProgressNoteThread({
         minWidth: 0
       }}
     >
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: '0.74rem' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 'var(--font-caption)' }}>
         <span style={{ width: 8, height: 8, borderRadius: '50%', background: authorColor, flexShrink: 0 }} />
         <span style={{ color: 'var(--slate-200)', fontWeight: 700 }}>{getAuthorName(note.author_name)}</span>
         <span style={{ color: 'var(--text-subtle)' }}>{formatDateTime(note.created_at)}</span>
@@ -230,7 +230,7 @@ export function ProgressNoteThread({
           onSelectTodo ? (
             <button
               onClick={() => onSelectTodo(note.todo_id)}
-              style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: dataInk(note.category_color ?? 'var(--blue-300)'), fontSize: '0.74rem', fontWeight: 700, textAlign: 'left' }}
+              style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: dataInk(note.category_color ?? 'var(--blue-300)'), fontSize: 'var(--font-caption)', fontWeight: 700, textAlign: 'left' }}
             >
               {note.todo_title}
             </button>
@@ -263,7 +263,7 @@ export function ProgressNoteThread({
           </div>
         </div>
       ) : (
-        <div style={{ marginTop: 5, fontSize: '0.84rem', color: 'var(--slate-200)', whiteSpace: 'pre-wrap', wordBreak: 'break-word', lineHeight: 1.6 }}>
+        <div style={{ marginTop: 5, fontSize: 'var(--font-note)', color: 'var(--slate-200)', whiteSpace: 'pre-wrap', wordBreak: 'break-word', lineHeight: 1.6 }}>
           <LinkedText text={note.body} />
         </div>
       )}
@@ -316,7 +316,7 @@ export function ProgressNoteThread({
 
 /** 「要相談」の印。目立ちすぎないよう、塗りなしの細い枠と落ち着いた色にする（報告タブ・進捗タブで共通） */
 export const discussionBadgeStyle: React.CSSProperties = {
-  fontSize: '0.68rem',
+  fontSize: 'var(--font-caption)',
   fontWeight: 600,
   color: 'var(--c-d6b38a)',
   background: 'transparent',
@@ -443,7 +443,7 @@ function moreButtonStyle(active: boolean): React.CSSProperties {
     borderRadius: 5,
     color: 'var(--slate-400)',
     cursor: 'pointer',
-    fontSize: '0.8rem',
+    fontSize: 'var(--font-note)',
     fontWeight: 800,
     lineHeight: 1,
     padding: '1px 5px',
@@ -477,7 +477,7 @@ function menuItemStyle(danger: boolean): React.CSSProperties {
     borderRadius: 5,
     color: danger ? 'var(--red-300)' : 'var(--slate-300)',
     cursor: 'pointer',
-    fontSize: '0.76rem',
+    fontSize: 'var(--font-caption)',
     padding: '6px 10px',
     textAlign: 'left',
     whiteSpace: 'nowrap'
@@ -491,7 +491,7 @@ const textareaStyle: React.CSSProperties = {
   border: '1px solid var(--slate-700)',
   borderRadius: 7,
   color: 'var(--slate-200)',
-  fontSize: '0.84rem',
+  fontSize: 'var(--font-note)',
   lineHeight: 1.55,
   outline: 'none',
   resize: 'vertical'
@@ -503,7 +503,7 @@ const inlineActionStyle: React.CSSProperties = {
   border: 'none',
   color: 'var(--slate-400)',
   cursor: 'pointer',
-  fontSize: '0.76rem',
+  fontSize: 'var(--font-caption)',
   fontWeight: 800,
   padding: '0.25rem 0.4rem',
   margin: '-0.25rem -0.4rem',
@@ -517,7 +517,7 @@ const ghostButtonStyle: React.CSSProperties = {
   background: 'var(--slate-900)',
   color: 'var(--slate-400)',
   cursor: 'pointer',
-  fontSize: '0.76rem',
+  fontSize: 'var(--font-caption)',
   fontWeight: 700
 }
 
@@ -529,7 +529,7 @@ function saveButtonStyle(enabled: boolean): React.CSSProperties {
     background: enabled ? 'var(--blue-600)' : 'var(--slate-800)',
     color: enabled ? 'var(--on-fill-blue-50)' : 'var(--slate-500)',
     cursor: enabled ? 'pointer' : 'default',
-    fontSize: '0.76rem',
+    fontSize: 'var(--font-caption)',
     fontWeight: 700
   }
 }
