@@ -1599,7 +1599,7 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
               {formatShortDate(range.from)}（{weekdayLabel(range.from)}）～ {formatShortDate(range.to)}（{weekdayLabel(range.to)}）
             </div>
             {listFilters}
-            {multiUser && <span title="左の一覧の担当とは別に、この画面の「報告の担当」で対象を選びます" style={{ fontSize: 'var(--font-control)', color: 'var(--text-subtle)' }}>
+            {multiUser && <span title="ガントやタスク一覧の担当とは別に、この画面の「報告の担当」で対象を選びます" style={{ fontSize: 'var(--font-control)', color: 'var(--text-subtle)' }}>
               報告の担当: {selectedUserId == null ? '全員' : users.find((user) => user.id === selectedUserId)?.display_name ?? '自分'}（一覧とは別）
             </span>}
             <details style={{ fontSize: 'var(--font-control)', color: 'var(--text-subtle)' }}>

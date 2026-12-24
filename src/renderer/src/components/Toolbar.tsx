@@ -49,7 +49,8 @@ interface Props {
   onToggleGanttView: () => void
   onToggleKanbanView: () => void
   onToggleTeamView: () => void
-  onTogglePlanRail: () => void
+  /** 右の「今日の予定」を出せる画面のときだけ渡す */
+  onTogglePlanRail?: () => void
   onToggleCategoryPane: () => void
   onToggleTaskPane: () => void
 }
@@ -211,7 +212,7 @@ export function Toolbar({
       items: [
         { key: 'category', label: 'カテゴリ一覧', description: '左のカテゴリ一覧を表示／非表示', checked: showCategoryPane, onSelect: onToggleCategoryPane },
         { key: 'task', label: 'タスク一覧', description: '左のタスク一覧を表示／非表示', checked: showTaskPane, onSelect: onToggleTaskPane },
-        { key: 'today', label: '今日の予定', description: '右側の「今日の予定」を表示／非表示', checked: showPlanRail, onSelect: onTogglePlanRail }
+        ...(onTogglePlanRail ? [{ key: 'today', label: '今日の予定', description: '右側の「今日の予定」を表示／非表示', checked: showPlanRail, onSelect: onTogglePlanRail }] : [])
       ]
     },
     {
@@ -341,7 +342,7 @@ export function Toolbar({
           buttonContent="表示"
           title="パネルの表示や、アーカイブ・自分だけのタスクを出すかを切り替えます"
           sections={displaySections}
-          footer={isGantt ? 'ガントの画面では、ほかの画面とは別に開閉を覚えます' : undefined}
+          footer={isGantt ? 'パネルの開閉は、ほかの画面とは別に、画面の幅ごとに覚えます' : 'パネルの開閉は、画面の幅ごとに覚えます'}
         />
 
         {currentUser && onOpenNotifications && (

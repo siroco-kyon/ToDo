@@ -54,6 +54,8 @@ interface Props {
   onUnarchive?: (id: string) => Promise<void>
   /** ほかの画面（チーム・報告など）から開いたとき、その画面へ戻るボタン */
   returnTo?: { label: string; onReturn: () => void } | null
+  /** タスクを選んでいないときに「タスク一覧を開く」を出す（一覧を閉じているときだけ渡す） */
+  onShowTaskList?: () => void
 }
 
 interface EditableSubTask {
@@ -196,7 +198,8 @@ export function TodoDetail({
   onArchive,
   onDelete,
   onUnarchive,
-  returnTo = null
+  returnTo = null,
+  onShowTaskList
 }: Props): React.JSX.Element {
   const [logs, setLogs] = useState<WorkLog[]>([])
   const [subTasks, setSubTasks] = useState<SubTask[]>([])
@@ -1057,8 +1060,9 @@ export function TodoDetail({
 
   if (!todo) {
     return (
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'var(--text-subtle)' }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'center', justifyContent: 'center', height: '100%', color: 'var(--text-subtle)' }}>
         タスクを選択してください
+        {onShowTaskList && <button type="button" onClick={onShowTaskList} style={{ padding: '7px 12px', borderRadius: 8, border: '1px solid var(--slate-700)', background: 'var(--slate-900)', color: 'var(--slate-200)', cursor: 'pointer' }}>タスク一覧を開く</button>}
       </div>
     )
   }
