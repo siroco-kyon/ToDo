@@ -91,6 +91,21 @@ async function runElectron() {
     await click('キャンセル')
     await js('(async()=>{const me=await window.api.authGetCurrentUser();await window.api.todoCreate({title:"担当ありの報告",assignee_id:me.id})})()')
     await main.loadURL(fixture.origin+'/?view=report')
+    // 初めて開いたときは「気になる順」。行を押すと、その場でカードが開き、もう一度押すと閉じる
+    await until('Boolean(document.querySelector(".hakobi-report-row"))||Array.from(document.querySelectorAll("main section h2 button")).length>0','Attention order ready')
+    // 狭い窓では並びの切り替えが畳まれているので、開いてから確かめる（終わったら畳んで戻す）
+    const toggleReportHeader = () => js('(()=>{const b=Array.from(document.querySelectorAll("button[aria-expanded]")).find(b=>b.textContent.includes("変える ▾")||b.textContent.includes("期間・表示を閉じる"));if(b)b.click();return Boolean(b)})()')
+    const headerFolded = await js('!document.querySelector("[aria-label=並び]")')
+    if (headerFolded) { await toggleReportHeader(); await until('Boolean(document.querySelector("[aria-label=並び]"))','Report order visible') }
+    assert.equal(await js('document.querySelector("[aria-label=並び] [aria-pressed=true]").textContent'),'気になる順')
+    await js('Array.from(document.querySelectorAll("main section h2 button[aria-expanded=false]")).forEach(b=>b.click());void 0')
+    await until('Boolean(document.querySelector(".hakobi-report-row button[aria-expanded=false]"))','Attention rows visible')
+    await js('document.querySelector(".hakobi-report-row button[aria-expanded]").click();void 0')
+    await until('Boolean(document.querySelector("main article article"))','Row opens the full card')
+    await js('document.querySelector(".hakobi-report-row button[aria-expanded=true]").click();void 0')
+    await until('!document.querySelector("main article article")','Row closes')
+    await click('担当者順')
+    if (headerFolded) await toggleReportHeader()
     await until('Boolean(document.querySelector("nav[aria-label=担当者へ移動] select"))','Report navigation ready')
     const meeting = () => js('Array.from(document.querySelectorAll("[data-meeting-open]")).find(e=>!e.disabled).click()')
     const checkpointCount = () => js('Object.keys(localStorage).filter(key=>key.startsWith("hakobi-meeting-since:")).length')

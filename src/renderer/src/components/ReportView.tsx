@@ -57,6 +57,8 @@ import type {
 import { dataInk } from '../lib/theme'
 import { confirmAction } from '../lib/confirm'
 import { mainButtonStyle, segmentButtonStyle } from '../lib/buttonStyles'
+import { attentionSectionOf, attentionSummary, groupByAttention, type AttentionSection } from '../lib/reportAttention'
+import { ReportAttentionRow, type AttentionRowView } from './ReportAttentionRow'
 
 // 定例ミーティング向けの「報告」タブ。
 // 担当者ごとに、タスク・サブタスク・期限・進捗と、期間内の進捗ログ（返信込み）を全文で並べ、
@@ -91,10 +93,14 @@ interface DateRange {
   to: string
 }
 
+const ORDER_LABEL: Record<ReportOrder, string> = { attention: '気になる順', assignee: '担当者順', category: 'カテゴリ順' }
+
 type PeriodPreset = 'thisWeek' | 'lastWeek' | '7' | '14' | '30' | 'custom'
 /** 件数チップを押して絞り込む条件。myNeedsReport は「自分の未報告」の案内から使う */
 type QuickFilter = 'all' | 'needsReport' | 'discussion' | 'onHold' | 'overdue' | 'behind' | 'postponed' | 'myNeedsReport'
 type GroupMode = 'assignee' | 'category'
+/** 画面の並び。気になる順でも、定例モード・Markdown・CSV は担当者順のまとまりを使う */
+type ReportOrder = 'attention' | GroupMode
 type AssigneeFilter = 'all' | 'mine' | 'mineWithSubTasks' | `user:${string}`
 /** list: ToDoリスト（中の項目をチェックして使うタスク）。報告の有無では判定しない */
 type Freshness = 'onHold' | 'fresh' | 'quiet' | 'stale' | 'none' | 'done' | 'notStarted' | 'list'
@@ -209,7 +215,7 @@ function loadPreset(): Exclude<PeriodPreset, 'custom'> {
 }
 
 // タブを開いているあいだだけ覚えるもの（ほかの画面へ行って戻ったときに続きから見られるように）
-const SESSION_KEYS = { quickFilter: 'report.quickFilter', scrollTop: 'report.scrollTop', returnPending: 'report.returnPending' }
+const SESSION_KEYS = { quickFilter: 'report.quickFilter', scrollTop: 'report.scrollTop', returnPending: 'report.returnPending', openRows: 'report.openRows' }
 const QUICK_FILTERS: readonly QuickFilter[] = ['all', 'needsReport', 'discussion', 'onHold', 'overdue', 'behind', 'postponed', 'myNeedsReport']
 
 function loadSessionQuickFilter(): QuickFilter {
@@ -218,6 +224,16 @@ function loadSessionQuickFilter(): QuickFilter {
     return QUICK_FILTERS.includes(stored as QuickFilter) ? stored as QuickFilter : 'all'
   } catch {
     return 'all'
+  }
+}
+
+// 詳細から戻ったときに、開いていた行も開き直す（位置を戻す印より先に読む）
+function loadSessionOpenRows(): Map<string, AttentionSection> {
+  try {
+    if (window.sessionStorage.getItem(SESSION_KEYS.returnPending) !== '1') return new Map()
+    return new Map(JSON.parse(window.sessionStorage.getItem(SESSION_KEYS.openRows) ?? '[]') as Array<[string, AttentionSection]>)
+  } catch {
+    return new Map()
   }
 }
 
@@ -364,6 +380,19 @@ function needsReport(freshness: Freshness): boolean {
 
 function isOverdue(todo: Todo): boolean {
   return todo.status !== 'done' && todo.due_date != null && diffDaysFromToday(todo.due_date) < 0
+}
+
+function sectionOfRow(row: ReportRow): AttentionSection {
+  return attentionSectionOf({
+    status: row.todo.status,
+    isList: Boolean(row.todo.list_mode),
+    hasDate: Boolean(row.todo.start_date || row.todo.due_date),
+    hasOpenDiscussion: row.discussions.length > 0,
+    isOverdue: isOverdue(row.todo),
+    isBehind: row.behind != null,
+    needsReport: needsReport(row.freshness),
+    isNotStarted: row.freshness === 'notStarted'
+  })
 }
 
 function buildRow(
@@ -899,7 +928,14 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
   const settingsUserId = currentUser?.id ?? null
   const [preset, setPreset] = useState<PeriodPreset>(loadPreset)
   const [range, setRange] = useState<DateRange>(() => presetRange(loadPreset()))
-  const [groupMode, setGroupMode] = useState<GroupMode>(() => readStorage(STORAGE_KEYS.groupMode) === 'category' ? 'category' : 'assignee')
+  // 並びを選んだことがない人は「気になる順」で始める。選んだ人は、その並びのまま
+  const [order, setOrder] = useState<ReportOrder>(() => {
+    const stored = readStorage(STORAGE_KEYS.groupMode)
+    return stored === 'category' || stored === 'assignee' ? stored : 'attention'
+  })
+  // 1行表示で開いている行と、開いたときの区分（書いている途中に行が別の見出しへ動かないように留める）
+  const [openRows, setOpenRows] = useState<ReadonlyMap<string, AttentionSection>>(loadSessionOpenRows)
+  const [toggledSections, setToggledSections] = useState<ReadonlySet<AttentionSection>>(() => new Set())
   const [assigneeFilter, setAssigneeFilter] = useState<AssigneeFilter>(() => initialUnreportedAssigneeId ? `user:${initialUnreportedAssigneeId}` : loadAssigneeFilter())
   const [excludeCoAssigned, setExcludeCoAssigned] = useState(() => readStorage(STORAGE_KEYS.excludeCoAssigned) === '1')
   const [quickFilter, setQuickFilter] = useState<QuickFilter>(() => initialUnreportedAssigneeId ? 'needsReport' : loadSessionQuickFilter())
@@ -937,9 +973,12 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
   }, [])
   // タスクを開くときは、戻ってきたら今の位置へ戻せるよう印を付ける
   const openTodoFromReport = useCallback((id: string): void => {
-    try { window.sessionStorage.setItem(SESSION_KEYS.returnPending, '1') } catch { /* 位置は戻せなくてもよい */ }
+    try {
+      window.sessionStorage.setItem(SESSION_KEYS.returnPending, '1')
+      window.sessionStorage.setItem(SESSION_KEYS.openRows, JSON.stringify([...openRows]))
+    } catch { /* 位置は戻せなくてもよい */ }
     onSelectTodo(id)
-  }, [onSelectTodo])
+  }, [onSelectTodo, openRows])
   // 画面を離れるとき（DOM が消える前）に位置を覚える
   useLayoutEffect(() => () => {
     const top = scrollContainerRef.current?.scrollTop ?? lastScrollTopRef.current
@@ -991,7 +1030,8 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
   const requestIdRef = useRef(0)
 
   // デスクトップ版には担当者がいないのでカテゴリ別に固定する
-  const effectiveGroupMode: GroupMode = multiUser ? groupMode : 'category'
+  const effectiveOrder: ReportOrder = !multiUser && order === 'assignee' ? 'category' : order
+  const effectiveGroupMode: GroupMode = !multiUser || order === 'category' ? 'category' : 'assignee'
   const unavailableAssignee = assigneeFilter.startsWith('user:') && !users.some((user) => user.id === assigneeFilter.slice(5))
   const effectiveAssigneeFilter = multiUser && currentUser != null && !unavailableAssignee ? assigneeFilter : 'all'
   const selectedUserId = effectiveAssigneeFilter.startsWith('user:')
@@ -1058,8 +1098,8 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
     writeStorage(STORAGE_KEYS.preset, value)
   }
 
-  const changeGroupMode = (mode: GroupMode): void => {
-    setGroupMode(mode)
+  const changeOrder = (mode: ReportOrder): void => {
+    setOrder(mode)
     writeStorage(STORAGE_KEYS.groupMode, mode)
   }
 
@@ -1220,6 +1260,30 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
     () => groupRows(rows, effectiveGroupMode, users, currentUser?.id ?? null, selectedUserId),
     [currentUser, effectiveGroupMode, rows, selectedUserId, users]
   )
+
+  const attentionSections = useMemo(() => {
+    if (effectiveOrder !== 'attention') return []
+    // 件数のボタンで絞っているときは、理由ごとに分けず1つにまとめる
+    if (effectiveQuickFilter !== 'all') return rows.length > 0 ? [{ key: 'filtered' as const, title: '', folded: false, rows }] : []
+    return groupByAttention(rows, (row) => row.todo.id, sectionOfRow, openRows).map((section) => section.key === 'onHold'
+      ? { ...section, rows: [...section.rows].sort((a, b) => (a.todo.on_hold_since ?? '9999').localeCompare(b.todo.on_hold_since ?? '9999')) }
+      : section)
+  }, [effectiveOrder, effectiveQuickFilter, openRows, rows])
+  const attention = useMemo(() => attentionSummary(baseRows.map(sectionOfRow)), [baseRows])
+  const toggleRow = (row: ReportRow): void => {
+    setOpenRows((previous) => {
+      const next = new Map(previous)
+      if (!next.delete(row.todo.id)) next.set(row.todo.id, sectionOfRow(row))
+      return next
+    })
+  }
+  const toggleSection = (key: AttentionSection): void => {
+    setToggledSections((previous) => {
+      const next = new Set(previous)
+      if (!next.delete(key)) next.add(key)
+      return next
+    })
+  }
 
   // 担当者別ではカテゴリ、カテゴリ別では担当者で小見出しを作る。カテゴリ別で一人に絞っているときは分けても同じなので分けない
   const subGroupMode: SubGroupMode | null = !settings.splitSubGroups
@@ -1493,9 +1557,9 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
       periodFrom={range.from}
       periodTo={range.to}
       groupMode={effectiveGroupMode}
-      subGroupMode={subGroupMode}
+      subGroupMode={effectiveOrder === 'attention' && !inMeeting ? null : subGroupMode}
       subTaskMode={settings.subTaskMode}
-      showAssignee={selectedUserId != null}
+      showAssignee={selectedUserId != null || (effectiveOrder === 'attention' && !inMeeting)}
       multiUser={multiUser}
       isMine={currentUser != null && isMyTask(row.todo, row.subTasks, currentUser.id)}
       showOnTrackHelper={!inMeeting}
@@ -1503,6 +1567,53 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
       actions={actions}
     />
   )
+
+  const rowView = (row: ReportRow, withAssignee: boolean): AttentionRowView => {
+    const { todo } = row
+    const topic = row.discussions[0] ?? row.notes[0]
+    const listText = todo.list_mode ? listProgressText(row, range) : ''
+    const reasons = [
+      row.discussions.length > 0 ? '要相談' : null,
+      isOverdue(todo) ? `${-diffDaysFromToday(todo.due_date!)}日超過` : null,
+      row.behind ? behindDaysLabel(row.behind.days) : null,
+      needsReport(row.freshness) || row.freshness === 'onHold' ? freshnessText(row) : null,
+      dueChangeText(row)
+    ].filter((text): text is string => text != null)
+    return {
+      title: todo.title,
+      assignee: withAssignee && multiUser ? { name: todo.assignee_name ?? '担当なし', color: todo.assignee_color } : null,
+      reasons,
+      due: todo.status === 'done' ? '完了' : todo.due_date ? `期限 ${formatShortDate(todo.due_date)}` : '期限なし',
+      dueColor: todo.status === 'done' ? undefined : getDueDateColor(todo.due_date),
+      progress: todo.list_mode ? '' : `${todo.progress}%`,
+      progressDelta: todo.list_mode || row.progressStart === null || row.progressStart === todo.progress ? null : `${todo.progress > row.progressStart ? '+' : ''}${todo.progress - row.progressStart}`,
+      progressDeltaColor: progressDeltaColor(row, todo.progress),
+      latest: topic
+        ? { text: topic.body.trim().split('\n')[0], meta: `${getAuthorName(topic.author_name)} ${formatShortDate(isoToDateKey(topic.created_at))}` }
+        : listText ? { text: listText.split('\n')[0], meta: '' } : null
+    }
+  }
+  const renderRow = (row: ReportRow, withAssignee: boolean): React.JSX.Element => (
+    <ReportAttentionRow
+      key={row.todo.id}
+      view={rowView(row, withAssignee)}
+      open={openRows.has(row.todo.id)}
+      narrow={compactHeader}
+      onToggle={() => toggleRow(row)}
+      onSelect={() => openTodoFromReport(row.todo.id)}
+    >
+      {renderCard(row)}
+    </ReportAttentionRow>
+  )
+  // 担当者順・カテゴリ順でも、この期間に話すことがないタスク（完了・これから・日付なし）は1行にする
+  const renderCardOrRow = (row: ReportRow): React.JSX.Element => {
+    const section = openRows.get(row.todo.id) ?? sectionOfRow(row)
+    const quietSection = section === 'done' || section === 'upcoming' || (section === 'undated' && !row.todo.list_mode)
+    // 1行から開いた行は、中で報告を書いても閉じるまで1行の形に留める（入力が消えないように）
+    return quietSection && (openRows.has(row.todo.id) || (row.notes.length === 0 && row.dueChanges.length === 0))
+      ? renderRow(row, effectiveGroupMode === 'category')
+      : renderCard(row)
+  }
 
   // 定例モードで見せるまとまりと、その中身（要相談 → タスクのカード）
   const meetingGroups: MeetingGroup[] = groups.map((group) => {
@@ -1617,7 +1728,7 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
               >
                 {headerExpanded ? '期間・表示を閉じる ▴' : `${[
                   PRESETS.find((item) => item.value === preset)?.label ?? '期間指定',
-                  effectiveGroupMode === 'assignee' ? '担当者別' : 'カテゴリ別',
+                  ORDER_LABEL[effectiveOrder],
                   // 担当を絞っているときは、畳んでいても誰の分かを見せる（全員分を見ているつもりにならないように）
                   effectiveAssigneeFilter === 'all' ? null
                     : effectiveAssigneeFilter === 'mine' || effectiveAssigneeFilter === 'mineWithSubTasks' ? '自分の担当'
@@ -1702,12 +1813,11 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
-            {multiUser && (
-              <div style={groupStyle} role="group" aria-label="まとめ方">
-                <button onClick={() => changeGroupMode('assignee')} aria-pressed={groupMode === 'assignee'} style={chipStyle(groupMode === 'assignee')}>担当者別</button>
-                <button onClick={() => changeGroupMode('category')} aria-pressed={groupMode === 'category'} style={chipStyle(groupMode === 'category')}>カテゴリ別</button>
-              </div>
-            )}
+            <div style={groupStyle} role="group" aria-label="並び">
+              {(multiUser ? ['attention', 'assignee', 'category'] as const : ['attention', 'category'] as const).map((value) => (
+                <button key={value} onClick={() => changeOrder(value)} aria-pressed={effectiveOrder === value} title={value === 'attention' ? '相談・期限超過・遅れ・報告なしの順に、1件を1行で並べます。行を押すと全文が開きます' : undefined} style={chipStyle(effectiveOrder === value)}>{ORDER_LABEL[value]}</button>
+              ))}
+            </div>
             {multiUser && currentUser && (
               <label style={checkboxLabelStyle}>
                 報告の担当
@@ -1792,7 +1902,13 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
                 </button>
               )
             })}
-            {(!compactHeader || headerExpanded) && (
+            {loaded && effectiveOrder === 'attention' && (
+              // 1件を、いちばん重い理由で1回だけ数える（左のボタンは、当てはまる数なので合計が違う）
+              <span role="status" title="1件を、いちばん重い理由で1回だけ数えています。左の件数のボタンは当てはまる数なので、数が違うことがあります" style={{ fontSize: 'var(--font-note)', color: 'var(--slate-300)', marginLeft: 4 }}>
+                {attention.count > 0 ? <>確かめたいタスク <strong>{attention.count}件</strong>（{attention.text}）</> : '確かめたいタスクはありません'}
+              </span>
+            )}
+            {effectiveOrder !== 'attention' && (!compactHeader || headerExpanded) && (
               <span style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', marginLeft: 4 }}>
                 {loaded ? `期間内に報告あり ${reportedCount}件 ・ 進捗ログ ${noteCount}件` : loadError ? 'この期間の件数は未取得です' : 'この期間の報告を取得しています'}
               </span>
@@ -1809,7 +1925,7 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
           {loaded && multiUser && currentUserId && myNeedsReportCount === 0 && myTaskCount > 0 && effectiveQuickFilter !== 'myNeedsReport' && (
             <div role="status" style={myDoneStyle}>
               <span>✓ この期間の自分の報告は済んでいます（担当 {myTaskCount}件）</span>
-              {effectiveGroupMode === 'assignee' && groups.some((group) => group.key === currentUserId) && (
+              {effectiveOrder === 'assignee' && groups.some((group) => group.key === currentUserId) && (
                 <button onClick={() => jumpToGroup(currentUserId)} style={{ ...secondaryButtonStyle, marginLeft: 'auto' }}>自分の欄へ</button>
               )}
             </div>
@@ -1821,7 +1937,7 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
             </div>
           )}
 
-          {loaded && (groups.length > 1 || visibleSubGroupKeys.length > 1) && (
+          {loaded && effectiveOrder !== 'attention' && (groups.length > 1 || visibleSubGroupKeys.length > 1) && (
             <nav aria-label={effectiveGroupMode === 'assignee' ? '担当者へ移動' : 'カテゴリへ移動'} style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               {groups.length > 1 && <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--font-control)', color: 'var(--text-subtle)' }}>
                 {effectiveGroupMode === 'assignee' ? '担当者へ移動' : 'カテゴリへ移動'}
@@ -1890,7 +2006,27 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
           />
         )}
 
-        {loaded && groups.map((group) => {
+        {loaded && attentionSections.map((section) => {
+          const title = section.key === 'filtered' ? quickFilterChips.find((chip) => chip.value === effectiveQuickFilter)?.label ?? '自分の未報告' : section.title
+          const sectionOpen = section.key === 'filtered' || section.folded === toggledSections.has(section.key)
+          return (
+            <section key={section.key} aria-label={`${title}（${section.rows.length}件）`}>
+              <h2 style={{ margin: 0, borderBottom: '1px solid var(--slate-700)', fontSize: 'var(--font-control)', fontWeight: 700, color: 'var(--slate-100)' }}>
+                {section.key === 'filtered'
+                  ? <span style={{ display: 'block', padding: '6px 4px' }}>{title} <span style={{ color: 'var(--slate-400)', fontWeight: 400 }}>{section.rows.length}件</span></span>
+                  : (
+                    <button type="button" onClick={() => toggleSection(section.key as AttentionSection)} aria-expanded={sectionOpen} style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', padding: '6px 4px', border: 'none', background: 'transparent', color: 'inherit', font: 'inherit', cursor: 'pointer', textAlign: 'left' }}>
+                      <span aria-hidden="true" style={{ width: 18, textAlign: 'center', color: 'var(--slate-400)' }}>{sectionOpen ? '▾' : '▸'}</span>
+                      {title}<span style={{ color: 'var(--slate-400)', fontWeight: 400 }}>{section.rows.length}件</span>
+                    </button>
+                  )}
+              </h2>
+              {sectionOpen && section.rows.map((row) => renderRow(row, true))}
+            </section>
+          )
+        })}
+
+        {loaded && effectiveOrder !== 'attention' && groups.map((group) => {
           const groupNeeds = group.rows.filter((row) => needsReport(row.freshness)).length
           const groupReported = group.rows.filter((row) => row.reportedInPeriod).length
           const groupDiscussions = group.rows
@@ -1933,7 +2069,7 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
                   ))}
                 </div>
               )}
-              {!collapsed && !subGroupMode && group.rows.map((row) => renderCard(row))}
+              {!collapsed && !subGroupMode && group.rows.map(renderCardOrRow)}
               {!collapsed && subGroupMode && subGroupRows(group.rows, subGroupMode, categories, users).map((subGroup) => {
                 const subCollapsed = collapsedSubGroupSet.has(subGroup.key)
                 const subNeeds = subGroup.rows.filter((row) => needsReport(row.freshness)).length
@@ -1958,7 +2094,7 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
                       {subNeeds > 0 && <span style={{ fontSize: 'var(--font-caption)', color: 'var(--amber-200)', fontWeight: 700 }}>報告なし {subNeeds}</span>}
                       {subDiscussions > 0 && <span style={{ fontSize: 'var(--font-caption)', color: 'var(--c-d6b38a)' }}>要相談 {subDiscussions}</span>}
                     </div>
-                    {!subCollapsed && subGroup.rows.map((row) => renderCard(row))}
+                    {!subCollapsed && subGroup.rows.map(renderCardOrRow)}
                   </div>
                 )
               })}
