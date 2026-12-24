@@ -1,5 +1,6 @@
 import { runBatch, type BatchRequest, type BatchPreview } from '../../server/src/shared/batch'
 import { resetRecurringSteps, applyStepDecision, installSteps } from '../../server/src/shared/steps'
+import { installTweets } from '../../server/src/shared/tweets'
 export interface DesktopDownloadStat {
   version: string
   downloadCount: number
@@ -40,6 +41,7 @@ export function switchDatabase(dir: string, commit?: () => void): void {
     migrateDb()
     installTodoRecurrenceConstraint(db)
     installSteps(db)
+    installTweets(db, { users: false })
     insertDefaultSettings()
     commit?.()
   } catch (error) {
@@ -2395,6 +2397,8 @@ export interface UserNotification {
   todo_title: string | null
   progress_note_id: string | null
   progress_comment_id: string | null
+  /** つぶやき、またはつぶやきへの返信 */
+  tweet_id: string | null
   title: string
   body: string
   created_at: string

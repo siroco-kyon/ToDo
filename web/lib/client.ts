@@ -413,6 +413,12 @@ export const api: Api = {
   progressNoteCommentDelete: (id) => del<ProgressNote>(`/progress-note-comments/${id}`),
   progressNoteReactionToggle: (noteId, emoji) => post<ProgressNote>(`/progress-notes/${noteId}/reactions`, { emoji }),
   progressNoteCommentReactionToggle: (commentId, emoji) => post<ProgressNote>(`/progress-note-comments/${commentId}/reactions`, { emoji }),
+  tweetGetTimeline: (from, to) => get('/tweets', { from, to }),
+  tweetGet: (id) => get(`/tweets/${id}`),
+  tweetCreate: (body, parentId) => post('/tweets', { body, parentId: parentId ?? null }),
+  tweetUpdate: (id, body) => put(`/tweets/${id}`, { body }),
+  tweetDelete: (id) => del(`/tweets/${id}`),
+  tweetReactionToggle: (id, emoji) => post(`/tweets/${id}/reactions`, { emoji }),
   progressDigestGet: (query: ProgressDigestQuery) =>
     get<ProgressDigest>('/progress-digest', {
       from: query.from,

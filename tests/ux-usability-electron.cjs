@@ -169,6 +169,61 @@ async function runElectron() {
     await click('投稿')
     await until('document.body.innerText.includes("進捗ログを投稿しました")','Post retry')
     assert.equal((await js('window.api.progressNoteGetByRange("2000-01-01","2100-12-31")')).filter(n=>n.body==='送信しても残す本文').length,1,'Retry posts exactly once')
+    // つぶやき: タスクを選ばずに書ける。失敗しても文は残る
+    const tweetBox = 'document.querySelector("main textarea[aria-label=つぶやき]")'
+    await js('window.originalTweet=window.api.tweetCreate;window.api.tweetCreate=async()=>{throw new Error("UXつぶやき失敗")};(()=>{const i='+tweetBox+';i.focus();Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(i,"散歩が気持ちいい");i.dispatchEvent(new Event("input",{bubbles:true}));})();void 0')
+    await delay(50)
+    await click('つぶやく')
+    await until('document.body.innerText.includes("UXつぶやき失敗")','Tweet failure explained')
+    assert.equal(await js(tweetBox+'.value'),'散歩が気持ちいい','An unsent tweet stays in the box')
+    await js('window.api.tweetCreate=window.originalTweet;void 0')
+    await click('つぶやく')
+    await until('Boolean(document.querySelector("main article")?.innerText.includes("散歩が気持ちいい"))&&'+tweetBox+'.value===""','Tweet appears first')
+    // 隠すと、つぶやく欄ごと消える。隠していても、返信の通知から開いたときはその返信が見える
+    const tweetToggle = 'Array.from(document.querySelectorAll("main label")).find(e=>e.textContent.trim()==="つぶやきも表示").querySelector("input")'
+    await js(tweetToggle+'.click();void 0')
+    await until('!'+tweetBox+'&&!document.querySelector("main").innerText.includes("散歩が気持ちいい")','Hidden tweets leave no box behind')
+    const tweet = await js('(async()=>{await window.api.userCreate({username:"ux_member",display_name:"UX同僚",password:'+JSON.stringify(fixture.password)+',role:"member"});return (await window.api.tweetGetTimeline("2000-01-01","2100-12-31"))[0]})()')
+    const post = (route, body, cookie) => fetch(fixture.origin+'/api'+route,{method:'POST',headers:{'Content-Type':'application/json',...(cookie?{Cookie:cookie}:{})},body:JSON.stringify(body)})
+    const login = await post('/auth/login',{username:'ux_member',password:fixture.password})
+    assert.equal((await post('/tweets',{body:'わたしも歩きます',parentId:tweet.id},login.headers.getSetCookie()[0].split(';')[0])).status,200)
+    const bell = 'Array.from(document.querySelectorAll("button")).find(b=>/^通知\\s*[1-9]/.test(b.textContent))'
+    await until('Boolean('+bell+')','Reply raises the unread count')
+    await js(bell+'.click();void 0')
+    const replyNotice = 'Array.from(document.querySelectorAll("button")).find(b=>b.textContent.includes("つぶやきに返信がありました"))'
+    await until('Boolean('+replyNotice+')','Reply notification listed')
+    await js(replyNotice+'.click();void 0')
+    await until('document.querySelector("main").innerText.includes("わたしも歩きます")&&'+tweetToggle+'.checked','Notification opens the reply')
+    assert.equal(await js('Object.keys(localStorage).some(key=>key.startsWith("progressTimeline.showTweets:")&&localStorage.getItem(key)==="0")'),true,'Opening a notification keeps the setting')
+    // 通知から開いた場所は、進捗タブを離れたら忘れる。隠す設定は、戻っても再読み込みしても保たれる
+    const openTab = (label) => js('Array.from(document.querySelectorAll("[role=tab]")).find(t=>t.textContent.trim().startsWith('+JSON.stringify(label)+')).click();void 0')
+    await openTab('カンバン')
+    await until('!document.querySelector("main article")&&Boolean(document.querySelector("button[aria-label=未着手にタスクを追加]"))','Left the progress tab')
+    await openTab('進捗')
+    await until('Boolean(document.querySelector("main details textarea"))','Progress tab again')
+    await delay(200)
+    assert.equal(await js(tweetToggle+'.checked'),false,'Returning does not reopen the notification')
+    await main.loadURL(fixture.origin+'/?view=progress')
+    await until('Boolean(document.querySelector("main details textarea"))&&!'+tweetToggle+'.checked','The hidden setting survives a reload')
+    // 広げた欄はフォーカスが外れても縮まない（下のボタンがずれて、1回目のクリックが届かなくなるため）
+    await js(tweetToggle+'.click();void 0')
+    await until('Boolean('+tweetBox+')','The box is back')
+    // 見えない窓ではフォーカスの出来事が起きないので、直接送る
+    await js(tweetBox+'.dispatchEvent(new FocusEvent("focusin",{bubbles:true}));void 0')
+    await until(tweetBox+'.rows===3','Focus opens the box')
+    await js(tweetBox+'.dispatchEvent(new FocusEvent("focusout",{bubbles:true}));void 0')
+    await delay(100)
+    assert.equal(await js(tweetBox+'.rows'),3,'Leaving the box must not move the rows below it')
+    // 送信中に別のタブへ移っても、送り終えた文は書きかけとして残らない
+    await js('window.originalTweet=window.api.tweetCreate;window.api.tweetCreate=async(body)=>{await new Promise(r=>setTimeout(r,400));return window.originalTweet(body)};(()=>{const i='+tweetBox+';Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(i,"離れる前に送る");i.dispatchEvent(new Event("input",{bubbles:true}));})();void 0')
+    await delay(50)
+    await click('つぶやく')
+    await openTab('カンバン')
+    await until('window.api.tweetGetTimeline("2000-01-01","2100-12-31").then(rows=>rows.some(row=>row.body==="離れる前に送る"))','The post finishes on another tab')
+    await openTab('進捗')
+    await until('Boolean('+tweetBox+')&&document.querySelector("main").innerText.includes("離れる前に送る")','The post is listed')
+    assert.equal(await js(tweetBox+'.value'),'','A sent post must not stay as a draft')
+    await js('window.api.tweetCreate=window.originalTweet;void 0')
     // まとめて報告: 書いた行だけを送り、応答が途切れた行は送り直しても二重に載らない。書きかけは残る
     await js('(async()=>{const me=(await window.api.authGetCurrentUser()).id;const d=new Date();d.setDate(d.getDate()-5);const start=d.toISOString().slice(0,10);window.batchTasks=[];for(const title of ["まとめA","まとめB","まとめC"])window.batchTasks.push(await window.api.todoCreate({title,status:"active",assignee_id:me,start_date:start}))})()')
     const batchIds = await js('window.batchTasks.map(t=>t.id)')
@@ -182,6 +237,7 @@ async function runElectron() {
     // 前の手順で選んだ「先週」には今日が入らないので、直近7日に戻す（今日を含まない期間では出さない）
     await js('localStorage.setItem("report.periodPreset","7");void 0')
     await openBatch()
+    assert.equal(await js('document.querySelector("main").innerText.includes("散歩が気持ちいい")'),false,'Tweets stay out of the report')
     await batchType(batchIds[0],'まとめAの報告')
     await batchType(batchIds[1],'まとめBの報告')
     await openBatch()

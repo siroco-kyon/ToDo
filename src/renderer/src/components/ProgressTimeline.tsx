@@ -1,13 +1,16 @@
 import { LinkedText } from './LinkedText'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { ProgressNote, ProgressNoteComment, PublicUser, Todo } from '../types'
+import type { ProgressNoteComment, PublicUser, Todo } from '../types'
 import { ReactionBar, countReactions } from './LikeButton'
+import { LineIcon } from './LineIcon'
 import { MentionTextarea } from './MentionTextarea'
+import { TweetComposer } from './TweetComposer'
 import { ON_TRACK_NOTE, ProgressNoteHelpers, cleanProgressNote, withProgressNoteTemplate } from './ProgressNoteHelpers'
 import { isAddressedToUser, isUnseen, noteHasUnseen, readProgressSeenAt, writeProgressSeenAt } from '../lib/progressActivity'
 import { serverNow } from '../lib/serverClock'
 import { NoteMenu, discussionBadgeStyle } from './ProgressNoteThread'
-import { subscribeProgressDraftChanges } from '../lib/legacyProgressDrafts'
+import { fromTweet, isTweet, loadTimeline, readShowTweets, timelineApi, writeShowTweets, type TimelineItem } from '../lib/timelineItems'
+import { useStoredDrafts } from '../hooks/useStoredDrafts'
 import { dataInk } from '../lib/theme'
 import { taskOptionLabel } from '../lib/taskLabel'
 
@@ -18,6 +21,8 @@ export interface ProgressTimelineFocusTarget {
   todoId?: string | null
   noteId?: string | null
   commentId?: string | null
+  /** つぶやき、またはつぶやきへの返信 */
+  tweetId?: string | null
   nonce: number
 }
 
@@ -35,7 +40,7 @@ interface Props {
 const NO_HIDDEN_TODOS = new Set<string>()
 type SortMode = 'newest' | 'oldest' | 'todo' | 'category' | 'author'
 /** 件数チップで絞り込む条件 */
-type TimelineFilter = 'all' | 'unseen' | 'mine' | 'myTasks' | 'discussion' | 'noReaction'
+type TimelineFilter = 'all' | 'unseen' | 'mine' | 'myTasks' | 'tweets' | 'discussion' | 'noReaction'
 interface TimelineRange {
   from: string
   to: string
@@ -78,17 +83,21 @@ function noteReplyButtonId(noteId: string): string {
   return `progress-note-reply-${noteId}`
 }
 
-function compareNewest(a: ProgressNote, b: ProgressNote): number {
+const kindLabel = (note: TimelineItem): string => isTweet(note) ? 'つぶやき' : '進捗ログ'
+
+function compareNewest(a: TimelineItem, b: TimelineItem): number {
   return b.last_activity_at.localeCompare(a.last_activity_at)
     || b.created_at.localeCompare(a.created_at)
     || a.id.localeCompare(b.id)
 }
 
-function sortNotes(notes: ProgressNote[], mode: SortMode): ProgressNote[] {
+function sortNotes(notes: TimelineItem[], mode: SortMode): TimelineItem[] {
   const sorted = notes.slice()
+  // つぶやきはタスクもカテゴリもないので、タスク別・カテゴリ別では最後にまとめる
+  const tweetsLast = (a: TimelineItem, b: TimelineItem): number => Number(isTweet(a)) - Number(isTweet(b))
   if (mode === 'oldest') return sorted.sort((a, b) => -compareNewest(a, b))
-  if (mode === 'todo') return sorted.sort((a, b) => a.todo_title.localeCompare(b.todo_title, 'ja') || compareNewest(a, b))
-  if (mode === 'category') return sorted.sort((a, b) => (a.category_name ?? '').localeCompare(b.category_name ?? '', 'ja') || compareNewest(a, b))
+  if (mode === 'todo') return sorted.sort((a, b) => tweetsLast(a, b) || (a.todo_title ?? '').localeCompare(b.todo_title ?? '', 'ja') || compareNewest(a, b))
+  if (mode === 'category') return sorted.sort((a, b) => tweetsLast(a, b) || (a.category_name ?? '').localeCompare(b.category_name ?? '', 'ja') || compareNewest(a, b))
   if (mode === 'author') return sorted.sort((a, b) => getAuthorName(a.author_name).localeCompare(getAuthorName(b.author_name), 'ja') || compareNewest(a, b))
   return sorted.sort(compareNewest)
 }
@@ -147,7 +156,7 @@ function formatDateTime(iso: string): string {
   return `${date.getMonth() + 1}/${date.getDate()} ${formatTime(iso)}`
 }
 
-function patchNote(notes: ProgressNote[], updated: ProgressNote): ProgressNote[] {
+function patchNote(notes: TimelineItem[], updated: TimelineItem): TimelineItem[] {
   const normalized = normalizeNote(updated)
   return notes.map((note) => note.id === normalized.id ? normalized : note)
 }
@@ -160,7 +169,7 @@ function normalizeComment(comment: ProgressNoteComment): ProgressNoteComment {
   }
 }
 
-function normalizeNote(note: ProgressNote): ProgressNote {
+function normalizeNote(note: TimelineItem): TimelineItem {
   return {
     ...note,
     comments: (note.comments ?? []).map(normalizeComment),
@@ -196,30 +205,9 @@ function commentElementId(id: string): string {
   return `progress-comment-${id}`
 }
 
-function readDrafts(key: string): Record<string, string> {
-  try {
-    const parsed = JSON.parse(window.localStorage.getItem(key) ?? '{}') as unknown
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, string> : {}
-  } catch { return {} }
-}
-
-function useStoredDrafts(key: string): [Record<string, string>, React.Dispatch<React.SetStateAction<Record<string, string>>>] {
-  const [state, setState] = useState(() => ({ key, values: readDrafts(key) }))
-  useEffect(() => { setState((value) => value.key === key ? value : { key, values: readDrafts(key) }) }, [key])
-  useEffect(() => subscribeProgressDraftChanges(key, () => setState({ key, values: readDrafts(key) })), [key])
-  useEffect(() => { window.localStorage.setItem(state.key, JSON.stringify(state.values)) }, [state])
-  const update: React.Dispatch<React.SetStateAction<Record<string, string>>> = (value) => {
-    setState((previous) => {
-      const source = previous.key === key ? previous.values : readDrafts(key)
-      return { key, values: typeof value === 'function' ? value(source) : value }
-    })
-  }
-  return [state.key === key ? state.values : {}, update]
-}
-
 export function ProgressTimeline({ todos, users = [], currentUser = null, focusTarget = null, onSelectTodo, onShowToast, hiddenTodoIds = NO_HIDDEN_TODOS }: Props): React.JSX.Element {
   const [range, setRange] = useState<TimelineRange>(getWeekRange)
-  const [notes, setNotes] = useState<ProgressNote[]>([])
+  const [notes, setNotes] = useState<TimelineItem[]>([])
   const [sortMode, setSortMode] = useState<SortMode>(loadSortMode)
   const [selectedAuthorId, setSelectedAuthorId] = useState('')
   const [loading, setLoading] = useState(false)
@@ -239,9 +227,13 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
   // 前回このタブを見た時刻。表示中は固定し、それより後にほかの人が書いたものに「新着」を付ける。
   // 開いた時点と離れる時点で今の時刻（サーバーの時計）を覚えるので、次に開いたときは新しい分だけが新着になる
   const userId = currentUser?.id ?? null
-  const [seenBefore] = useState<string | null>(() => userId ? readProgressSeenAt(userId) : null)
+  const [seenBefore, setSeenBefore] = useState<string | null>(() => userId ? readProgressSeenAt(userId) : null)
+  const [showTweets, setShowTweets] = useState(() => readShowTweets(userId))
   useEffect(() => {
     if (!userId) return undefined
+    // 進捗タブで再読み込みしたときは、利用者があとから届く。届いたら、その人の「前回見た時刻」と設定を読む
+    setSeenBefore((previous) => previous ?? readProgressSeenAt(userId))
+    setShowTweets(readShowTweets(userId))
     const markSeen = (): void => { writeProgressSeenAt(userId, new Date(serverNow()).toISOString()) }
     markSeen()
     return markSeen
@@ -311,7 +303,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
     const seq = ++loadSeqRef.current
     if (mode === 'initial') setLoading(true)
     try {
-      const loaded = await window.api.progressNoteGetTimeline(range.from, range.to)
+      const loaded = await loadTimeline(range.from, range.to, showTweets)
       if (seq !== loadSeqRef.current) return
       setNotes(loaded.map(normalizeNote))
     } catch (error) {
@@ -321,7 +313,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
     } finally {
       if (mode === 'initial') setLoading(false)
     }
-  }, [onShowToast, range.from, range.to])
+  }, [onShowToast, range.from, range.to, showTweets])
 
   useEffect(() => {
     void load('initial')
@@ -332,7 +324,26 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
     let cancelled = false
     const focus = async (): Promise<void> => {
       let date = focusTarget.date
-      if (focusTarget.todoId && focusTarget.noteId) {
+      let noteId = focusTarget.noteId ?? null
+      let commentId = focusTarget.commentId ?? null
+      if (focusTarget.tweetId) {
+        noteId = focusTarget.tweetId
+        try {
+          const tweet = await window.api.tweetGet(focusTarget.tweetId)
+          if (cancelled) return
+          if (!tweet) {
+            onShowToast('このつぶやきは削除されています', 'error')
+            return
+          }
+          date = getDateKeyFromIso(tweet.last_activity_at)
+          noteId = tweet.id
+          commentId = tweet.id === focusTarget.tweetId ? null : focusTarget.tweetId
+        } catch {
+          // 取得できない場合は通知の日時で開く。
+        }
+        // つぶやきを隠している人にも、通知から開いたときは出す（隠す設定は変えない）
+        if (!cancelled) setShowTweets(true)
+      } else if (focusTarget.todoId && focusTarget.noteId) {
         try {
           const taskNotes = await window.api.progressNoteGetByTodo(focusTarget.todoId)
           const note = taskNotes.find((item) => item.id === focusTarget.noteId)
@@ -347,12 +358,12 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
       setSelectedAuthorId('')
       // 通知から開いた投稿が件数チップで隠れないようにする
       setTimelineFilter('all')
-      setFocusedNoteId(focusTarget.noteId ?? null)
-      setFocusedCommentId(focusTarget.commentId ?? null)
+      setFocusedNoteId(noteId)
+      setFocusedCommentId(commentId)
     }
     void focus()
     return () => { cancelled = true }
-  }, [focusTarget])
+  }, [focusTarget, onShowToast])
 
   useEffect(() => {
     if (loading) return
@@ -381,7 +392,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
     return () => unsubscribe()
   }, [load])
 
-  const canModifyNote = (note: ProgressNote): boolean =>
+  const canModifyNote = (note: TimelineItem): boolean =>
     currentUser == null || note.user_id === currentUser.id
 
   const canModifyComment = (comment: ProgressNoteComment): boolean =>
@@ -415,41 +426,38 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
     }
   }
 
-  const handleUpdateNote = async (noteId: string): Promise<void> => {
+  const handleUpdateNote = async (note: TimelineItem): Promise<void> => {
     const body = editingNoteDraft.trim()
     if (!body) return
     try {
-      const updated = await window.api.progressNoteUpdate(noteId, body)
+      const updated = await timelineApi.update(note, body)
       setNotes((previous) => patchNote(previous, updated))
       setEditingNoteId(null)
     } catch (error) {
-      onShowToast(error instanceof Error ? error.message : '進捗ログを更新できませんでした', 'error')
+      onShowToast(error instanceof Error ? error.message : `${kindLabel(note)}を更新できませんでした`, 'error')
     }
   }
 
-  const handleDeleteNote = async (noteId: string): Promise<void> => {
-    if (!(await confirmAction('この進捗ログを削除しますか？\n付いている返信も一緒に削除されます。元に戻せません。', { confirmLabel: '削除する', danger: true }))) return
+  const handleDeleteNote = async (note: TimelineItem): Promise<void> => {
+    if (!(await confirmAction(`この${kindLabel(note)}を削除しますか？\n付いている返信も一緒に削除されます。元に戻せません。`, { confirmLabel: '削除する', danger: true }))) return
     try {
-      await window.api.progressNoteDelete(noteId)
-      setNotes((previous) => previous.filter((note) => note.id !== noteId))
+      await timelineApi.remove(note)
+      setNotes((previous) => previous.filter((item) => item.id !== note.id))
     } catch (error) {
-      onShowToast(error instanceof Error ? error.message : '進捗ログを削除できませんでした', 'error')
+      onShowToast(error instanceof Error ? error.message : `${kindLabel(note)}を削除できませんでした`, 'error')
     }
   }
 
   // 送信中のリアクション（対象と絵文字）。連打で toggle が交錯しないようガードする
   const pendingReactionsRef = useRef<Set<string>>(new Set())
 
-  const toggleReactionGuarded = async (
-    id: string,
-    emoji: string,
-    action: (id: string, emoji: string) => Promise<ProgressNote>
-  ): Promise<void> => {
+  /** id は投稿か、その返信 */
+  const handleToggleReaction = async (note: TimelineItem, id: string, emoji: string): Promise<void> => {
     const key = `${id}:${emoji}`
     if (pendingReactionsRef.current.has(key)) return
     pendingReactionsRef.current.add(key)
     try {
-      const updated = await action(id, emoji)
+      const updated = await timelineApi.react(note, id, emoji)
       setNotes((previous) => patchNote(previous, updated))
     } catch (error) {
       onShowToast(error instanceof Error ? error.message : 'リアクションを更新できませんでした', 'error')
@@ -457,12 +465,6 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
       pendingReactionsRef.current.delete(key)
     }
   }
-
-  const handleToggleReaction = (noteId: string, emoji: string): Promise<void> =>
-    toggleReactionGuarded(noteId, emoji, (id, value) => window.api.progressNoteReactionToggle(id, value))
-
-  const handleToggleCommentReaction = (commentId: string, emoji: string): Promise<void> =>
-    toggleReactionGuarded(commentId, emoji, (id, value) => window.api.progressNoteCommentReactionToggle(id, value))
 
   const handleToggleDiscussion = async (noteId: string, value: boolean): Promise<void> => {
     const key = `discussion:${noteId}`
@@ -479,24 +481,24 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
     }
   }
 
-  const handleCreateComment = async (noteId: string, parentCommentId: string | null = null): Promise<void> => {
-    const key = draftKey(noteId, parentCommentId)
+  const handleCreateComment = async (note: TimelineItem, parentCommentId: string | null = null): Promise<void> => {
+    const key = draftKey(note.id, parentCommentId)
     const body = (commentDrafts[key] ?? '').trim()
     if (!body || pendingRepliesRef.current.has(key)) return
 
     pendingRepliesRef.current.add(key)
     setPendingReplies(new Set(pendingRepliesRef.current))
     try {
-      const updated = await window.api.progressNoteCommentCreate(noteId, body, parentCommentId)
+      const updated = await timelineApi.reply(note, body, parentCommentId)
       setNotes((previous) => patchNote(previous, updated))
       setCommentDrafts((previous) => ({ ...previous, [key]: '' }))
       if (parentCommentId) setReplyingToCommentId(null)
       else setCommentingOnNoteId(null)
       // 新しい順では返信した投稿が先頭へ移るので、見失わないようにその投稿へ移る。
       // フォーカスもその投稿の「返信」へ戻す（入力欄が消えて、ページの先頭へ飛ばないように）
-      setFocusedNoteId(noteId)
+      setFocusedNoteId(note.id)
       onShowToast('返信を送信しました')
-      window.setTimeout(() => document.getElementById(noteReplyButtonId(noteId))?.focus({ preventScroll: true }), 0)
+      window.setTimeout(() => document.getElementById(noteReplyButtonId(note.id))?.focus({ preventScroll: true }), 0)
     } catch (error) {
       onShowToast(error instanceof Error ? error.message : '返信を追加できませんでした', 'error')
     } finally {
@@ -505,11 +507,11 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
     }
   }
 
-  const handleUpdateComment = async (commentId: string): Promise<void> => {
+  const handleUpdateComment = async (note: TimelineItem, commentId: string): Promise<void> => {
     const body = editingCommentDraft.trim()
     if (!body) return
     try {
-      const updated = await window.api.progressNoteCommentUpdate(commentId, body)
+      const updated = await timelineApi.updateReply(note, commentId, body)
       setNotes((previous) => patchNote(previous, updated))
       setEditingCommentId(null)
     } catch (error) {
@@ -517,10 +519,10 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
     }
   }
 
-  const handleDeleteComment = async (commentId: string): Promise<void> => {
+  const handleDeleteComment = async (note: TimelineItem, commentId: string): Promise<void> => {
     if (!(await confirmAction('この返信と、その返信への返信を削除しますか？\n元に戻せません。', { confirmLabel: '削除する', danger: true }))) return
     try {
-      const updated = await window.api.progressNoteCommentDelete(commentId)
+      const updated = await timelineApi.removeReply(note, commentId)
       setNotes((previous) => patchNote(previous, updated))
     } catch (error) {
       onShowToast(error instanceof Error ? error.message : '返信を削除できませんでした', 'error')
@@ -533,7 +535,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
     () => sortNotes(
       notes.filter((note) =>
         isInRange(getDateKeyFromIso(note.last_activity_at), range) &&
-        !hiddenTodoIds.has(note.todo_id) && (!selectedAuthorId || note.user_id === selectedAuthorId)
+        (note.todo_id === null || !hiddenTodoIds.has(note.todo_id)) && (!selectedAuthorId || note.user_id === selectedAuthorId)
       ),
       sortMode
     ),
@@ -547,14 +549,16 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
       .filter((todo) => todo.assignee_id === userId || (todo.co_assignees ?? []).some((item) => item.user_id === userId))
       .map((todo) => todo.id)
   ), [todos, userId])
-  const matchesTimelineFilter = (note: ProgressNote, filter: TimelineFilter): boolean => {
+  const matchesTimelineFilter = (note: TimelineItem, filter: TimelineFilter): boolean => {
     switch (filter) {
       case 'all': return true
       case 'unseen': return userId != null && noteHasUnseen(note, userId, seenBefore)
       case 'mine': return currentUser != null && isAddressedToUser(note, currentUser)
-      case 'myTasks': return myTaskIds.has(note.todo_id)
+      case 'myTasks': return note.todo_id !== null && myTaskIds.has(note.todo_id)
+      case 'tweets': return isTweet(note)
       case 'discussion': return note.needs_discussion === 1
-      case 'noReaction': return userId != null && note.user_id !== userId && (note.comments ?? []).length === 0 && countReactions(note) === 0
+      // つぶやきは気軽に書く所なので、反応を促す相手に数えない
+      case 'noReaction': return !isTweet(note) && userId != null && note.user_id !== userId && (note.comments ?? []).length === 0 && countReactions(note) === 0
     }
   }
   const filterChips: Array<{ value: TimelineFilter; label: string; title: string; color: string }> = [
@@ -564,6 +568,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
       { value: 'mine' as const, label: '自分宛て', title: '自分の投稿・返信への返信、または「@自分」でメンションされたもの', color: 'var(--pink-300)' },
       { value: 'myTasks' as const, label: '自分の担当タスク', title: '自分が主担当・サブ担当のタスクへの投稿', color: 'var(--green-300)' }
     ] : []),
+    ...(showTweets ? [{ value: 'tweets' as const, label: 'つぶやき', title: 'タスクを選ばずに書いた投稿。報告には入りません', color: 'var(--slate-300)' }] : []),
     { value: 'discussion', label: '要相談', title: '「要相談」が付いた投稿', color: 'var(--c-d6b38a)' },
     ...(userId ? [{ value: 'noReaction' as const, label: 'まだ反応なし', title: 'ほかの人の投稿で、まだ返信もリアクションもないもの。ひとこと反応してみましょう', color: 'var(--amber-200)' }] : [])
   ]
@@ -571,10 +576,10 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
   const shownNotes = visibleNotes.filter((note) => matchesTimelineFilter(note, effectiveFilter))
   const unseenCount = userId ? visibleNotes.filter((note) => noteHasUnseen(note, userId, seenBefore)).length : 0
   // 並び順に合わせた区切りの見出し（時間順なら日付、それ以外はタスク・カテゴリ・投稿者）
-  const groupHeadingOf = (note: ProgressNote): string => {
+  const groupHeadingOf = (note: TimelineItem): string => {
     if (sortMode === 'newest' || sortMode === 'oldest') return dayHeading(getDateKeyFromIso(note.last_activity_at))
-    if (sortMode === 'todo') return note.todo_title
-    if (sortMode === 'category') return note.category_name ?? '未分類'
+    if (sortMode === 'todo') return note.todo_title ?? 'つぶやき'
+    if (sortMode === 'category') return isTweet(note) ? 'つぶやき' : note.category_name ?? '未分類'
     return getAuthorName(note.author_name)
   }
   const today = getTodayKey()
@@ -586,8 +591,8 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
   const currentAuthorName = currentUser?.display_name ?? '自分'
   const currentAuthorColor = currentUser?.color ?? 'var(--indigo-500)'
 
-  const renderComposer = (noteId: string, parentComment: ProgressNoteComment | null, onCancel?: () => void): React.JSX.Element => {
-    const key = draftKey(noteId, parentComment?.id ?? null)
+  const renderComposer = (note: TimelineItem, parentComment: ProgressNoteComment | null, onCancel?: () => void): React.JSX.Element => {
+    const key = draftKey(note.id, parentComment?.id ?? null)
     const value = commentDrafts[key] ?? ''
     const sending = pendingReplies.has(key)
     const placeholder = parentComment
@@ -606,7 +611,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
             onKeyDown={(event) => {
               if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
                 event.preventDefault()
-                void handleCreateComment(noteId, parentComment?.id ?? null)
+                void handleCreateComment(note, parentComment?.id ?? null)
               }
             }}
             placeholder={placeholder}
@@ -622,7 +627,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
               </button>
             )}
             <button
-              onClick={() => void handleCreateComment(noteId, parentComment?.id ?? null)}
+              onClick={() => void handleCreateComment(note, parentComment?.id ?? null)}
               disabled={sending || !value.trim()}
               style={pillButtonStyle(Boolean(value.trim()) && !sending)}
             >
@@ -634,7 +639,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
     )
   }
 
-  const renderComment = (note: ProgressNote, comment: ProgressNoteComment, depth = 0): React.JSX.Element => {
+  const renderComment = (note: TimelineItem, comment: ProgressNoteComment, depth = 0): React.JSX.Element => {
     const authorName = getAuthorName(comment.author_name)
     const authorColor = comment.author_color ?? 'var(--slate-500)'
     const editingThisComment = editingCommentId === comment.id
@@ -671,7 +676,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
               />
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
                 <button onClick={() => setEditingCommentId(null)} style={ghostButtonStyle}>キャンセル</button>
-                <button onClick={() => void handleUpdateComment(comment.id)} disabled={!editingCommentDraft.trim()} style={pillButtonStyle(Boolean(editingCommentDraft.trim()))}>保存</button>
+                <button onClick={() => void handleUpdateComment(note, comment.id)} disabled={!editingCommentDraft.trim()} style={pillButtonStyle(Boolean(editingCommentDraft.trim()))}>保存</button>
               </div>
             </div>
           ) : (
@@ -680,19 +685,19 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
 
           {!editingThisComment && (
             <div style={commentActionRowStyle}>
-              <ReactionBar reactions={comment.reactions} onToggle={(emoji) => void handleToggleCommentReaction(comment.id, emoji)} />
+              <ReactionBar reactions={comment.reactions} onToggle={(emoji) => void handleToggleReaction(note, comment.id, emoji)} />
               <button onClick={() => setReplyingToCommentId(comment.id)} aria-label={`${authorName}さんの返信に返信する`} style={inlineActionStyle}>返信</button>
               {replies.length > 0 && <span style={actionMetaStyle}>返信 {countComments(replies)}件</span>}
               {canModifyComment(comment) && (
                 <>
                   <button onClick={() => { setEditingCommentId(comment.id); setEditingCommentDraft(comment.body) }} style={inlineActionStyle}>編集</button>
-                  <button onClick={() => void handleDeleteComment(comment.id)} style={inlineActionStyle}>削除</button>
+                  <button onClick={() => void handleDeleteComment(note, comment.id)} style={inlineActionStyle}>削除</button>
                 </>
               )}
             </div>
           )}
 
-          {replyingToCommentId === comment.id && renderComposer(note.id, comment, () => setReplyingToCommentId(null))}
+          {replyingToCommentId === comment.id && renderComposer(note, comment, () => setReplyingToCommentId(null))}
           {flattenedReplies.length > 0 && (
             <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 8 }}>
               {flattenedReplies.map((reply) => renderComment(note, reply, 1))}
@@ -708,7 +713,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
       <div style={headerStyle}>
         <div>
           <div style={{ fontSize: 'var(--font-title)', color: 'var(--slate-50)', fontWeight: 800 }}>進捗タイムライン</div>
-          <div style={{ marginTop: 3, color: 'var(--text-subtle)', fontSize: 'var(--font-control)' }}>進捗ログと返信を時系列で確認します。{users.length > 0 && '投稿者はこの画面で選べます（一覧の担当とは別）。'}</div>
+          <div style={{ marginTop: 3, color: 'var(--text-subtle)', fontSize: 'var(--font-control)' }}>進捗ログ・つぶやき・返信を時系列で確認します。{users.length > 0 && '投稿者はこの画面で選べます（一覧の担当とは別）。'}</div>
           <div style={{ marginTop: 3, color: 'var(--text-subtle)', fontSize: 'var(--font-control)' }}>
             {range.from === range.to ? range.from : `${range.from} ～ ${range.to}`} ・ 投稿 {visibleNotes.length}件 / 返信 {totalComments}件
             {unseenCount > 0 && <span style={{ color: 'var(--blue-300)', fontWeight: 700 }}> ・ 新着 {unseenCount}件</span>}
@@ -757,6 +762,10 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
               ))}
             </select>
           )}
+          <label title="タスクを選ばずに書いた投稿。オフにすると、つぶやく欄とタブの新着の件数からも外れます" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--slate-300)', fontSize: 'var(--font-control)', cursor: 'pointer', whiteSpace: 'nowrap' }}>
+            <input type="checkbox" checked={showTweets} onChange={(event) => { setShowTweets(event.target.checked); writeShowTweets(userId, event.target.checked) }} />
+            つぶやきも表示
+          </label>
           <button onClick={() => void load()} style={secondaryButtonStyle}>更新</button>
         </div>
         <div role="group" aria-label="件数で絞り込み" style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
@@ -782,6 +791,19 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
 
       <div style={{ flex: 1, overflowY: 'auto' }}>
         <div style={feedStyle}>
+          {showTweets && (
+            <TweetComposer
+              avatar={<Avatar name={currentAuthorName} color={currentAuthorColor} size={42} />}
+              users={mentionCandidates}
+              draftKey={`progress-timeline-tweet-draft${draftSuffix}`}
+              onPosted={(tweet) => {
+                // 知らせ（onDataChanged）の読み直しが先に済んでいても、2つ並べない
+                if (isInRange(getDateKeyFromIso(tweet.created_at), range)) setNotes((previous) => [normalizeNote(fromTweet(tweet)), ...previous.filter((note) => note.id !== tweet.id)])
+                onShowToast('つぶやきました')
+              }}
+              onError={(message) => onShowToast(message, 'error')}
+            />
+          )}
           <details open={composerOpen ?? Boolean(noteDraft.trim())} style={{ ...newPostStyle, display: 'block' }}>
           <summary onClick={(event) => {
             event.preventDefault()
@@ -846,10 +868,10 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
           </details>
 
           {loading && <div style={emptyStyle}>読み込み中...</div>}
-          {!loading && visibleNotes.length === 0 && <div style={emptyStyle}>選択した期間・投稿者の進捗ログはまだありません。</div>}
+          {!loading && visibleNotes.length === 0 && <div style={emptyStyle}>選択した期間・投稿者の投稿はまだありません。</div>}
           {!loading && visibleNotes.length > 0 && shownNotes.length === 0 && (
             <div style={emptyStyle}>
-              条件に合う進捗ログはありません。
+              条件に合う投稿はありません。
               <button onClick={() => setTimelineFilter('all')} style={{ ...inlineActionStyle, marginLeft: 8 }}>すべて表示</button>
             </div>
           )}
@@ -886,7 +908,9 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
                     )}
                     {noteIsNew && <span style={newBadgeStyle}>新着</span>}
                     {hasNewReply && <span style={newBadgeStyle}>新しい返信</span>}
-                    <button onClick={() => onSelectTodo(note.todo_id)} style={{ ...taskLinkStyle, color: dataInk(note.category_color ?? 'var(--blue-300)') }}>{note.todo_title}</button>
+                    {note.todo_id === null
+                      ? <span style={tweetMarkStyle}><LineIcon name="comment" size="0.875rem" />つぶやき</span>
+                      : <button onClick={() => onSelectTodo(note.todo_id!)} style={{ ...taskLinkStyle, color: dataInk(note.category_color ?? 'var(--blue-300)') }}>{note.todo_title}</button>}
                   </div>
                   {note.category_name && (
                     <div style={{ marginTop: 5 }}>
@@ -899,7 +923,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
                       <textarea value={editingNoteDraft} onChange={(event) => setEditingNoteDraft(event.target.value)} rows={4} autoFocus style={{ ...inputStyle, resize: 'vertical', lineHeight: 1.5 }} />
                       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
                         <button onClick={() => setEditingNoteId(null)} style={ghostButtonStyle}>キャンセル</button>
-                        <button onClick={() => void handleUpdateNote(note.id)} disabled={!editingNoteDraft.trim()} style={pillButtonStyle(Boolean(editingNoteDraft.trim()))}>保存</button>
+                        <button onClick={() => void handleUpdateNote(note)} disabled={!editingNoteDraft.trim()} style={pillButtonStyle(Boolean(editingNoteDraft.trim()))}>保存</button>
                       </div>
                     </div>
                   ) : (
@@ -908,20 +932,20 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
 
                   {!editingNote && (
                     <div style={postActionRowStyle}>
-                      <ReactionBar reactions={note.reactions} onToggle={(emoji) => void handleToggleReaction(note.id, emoji)} />
+                      <ReactionBar reactions={note.reactions} onToggle={(emoji) => void handleToggleReaction(note, note.id, emoji)} />
                       {commentCount > 0 && <span style={actionMetaStyle}>返信 {commentCount}件</span>}
-                      <button id={noteReplyButtonId(note.id)} onClick={() => setCommentingOnNoteId(note.id)} aria-label={`${authorName}さんの進捗ログに返信する`} style={inlineActionStyle}>返信</button>
-                      {/* 報告タブと同じく、要相談・編集・削除は ⋯ にまとめる */}
+                      <button id={noteReplyButtonId(note.id)} onClick={() => setCommentingOnNoteId(note.id)} aria-label={`${authorName}さんの${kindLabel(note)}に返信する`} style={inlineActionStyle}>返信</button>
+                      {/* 報告タブと同じく、要相談・編集・削除は ⋯ にまとめる。つぶやきは報告に出ないので、要相談は付けない */}
                       <NoteMenu
                         items={[
-                          {
+                          ...(isTweet(note) ? [] : [{
                             label: note.needs_discussion === 1 ? '要相談を外す' : '要相談にする',
                             onSelect: () => void handleToggleDiscussion(note.id, note.needs_discussion !== 1)
-                          },
+                          }]),
                           ...(canModifyNote(note)
                             ? [
                                 { label: '編集', onSelect: () => { setEditingNoteId(note.id); setEditingNoteDraft(note.body) } },
-                                { label: '削除', onSelect: () => void handleDeleteNote(note.id), danger: true }
+                                { label: '削除', onSelect: () => void handleDeleteNote(note), danger: true }
                               ]
                             : [])
                         ]}
@@ -931,7 +955,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
 
                   <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
                     {comments.map((comment) => renderComment(note, comment))}
-                    {commentingOnNoteId === note.id && renderComposer(note.id, null, () => setCommentingOnNoteId(null))}
+                    {commentingOnNoteId === note.id && renderComposer(note, null, () => setCommentingOnNoteId(null))}
                   </div>
                 </div>
               </article>
@@ -1120,7 +1144,7 @@ const postBodyStyle: React.CSSProperties = {
   marginTop: 10,
   whiteSpace: 'pre-wrap',
   lineHeight: 1.65,
-  color: 'var(--blue-100)',
+  color: 'var(--slate-200)',
   fontSize: 'var(--font-title)',
   wordBreak: 'break-word'
 }
@@ -1177,6 +1201,14 @@ const taskLinkStyle: React.CSSProperties = {
   fontSize: 'var(--font-control)',
   fontWeight: 800,
   textAlign: 'left'
+}
+
+const tweetMarkStyle: React.CSSProperties = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 4,
+  color: 'var(--text-subtle)',
+  fontSize: 'var(--font-caption)'
 }
 
 const categoryPillStyle: React.CSSProperties = {

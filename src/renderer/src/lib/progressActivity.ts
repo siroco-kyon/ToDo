@@ -1,8 +1,9 @@
-import type { ProgressNote, ProgressNoteComment, PublicUser } from '../types'
+import type { ProgressNoteComment, PublicUser } from '../types'
+import type { TimelineItem } from './timelineItems'
 
 // 進捗タブの「新着」と「自分宛て」の判定。
 // 前回進捗タブを見た時刻をユーザーごとに localStorage へ覚えておき、それより後に
-// ほかの人が書いた投稿・返信を新着とする（自分の書き込みは新着にしない）。
+// ほかの人が書いた投稿（進捗ログ・つぶやき）・返信を新着とする（自分の書き込みは新着にしない）。
 
 const SEEN_KEY_PREFIX = 'progressTimeline.lastSeenAt'
 const SEEN_EVENT = 'progress-timeline-seen-changed'
@@ -46,15 +47,15 @@ export function isUnseen(item: { user_id: string | null; created_at: string }, u
   return item.user_id !== userId && item.created_at > seenAt
 }
 
-export function noteHasUnseen(note: ProgressNote, userId: string, seenAt: string | null): boolean {
+export function noteHasUnseen(note: TimelineItem, userId: string, seenAt: string | null): boolean {
   return isUnseen(note, userId, seenAt) || flattenComments(note.comments).some((comment) => isUnseen(comment, userId, seenAt))
 }
 
 /** 新着の件数（投稿と返信をそれぞれ1件と数える） */
-export function countUnseenActivity(notes: ProgressNote[], userId: string, seenAt: string | null, hiddenTodoIds: Set<string>): number {
+export function countUnseenActivity(notes: TimelineItem[], userId: string, seenAt: string | null, hiddenTodoIds: Set<string>): number {
   let count = 0
   for (const note of notes) {
-    if (hiddenTodoIds.has(note.todo_id)) continue
+    if (note.todo_id !== null && hiddenTodoIds.has(note.todo_id)) continue
     if (isUnseen(note, userId, seenAt)) count += 1
     count += flattenComments(note.comments).filter((comment) => isUnseen(comment, userId, seenAt)).length
   }
@@ -80,10 +81,10 @@ export function mentionsUser(body: string, user: Pick<PublicUser, 'display_name'
 }
 
 /**
- * 自分宛ての動きがある進捗ログか。
+ * 自分宛ての動きがある投稿か。
  * 自分の投稿にほかの人が返信した・自分の返信にほかの人が返信した・本文や返信で自分がメンションされた、のどれか。
  */
-export function isAddressedToUser(note: ProgressNote, user: PublicUser): boolean {
+export function isAddressedToUser(note: TimelineItem, user: PublicUser): boolean {
   if (note.user_id !== user.id && mentionsUser(note.body, user)) return true
   const walk = (comments: ProgressNoteComment[], parentAuthorId: string | null): boolean => comments.some((comment) => {
     const fromOther = comment.user_id !== user.id

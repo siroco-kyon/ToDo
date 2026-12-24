@@ -1,5 +1,6 @@
 import { batchTodos, getDb as stepDb } from './db'
 import { steps, editSteps, type StepEdit } from '../../server/src/shared/steps'
+import { createTweet, deleteTweet, getTweet, toggleTweetReaction, tweetTimeline, updateTweet } from '../../server/src/shared/tweets'
 import { ipcMain, dialog, BrowserWindow } from 'electron'
 import type { NativeImage } from 'electron'
 import {
@@ -231,6 +232,12 @@ export function registerIpcHandlers(
   ipcMain.handle('progressNoteComment:delete', handleMutation('progress', (id: string) => deleteProgressNoteComment(id)))
   ipcMain.handle('progressNoteReaction:toggle', handleMutation('progress', (noteId: string, emoji: string) => toggleProgressNoteReaction(noteId, emoji)))
   ipcMain.handle('progressNoteCommentReaction:toggle', handleMutation('progress', (commentId: string, emoji: string) => toggleProgressNoteCommentReaction(commentId, emoji)))
+  ipcMain.handle('tweet:getTimeline', (_, from: string, to: string) => tweetTimeline(stepDb(), from, to, null))
+  ipcMain.handle('tweet:get', (_, id: string) => getTweet(stepDb(), id, null))
+  ipcMain.handle('tweet:create', handleMutation('progress', (body: string, parentId: string | null) => createTweet(stepDb(), body, parentId, null).tweet))
+  ipcMain.handle('tweet:update', handleMutation('progress', (id: string, body: string) => updateTweet(stepDb(), id, body, null)))
+  ipcMain.handle('tweet:delete', handleMutation('progress', (id: string) => deleteTweet(stepDb(), id, null)))
+  ipcMain.handle('tweet:toggleReaction', handleMutation('progress', (id: string, emoji: string) => toggleTweetReaction(stepDb(), id, emoji, null).tweet))
   ipcMain.handle('progressDigest:get', (_, query: ProgressDigestQuery) => getProgressDigest(query))
 
   // Settings

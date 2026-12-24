@@ -61,6 +61,8 @@ export interface UserNotification {
   todo_title: string | null
   progress_note_id: string | null
   progress_comment_id: string | null
+  /** つぶやき、またはつぶやきへの返信 */
+  tweet_id: string | null
   title: string
   body: string
   created_at: string

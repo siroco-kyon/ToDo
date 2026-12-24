@@ -81,6 +81,8 @@ src/renderer/src/components/BatchReport.tsx    まとめて報告（計算と1�
 src/renderer/src/components/ReportSettingsPanel.tsx 報告タブの表示設定（カテゴリ・状態・対象・サブタスク・小見出し・隠したタスク）
 src/renderer/src/lib/reportViewSettings.ts     報告タブの表示設定の型と保存（見ている人ごと。キーにユーザーID）
 src/renderer/src/components/MeetingMode.tsx    報告タブの定例モード（1人ずつ表示・持ち時間・その場でタスク作成・議事録のコピー）
+src/renderer/src/components/ProgressTimeline.tsx 進捗タブ（進捗ログ・つぶやき・返信の時系列。両方を同じ形にそろえるのは lib/timelineItems.ts）
+src/renderer/src/components/TweetComposer.tsx  進捗タブのいちばん上の、つぶやく欄
 src/renderer/src/components/ProgressNoteHelpers.tsx 進捗ログの投稿欄の「ひな形」「予定どおり」（詳細・報告タブ・進捗タブで共通）
 src/renderer/src/components/ProgressNoteThread.tsx 進捗ログ＋返信スレッドの表示（報告タブ・概要で共通。コールバックを渡すと、いいね・編集・削除が有効になる）
 src/renderer/src/components/LikeButton.tsx    いいねボタンと押した人のツールチップ（進捗タブ・報告タブ・概要で共通）
@@ -92,6 +94,7 @@ src/renderer/src/components/TodoChecklist.tsx ToDoリスト（中の項目をチ
 src/renderer/src/lib/todoList.ts              ToDoリストの項目の繰り返しの選択肢と「今回 3/5・残り2」の集計
 src/renderer/src/lib/todoListReport.ts        報告タブの ToDoリストの実施状況（終わった回と今の回を分けて数える。React 非依存）
 server/src/shared/recurring-period.ts         ToDoリストの項目の周期の計算（サーバー版・デスクトップ版で共通）
+server/src/shared/tweets.ts                   つぶやき（タスクに付かない投稿）の保存（サーバー版・デスクトップ版で共通。報告・集計には入れない）
 src/renderer/src/lib/desktopRelease.ts        配布中のデスクトップ版の取得・検証とバージョン比較（React 非依存）
 src/renderer/src/components/UserManagementModal.tsx 管理者用ユーザー管理（サーバー版）
 

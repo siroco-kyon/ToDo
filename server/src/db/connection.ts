@@ -1,4 +1,5 @@
 import { installSteps } from '../shared/steps'
+import { installTweets } from '../shared/tweets'
 import Database from 'better-sqlite3'
 import { DB_PATH, ensureDataDir } from '../config'
 import { createSchema, runMigrations, insertDefaultSettings } from './schema'
@@ -17,6 +18,8 @@ export function initDb(): void {
   db.pragma('journal_mode = WAL')
   db.pragma('foreign_keys = ON')
   createSchema(db)
+  // 通知の表が参照するので、列を足す移行より先に作る
+  installTweets(db, { users: true })
   runMigrations(db)
   installTodoRecurrenceConstraint(db)
   installSteps(db)

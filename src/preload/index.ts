@@ -1,5 +1,6 @@
 import type { BatchRequest, BatchPreview } from '../../server/src/shared/batch'
 import type { Step, StepEdit } from '../../server/src/shared/steps'
+import type { Tweet } from '../../server/src/shared/tweets'
 import { contextBridge, ipcRenderer } from 'electron'
 import type {
   Category,
@@ -257,6 +258,14 @@ const api = {
     ipcRenderer.invoke('progressNoteReaction:toggle', noteId, emoji),
   progressNoteCommentReactionToggle: (commentId: string, emoji: string): Promise<ProgressNote> =>
     ipcRenderer.invoke('progressNoteCommentReaction:toggle', commentId, emoji),
+
+  // つぶやき（タスクに付かない投稿。進捗タブだけに出し、報告・集計には入れない）。返信もつぶやきと同じ扱いで、どれも元のつぶやきを返信ごと返す
+  tweetGetTimeline: (from: string, to: string): Promise<Tweet[]> => ipcRenderer.invoke('tweet:getTimeline', from, to),
+  tweetGet: (id: string): Promise<Tweet | null> => ipcRenderer.invoke('tweet:get', id),
+  tweetCreate: (body: string, parentId?: string | null): Promise<Tweet> => ipcRenderer.invoke('tweet:create', body, parentId ?? null),
+  tweetUpdate: (id: string, body: string): Promise<Tweet> => ipcRenderer.invoke('tweet:update', id, body),
+  tweetDelete: (id: string): Promise<Tweet | null> => ipcRenderer.invoke('tweet:delete', id),
+  tweetReactionToggle: (id: string, emoji: string): Promise<Tweet> => ipcRenderer.invoke('tweet:toggleReaction', id, emoji),
   progressDigestGet: (query: ProgressDigestQuery): Promise<ProgressDigest> =>
     ipcRenderer.invoke('progressDigest:get', query),
 

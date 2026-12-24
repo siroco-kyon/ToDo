@@ -1077,7 +1077,9 @@ export function App(): React.JSX.Element {
     if (activeView !== 'gantt' && ganttInitialHealthFilter) setGanttInitialHealthFilter(null)
     if (activeView !== 'report' && reportFocusAssigneeId) setReportFocusAssigneeId(null)
     if (activeView !== 'report' && reportBatchRequest != null) setReportBatchRequest(null)
-  }, [activeView, ganttInitialHealthFilter, reportBatchRequest, reportFocusAssigneeId])
+    // 通知から開いた投稿の場所も、離れたら忘れる（進捗タブに戻るたびに、同じ投稿を開き直さないように）
+    if (activeView !== 'progress' && progressTimelineFocus) setProgressTimelineFocus(null)
+  }, [activeView, ganttInitialHealthFilter, progressTimelineFocus, reportBatchRequest, reportFocusAssigneeId])
 
   // 上部のタブで画面を切り替える。表示中のタブをもう一度押しても、ほかの画面には移らない
   const toggleCenterView = useCallback(async (view: CenterView) => {
@@ -1114,13 +1116,14 @@ export function App(): React.JSX.Element {
         await window.api.notificationMarkRead(notification.id)
       }
       await loadNotifications()
-      if ((notification.type === 'progress_reply' || notification.type === 'progress_reaction' || notification.type === 'mention') && notification.progress_note_id) {
+      if (notification.tweet_id || ((notification.type === 'progress_reply' || notification.type === 'progress_reaction' || notification.type === 'mention') && notification.progress_note_id)) {
         if (navigationStateRef.current.detailDirty && !(await confirmAction('未保存の変更があります。進捗画面へ移動しますか？\n移動すると、詳細で入力中の変更は消えます。', { confirmLabel: '移動する', cancelLabel: '詳細に戻る', danger: true }))) return
         setProgressTimelineFocus({
           date: getDateKeyFromIso(notification.created_at),
           todoId: notification.todo_id,
           noteId: notification.progress_note_id,
           commentId: notification.progress_comment_id,
+          tweetId: notification.tweet_id,
           nonce: Date.now()
         })
         setActiveView('progress')
