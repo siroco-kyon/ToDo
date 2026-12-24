@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { toDateKey } from '../lib/dueDate'
 import { countUnseenActivity, readProgressSeenAt, subscribeProgressSeenAt, writeProgressSeenAt } from '../lib/progressActivity'
 import { serverNow } from '../lib/serverClock'
+import { loadTimeline, readShowTweets } from '../lib/timelineItems'
 
 // 上部の「進捗」タブに出す新着の件数。前回進捗タブを見たあとに、ほかの人が書いた投稿・返信を数える。
 // 進捗タブを開いている間は 0（見ているので）。サーバー版でログインしているときだけ数える。
@@ -34,7 +35,7 @@ export function useProgressUnseenCount(userId: string | null, viewing: boolean, 
     const from = toDateKey(Number.isNaN(seenDate.getTime()) || seenDate < earliest ? earliest : seenDate)
     const to = toDateKey(now)
     try {
-      const notes = await window.api.progressNoteGetTimeline(from > to ? to : from, to)
+      const notes = await loadTimeline(from > to ? to : from, to, readShowTweets(userId))
       if (request === requestRef.current) setCount(countUnseenActivity(notes, userId, seenAt, hiddenTodoIds))
     } catch {
       // 件数が出せなくても、ほかの操作には影響させない

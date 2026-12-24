@@ -271,6 +271,7 @@ export function createSchema(db: Database.Database): void {
       todo_id TEXT,
       progress_note_id TEXT,
       progress_comment_id TEXT,
+      tweet_id TEXT,
       title TEXT NOT NULL,
       body TEXT NOT NULL,
       created_at TEXT NOT NULL,
@@ -279,7 +280,8 @@ export function createSchema(db: Database.Database): void {
       FOREIGN KEY (actor_user_id) REFERENCES Users(id) ON DELETE SET NULL,
       FOREIGN KEY (todo_id) REFERENCES Todos(id) ON DELETE CASCADE,
       FOREIGN KEY (progress_note_id) REFERENCES ProgressNotes(id) ON DELETE CASCADE,
-      FOREIGN KEY (progress_comment_id) REFERENCES ProgressNoteComments(id) ON DELETE CASCADE
+      FOREIGN KEY (progress_comment_id) REFERENCES ProgressNoteComments(id) ON DELETE CASCADE,
+      FOREIGN KEY (tweet_id) REFERENCES Tweets(id) ON DELETE CASCADE
     );
 
     CREATE TABLE IF NOT EXISTS TodoSubscriptions (
@@ -412,6 +414,12 @@ export function runMigrations(db: Database.Database): void {
     db.prepare('ALTER TABLE ProgressNoteComments ADD COLUMN parent_comment_id TEXT').run()
   }
   db.prepare('CREATE INDEX IF NOT EXISTS idx_progress_comments_parent ON ProgressNoteComments(parent_comment_id, created_at)').run()
+
+  // つぶやき・つぶやきへの返信の通知。消したつぶやきの通知も一緒に消える
+  const notificationColumns = db.prepare('PRAGMA table_info(Notifications)').all() as { name: string }[]
+  if (!notificationColumns.some((c) => c.name === 'tweet_id')) {
+    db.prepare('ALTER TABLE Notifications ADD COLUMN tweet_id TEXT REFERENCES Tweets(id) ON DELETE CASCADE').run()
+  }
 
   const categoryColumns = db.prepare('PRAGMA table_info(Categories)').all() as { name: string }[]
   if (!categoryColumns.some((c) => c.name === 'is_private')) {

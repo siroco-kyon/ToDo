@@ -258,7 +258,6 @@ const RANGE_PRESETS: Array<{ key: Exclude<RangePreset, null>; label: string; sta
   { key: '90d', label: '90日', startOffset: -45, endOffset: 45 }
 ]
 const GANTT_SURFACE = 'var(--slate-900)'
-const GANTT_SURFACE_RAISED = 'var(--c-303449)'
 const GANTT_SURFACE_PRESSED = 'var(--c-242839)'
 const GANTT_SURFACE_DARK = 'var(--c-1d2030)'
 const GANTT_LINE = 'color-mix(in srgb, var(--c-a3b1c6) 22%, transparent)'

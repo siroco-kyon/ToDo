@@ -31,6 +31,11 @@ try {
   assert.deepEqual(sortNotes(ties, 'newest').map((note) => note.id), ['a', 'b'])
   const groups = [{ ...rows[0], todo_title: 'A' }, { ...rows[1], todo_title: 'B' }]
   assert.deepEqual(sortNotes(groups, 'todo').map((note) => note.id), ['new', 'old'])
+  // つぶやき（タスクなし）は、時間の順では進捗ログと混ぜ、タスク別・カテゴリ別では最後にまとめる
+  const tweet = { ...rows[0], id: 'tweet', todo_id: null, todo_title: null, category_name: null, last_activity_at: '2026-10-07T03:00:00.000Z' }
+  const order = (mode) => sortNotes([tweet, ...rows], mode).map((note) => note.id)
+  assert.deepEqual(order('newest'), ['tweet', 'old', 'new'])
+  for (const mode of ['todo', 'category']) assert.deepEqual(order(mode), ['old', 'new', 'tweet'])
   console.log('Progress timeline display order checks passed')
 } finally {
   fs.rmSync(dir, { recursive: true, force: true })

@@ -11,6 +11,8 @@ interface CreateNotificationInput {
   todoId?: string | null
   progressNoteId?: string | null
   progressCommentId?: string | null
+  /** つぶやき、またはつぶやきへの返信 */
+  tweetId?: string | null
   title: string
   body: string
 }
@@ -197,8 +199,8 @@ export function createNotification(input: CreateNotificationInput): UserNotifica
     .prepare(
       `INSERT INTO Notifications (
         id, user_id, type, actor_user_id, todo_id, progress_note_id,
-        progress_comment_id, title, body, created_at, read_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`
+        progress_comment_id, tweet_id, title, body, created_at, read_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`
     )
     .run(
       id,
@@ -208,6 +210,7 @@ export function createNotification(input: CreateNotificationInput): UserNotifica
       input.todoId ?? null,
       input.progressNoteId ?? null,
       input.progressCommentId ?? null,
+      input.tweetId ?? null,
       input.title,
       input.body,
       now

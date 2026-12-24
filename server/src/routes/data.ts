@@ -1,4 +1,5 @@
 import { steps, editSteps } from '../shared/steps'
+import { createTweet, deleteTweet, getTweet, toggleTweetReaction, tweetTimeline, updateTweet } from '../shared/tweets'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -632,6 +633,71 @@ dataRouter.post('/progress-note-comments/:id/reactions', (req, res) =>
     const liked = comment?.reactions.find((reaction) => reaction.emoji === req.body.emoji)?.reacted_by_me
     if (liked) notifyCommentReaction(req.user!.id, updated, comment, String(req.body.emoji).trim())
     return updated
+  }, 'progress'))
+
+// ─── つぶやき（タスクに付かない投稿。進捗タブだけに出し、報告・集計には入れない） ──
+/** 通知に出す、つぶやきの冒頭 */
+function tweetExcerpt(body: string): string {
+  const text = Array.from(body.replace(/\s+/g, ' ').trim())
+  return text.length > 30 ? `${text.slice(0, 30).join('')}…` : text.join('')
+}
+
+const tweetRow = (id: string): { user_id: string | null; body: string } | undefined =>
+  getDb().prepare('SELECT user_id, body FROM Tweets WHERE id = ?').get(id) as { user_id: string | null; body: string } | undefined
+
+/** 返信先の人・元のつぶやきの人・「@名前」で呼ばれた人に、1人1件だけ知らせる。投稿しただけでは誰にも知らせない */
+function notifyTweet(actorUserId: string, tweetId: string, threadId: string, parentId: string | null): Set<string> {
+  const notified = new Set<string>()
+  const send = (userId: string | null | undefined, type: 'progress_reply' | 'mention', title: string, body: string): void => {
+    if (userId && !notified.has(userId) && createNotification({ userId, type, actorUserId, tweetId, title, body })) notified.add(userId)
+  }
+  if (parentId && parentId !== threadId) {
+    const parent = tweetRow(parentId)
+    send(parent?.user_id, 'progress_reply', '返信に返信がありました', `「${tweetExcerpt(parent?.body ?? '')}」に返信がありました`)
+  }
+  if (parentId) {
+    const thread = tweetRow(threadId)
+    send(thread?.user_id, 'progress_reply', 'つぶやきに返信がありました', `「${tweetExcerpt(thread?.body ?? '')}」に返信がありました`)
+  }
+  const body = tweetRow(tweetId)?.body ?? ''
+  for (const user of listUsers()) {
+    if (!user.is_active || (!containsMention(body, user.display_name) && !containsMention(body, user.username))) continue
+    send(user.id, 'mention', 'つぶやきでメンションされました', `「${tweetExcerpt(body)}」であなたがメンションされました`)
+  }
+  return notified
+}
+
+dataRouter.get('/tweets', (req, res) =>
+  run(res, () => tweetTimeline(getDb(), String(req.query.from ?? ''), String(req.query.to ?? ''), req.user!.id)))
+dataRouter.get('/tweets/:id', (req, res) =>
+  run(res, () => getTweet(getDb(), req.params.id, req.user!.id)))
+dataRouter.post('/tweets', (req, res) =>
+  run(res, () => {
+    const parentId: string | null = req.body.parentId ?? null
+    const { tweet, notified } = getDb().transaction(() => {
+      const created = createTweet(getDb(), req.body.body, parentId, req.user!.id)
+      return { tweet: created.tweet, notified: notifyTweet(req.user!.id, created.id, created.tweet.id, parentId) }
+    })()
+    notifyUnreadChanged(notified)
+    return tweet
+  }, 'progress'))
+dataRouter.put('/tweets/:id', (req, res) =>
+  run(res, () => updateTweet(getDb(), req.params.id, req.body.body, req.user!.id), 'progress'))
+dataRouter.delete('/tweets/:id', (req, res) =>
+  run(res, () => deleteTweet(getDb(), req.params.id, req.user!.id), 'progress'))
+dataRouter.post('/tweets/:id/reactions', (req, res) =>
+  run(res, () => {
+    const { tweet, added } = toggleTweetReaction(getDb(), req.params.id, req.body.emoji, req.user!.id)
+    const target = tweetRow(req.params.id)
+    if (added && target?.user_id) {
+      const word = reactionWord(String(req.body.emoji).trim())
+      const notification = createNotification({
+        userId: target.user_id, type: 'progress_reaction', actorUserId: req.user!.id, tweetId: req.params.id,
+        title: `${req.params.id === tweet.id ? 'つぶやき' : '返信'}に${word}がありました`, body: `「${tweetExcerpt(target.body)}」に${word}がありました`
+      })
+      if (notification) notifyUnreadChanged([target.user_id])
+    }
+    return tweet
   }, 'progress'))
 
 // ─── Progress digest (team activity or the signed-in user's personal report) ──

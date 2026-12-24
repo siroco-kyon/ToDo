@@ -76,7 +76,8 @@ export function MentionTextarea({ value, onValueChange, users = [], onKeyDown, o
       .map((item) => item.user)
   }, [mention, users])
 
-  const open = mention !== null && candidates.length > 0
+  // 投稿して本文が空になったときは、候補も閉じる
+  const open = mention !== null && mention.start < value.length && candidates.length > 0
   // 誰にも当てはまらない「@〜」（入力中の「@」の直後は除く）
   const unresolved = useMemo(() => (users.length > 0 ? unresolvedMentions(value, users) : []), [users, value])
 
