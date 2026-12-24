@@ -15,20 +15,19 @@ import { FONT_SCALE_DEFAULT, resolveFontFamily } from './lib/fontSettings'
 import './styles/theme.css'
 import { installButtonFeedback } from './lib/buttonFeedback'
 import type { ProgressTimelineFocusTarget } from './components/ProgressTimeline'
-import { TodayFlowRail } from './components/TodayFlowRail'
 import { GanttView } from './components/GanttView'
 import { NotificationPanel } from './components/NotificationPanel'
 import { ViewBoundary } from './components/ViewBoundary'
 import { loadPaneLayouts, paneScreenFor, PANE_LAYOUTS_STORAGE_KEY, type PaneLayout, type PaneLayouts, type PaneVisibility } from './lib/paneVisibility'
 import { ListFilterChips, type AssigneeFilterOption, type ListFilterChip } from './components/ListFilterChips'
 import { buildChecklistSummaries, buildTodayGroups, countRemaining, groupListItems, isActiveList, isMyList } from './lib/todoList'
-import { TodayTodoCard } from './components/TodayTodo'
 import { mergeSubsetOrder } from './lib/reorder'
 import { buildUrlSearch, parseUrlState } from './lib/urlState'
 import { recurrenceDoneMessage, recurrenceReopenMessage } from './lib/recurrence'
 import { notifyReopenedRecurrence } from './lib/recurrenceUndo'
 import { elapsedSecondsSince } from './hooks/useElapsedSeconds'
 import { formatShortDate, parseDateOnly, shiftDateKey } from './lib/dueDate'
+import { plainButtonStyle } from './lib/buttonStyles'
 import { FOCUS_PROGRESS_LOG_EVENT, GANTT_VIEW_EVENT, requestTaskDetailFocus, type GanttViewRequest } from './lib/appEvents'
 import { CommandPalette, type PaletteCommand } from './components/CommandPalette'
 import { confirmAction } from './lib/confirm'
@@ -100,7 +99,6 @@ function loadListSort(): { field: SortField; dir: 'asc' | 'desc' } {
 }
 type CenterView = 'detail' | 'overview' | 'log' | 'progress' | 'report' | 'plan' | 'gantt' | 'team' | 'kanban' | 'todo'
 type ScopeLens = 'personal' | 'team'
-type GanttSidePanelMode = 'detail' | 'today'
 type PaneKey = 'category' | 'list' | 'side'
 type ThemeMode = 'dark' | 'light' | 'system'
 
@@ -130,7 +128,7 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value))
 }
 
-// 右のパネル（今日の予定・ガントの詳細）の最小幅。これより狭いと、詳細の計測の「停止」や日程の欄が切れる
+// 右のパネル（タスクの詳細）の最小幅。これより狭いと、詳細の計測の「停止」や日程の欄が切れる
 const SIDE_PANE_MIN_WIDTH = 340
 
 function loadPaneWidths(): PaneWidths {
@@ -148,25 +146,21 @@ function loadPaneWidths(): PaneWidths {
   }
 }
 
-// ガント以外の画面で、右の「今日の予定」・カテゴリ一覧を自動で隠す画面の幅（これより狭いとき）。
-// カンバンは4列を並べるので、右のパネルはもっと広い画面まで隠す
-const NARROW_SIDE_PANEL_WIDTH = 1280
+// カテゴリ一覧を自動で隠す画面の幅（これより狭いとき）
 const NARROW_CATEGORY_PANE_WIDTH = 1100
-// カンバンの4列（1列 200px と間・余白）が収まる幅。収まらないときは、右の「今日の予定」→カテゴリ一覧→タスク一覧の順に隠す
+// カンバンの4列（1列 200px と間・余白）が収まる幅。収まらないときは、カテゴリ一覧→タスク一覧の順に隠す
 const KANBAN_MIN_BOARD_WIDTH = 4 * 200 + 3 * 10 + 24 + 6
 /** 日程の変更と、依存関係で後続が動いた知らせの key（元に戻したら「元に戻しました」で置き換える） */
 const SCHEDULE_TOAST_KEY = 'schedule-change'
 /** これより狭いと、ガントの日付が数日分しか見えない（左の表の幅を含む） */
 const GANTT_COMFORT_WIDTH = 640
-/** 右の「今日の予定」を出さない画面。詳細は2列、記録は表で横幅を使う。計画・ToDo は同じ内容を本文に出している */
-const SIDE_PANEL_VIEWS_WITHOUT_RAIL: readonly CenterView[] = ['detail', 'log', 'plan', 'team', 'progress', 'report', 'todo']
 // 中央の区分けの読み上げ名（上部のタブの名前と同じ）
 const CENTER_VIEW_LABELS: Record<CenterView, string> = {
   detail: 'タスクの詳細', overview: '概要', log: '記録', progress: '進捗', report: '報告', plan: '計画', gantt: 'ガント', team: 'チーム', kanban: 'カンバン', todo: 'ToDo'
 }
 
 /** キーボードで最初に Tab を押したときだけ出る、区分けへ移るリンク（一覧や上部のボタンを1つずつ通らずに済む） */
-function SkipLinks({ showTaskList, showSidePanel, sidePanelLabel }: { showTaskList: boolean; showSidePanel: boolean; sidePanelLabel: string }): React.JSX.Element {
+function SkipLinks({ showTaskList, showSidePanel }: { showTaskList: boolean; showSidePanel: boolean }): React.JSX.Element {
   const focusRegion = (id: string): void => {
     const region = document.getElementById(id)
     if (!region) return
@@ -179,7 +173,7 @@ function SkipLinks({ showTaskList, showSidePanel, sidePanelLabel }: { showTaskLi
     <div className="hakobi-skip-links">
       <button type="button" onClick={() => focusRegion('hakobi-main')}>本文へ移動</button>
       {showTaskList && <button type="button" onClick={() => focusRegion('hakobi-task-list')}>タスク一覧へ移動</button>}
-      {showSidePanel && <button type="button" onClick={() => focusRegion('hakobi-side-panel')}>{sidePanelLabel}へ移動</button>}
+      {showSidePanel && <button type="button" onClick={() => focusRegion('hakobi-side-panel')}>タスクの詳細へ移動</button>}
     </div>
   )
 }
@@ -271,19 +265,20 @@ export function App(): React.JSX.Element {
   const [scopeLens, setScopeLens] = useState<ScopeLens>(() => {
     return window.localStorage.getItem('app-scope-lens') === 'team' ? 'team' : 'personal'
   })
-  const [ganttSidePanelMode, setGanttSidePanelMode] = useState<GanttSidePanelMode>(
-    initialUrlState.view === 'gantt' && initialUrlState.taskId ? 'detail' : 'today'
-  )
+  // ガントの右に、選んだタスクの詳細を開いているか
+  const [detailPanelOpen, setDetailPanelOpen] = useState(initialUrlState.view === 'gantt' && Boolean(initialUrlState.taskId))
   const [showCommandPalette, setShowCommandPalette] = useState(false)
-  // 左右のパネルは閉じて始め、開閉は「ガント／ほかの画面」と画面の幅ごとに覚える（lib/paneVisibility.ts）
+  // 左の一覧は閉じて始め、開閉は「ガント／ほかの画面」と画面の幅ごとに覚える（lib/paneVisibility.ts）
   const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth)
   const [initialPanes] = useState(() => loadPaneLayouts((key) => {
     try { return window.localStorage.getItem(key) } catch { return null }
   }))
   const [paneLayouts, setPaneLayouts] = useState<PaneLayouts>(initialPanes.layouts)
   const previousPaneLayoutsRef = useRef(initialPanes.previous)
+  const hadTodayRailRef = useRef(initialPanes.hadTodayRail)
+  const toggleCenterViewRef = useRef<(view: CenterView) => void>(() => undefined)
   const paneScreen = paneScreenFor(viewportWidth)
-  const { category: showCategoryPane, task: showTaskPane, side: showPlanRail } = paneLayouts[paneScreen].other
+  const { category: showCategoryPane, task: showTaskPane } = paneLayouts[paneScreen].other
   const ganttPanes = paneLayouts[paneScreen].gantt
   const updatePanes = useCallback((group: keyof PaneLayout, change: Partial<PaneVisibility>): void => {
     setPaneLayouts((previous) => ({
@@ -478,7 +473,7 @@ export function App(): React.JSX.Element {
 
   // 画面と開いているタスクを URL に書く。画面を変えるたびに履歴を積み、ブラウザの「戻る」「進む」で戻れるようにする。
   // 最初の1回と「戻る」で変わったときは履歴を積まない。個人用のデスクトップ版（file://）など履歴を変えられないときは何もしない
-  const urlTaskId = activeView === 'detail' || (activeView === 'gantt' && ganttSidePanelMode === 'detail') ? selectedTodoId : null
+  const urlTaskId = activeView === 'detail' || (activeView === 'gantt' && detailPanelOpen) ? selectedTodoId : null
   const replaceNextUrlRef = useRef(true)
   const lastUrlRef = useRef<string | null>(null)
   useEffect(() => {
@@ -513,7 +508,7 @@ export function App(): React.JSX.Element {
       const view = state.view ?? (state.taskId ? 'detail' : 'gantt')
       // 詳細の履歴にタスクがない（消したタスクを見ていたなど）ときは、別のタスクを出さずにタスクなしで戻す
       if (state.taskId || view === 'detail') setSelectedTodoId(state.taskId ?? null)
-      setGanttSidePanelMode(view === 'gantt' && state.taskId ? 'detail' : 'today')
+      setDetailPanelOpen(view === 'gantt' && Boolean(state.taskId))
       setActiveView(view)
     }
     window.addEventListener('popstate', handlePopState)
@@ -627,7 +622,7 @@ export function App(): React.JSX.Element {
     try { window.localStorage.setItem(PANE_LAYOUTS_STORAGE_KEY, JSON.stringify(paneLayouts)) } catch { /* 覚えられなくても開け閉めはできる */ }
   }, [isStandaloneGanttWindow, isStandaloneTaskReportWindow, paneLayouts])
 
-  // 画面が狭いときは、ガント以外の画面で右の「今日の予定」とカテゴリ一覧を自動で隠す（中央が細くなりすぎないように）。
+  // 画面が狭いときは、左の一覧を自動で隠す（中央が細くなりすぎないように）。
   // 狭いあいだに「表示」から開いたものは開いたままにし、広くなったら元の設定に戻る
   useEffect(() => {
     const update = (): void => setViewportWidth(window.innerWidth)
@@ -646,36 +641,31 @@ export function App(): React.JSX.Element {
   // タスク一覧の幅は文字の倍率だけ広げる（150% で 264px のままだとタスク名が1〜2文字しか見えない）。窓の36%を超えては広げない
   const listPaneWidth = Math.round(Math.min(paneWidths.list * fontScaleFactor, Math.max(paneWidths.list, viewportWidth * 0.36)))
   // カンバンは、表示する設定のパネルの幅を足して、4列が収まらなければ右から順に隠す
-  const kanbanBoardWidth = (hide: { side: boolean; category: boolean }): number => viewportWidth
+  const kanbanBoardWidth = (hideCategory: boolean): number => viewportWidth
     - (showTaskPane ? listPaneWidth : 0)
-    - (showCategoryPane && !hide.category ? paneWidths.category : 0)
-    - (showPlanRail && !hide.side ? paneWidths.side : 0)
+    - (showCategoryPane && !hideCategory ? paneWidths.category : 0)
   const isKanban = activeView === 'kanban'
-  const autoHideSidePanel = isKanban
-    ? kanbanBoardWidth({ side: false, category: false }) < KANBAN_MIN_BOARD_WIDTH
-    : effectiveViewportWidth < NARROW_SIDE_PANEL_WIDTH
   const autoHideCategoryPane = isKanban
-    ? kanbanBoardWidth({ side: true, category: false }) < KANBAN_MIN_BOARD_WIDTH
+    ? kanbanBoardWidth(false) < KANBAN_MIN_BOARD_WIDTH
     : effectiveViewportWidth < NARROW_CATEGORY_PANE_WIDTH
-  const autoHideTaskPane = (isKanban && kanbanBoardWidth({ side: true, category: true }) < KANBAN_MIN_BOARD_WIDTH)
+  const autoHideTaskPane = (isKanban && kanbanBoardWidth(true) < KANBAN_MIN_BOARD_WIDTH)
     || (activeView !== 'detail' && effectiveViewportWidth < 1000)
-  const [openedWhileNarrow, setOpenedWhileNarrow] = useState({ category: false, side: false, task: false })
+  const [openedWhileNarrow, setOpenedWhileNarrow] = useState({ category: false, task: false })
   // 狭い窓で開いたパネルは、その画面のあいだだけ開く（ガントで一覧を開くと、カンバンや報告まで本文が狭くなっていた）
   useEffect(() => {
-    setOpenedWhileNarrow((previous) => previous.category || previous.side || previous.task ? { category: false, side: false, task: false } : previous)
+    setOpenedWhileNarrow((previous) => previous.category || previous.task ? { category: false, task: false } : previous)
   }, [activeView])
   useEffect(() => {
     setOpenedWhileNarrow((previous) => {
-      const next = { category: previous.category && autoHideCategoryPane, side: previous.side && autoHideSidePanel, task: previous.task && autoHideTaskPane }
-      return next.category === previous.category && next.side === previous.side && next.task === previous.task ? previous : next
+      const next = { category: previous.category && autoHideCategoryPane, task: previous.task && autoHideTaskPane }
+      return next.category === previous.category && next.task === previous.task ? previous : next
     })
-  }, [autoHideCategoryPane, autoHideSidePanel, autoHideTaskPane])
+  }, [autoHideCategoryPane, autoHideTaskPane])
   // 自動で隠したことは、パネルが消えたと思われないよう知らせる。毎回出ると邪魔なので、この端末で種類ごとに一度だけ
   useEffect(() => {
     if (isFirstLaunch !== false || activeView === 'gantt') return
     const hidden: string[] = []
     if (autoHideCategoryPane && showCategoryPane && !openedWhileNarrow.category) hidden.push('カテゴリ一覧')
-    if (autoHideSidePanel && showPlanRail && !openedWhileNarrow.side && !SIDE_PANEL_VIEWS_WITHOUT_RAIL.includes(activeView)) hidden.push('右の「今日の予定」')
     if (autoHideTaskPane && showTaskPane && !openedWhileNarrow.task) hidden.push('タスク一覧')
     if (hidden.length === 0) return
     // カンバンで隠すときは、4列を収めるためだと書く
@@ -688,7 +678,7 @@ export function App(): React.JSX.Element {
     showToast(forKanbanOnly
       ? `カンバンの4列が収まるよう、${hidden.join('と')}を隠しました。上の「表示」から開けます`
       : `画面の幅に合わせて、${hidden.join('と')}を隠しました。上の「表示」から開けます`, 'info')
-  }, [activeView, autoHideCategoryPane, autoHideSidePanel, autoHideTaskPane, isFirstLaunch, isKanban, openedWhileNarrow, showCategoryPane, showPlanRail, showTaskPane, showToast])
+  }, [activeView, autoHideCategoryPane, autoHideTaskPane, isFirstLaunch, isKanban, openedWhileNarrow, showCategoryPane, showTaskPane, showToast])
 
   // 一覧の担当の絞り込みは、見ている人ごとに端末へ覚える（読み込み直すたびに「自分」へ戻らないように）。
   // 覚えていなければ「自分」から始める
@@ -807,9 +797,19 @@ export function App(): React.JSX.Element {
     const previous = previousPaneLayoutsRef.current
     if (!previous || !initialDataLoaded || isFirstLaunch !== false || isStandaloneGanttWindow || isStandaloneTaskReportWindow) return
     previousPaneLayoutsRef.current = null
-    showToast('画面を広く使えるように、左右のパネルを閉じました。上の「表示」から開けます', 'info', {
+    showToast('画面を広く使えるように、左の一覧を閉じました。上の「表示」から開けます', 'info', {
       label: '前の表示に戻す',
       run: () => setPaneLayouts(previous)
+    })
+  }, [initialDataLoaded, isFirstLaunch, isStandaloneGanttWindow, isStandaloneTaskReportWindow, showToast])
+
+  // 右の「今日の予定」を開いて使っていた人には、なくなったことと今の見方を一度だけ知らせる（開閉を保存し直すので、次からは出ない）
+  useEffect(() => {
+    if (!hadTodayRailRef.current || !initialDataLoaded || isFirstLaunch !== false || isStandaloneGanttWindow || isStandaloneTaskReportWindow) return
+    hadTodayRailRef.current = false
+    showToast('右の「今日の予定」はなくなりました。今日の予定は「計画」タブで見られます', 'info', {
+      label: '計画を開く',
+      run: () => toggleCenterViewRef.current('plan')
     })
   }, [initialDataLoaded, isFirstLaunch, isStandaloneGanttWindow, isStandaloneTaskReportWindow, showToast])
 
@@ -1085,14 +1085,15 @@ export function App(): React.JSX.Element {
     if (detailDirty && !(await confirmAction('未保存の変更があります。別の画面へ移動しますか？\n移動すると、詳細で入力中の変更は消えます。', { confirmLabel: '移動する', cancelLabel: '詳細に戻る', danger: true }))) return
     setDetailReturnView(null)
     setActiveView(view)
-    if (view === 'gantt') setGanttSidePanelMode('today')
+    if (view === 'gantt') setDetailPanelOpen(false)
   }, [activeView, detailDirty])
+  toggleCenterViewRef.current = toggleCenterView
 
   const openTodoDetail = useCallback(async (id: string) => {
     if (id !== selectedTodoId && detailDirty && !(await confirmAction('未保存の変更があります。別のタスクへ移動しますか？\n移動すると、詳細で入力中の変更は消えます。', { confirmLabel: '移動する', cancelLabel: '詳細に戻る', danger: true }))) return
     setSelectedTodoId(id)
     if (activeView === 'gantt') {
-      setGanttSidePanelMode('detail')
+      setDetailPanelOpen(true)
       return
     }
     if (activeView !== 'detail') setDetailReturnView(activeView)
@@ -1171,11 +1172,10 @@ export function App(): React.JSX.Element {
     document.body.style.userSelect = 'none'
   }, [])
 
-  const hideGanttSidePanel = useCallback(async () => {
+  const closeDetailPanel = useCallback(async () => {
     if (detailDirty && !(await confirmAction('未保存の変更があります。詳細を閉じますか？\n閉じると、入力中の変更は消えます。', { confirmLabel: '閉じる', cancelLabel: '詳細に戻る', danger: true }))) return
-    setGanttSidePanelMode('today')
-    updatePanes('gantt', { side: false })
-  }, [detailDirty, updatePanes])
+    setDetailPanelOpen(false)
+  }, [detailDirty])
 
   const handleAdd = useCallback(async (data: CreateTodoInput) => {
     const created = await window.api.todoCreate(data)
@@ -1705,14 +1705,11 @@ export function App(): React.JSX.Element {
   const ganttTaskAutoHidden = isGanttView && autoHideTaskPane && !openedWhileNarrow.task
   const categoryPaneVisible = isGanttView ? ganttPanes.category && !ganttCategoryAutoHidden : showCategoryPane && (!autoHideCategoryPane || openedWhileNarrow.category)
   const taskPaneVisible = isGanttView ? ganttPanes.task && !ganttTaskAutoHidden : showTaskPane && (!autoHideTaskPane || openedWhileNarrow.task)
-  // ガントでも、狭い窓では右の「今日の予定」を自動で畳む（ほかの画面と同じ。覚えている設定は変えない）。
-  // 1024px で開いたままだと、時間軸が5日分ほどしか見えなかった。タスクの詳細を開いたときは出す
-  const ganttSideAutoHidden = isGanttView && effectiveViewportWidth < NARROW_SIDE_PANEL_WIDTH && !openedWhileNarrow.side
-  const planRailVisible = isGanttView ? ganttPanes.side && !ganttSideAutoHidden : showPlanRail && (!autoHideSidePanel || openedWhileNarrow.side)
+  const showDetailPanel = isGanttView && detailPanelOpen
   const togglePane = (key: keyof PaneVisibility): void => {
     const group = isGanttView ? 'gantt' : 'other'
-    const visible = key === 'category' ? categoryPaneVisible : key === 'task' ? taskPaneVisible : planRailVisible
-    const autoHidden = key === 'category' ? autoHideCategoryPane : key === 'task' ? autoHideTaskPane : autoHideSidePanel
+    const visible = key === 'category' ? categoryPaneVisible : taskPaneVisible
+    const autoHidden = key === 'category' ? autoHideCategoryPane : autoHideTaskPane
     if (visible) {
       // 狭くて自動で隠すパネルは、設定を変えずにその幅のあいだだけ開け閉めする
       if (autoHidden) setOpenedWhileNarrow((previous) => ({ ...previous, [key]: false }))
@@ -1723,7 +1720,7 @@ export function App(): React.JSX.Element {
     if (autoHidden) setOpenedWhileNarrow((previous) => ({ ...previous, [key]: true }))
     if (!isGanttView) return
     // 開いた結果、ガントが狭くなりすぎたら知らせる（狭い窓では日付が数日分しか見えなくなり、気づきにくい）
-    const opened = { category: categoryPaneVisible, task: taskPaneVisible, side: planRailVisible, [key]: true }
+    const opened = { category: categoryPaneVisible, task: taskPaneVisible, side: showDetailPanel, [key]: true }
     const chartWidth = viewportWidth
       - (opened.category ? paneWidths.category : 0)
       - (opened.task ? listPaneWidth : 0)
@@ -1731,12 +1728,10 @@ export function App(): React.JSX.Element {
     if (chartWidth < GANTT_COMFORT_WIDTH && Object.values(opened).filter(Boolean).length > 1) {
       showToast('ガントの幅が狭くなり、日付が数日分しか見えません', 'info', {
         label: 'ほかのパネルを閉じる',
-        run: () => updatePanes('gantt', { category: false, task: false, side: false, [key]: true })
+        run: () => updatePanes('gantt', { category: false, task: false, [key]: true })
       })
     }
   }
-  const sidePanelAvailable = !SIDE_PANEL_VIEWS_WITHOUT_RAIL.includes(activeView)
-  const showRightPlanRail = planRailVisible && sidePanelAvailable
   // Ctrl+K のパレットの項目（画面・操作）
   const paletteViews: { view: CenterView; label: string; keywords: string }[] = [
     { view: 'gantt', label: 'ガント', keywords: 'gantt チャート 日程' },
@@ -1760,7 +1755,7 @@ export function App(): React.JSX.Element {
     {
       key: 'task-log', group: taskCommandGroup, label: `「${selectedTodo.title}」の進捗ログを書く`, keywords: '進捗 ログ 報告 書く',
       run: () => {
-        if (activeView !== 'detail' && !(activeView === 'gantt' && ganttSidePanelMode === 'detail')) setActiveView('detail')
+        if (activeView !== 'detail' && !showDetailPanel) setActiveView('detail')
         window.setTimeout(() => window.dispatchEvent(new CustomEvent(FOCUS_PROGRESS_LOG_EVENT)), 0)
       }
     },
@@ -1795,7 +1790,7 @@ export function App(): React.JSX.Element {
     {
       key: 'task-focus', group: taskCommandGroup, label: `「${selectedTodo.title}」の詳細へ移る`, keywords: '詳細 移動 フォーカス',
       run: () => {
-        if (activeView !== 'detail' && !(activeView === 'gantt' && ganttSidePanelMode === 'detail')) setActiveView('detail')
+        if (activeView !== 'detail' && !showDetailPanel) setActiveView('detail')
         window.setTimeout(requestTaskDetailFocus, 30)
       }
     }
@@ -1842,26 +1837,12 @@ export function App(): React.JSX.Element {
     { key: 'clear-filters', group: '操作', label: '一覧の絞り込みを解除', keywords: '絞り込み 解除 全員', run: clearListFilters },
     { key: 'pane-category', group: '操作', label: categoryPaneVisible ? 'カテゴリ一覧を隠す' : 'カテゴリ一覧を表示', keywords: 'パネル 表示', run: () => togglePane('category') },
     { key: 'pane-task', group: '操作', label: taskPaneVisible ? 'タスク一覧を隠す' : 'タスク一覧を表示', keywords: 'パネル 表示', run: () => togglePane('task') },
-    ...(sidePanelAvailable ? [{ key: 'pane-today', group: '操作' as const, label: planRailVisible ? '今日の予定を隠す' : '今日の予定を表示', keywords: 'パネル 表示', run: () => togglePane('side') }] : []),
     { key: 'archived', group: '操作', label: showArchived ? 'アーカイブしたタスクを隠す' : 'アーカイブしたタスクも表示', keywords: 'アーカイブ', run: () => setShowArchived((previous) => !previous) },
     ...(currentUser && multiUser ? [{ key: 'notifications', group: '操作' as const, label: '通知を開く', keywords: 'notification', run: () => openNotifications() }] : []),
     { key: 'report', group: '操作', label: '進捗レポートを開く', keywords: 'レポート 週報', run: () => { if (multiUser) setShowProgressReport(true); else setShowMySummary(true) } },
     { key: 'settings', group: '操作', label: '設定を開く', keywords: 'settings テーマ フォント', run: () => setShowSettings(true) },
     { key: 'getting-started', group: '操作', label: '使い方（はじめに）を開く', keywords: 'help ヘルプ 使い方 はじめに', run: () => setShowGettingStarted(true) }
   ]
-  // 右の「今日の予定」の上に出す「今日のToDo」（ToDoリストを使う人だけ）
-  const todayTodoCard = usesTodoLists ? (
-    <TodayTodoCard
-      groups={myTodayGroups}
-      pendingIds={pendingListItemIds}
-      storageKey={`todayTodo.collapsed:${listUserId ?? 'local'}`}
-      onToggle={handleToggleListItem}
-      onOpenList={openTodoDetail}
-      onOpenTab={() => toggleCenterView('todo')}
-    />
-  ) : null
-  const showGanttSidePanel = activeView === 'gantt' && (ganttSidePanelMode === 'detail' || (ganttPanes.side && !ganttSideAutoHidden))
-  const showAuxiliaryPanel = activeView === 'gantt' ? showGanttSidePanel : showRightPlanRail
   const SORT_FIELDS: { key: SortField; label: string }[] = [
     { key: 'sort_order', label: '手動' },
     { key: 'created_at', label: '作成日' },
@@ -1882,8 +1863,7 @@ export function App(): React.JSX.Element {
       )}
       <SkipLinks
         showTaskList={taskPaneVisible}
-        showSidePanel={showAuxiliaryPanel}
-        sidePanelLabel={activeView === 'gantt' && ganttSidePanelMode === 'detail' ? 'タスクの詳細' : '今日の予定'}
+        showSidePanel={showDetailPanel}
       />
       <Toolbar
         isTimerRunning={isRunning}
@@ -1907,7 +1887,6 @@ export function App(): React.JSX.Element {
         showScopeLens={todos.some((todo) => todo.is_personal || todo.legacy_excluded)}
         showMembersPersonal={isAdmin ? showMembersPersonal : undefined}
         onToggleMembersPersonal={() => setShowMembersPersonal((shown) => !shown)}
-        showPlanRail={planRailVisible}
         showCategoryPane={categoryPaneVisible}
         showTaskPane={taskPaneVisible}
         showTeamButton={multiUser}
@@ -1926,7 +1905,6 @@ export function App(): React.JSX.Element {
         onToggleGanttView={() => toggleCenterView('gantt')}
         onToggleKanbanView={() => toggleCenterView('kanban')}
         onToggleTeamView={() => toggleCenterView('team')}
-        onTogglePlanRail={sidePanelAvailable ? () => togglePane('side') : undefined}
         onToggleCategoryPane={() => togglePane('category')}
         onToggleTaskPane={() => togglePane('task')}
       />
@@ -2106,7 +2084,7 @@ export function App(): React.JSX.Element {
               onSelectTodo={selectTodoStable}
               onUpdateTodo={handleUpdate}
               onReorderTodos={handleReorder}
-              focusTodoId={showGanttSidePanel && ganttSidePanelMode === 'detail' ? selectedTodoId : null}
+              focusTodoId={showDetailPanel ? selectedTodoId : null}
               onOpenSeparateWindow={handleOpenGanttWindow}
               onAddTodo={openQuickAdd}
               listFilters={listFilters}
@@ -2254,7 +2232,7 @@ export function App(): React.JSX.Element {
           </ViewBoundary>
         </main>
 
-        {showAuxiliaryPanel && (
+        {showDetailPanel && (
           <>
             <div
               onPointerDown={(event) => beginResize('side', paneWidths.side, event)}
@@ -2265,49 +2243,22 @@ export function App(): React.JSX.Element {
               onKeyDown={(event) => {
                 // ガントの右に開いた詳細は Esc で閉じ、そのタスクの行へフォーカスを戻す（入力欄の Esc・編集中の Esc はそちらが先に使う）
                 if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return
-                if (activeView !== 'gantt' || ganttSidePanelMode !== 'detail') return
                 const target = event.target as HTMLElement
                 if (target.closest('input, textarea, select, [role="menu"], [role="dialog"], [role="alertdialog"]')) return
                 event.preventDefault()
                 const todoId = selectedTodoId
-                void Promise.resolve(hideGanttSidePanel()).then(() => {
+                void Promise.resolve(closeDetailPanel()).then(() => {
                   window.requestAnimationFrame(() => {
                     if (!todoId) return
                     document.querySelector<HTMLElement>(`[data-gantt-todo-id="${CSS.escape(todoId)}"] [data-gantt-row-title]`)?.focus()
                   })
                 })
               }}
-              id="hakobi-side-panel" data-focus-region data-toast-avoid={activeView === 'gantt' && ganttSidePanelMode === 'detail' ? '' : undefined} tabIndex={-1} aria-label={activeView === 'gantt' && ganttSidePanelMode === 'detail' ? 'タスクの詳細' : '今日の予定'} style={{ width: paneWidths.side, flexShrink: 0, borderLeft: '1px solid var(--slate-800)', background: 'var(--c-0b1220)', overflow: 'hidden', display: 'flex', flexDirection: 'column', outline: 'none' }}>
-              {activeView === 'gantt' ? (
-                <>
-                  <div style={{ padding: '10px 12px', borderBottom: '1px solid var(--slate-800)', background: 'var(--c-0b1220)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                      <button
-                        onClick={() => setGanttSidePanelMode('detail')}
-                        style={sideTabButtonStyle(ganttSidePanelMode === 'detail')}
-                      >
-                        詳細
-                      </button>
-                      <button
-                        onClick={async () => {
-                          if (detailDirty && !(await confirmAction('未保存の変更があります。今日の予定へ移動しますか？\n移動すると、詳細で入力中の変更は消えます。', { confirmLabel: '移動する', cancelLabel: '詳細に戻る', danger: true }))) return
-                          setGanttSidePanelMode('today')
-                          updatePanes('gantt', { side: true })
-                          if (autoHideSidePanel) setOpenedWhileNarrow((previous) => ({ ...previous, side: true }))
-                        }}
-                        style={sideTabButtonStyle(ganttSidePanelMode === 'today')}
-                      >
-                        今日
-                      </button>
-                    </div>
-
-                    <button onClick={hideGanttSidePanel} style={auxButtonStyle(true)}>
-                      隠す
-                    </button>
-                  </div>
-
-                  <div style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
-                    {ganttSidePanelMode === 'detail' ? (
+              id="hakobi-side-panel" data-focus-region tabIndex={-1} aria-label="タスクの詳細" style={{ width: paneWidths.side, flexShrink: 0, borderLeft: '1px solid var(--slate-800)', background: 'var(--c-0b1220)', overflow: 'hidden', display: 'flex', flexDirection: 'column', outline: 'none' }}>
+              <div style={{ padding: '8px 12px', borderBottom: '1px solid var(--slate-800)', display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8 }}>
+                <button type="button" onClick={closeDetailPanel} title="詳細を閉じる（Esc）" style={plainButtonStyle}>閉じる</button>
+              </div>
+              <div style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
                       <TodoDetail
                         textScale={fontScaleFactor}
                         key={`${currentUser?.id ?? 'local'}:${selectedTodo?.id ?? 'none'}`}
@@ -2329,28 +2280,7 @@ export function App(): React.JSX.Element {
                         onDelete={handleDelete}
                         onUnarchive={handleUnarchive}
                       />
-                    ) : (
-                      <TodayFlowRail
-                        date={getTodayKey()}
-                        planItems={lensPlanItems}
-                        runningTodoId={runningTodoId}
-                        onSelectTodo={openTodoDetail}
-                        onOpenPlan={() => toggleCenterView('plan')}
-                        topSlot={todayTodoCard}
-                      />
-                    )}
-                  </div>
-                </>
-              ) : (
-                <TodayFlowRail
-                  date={getTodayKey()}
-                  planItems={lensPlanItems}
-                  runningTodoId={runningTodoId}
-                  onSelectTodo={openTodoDetail}
-                  onOpenPlan={() => toggleCenterView('plan')}
-                  topSlot={todayTodoCard}
-                />
-              )}
+              </div>
             </aside>
           </>
         )}
@@ -2511,31 +2441,4 @@ const filterChipStyle: React.CSSProperties = {
   maxWidth: '100%', padding: '2px 6px', borderRadius: 999, border: '1px solid var(--indigo-600)',
   background: 'var(--indigo-950)', color: 'var(--indigo-200)', cursor: 'pointer', fontSize: 'var(--font-caption)',
   overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'
-}
-
-
-function sideTabButtonStyle(active: boolean): React.CSSProperties {
-  return {
-    padding: '6px 10px',
-    borderRadius: 8,
-    border: `1px solid ${active ? 'var(--blue-600)' : 'var(--slate-700)'}`,
-    background: active ? 'var(--blue-700)' : 'var(--gray-900)',
-    color: active ? 'var(--on-fill-blue-50)' : 'var(--slate-400)',
-    cursor: 'pointer',
-    fontSize: 'var(--font-caption)',
-    fontWeight: 700
-  }
-}
-
-function auxButtonStyle(active: boolean): React.CSSProperties {
-  return {
-    padding: '6px 10px',
-    borderRadius: 8,
-    border: `1px solid ${active ? 'var(--blue-600)' : 'var(--slate-700)'}`,
-    background: active ? 'var(--blue-950)' : 'var(--gray-900)',
-    color: active ? 'var(--blue-100)' : 'var(--slate-400)',
-    cursor: 'pointer',
-    fontSize: 'var(--font-caption)',
-    fontWeight: 700
-  }
 }

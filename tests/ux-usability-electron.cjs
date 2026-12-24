@@ -29,7 +29,7 @@ async function runElectron() {
     await until('Boolean(window.api)&&document.body.innerText.includes("ガント")', 'App ready')
     // 左右のパネルは閉じて始める。初めての端末では「閉じた」という知らせも出さない
     const taskListOpen = 'getComputedStyle(document.getElementById("hakobi-task-list")).display!=="none"'
-    const paneNotice = 'Array.from(document.querySelectorAll("[data-toast]")).some(t=>t.textContent.includes("左右のパネルを閉じました"))'
+    const paneNotice = 'Array.from(document.querySelectorAll("[data-toast]")).some(t=>t.textContent.includes("左の一覧を閉じました"))'
     await until('Boolean(document.getElementById("hakobi-task-list"))&&Boolean(document.querySelector("select[aria-label=担当で絞り込む]"))','Gantt starts with the assignee filter')
     assert.equal(await js(taskListOpen),false,'Task list starts closed')
     assert.equal(await js('Boolean(document.getElementById("hakobi-side-panel"))'),false,'Side panel starts closed')
@@ -442,21 +442,28 @@ async function runElectron() {
     await until('window.innerWidth>=1600&&!('+taskListOpen+')','List stays closed on the wide screen')
     main.setSize(1440, 900)
     await until('window.innerWidth<1600&&'+taskListOpen,'Normal screen keeps its own setting')
-    // 右の「今日の予定」を出さない画面では、「表示」の項目も出さない
     const displayMenu = async () => {
       await js('document.querySelector("[data-toolbar-menu=display]").click();void 0')
       await until('Boolean(document.querySelector("[role=menu] [role=menuitemcheckbox]"))','Display menu')
       return js('Array.from(document.querySelectorAll("[role=menu] [role=menuitemcheckbox]")).map(e=>e.textContent)')
     }
-    assert.equal((await displayMenu()).includes('今日の予定'),false,'Detail has no side panel toggle')
-    // 狭い窓のガントでも、1回押せば「今日の予定」が開く
+    // 右の「今日の予定」はなくした。開いて使っていた人には一度だけ知らせる
     main.setSize(1200, 850)
     await main.loadURL(fixture.origin+'/?view=gantt')
     await until('window.innerWidth<1280&&Boolean(document.querySelector("select[aria-label=担当で絞り込む]"))','Narrow gantt ready')
     assert.equal(await js(taskListOpen),false,'Gantt remembers its panels separately')
-    assert.ok((await displayMenu()).includes('今日の予定'))
-    await js('Array.from(document.querySelectorAll("[role=menu] [role=menuitemcheckbox]")).find(e=>e.textContent==="今日の予定").click();void 0')
-    await until('Boolean(document.getElementById("hakobi-side-panel"))','Side panel opens with one click')
+    const menuItems = await displayMenu()
+    assert.ok(menuItems.some(text => text.includes('タスク一覧')))
+    assert.equal(menuItems.some(text => text.includes('今日の予定')),false,'Display menu has only the left panes')
+    const railNotice = 'Array.from(document.querySelectorAll("[data-toast]")).some(t=>t.textContent.includes("右の「今日の予定」はなくなりました"))'
+    await js('(()=>{const k="hakobi-pane-visibility";const v=JSON.parse(localStorage.getItem(k));v.normal.gantt.side=true;localStorage.setItem(k,JSON.stringify(v))})()')
+    await main.loadURL(fixture.origin+'/?view=gantt')
+    await until(railNotice,'People who kept the today panel open are told once')
+    assert.equal(await js('Boolean(document.getElementById("hakobi-side-panel"))'),false,'The today panel is gone')
+    await main.loadURL(fixture.origin+'/?view=gantt')
+    await until('Boolean(document.querySelector("select[aria-label=担当で絞り込む]"))','Gantt ready again')
+    await delay(300)
+    assert.equal(await js(railNotice),false,'The today panel notice is not repeated')
     // 担当は、一覧を閉じていてもガントの見出しで選べ、覚える
     await js('(()=>{const s=document.querySelector("select[aria-label=担当で絞り込む]");s.value="__all__";s.dispatchEvent(new Event("change",{bubbles:true}))})()')
     await until('Object.keys(localStorage).some(key=>key.startsWith("hakobi-list-assignee:")&&localStorage.getItem(key)==="__all__")','Assignee filter remembered')

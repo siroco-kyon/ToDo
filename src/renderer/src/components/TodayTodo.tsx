@@ -1,13 +1,13 @@
-import React, { useState } from 'react'
+import React from 'react'
 import type { SubTask, Todo } from '../types'
 import { toDateKey } from '../lib/dueDate'
 import { dataInk } from '../lib/theme'
-import { TODAY_SECTION_LABEL, buildTodaySections, countRemaining, groupEntriesByList, type TodayListGroup } from '../lib/todoList'
+import { TODAY_SECTION_LABEL, buildTodaySections, groupEntriesByList, type TodayListGroup } from '../lib/todoList'
 import { QuickCheckItem } from './TodoChecklist'
 
 // 「今日やること」: 自分の ToDoリストの、繰り返しの項目と、開始日が来たか期限が今日までのやることを、リストごとに並べてその場でチェックする。
 // 区分け（今日やる／今週の分／今月の分）の中は、どのリストの項目か分かるように、カテゴリとリスト名の小見出しでまとめる。
-// ToDo タブと、右の「今日の予定」パネルの両方で使う。ToDoリストを使っていない人には出さない。
+// ToDo タブで使う。
 
 interface ItemsProps {
   renderSteps?: (todo: Todo, item: SubTask) => React.ReactNode
@@ -82,57 +82,5 @@ function ListHeading({ todo, onOpen }: { todo: Todo; onOpen: () => void }): Reac
         {todo.title}
       </span>
     </button>
-  )
-}
-
-function readCollapsed(key: string): boolean {
-  try {
-    return window.localStorage.getItem(key) === '1'
-  } catch {
-    return false
-  }
-}
-
-/** 右の「今日の予定」パネルに置く、畳める「今日のToDo」 */
-export function TodayTodoCard({ groups, pendingIds, storageKey, onToggle, onOpenList, onOpenTab }: Omit<ItemsProps, 'showAssignee'> & {
-  /** 畳んだ状態の保存キー（ユーザーごと） */
-  storageKey: string
-  onOpenTab: () => void
-}): React.JSX.Element {
-  const [collapsed, setCollapsed] = useState(() => readCollapsed(storageKey))
-  const remaining = countRemaining(groups)
-  const toggleCollapsed = (): void => {
-    setCollapsed((previous) => {
-      try {
-        window.localStorage.setItem(storageKey, previous ? '0' : '1')
-      } catch {
-        // 保存できなくても開閉はできる
-      }
-      return !previous
-    })
-  }
-  return (
-    <section aria-label="今日のToDo" style={{ background: 'var(--slate-900)', border: '1px solid var(--indigo-900)', borderRadius: 12, padding: '10px 12px' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <button
-          onClick={toggleCollapsed}
-          aria-expanded={!collapsed}
-          title={collapsed ? '開く' : '折りたたむ'}
-          style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: 'var(--slate-400)', fontSize: 'var(--font-control)', transform: collapsed ? 'rotate(-90deg)' : 'none', transition: 'transform 0.15s ease' }}
-        >
-          ▾
-        </button>
-        <span style={{ fontSize: 'var(--font-control)', fontWeight: 700, color: 'var(--indigo-100)' }}>今日のToDo</span>
-        <span style={{ fontSize: 'var(--font-caption)', color: remaining > 0 ? 'var(--indigo-200)' : 'var(--green-400)' }}>{remaining > 0 ? `残り ${remaining}` : 'すべて済み'}</span>
-        <button onClick={onOpenTab} title="ToDo タブを開く" style={{ marginLeft: 'auto', background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: 'var(--blue-300)', fontSize: 'var(--font-caption)', fontWeight: 700 }}>
-          ToDoタブ
-        </button>
-      </div>
-      {!collapsed && (
-        <div style={{ marginTop: 8 }}>
-          <TodayTodoItems groups={groups} pendingIds={pendingIds} onToggle={onToggle} onOpenList={onOpenList} />
-        </div>
-      )}
-    </section>
   )
 }
