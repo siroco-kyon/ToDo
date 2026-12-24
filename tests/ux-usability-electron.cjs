@@ -27,6 +27,13 @@ async function runElectron() {
     await js('(async()=>{const r=await fetch("/api/auth/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(' + JSON.stringify({username:fixture.username,password:fixture.password}) + ')});if(!r.ok)throw new Error("Fixture login");})()')
     await main.loadURL(fixture.origin+'/?view=gantt')
     await until('Boolean(window.api)&&document.body.innerText.includes("ガント")', 'App ready')
+    // 左右のパネルは閉じて始める。初めての端末では「閉じた」という知らせも出さない
+    const taskListOpen = 'getComputedStyle(document.getElementById("hakobi-task-list")).display!=="none"'
+    const paneNotice = 'Array.from(document.querySelectorAll("[data-toast]")).some(t=>t.textContent.includes("左右のパネルを閉じました"))'
+    await until('Boolean(document.getElementById("hakobi-task-list"))&&Boolean(document.querySelector("select[aria-label=担当で絞り込む]"))','Gantt starts with the assignee filter')
+    assert.equal(await js(taskListOpen),false,'Task list starts closed')
+    assert.equal(await js('Boolean(document.getElementById("hakobi-side-panel"))'),false,'Side panel starts closed')
+    assert.equal(await js(paneNotice),false,'New devices get no migration notice')
     const task = await js('window.api.todoCreate({title:"UX保存テスト",recurrence:"yearly",start_date:"2026-10-19",due_date:"2026-10-20"})')
     await main.loadURL(fixture.origin+'/?view=detail&task='+task.id)
     await until('Array.from(document.querySelectorAll("h2")).some(e=>e.textContent==="UX保存テスト")', 'Detail ready')
@@ -158,6 +165,7 @@ async function runElectron() {
     assert.equal(await js('(async()=>{const d=new Date();return (await window.api.dailyPlanGetByDate(d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0"))).length})()'),1,'Plan retry creates one item')
     // 狭い時間割では、ブロックの操作を「⋯」にまとめて、タスク名を隠さない
     await js('(async()=>{const d=new Date();const key=d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");const [item]=await window.api.dailyPlanGetByDate(key);await window.api.dailyPlanUpdate(item.id,{scheduled_start:"10:00",estimated_minutes:60})})()')
+    main.setSize(760, 768)
     await main.loadURL(fixture.origin+'/?view=plan')
     await until('Boolean(document.querySelector("main summary[aria-label$=ほかの操作]"))','Narrow plan block menu')
     assert.equal(await js('Boolean(document.querySelector("main button[aria-label$=を15分早める]"))'),true,'Shift buttons are named')
@@ -180,9 +188,13 @@ async function runElectron() {
     await main.loadURL(fixture.origin+'/?view=plan')
     await until('document.querySelectorAll("[data-plan-block-title]").length>=2','Overlapping blocks')
     assert.deepEqual(await js('Array.from(document.querySelectorAll("[data-plan-block-title]")).filter(b=>["UXキー配置","UX重なり"].includes(b.textContent)).map(b=>b.getBoundingClientRect().height>10)'),[true,true],'Titles of overlapping narrow blocks stay visible')
+    main.setSize(1024, 768)
     // 一覧で Tab が止まる行は1つだけ（ほかの行へは ↑↓）
     await main.loadURL(fixture.origin+'/?view=detail')
-    await until('document.querySelectorAll("[data-todo-row]").length>1','List rows')
+    // タスクを選んでいない詳細からは、閉じている一覧をその場で開ける
+    await until('Array.from(document.querySelectorAll("main button")).some(b=>b.textContent==="タスク一覧を開く")','Empty detail offers the task list')
+    await click('タスク一覧を開く')
+    await until('document.querySelectorAll("[data-todo-row]").length>1&&'+taskListOpen,'List rows')
     assert.equal(await js('Array.from(document.querySelectorAll("[data-todo-row]")).filter(r=>r.tabIndex===0).length'),1,'Single tab stop in the list')
     assert.equal(await js('Array.from(document.querySelectorAll("[data-todo-row] button")).filter(b=>b.tabIndex===0&&!b.closest("[data-todo-row]").matches("[tabindex=\\"0\\"]")).length'),0,'Other rows buttons are not tab stops')
     // 高さの低い窓では未配置タスクの一覧を畳み、押すと開いて覚える
@@ -357,6 +369,42 @@ async function runElectron() {
     await until('!document.getElementById("quick-add-input")','Pending form closed')
     await js('window.rejectClosedAdd(new Error("閉じた後の追加失敗"));void 0')
     await until('Array.from(document.querySelectorAll("[data-toast]")).some(t=>t.textContent.includes("閉じた後の追加失敗"))','Closed add failure reaches parent toast')
+    // パネルの開閉は画面の幅ごとに覚える
+    await main.loadURL(fixture.origin+'/?view=detail')
+    await until('window.innerWidth<1600&&document.querySelectorAll("[data-todo-row]").length>0&&'+taskListOpen,'List remembered on the normal screen')
+    main.setSize(1920, 1000)
+    await until('window.innerWidth>=1600&&!('+taskListOpen+')','List stays closed on the wide screen')
+    main.setSize(1440, 900)
+    await until('window.innerWidth<1600&&'+taskListOpen,'Normal screen keeps its own setting')
+    // 右の「今日の予定」を出さない画面では、「表示」の項目も出さない
+    const displayMenu = async () => {
+      await js('document.querySelector("[data-toolbar-menu=display]").click();void 0')
+      await until('Boolean(document.querySelector("[role=menu] [role=menuitemcheckbox]"))','Display menu')
+      return js('Array.from(document.querySelectorAll("[role=menu] [role=menuitemcheckbox]")).map(e=>e.textContent)')
+    }
+    assert.equal((await displayMenu()).includes('今日の予定'),false,'Detail has no side panel toggle')
+    // 狭い窓のガントでも、1回押せば「今日の予定」が開く
+    main.setSize(1200, 850)
+    await main.loadURL(fixture.origin+'/?view=gantt')
+    await until('window.innerWidth<1280&&Boolean(document.querySelector("select[aria-label=担当で絞り込む]"))','Narrow gantt ready')
+    assert.equal(await js(taskListOpen),false,'Gantt remembers its panels separately')
+    assert.ok((await displayMenu()).includes('今日の予定'))
+    await js('Array.from(document.querySelectorAll("[role=menu] [role=menuitemcheckbox]")).find(e=>e.textContent==="今日の予定").click();void 0')
+    await until('Boolean(document.getElementById("hakobi-side-panel"))','Side panel opens with one click')
+    // 担当は、一覧を閉じていてもガントの見出しで選べ、覚える
+    await js('(()=>{const s=document.querySelector("select[aria-label=担当で絞り込む]");s.value="__all__";s.dispatchEvent(new Event("change",{bubbles:true}))})()')
+    await until('Object.keys(localStorage).some(key=>key.startsWith("hakobi-list-assignee:")&&localStorage.getItem(key)==="__all__")','Assignee filter remembered')
+    // 以前の版で開いていた人には一度だけ知らせ、「前の表示に戻す」で開き直せる
+    main.setSize(1440, 900)
+    await js('localStorage.removeItem("hakobi-pane-visibility");["show-category-pane","show-task-pane","show-plan-rail"].forEach(key=>localStorage.setItem(key,"true"));void 0')
+    await main.loadURL(fixture.origin+'/?view=kanban')
+    await until(paneNotice,'Existing users are told once')
+    assert.equal(await js(taskListOpen),false,'Existing users also start closed')
+    await click('前の表示に戻す')
+    await until(taskListOpen,'Previous panels restored')
+    await main.loadURL(fixture.origin+'/?view=kanban')
+    await until('window.innerWidth<1600&&Boolean(document.querySelector("button[aria-label=未着手にタスクを追加]"))&&'+taskListOpen,'Restored panels remembered')
+    assert.equal(await js(paneNotice),false,'The notice is not repeated')
     console.log('HAKOBI UX checks passed: visible save, Ctrl+Enter, yearly preserved, record error/retry/order, column add failure/retention/single request/retry/focus, radio arrows, narrow plan menu, collapsible unscheduled, inline title error, keyboard plan placement, list roving tab, large-font list width and tab hint, recurring undo cleanup, empty title reason, overlapping block titles, gantt fill/scale event/settings escape, gantt row arrows, app confirm dialog')
     main.destroy(); app.exit(0)
   } catch(error) {

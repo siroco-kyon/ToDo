@@ -6,7 +6,7 @@
   "author": "",
   "private": true,
   "scripts": {
-    "test:ux": "node tests/ux-usability-electron.cjs",
+    "test:ux": "node tests/pane-visibility.cjs && node tests/ux-usability-electron.cjs",
     "test:installer": "node tests/hakobi-installer.cjs",
     "test:gantt-scroll": "node tests/gantt-scroll-regressions.cjs",
     "test:flow": "npm --prefix server run test:flow",
