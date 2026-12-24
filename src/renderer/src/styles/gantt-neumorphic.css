@@ -79,24 +79,47 @@
   box-shadow: inset 3px 0 0 var(--gantt-dependency-related);
 }
 
-/* 「保留する」ボタンは保留中でない行では隠し、行にマウスを乗せたとき・キーボードで選んだときだけ出す。
-   場所は空けたままにして、タスク名の幅が動かないようにする */
-/* タスク名の列が狭いとき（狭い窓・左右のパネルを開いたとき）の行の「保留」「＋」は、マウスを乗せた行・キーボードで選んだ行だけに出す */
-/* ボタンにはインラインの display が付いているので !important で上書きする */
-.tarbo-gantt .tarbo-gantt-row:not(:hover):not(:focus-within) .tarbo-gantt-compact-tool {
-  display: none !important;
+/* 行の小さいボタン（保留・再確認日・サブタスクの追加）と「☑＋」は、マウスを乗せた行・キーボードで選んだ行だけに出す。
+   ふだんは名前に場所を使い、同じボタンが全行に並ばないようにする。保留中の「再開」だけはいつも出す（この class を付けない）。
+   display: none にすると、手順や再確認日の画面を閉じたときにフォーカスが元のボタンへ戻れないので、場所を取らずに透明にする */
+@media (hover: hover) {
+  .tarbo-gantt .tarbo-gantt-row:not(:hover):not(:focus-within) :is(.tarbo-gantt-row-tool, .flow-step-empty) {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+  }
 }
-
-/* 保留していない行はホバー・キーボード操作中だけ表示する（AGENTS.mdの行表示規則）。 */
-.tarbo-gantt .tarbo-gantt-hold-toggle {
-  opacity: 0;
-  transition: opacity 0.12s ease;
+/* いつも出すもの（手順の「☑ 1/4」・保留中の「再開」）は右端に留め、乗せたときのボタンはその左に出す。
+   右に出すと、乗せたとたんに「再開」が左へずれ、同じ場所に来た「＋」や「保留」を押してしまう */
+.tarbo-gantt .tarbo-gantt-row :is(.gantt-ghost:not(.tarbo-gantt-row-tool), .flow-chip.steps:not(.flow-step-empty)) {
+  order: 1;
 }
-
-.tarbo-gantt .tarbo-gantt-row:hover .tarbo-gantt-hold-toggle,
-.tarbo-gantt .tarbo-gantt-row:focus-within .tarbo-gantt-hold-toggle,
-.tarbo-gantt .tarbo-gantt-hold-toggle:focus-visible {
+.tarbo-gantt .tarbo-gantt-row .flow-step-empty {
   opacity: 1;
+}
+
+/* 枠のない小さいアイコンのボタン。文字の大きさに合わせて広げる（行の高さ 38px に収まる 32px まで） */
+.tarbo-gantt .gantt-ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: clamp(24px, 1.5rem, 32px);
+  height: clamp(24px, 1.5rem, 32px);
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--slate-400);
+  cursor: pointer;
+}
+.tarbo-gantt .gantt-ghost:hover:not(:disabled) {
+  background: var(--slate-700);
+  color: var(--slate-100);
+}
+.tarbo-gantt .gantt-ghost:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 /* 左の表の行は「タスク名・開始・期限・進捗・担当」の順に5つの欄を並べている。表示設定で出さない列は隠す
@@ -126,58 +149,35 @@
 }
 
 
-/* 種類を名前と一緒に固定し、狭い列は行の高さを変えずに2段で表示する。 */
+/* 行の名前: 種類と状態のアイコン・名前・ToDoリストの残り */
 .tarbo-gantt .gantt-task-name {
   display: flex;
   align-items: center;
-  gap: 6px;
-  line-height: 1.15;
-}
-.tarbo-gantt .gantt-kind {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex: none;
-  padding: 2px 5px;
-  border-radius: 4px;
-  font-size: var(--font-caption);
-  font-weight: 700;
-  line-height: 1.1;
-  color: var(--slate-300);
-  background: var(--slate-800);
-}
-.tarbo-gantt .gantt-kind.list {
-  color: var(--indigo-200);
-  background: color-mix(in srgb, var(--indigo-500) 20%, var(--slate-900));
-}
-.tarbo-gantt .gantt-kind > span {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
+  gap: 7px;
+  line-height: 1.3;
 }
 .tarbo-gantt .gantt-name-text {
-  max-width: 100%;
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.tarbo-gantt .gantt-task-name.stacked {
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 1px;
+.tarbo-gantt .gantt-list-count {
+  flex: none;
+  color: var(--slate-400);
+  font-size: var(--font-caption);
+  font-variant-numeric: tabular-nums;
 }
-.tarbo-gantt .stacked .gantt-kind {
-  font-size: 10px;
-  padding: 1px 3px;
-}
-.tarbo-gantt .gantt-name-compact .flow-chip.steps {
-  padding-inline: 2px;
-  max-width: 35%;
+.tarbo-gantt .tarbo-gantt-row .flow-chip.steps {
+  max-width: 40%;
   overflow: hidden;
   text-overflow: ellipsis;
+  border-color: transparent;
+  background: transparent;
 }
-.tarbo-gantt .gantt-name-compact:not(:hover):not(:focus-within) .flow-step-empty {
-  position: absolute;
-  pointer-events: none;
+.tarbo-gantt .tarbo-gantt-row .flow-chip.steps:hover {
+  border-color: var(--slate-600);
+  background: var(--slate-800);
 }
 
 /* バーが画面の外にある行の「1/11 から →」。sticky で見えている時間軸の端に留める */

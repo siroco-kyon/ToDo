@@ -4,7 +4,7 @@ import { RunningTimerDisplay } from './TimerDisplay'
 import { QuickCheckItem } from './TodoChecklist'
 import { diffDaysFromToday, formatShortDate, getDueDateColor, toDateKey } from '../lib/dueDate'
 import { checklistBadgeText, checklistBadgeTitle, type ChecklistSummary } from '../lib/todoList'
-import { dataInk } from '../lib/theme'
+import { dataInk, inkOnData } from '../lib/theme'
 import { todoRecurrenceLabel } from '../lib/recurrence'
 import { confirmAction } from '../lib/confirm'
 
@@ -569,6 +569,6 @@ function avatarStyle(color: string | null | undefined): React.CSSProperties {
     display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
     width: 17, height: 17, borderRadius: '50%', flexShrink: 0,
     background: color ?? 'var(--slate-500)', border: '1px solid var(--c-0d1525)',
-    color: 'var(--ink-on-data)', fontSize: 'var(--font-caption)', fontWeight: 800, textTransform: 'uppercase'
+    color: inkOnData(color), fontSize: 'var(--font-caption)', fontWeight: 800, textTransform: 'uppercase'
   }
 }

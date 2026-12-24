@@ -88,6 +88,13 @@ assert.equal(lib.isMyList({ assignee_id: 'u9', co_assignees: [] }, [], null), tr
 const summary = lib.summarizeChecklist(items, '2026-10-14')
 assert.equal(summary.todayCount, 2)
 assert.equal(lib.hasRemainingToday(summary), true)
+
+// 短い表記。全部済ませたリストと、まだ項目がないリストを分ける
+const marks = (list) => { const value = lib.summarizeChecklist(list, '2026-10-14'); return [lib.checklistBadgeText(value), lib.checklistCountText(value)] }
+assert.deepEqual(marks([]), ['項目なし', ''])
+assert.deepEqual(marks([item('a', { done: 1 }), item('b', { done: 1 })]), ['すべて済み', '済み'])
+assert.deepEqual(marks([item('a', { done: 1 }), item('b')]), ['残り1', '残り1'])
+assert.deepEqual(marks([item('a', { recurrence: 'daily', done: 1 }), item('b', { recurrence: 'daily' }), item('c')]), ['今回 1/2・残り1', '1/2・残り1'])
 assert.equal(lib.hasRemainingToday(lib.summarizeChecklist([item('done', { recurrence: 'daily', done: 1 })], '2026-10-14')), false)
 
 // 開始日: 開始日が来たやることは、期限がまだ先でも、期限がなくても今日やることに出す

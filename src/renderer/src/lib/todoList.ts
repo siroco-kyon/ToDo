@@ -167,6 +167,8 @@ export function duePresets(today: Date = new Date()): Array<{ label: string; val
 }
 
 export interface ChecklistSummary {
+  /** 項目の数（済んだものも含む） */
+  total: number
   /** 繰り返しの項目の数と、今回の周期でチェック済みの数 */
   repeatTotal: number
   repeatDone: number
@@ -190,7 +192,7 @@ export function summarizeChecklist(items: SubTask[], todayKey: string = toDateKe
       if (isTodayItem(item, todayKey)) todayCount++
     }
   }
-  return { repeatTotal, repeatDone, openCount, todayCount }
+  return { total: items.length, repeatTotal, repeatDone, openCount, todayCount }
 }
 
 /** 今日やる分が残っているか（繰り返しの項目の未チェック、または開始日が来たか期限が今日までのやること） */
@@ -203,7 +205,15 @@ export function checklistBadgeText(summary: ChecklistSummary): string {
   const parts: string[] = []
   if (summary.repeatTotal > 0) parts.push(`今回 ${summary.repeatDone}/${summary.repeatTotal}`)
   if (summary.openCount > 0) parts.push(`残り${summary.openCount}`)
-  return parts.length > 0 ? parts.join('・') : '項目なし'
+  return parts.join('・') || (summary.total > 0 ? 'すべて済み' : '項目なし')
+}
+
+/** ガントの行に出す、もっと短い表記（例: 「3/5」「残り2」「3/5・残り2」「済み」）。項目がなければ空 */
+export function checklistCountText(summary: ChecklistSummary): string {
+  return [
+    summary.repeatTotal > 0 ? `${summary.repeatDone}/${summary.repeatTotal}` : '',
+    summary.openCount > 0 ? `残り${summary.openCount}` : ''
+  ].filter(Boolean).join('・') || (summary.total > 0 ? '済み' : '')
 }
 
 export function checklistBadgeTitle(summary: ChecklistSummary): string {

@@ -63,6 +63,8 @@ input[type="date"], input[type="time"], input[type="datetime-local"] { color-sch
   }
   .hakobi-column-resize::before { border-left-color: ButtonText; }
   .tarbo-gantt button[aria-hidden="true"]:disabled { visibility: hidden; }
+  /* ToDoリストの線には枠がないので、背景色を残す */
+  [data-gantt-list-line] { forced-color-adjust: none; background: CanvasText !important; }
   button:disabled { color: GrayText !important; }
 }
 

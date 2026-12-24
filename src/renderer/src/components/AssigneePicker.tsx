@@ -1,5 +1,6 @@
 import React from 'react'
 import type { PublicUser } from '../types'
+import { inkOnData } from '../lib/theme'
 
 const baseSelectStyle: React.CSSProperties = {
   flex: 1,
@@ -107,8 +108,7 @@ function avatarStyle(color: string): React.CSSProperties {
     borderRadius: '50%',
     flexShrink: 0,
     background: color,
-    // 利用者が選んだ色の上の文字なので、テーマで変えない
-    color: 'var(--ink-on-data)',
+    color: inkOnData(color),
     fontWeight: 800,
     fontSize: '0.62rem',
     display: 'inline-flex',

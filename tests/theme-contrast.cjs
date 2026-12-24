@@ -48,5 +48,18 @@ for (const [theme, tokens] of [['dark', dark], ['light', light]]) {
   const ratio = contrast(tokens['gray-900'], tokens['slate-900'])
   if (ratio < 1.08) failures.push(`${theme}: カードと地の差 = ${ratio.toFixed(2)}（1.08 以上が必要）`)
 }
+// 担当者の丸の頭文字: 選べる色のどれでも、地の色に合わせて選んだ文字が読める
+const { transformSync } = require('esbuild')
+const themeModule = { exports: {} }
+new Function('module', 'exports', transformSync(fs.readFileSync(path.join(__dirname, '../src/renderer/src/lib/theme.ts'), 'utf8'), { loader: 'ts', format: 'cjs' }).code)(themeModule, themeModule.exports)
+const palette = [...new Set(['../src/renderer/src/components/UserManagementModal.tsx', '../server/src/db/users.ts']
+  .flatMap((file) => fs.readFileSync(path.join(__dirname, file), 'utf8').match(/#[0-9a-f]{6}/gi)))]
+assert.ok(palette.length >= 10, '担当者の色の一覧が見つからない')
+for (const color of palette) {
+  const ink = /--([\w-]+)/.exec(themeModule.exports.inkOnData(color))[1]
+  assert.equal(dark[ink], light[ink], `${ink} がテーマで変わる`)
+  if (contrast(color, dark[ink]) < 3.5) failures.push(`担当者の色 ${color} × ${ink} = ${contrast(color, dark[ink]).toFixed(2)}（3.5 以上が必要）`)
+}
+assert.equal(themeModule.exports.inkOnData(null), 'var(--ink-on-data)')
 assert.deepEqual(failures, [])
 console.log('theme-contrast: ok')
