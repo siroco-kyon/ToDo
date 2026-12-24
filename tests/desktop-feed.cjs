@@ -61,6 +61,9 @@ function testNotifications() {
   const burst = plain(feed.toDesktopNotifications(['1', '2', '3', '4', '5'].map((id) => notification(id, id))))
   assert.deepEqual(burst, [{ title: '新しい通知が5件あります', body: '5のタイトル\n4のタイトル\n3のタイトル' }],
     'a burst becomes one summary that opens the list')
+  assert.deepEqual(plain(feed.toDesktopNotifications([notification('g', 'x')], true)), plain(feed.toDesktopNotifications([notification('g', 'x')])), 'one held notification opens itself')
+  assert.deepEqual(plain(feed.toDesktopNotifications(['1', '2'].map((id) => notification(id, id)), true)),
+    [{ title: '止めているあいだに通知が2件ありました', body: '2のタイトル\n1のタイトル' }], 'held notifications become one summary')
 
   assert.equal(feed.readNotifiedMark('me'), null)
   feed.writeNotifiedMark('me', second.next)
@@ -74,6 +77,47 @@ function testNotifications() {
   const blocked = load({ getItem: () => { throw new Error('blocked') }, setItem: () => { throw new Error('blocked') } })
   assert.equal(blocked.readNotifiedMark('me'), null)
   assert.doesNotThrow(() => blocked.writeNotifiedMark('me', second.next))
+}
+
+function testPopupRules() {
+  const events = new Map()
+  const memory = new Map()
+  const rulesBundle = buildSync({ entryPoints: [path.join(root, 'src/renderer/src/lib/popupRules.ts')], bundle: true, platform: 'node', format: 'cjs', write: false }).outputFiles[0].text
+  const module = { exports: {} }
+  vm.runInContext(rulesBundle, vm.createContext({ module, exports: module.exports, Date, Event: class { constructor(type) { this.type = type } }, window: {
+    localStorage: { getItem: (key) => memory.get(key) ?? null, setItem: (key, value) => memory.set(key, value), removeItem: (key) => memory.delete(key) },
+    addEventListener: (type, listener) => events.set(type, listener), removeEventListener: (type) => events.delete(type), dispatchEvent: (event) => events.get(event.type)?.(event)
+  } }))
+  const { parsePopupRules, isPopupQuiet, readPopupPause, writePopupPause, subscribePopupPause } = module.exports
+  for (const broken of [null, undefined, '', '{', '[]', '{"hours":{"from":"9:00","to":"25:00"}}']) assert.deepEqual(plain(parsePopupRules(broken)), { quietWhileTiming: false, hours: null })
+  const at = (clock) => new Date(`2026-12-25T${clock}:00`)
+  const quiet = (rules, clock, timing = false, pausedUntil = null) => isPopupQuiet(parsePopupRules(JSON.stringify(rules)), { timing, pausedUntil, now: at(clock) })
+  assert.equal(quiet({}, '03:00', true), false, 'without rules pop-ups always appear')
+  assert.equal(quiet({ quietWhileTiming: true }, '10:00', true), true)
+  assert.equal(quiet({ quietWhileTiming: true }, '10:00', null), true, 'wait until the running timer is known')
+  assert.equal(quiet({ quietWhileTiming: true }, '10:00', false), false)
+  const day = { hours: { from: '09:00', to: '18:00' } }
+  assert.deepEqual(['08:59', '09:00', '17:59', '18:00'].map((clock) => quiet(day, clock)), [true, false, false, true])
+  const night = { hours: { from: '22:00', to: '06:00' } }
+  assert.deepEqual(['21:59', '22:00', '05:59', '06:00'].map((clock) => quiet(night, clock)), [true, false, false, true], 'hours may cross midnight')
+  assert.equal(quiet({ hours: { from: '09:00', to: '09:00' } }, '03:00'), false)
+  assert.equal(quiet({}, '10:00', false, at('10:01').getTime()), true)
+  assert.equal(quiet({}, '10:01', false, at('10:01').getTime()), false)
+  let changes = 0
+  const unsubscribe = subscribePopupPause(() => { changes += 1 })
+  writePopupPause('me', 2000)
+  assert.equal(readPopupPause('me', 1999), 2000)
+  assert.equal(readPopupPause('me', 2000), null, 'a finished pause is over')
+  assert.equal(readPopupPause('someone-else', 1000), null)
+  writePopupPause('me', null)
+  assert.equal(readPopupPause('me', 1000), null)
+  assert.equal(changes, 2)
+  events.get('storage')({ key: 'gantt-scroll-state' })
+  assert.equal(changes, 2, 'other windows write to localStorage all the time')
+  events.get('storage')({ key: 'hakobi-popup-pause:me' })
+  events.get('storage')({ key: null })
+  assert.equal(changes, 4, 'a pause set in another window counts')
+  unsubscribe()
 }
 
 function testRecentTasks() {
@@ -105,5 +149,6 @@ function testRecentTasks() {
 }
 
 testNotifications()
+testPopupRules()
 testRecentTasks()
 console.log('Desktop feed checks passed: new-notification detection, burst summary, per-account marks, and tray task selection')

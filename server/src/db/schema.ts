@@ -297,6 +297,7 @@ export function createSchema(db: Database.Database): void {
       user_id TEXT NOT NULL,
       type TEXT NOT NULL,
       enabled INTEGER NOT NULL DEFAULT 1,
+      popup INTEGER NOT NULL DEFAULT 1,
       PRIMARY KEY (user_id, type),
       FOREIGN KEY (user_id) REFERENCES Users(id) ON DELETE CASCADE
     );
@@ -419,6 +420,10 @@ export function runMigrations(db: Database.Database): void {
   const notificationColumns = db.prepare('PRAGMA table_info(Notifications)').all() as { name: string }[]
   if (!notificationColumns.some((c) => c.name === 'tweet_id')) {
     db.prepare('ALTER TABLE Notifications ADD COLUMN tweet_id TEXT REFERENCES Tweets(id) ON DELETE CASCADE').run()
+  }
+  const preferenceColumns = db.prepare('PRAGMA table_info(NotificationPreferences)').all() as { name: string }[]
+  if (!preferenceColumns.some((c) => c.name === 'popup')) {
+    db.prepare('ALTER TABLE NotificationPreferences ADD COLUMN popup INTEGER NOT NULL DEFAULT 1').run()
   }
 
   const categoryColumns = db.prepare('PRAGMA table_info(Categories)').all() as { name: string }[]

@@ -219,7 +219,8 @@ export function App(): React.JSX.Element {
   const [showProgressReport, setShowProgressReport] = useState(false)
   const [showDesktopImport, setShowDesktopImport] = useState(false)
   const [showMySummary, setShowMySummary] = useState(false)
-  const [showNotifications, setShowNotifications] = useState(false)
+  /** 通知の小窓。settings は受け取り方の設定から開く */
+  const [showNotifications, setShowNotifications] = useState<false | 'list' | 'settings'>(false)
   const [notifications, setNotifications] = useState<UserNotification[]>([])
   const [notificationUnreadCount, setNotificationUnreadCount] = useState(0)
   const [progressTimelineFocus, setProgressTimelineFocus] = useState<ProgressTimelineFocusTarget | null>(null)
@@ -1102,8 +1103,8 @@ export function App(): React.JSX.Element {
     setActiveView('detail')
   }, [activeView, detailDirty, selectedTodoId])
 
-  const openNotifications = useCallback(() => {
-    setShowNotifications(true)
+  const openNotifications = useCallback((page: 'list' | 'settings' = 'list') => {
+    setShowNotifications(page)
     void loadNotifications().catch((error) => {
       console.error('Failed to load notifications', error)
       showToast('通知を読み込めませんでした', 'error')
@@ -1841,7 +1842,8 @@ export function App(): React.JSX.Element {
     { key: 'pane-category', group: '操作', label: categoryPaneVisible ? 'カテゴリ一覧を隠す' : 'カテゴリ一覧を表示', keywords: 'パネル 表示', run: () => togglePane('category') },
     { key: 'pane-task', group: '操作', label: taskPaneVisible ? 'タスク一覧を隠す' : 'タスク一覧を表示', keywords: 'パネル 表示', run: () => togglePane('task') },
     { key: 'archived', group: '操作', label: showArchived ? 'アーカイブしたタスクを隠す' : 'アーカイブしたタスクも表示', keywords: 'アーカイブ', run: () => setShowArchived((previous) => !previous) },
-    ...(currentUser && multiUser ? [{ key: 'notifications', group: '操作' as const, label: '通知を開く', keywords: 'notification', run: () => openNotifications() }] : []),
+    ...(currentUser && multiUser ? [{ key: 'notifications', group: '操作' as const, label: '通知を開く', keywords: 'notification', run: () => openNotifications() },
+      { key: 'notification-settings', group: '操作' as const, label: '通知の受け取り方を決める', keywords: 'notification popup ポップアップ 通知設定', run: () => openNotifications('settings') }] : []),
     { key: 'report', group: '操作', label: '進捗レポートを開く', keywords: 'レポート 週報', run: () => { if (multiUser) setShowProgressReport(true); else setShowMySummary(true) } },
     { key: 'settings', group: '操作', label: '設定を開く', keywords: 'settings テーマ フォント', run: () => setShowSettings(true) },
     { key: 'getting-started', group: '操作', label: '使い方（はじめに）を開く', keywords: 'help ヘルプ 使い方 はじめに', run: () => setShowGettingStarted(true) }
@@ -1898,7 +1900,7 @@ export function App(): React.JSX.Element {
         onToggleTodoView={() => toggleCenterView('todo')}
         currentUser={currentUser}
         notificationUnreadCount={notificationUnreadCount}
-        onOpenNotifications={multiUser ? openNotifications : undefined}
+        onOpenNotifications={multiUser ? () => openNotifications() : undefined}
         onLogout={multiUser ? () => void window.api.authLogout() : undefined}
         onToggleLogView={() => toggleCenterView('log')}
         onToggleOverviewView={() => toggleCenterView('overview')}
@@ -2361,6 +2363,7 @@ export function App(): React.JSX.Element {
           canManageUsers={isAdmin}
           serverManaged={multiUser}
           onManageUsers={() => { setShowSettings(false); setShowUserManagement(true) }}
+          onNotificationSettings={multiUser ? () => { setShowSettings(false); openNotifications('settings') } : undefined}
           onProgressReport={multiUser ? () => { setShowSettings(false); setShowProgressReport(true) } : undefined}
           onDesktopImport={isAdmin && multiUser ? () => { setShowSettings(false); setShowDesktopImport(true) } : undefined}
           onMySummary={() => { setShowSettings(false); setShowMySummary(true) }}
@@ -2374,6 +2377,9 @@ export function App(): React.JSX.Element {
         <NotificationPanel
           notifications={notifications}
           unreadCount={notificationUnreadCount}
+          userId={currentUser.id}
+          page={showNotifications}
+          onPageChange={setShowNotifications}
           onClose={() => setShowNotifications(false)}
           onSelect={(notification) => void handleSelectNotification(notification)}
           onMarkAllRead={() => void handleMarkAllNotificationsRead()}

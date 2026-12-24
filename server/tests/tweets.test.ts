@@ -115,6 +115,18 @@ test('つぶやきは進捗タブだけに出て、知らせるのは返信・�
     assert.equal(mention.tweet_id, called.id)
     assert.ok(mention.body.length < 60, '長い本文は冒頭だけを出す')
 
+    await ok('ken', '/notification-levels', 'POST', { type: 'tweet', level: 'list' })
+    await ok('ken', '/notification-preferences', 'POST', { type: 'mention', enabled: false })
+    const levels = await ok<Record<string, string>>('ken', '/notification-levels')
+    assert.deepEqual([levels.tweet, levels.mention, levels.task_due], ['list', 'off', 'popup'])
+    const switches = await ok<Record<string, boolean>>('ken', '/notification-preferences')
+    assert.deepEqual([switches.tweet, switches.mention, switches.task_due], [true, false, true], '更新前から開いたままの画面には、オンとオフで返す')
+    const news = await ok('rina', '/tweets', 'POST', { body: '新しい観葉植物' })
+    await ok('aoi', '/tweets', 'POST', { body: '見に行きます', parentId: news.id })
+    assert.deepEqual((await inbox('ken')).filter((row) => row.type === 'tweet').map((row) => [row.title, row.body]), [['新しいつぶやき', '「新しい観葉植物」']], '選んだ人にだけ、返信を除いて知らせる')
+    assert.ok(!(await inbox('admin')).some((row) => row.type === 'tweet'))
+    await ok('rina', `/tweets/${news.id}`, 'DELETE')
+
     for (const who of ['ken', 'admin'] as const) {
       assert.equal((await call(who, `/tweets/${tweet.id}`, 'PUT', { body: '書き換え' })).status, 400)
       assert.equal((await call(who, `/tweets/${tweet.id}`, 'DELETE')).status, 400)
@@ -131,7 +143,7 @@ test('つぶやきは進捗タブだけに出て、知らせるのは返信・�
     assert.equal(await ok('aoi', `/tweets/${tweet.id}`, 'DELETE'), null)
     assert.equal(await ok('ken', `/tweets/${reply.id}`), null, '返信も一緒に消える')
     assert.deepEqual([...(await inbox('aoi')), ...(await inbox('ken'))], [], '消したつぶやきの通知は残さない')
-    assert.equal((await inbox('rina')).length, 1)
+    assert.deepEqual((await inbox('rina')).map((row) => row.type), ['mention'])
   } finally {
     listener.closeAllConnections()
     await new Promise<void>((resolve) => listener.close(() => resolve()))

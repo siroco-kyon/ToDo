@@ -2,9 +2,9 @@ import crypto from 'crypto'
 import { getDb } from './connection'
 import { isPersonalTodo } from './todo-access'
 import { getSetting } from './settings'
-import type { NotificationType, UserNotification } from './types'
+import type { NotificationLevel, NotificationType, UserNotification } from './types'
 
-interface CreateNotificationInput {
+export interface CreateNotificationInput {
   userId: string
   type: NotificationType
   actorUserId?: string | null
@@ -15,6 +15,28 @@ interface CreateNotificationInput {
   tweetId?: string | null
   title: string
   body: string
+}
+
+/** 選んでいない人の受け取り方。リアクションは数が多いので一覧だけ、新しいつぶやきは選んだ人だけに知らせる */
+const DEFAULT_LEVELS: Record<NotificationType, NotificationLevel> = {
+  task_assigned: 'popup', mention: 'popup', progress_reply: 'popup', progress_reaction: 'list', task_due: 'popup', report_reminder: 'popup', tweet: 'off'
+}
+
+export function getNotificationLevels(userId: string): Record<NotificationType, NotificationLevel> {
+  const rows = getDb().prepare('SELECT type, enabled, popup FROM NotificationPreferences WHERE user_id = ?')
+    .all(userId) as Array<{ type: NotificationType; enabled: number; popup: number }>
+  const levels = { ...DEFAULT_LEVELS }
+  for (const row of rows) if (row.type in levels) levels[row.type] = !row.enabled ? 'off' : row.popup ? 'popup' : 'list'
+  return levels
+}
+
+export function setNotificationLevel(userId: string, type: string, level: string): void {
+  if (!(type in DEFAULT_LEVELS)) throw new Error('通知種別が不正です')
+  if (level !== 'off' && level !== 'list' && level !== 'popup') throw new Error('通知の受け取り方が不正です')
+  getDb().prepare(
+    `INSERT INTO NotificationPreferences (user_id, type, enabled, popup) VALUES (?, ?, ?, ?)
+     ON CONFLICT(user_id, type) DO UPDATE SET enabled = excluded.enabled, popup = excluded.popup`
+  ).run(userId, type, level === 'off' ? 0 : 1, level === 'popup' ? 1 : 0)
 }
 
 const NOTIFICATION_SELECT = `
@@ -33,9 +55,10 @@ function clampLimit(limit: number): number {
 }
 
 function getNotificationForUser(userId: string, id: string): UserNotification | undefined {
-  return getDb()
+  const row = getDb()
     .prepare(`${NOTIFICATION_SELECT} WHERE n.user_id = ? AND n.id = ?`)
-    .get(userId, id) as UserNotification | undefined
+    .get(userId, id) as Omit<UserNotification, 'popup'> | undefined
+  return row && { ...row, popup: getNotificationLevels(userId)[row.type] === 'popup' }
 }
 
 function localDateKey(offsetDays = 0, base = new Date()): string {
@@ -169,11 +192,12 @@ export function listNotifications(userId: string, limit = 50): UserNotification[
   const db = getDb()
   const unread = db
     .prepare(`${NOTIFICATION_SELECT} WHERE n.user_id = ? AND n.read_at IS NULL ORDER BY n.created_at DESC`)
-    .all(userId) as UserNotification[]
+    .all(userId) as Array<Omit<UserNotification, 'popup'>>
   const recent = db
     .prepare(`${NOTIFICATION_SELECT} WHERE n.user_id = ? ORDER BY n.created_at DESC LIMIT ?`)
-    .all(userId, clampLimit(limit)) as UserNotification[]
-  return Array.from(new Map([...unread, ...recent].map((notification) => [notification.id, notification])).values())
+    .all(userId, clampLimit(limit)) as Array<Omit<UserNotification, 'popup'>>
+  const levels = getNotificationLevels(userId)
+  return Array.from(new Map([...unread, ...recent].map((notification) => [notification.id, { ...notification, popup: levels[notification.type] === 'popup' }])).values())
     .sort((a, b) => b.created_at.localeCompare(a.created_at))
 }
 
@@ -187,11 +211,12 @@ export function countUnreadNotifications(userId: string): number {
   ).count
 }
 
-export function createNotification(input: CreateNotificationInput): UserNotification | null {
+/** only を渡すと、この種類をその受け取り方にしている人にだけ作る */
+export function createNotification(input: CreateNotificationInput, only?: NotificationLevel): UserNotification | null {
   if (!input.userId || input.userId === input.actorUserId) return null
   if (input.todoId && isPersonalTodo(input.todoId) && input.type !== 'task_due') return null
-  const preference = getDb().prepare('SELECT enabled FROM NotificationPreferences WHERE user_id = ? AND type = ?').get(input.userId, input.type) as { enabled: number } | undefined
-  if (preference?.enabled === 0) return null
+  const level = getNotificationLevels(input.userId)[input.type]
+  if (level === 'off' || (only && level !== only)) return null
 
   const id = crypto.randomUUID()
   const now = new Date().toISOString()
