@@ -59,6 +59,7 @@ import { confirmAction } from '../lib/confirm'
 import { mainButtonStyle, segmentButtonStyle } from '../lib/buttonStyles'
 import { attentionSectionOf, attentionSummary, groupByAttention, type AttentionSection } from '../lib/reportAttention'
 import { ReportAttentionRow, type AttentionRowView } from './ReportAttentionRow'
+import { BatchReport, type BatchReportRow } from './BatchReport'
 
 // 定例ミーティング向けの「報告」タブ。
 // 担当者ごとに、タスク・サブタスク・期限・進捗と、期間内の進捗ログ（返信込み）を全文で並べ、
@@ -84,6 +85,10 @@ interface Props {
   onCreateTodo?: (data: CreateTodoInput) => Promise<Todo>
   /** 開いたときに、この人の「報告なし」だけを出す（チームの数字から開いたとき。報告タブの担当の設定は書き換えない） */
   initialUnreportedAssigneeId?: string | null
+  /** 「まとめて報告」の対象にするタスク（一覧の絞り込みをかけない。自分の担当だけを使う） */
+  batchTodos?: Todo[]
+  /** 定例の前日の通知から開いたとき。値が変わるたびに、直近7日の「まとめて報告」を開く */
+  openBatchRequest?: number | null
 }
 
 type ShowToast = (message: string, type?: 'success' | 'error', action?: { label: string; run: () => void; key?: string }) => void
@@ -923,7 +928,7 @@ function reportToCsv(groups: ReportGroup[], subTaskMode: ReportSubTaskMode, peri
 
 // ─── 画面 ─────────────────────────────────────────────────────
 
-export function ReportView({ meetingScope, todos, subTasks, categories, users, currentUser, onSelectTodo, onUpdateTodo, onUpdateSubTask, onCreateSubTask, onShowToast, listFilters, onCreateTodo, initialUnreportedAssigneeId = null }: Props): React.JSX.Element {
+export function ReportView({ meetingScope, todos, subTasks, categories, users, currentUser, onSelectTodo, onUpdateTodo, onUpdateSubTask, onCreateSubTask, onShowToast, listFilters, onCreateTodo, initialUnreportedAssigneeId = null, batchTodos, openBatchRequest = null }: Props): React.JSX.Element {
   const multiUser = users.length > 0
   const settingsUserId = currentUser?.id ?? null
   const [preset, setPreset] = useState<PeriodPreset>(loadPreset)
@@ -989,6 +994,8 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
   const settings = settingsState.userId === settingsUserId ? settingsState.settings : loadReportViewSettings(settingsUserId)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [customDatesOpen, setCustomDatesOpen] = useState(false)
+  const [batchOpen, setBatchOpen] = useState(openBatchRequest != null)
+  const batchSendingRef = useRef(false)
   // 定例モード（担当者を1人ずつ大きく表示する）。閉じても、この画面を開いている間は進み具合を残す
   const [meetingOpen, setMeetingOpen] = useState(false)
   // 定例の進み具合（メモ・決まったこと・持ち時間）は、ほかの画面を見に行っても消えないよう端末に覚える（見ている人ごと）
@@ -1083,7 +1090,8 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
   useEffect(() => {
     const unsubscribe = window.api.onDataChanged((scope) => {
       // 'todo' はメモの変更（最終報告日時）を反映するために必要
-      if (scope === 'progress' || scope === 'todo') void load()
+      // まとめて投稿している間の自分の知らせでは取り直さない（終わったときに1回だけ取り直す）
+      if ((scope === 'progress' && !batchSendingRef.current) || scope === 'todo') void load()
       // ToDoリストの項目のチェックは実施状況だけを取り直す
       if (scope === 'subtask' && range.from <= range.to) {
         void window.api.subtaskCheckSummaryGetByRange(range.from, range.to).then(setCheckSummaries).catch(() => { /* 次の読み込みで取り直す */ })
@@ -1097,6 +1105,14 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
     setRange(presetRange(value))
     writeStorage(STORAGE_KEYS.preset, value)
   }
+
+  // 通知の件数と合うように直近7日で開く（選んである期間の設定は書き換えない）
+  useEffect(() => {
+    if (openBatchRequest == null) return
+    setPreset('7')
+    setRange(presetRange('7'))
+    setBatchOpen(true)
+  }, [openBatchRequest])
 
   const changeOrder = (mode: ReportOrder): void => {
     setOrder(mode)
@@ -1327,6 +1343,36 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
   const noteCount = baseRows.reduce((sum, row) => sum + row.notes.length, 0)
   const myNeedsReportCount = multiUser && currentUserId ? countOf('myNeedsReport') : 0
   const myTaskCount = multiUser && currentUserId ? baseRows.filter((row) => isMyTask(row.todo, [], currentUserId)).length : 0
+  // まとめて報告は、報告の担当・検索・カテゴリの選び方に関係なく、自分の担当（主・副）すべてを出す（「隠す」にしたものは除く）。
+  // 今日を含まない期間では、今から書いてもその期間の報告にならないので出さない
+  const canBatch = multiUser && currentUserId != null && isInRange(todayKey, range)
+  const batchRows = useMemo<BatchReportRow[]>(() => {
+    if (!canBatch || currentUserId == null) return []
+    const rank = (row: BatchReportRow & { overdue: boolean }): number => row.overdue ? 0 : row.lateReasons.length > 0 ? 1 : 2
+    return (batchTodos ?? todos)
+      .filter((todo) => !todo.list_mode && isMyTask(todo, [], currentUserId) && !hiddenTodoIdSet.has(todo.id) && !hiddenCategoryKeySet.has(todo.category_id ?? ''))
+      .map((todo) => {
+        const row = buildRow(todo, subTasksByTodo.get(todo.id) ?? [], notesByTodo.get(todo.id) ?? [], activity.get(todo.id), range, changesByTodo.get(todo.id) ?? [], [], new Map(), behindOf(todo))
+        const memberIds = new Set([todo.assignee_id, ...(todo.co_assignees ?? []).map((item) => item.user_id)])
+        const others = row.notes.find((note) => note.user_id != null && note.user_id !== currentUserId && memberIds.has(note.user_id))
+        const overdue = isOverdue(todo)
+        return {
+          todo,
+          subTasks: row.subTasks,
+          pending: needsReport(row.freshness),
+          reported: row.freshness === 'fresh',
+          overdue,
+          lateReasons: overdue ? [`${-diffDaysFromToday(todo.due_date!)}日超過`] : row.behind ? [behindDaysLabel(row.behind.days)] : [],
+          dueText: todo.due_date ? `期限 ${formatShortDate(todo.due_date)}` : '期限なし',
+          dueColor: todo.status === 'done' ? undefined : getDueDateColor(todo.due_date) || undefined,
+          isCoAssignee: todo.assignee_id !== currentUserId,
+          othersReport: others ? `${getAuthorName(others.author_name)}さんが ${formatDateTime(others.created_at)} に報告しました` : null
+        }
+      })
+      .sort((a, b) => rank(a) - rank(b))
+  }, [activity, batchTodos, behindOf, canBatch, changesByTodo, currentUserId, hiddenCategoryKeySet, hiddenTodoIdSet, notesByTodo, range, subTasksByTodo, todos])
+  const batchPendingCount = batchRows.filter((row) => row.pending).length
+  const reminderCount = canBatch ? batchPendingCount : myNeedsReportCount
   const quickFilterChips: Array<{ value: QuickFilter; label: string; count: number; color: string; title: string }> = [
     { value: 'all', label: 'すべて', count: baseRows.length, color: 'var(--slate-300)', title: '絞り込まずに表示' },
     { value: 'needsReport', label: '報告なし', count: countOf('needsReport'), color: 'var(--amber-200)', title: '進行中（または開始日を過ぎた未着手）なのに、この期間に担当（主・副）の進捗ログもメモの更新もないタスク。チームタブの「報告なし（直近7日）」は、期間を直近7日にした同じ数え方' },
@@ -1491,6 +1537,8 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
   const updateTask = useCallback(async (todo: Todo, data: UpdateTodoInput, successMessage: string): Promise<boolean> => {
     // 変える前の値（「元に戻す」で戻す）。詳細・ガントの変更と同じく、報告タブの変更も戻せるようにする
     const previous = Object.fromEntries(Object.keys(data).map((key) => [key, (todo as unknown as Record<string, unknown>)[key] ?? null])) as UpdateTodoInput
+    // 進捗で状態も変わる（100%で完了、未着手から進行中）ので、戻すときは状態も一緒に戻す
+    if (data.progress !== undefined && data.status === undefined && (data.progress >= 100 || todo.status === 'not_started')) previous.status = todo.status
     try {
       await onUpdateTodo(todo.id, data)
       // メモは最終報告日時に、進捗・期限は期間中の変化の表示に影響するので取り直す
@@ -1698,6 +1746,49 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
 
   const handleDownloadCsv = (): void => {
     downloadCsv(`report-${range.from}_${range.to}-${dateStamp()}.csv`, reportToCsv(groups, settings.subTaskMode, range))
+  }
+
+  const closeBatch = (): void => {
+    setBatchOpen(false)
+    window.requestAnimationFrame(() => {
+      scrollContainerRef.current?.scrollTo({ top: 0 })
+      scrollContainerRef.current?.querySelector<HTMLElement>('[data-batch-open]')?.focus({ preventScroll: true })
+    })
+  }
+
+  if (batchOpen && currentUserId && canBatch) {
+    return (
+      <div ref={scrollContainerRef} style={{ height: '100%', overflowY: 'auto', background: 'var(--slate-900)' }}>
+        <div style={{ padding: '18px 20px 0' }}>
+          {!loaded && !loadError && <div style={emptyStyle}>読み込み中…</div>}
+          {!loaded && loadError && (
+            <div role="alert" style={{ padding: '10px 14px', border: '1px solid var(--red-700)', borderRadius: 10, background: 'var(--red-950)', color: 'var(--red-200)', fontSize: 'var(--font-note)' }}>
+              <p>報告データを読み込めませんでした。{loadError}</p>
+              <button disabled={loading} onClick={() => void load()} style={{ ...secondaryButtonStyle, marginTop: 8 }}>再試行</button>
+              <button onClick={closeBatch} style={{ ...secondaryButtonStyle, marginTop: 8, marginLeft: 8 }}>報告に戻る</button>
+            </div>
+          )}
+          {loaded && (
+            <BatchReport
+              rows={batchRows}
+              userId={currentUserId}
+              mentionUsers={actions.mentionUsers}
+              periodText={`${formatShortDate(range.from)}（${weekdayLabel(range.from)}）～ ${formatShortDate(range.to)}（${weekdayLabel(range.to)}）`}
+              onUpdateTask={updateTask}
+              onSelectTodo={openTodoFromReport}
+              onSendingChange={(sending) => { batchSendingRef.current = sending }}
+              onSent={(todoIds, failed) => {
+                setReportedNowIds((previous) => new Set([...previous, ...todoIds]))
+                void load()
+                if (todoIds.length > 0) onShowToast(`進捗ログを${todoIds.length}件投稿しました`)
+                if (failed > 0) onShowToast(`${failed}件を送れませんでした。文は残っています`, 'error')
+              }}
+              onClose={closeBatch}
+            />
+          )}
+        </div>
+      </div>
+    )
   }
 
   return (
@@ -1915,14 +2006,17 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
             )}
           </div>
 
-          {loaded && myNeedsReportCount > 0 && effectiveQuickFilter !== 'myNeedsReport' && (
+          {loaded && reminderCount > 0 && effectiveQuickFilter !== 'myNeedsReport' && (
             <div role="status" style={myReminderStyle}>
-              <span>あなたの担当で、この期間まだ報告がないタスクが <strong>{myNeedsReportCount}件</strong> あります。<span className="hakobi-hide-narrow">進捗ログかメモで一言残しておきましょう。</span></span>
-              <button onClick={() => setQuickFilter('myNeedsReport')} style={{ ...secondaryButtonStyle, marginLeft: 'auto' }}>自分の未報告だけ表示</button>
+              <span>あなたの担当で、この期間まだ報告がないタスクが <strong>{reminderCount}件</strong> あります。</span>
+              <span style={{ marginLeft: 'auto', display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                {myNeedsReportCount > 0 && <button onClick={() => setQuickFilter('myNeedsReport')} style={secondaryButtonStyle}>自分の未報告だけ表示</button>}
+                {canBatch && <button data-batch-open="" onClick={() => setBatchOpen(true)} style={primaryButtonStyle(true)}>まとめて報告（{batchPendingCount}件）</button>}
+              </span>
             </div>
           )}
           {/* 自分の報告が済んだら、注意が消えるだけでなく「済んだ」と出す（定例の前に安心できるように） */}
-          {loaded && multiUser && currentUserId && myNeedsReportCount === 0 && myTaskCount > 0 && effectiveQuickFilter !== 'myNeedsReport' && (
+          {loaded && multiUser && currentUserId && reminderCount === 0 && myTaskCount > 0 && effectiveQuickFilter !== 'myNeedsReport' && (
             <div role="status" style={myDoneStyle}>
               <span>✓ この期間の自分の報告は済んでいます（担当 {myTaskCount}件）</span>
               {effectiveOrder === 'assignee' && groups.some((group) => group.key === currentUserId) && (
@@ -1933,7 +2027,10 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
           {effectiveQuickFilter === 'myNeedsReport' && (
             <div role="status" style={myReminderStyle}>
               <span>自分の担当で、この期間まだ報告がないタスクだけを表示しています。</span>
-              <button onClick={() => setQuickFilter('all')} style={{ ...secondaryButtonStyle, marginLeft: 'auto' }}>すべて表示に戻す</button>
+              <span style={{ marginLeft: 'auto', display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button onClick={() => setQuickFilter('all')} style={secondaryButtonStyle}>すべて表示に戻す</button>
+                {batchPendingCount > 0 && <button data-batch-open="" onClick={() => setBatchOpen(true)} style={primaryButtonStyle(true)}>まとめて報告（{batchPendingCount}件）</button>}
+              </span>
             </div>
           )}
 

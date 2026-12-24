@@ -1,0 +1,130 @@
+const path = require('node:path')
+const vm = require('node:vm')
+const assert = require('node:assert/strict')
+const { buildSync } = require('esbuild')
+
+// 報告タブの「まとめて報告」の計算と送信（lib/batchReport.ts）を確かめる
+const bundle = buildSync({
+  entryPoints: [path.join(__dirname, '../src/renderer/src/lib/batchReport.ts')],
+  bundle: true, write: false, format: 'cjs', platform: 'node'
+}).outputFiles[0].text
+const sandbox = { module: { exports: {} }, Error }
+vm.runInNewContext(bundle, sandbox)
+const lib = sandbox.module.exports
+const plain = (value) => JSON.parse(JSON.stringify(value))
+
+// 前回の自分の報告
+const note = (id, user_id, created_at, body = '') => ({ id, user_id, created_at, body })
+assert.equal(lib.latestOwnNote([note('a', 'me', '2026-12-10T01:00:00Z'), note('b', 'you', '2026-12-20T01:00:00Z'), note('c', 'me', '2026-12-17T01:00:00Z')], 'me').id, 'c')
+assert.equal(lib.latestOwnNote([note('b', 'you', '2026-12-20T01:00:00Z')], 'me'), null)
+
+// 「次にやること」
+assert.equal(lib.nextActionOf('やったこと：設計\n次にやること：試作を頼む\n困っていること：なし'), '試作を頼む')
+assert.equal(lib.nextActionOf('次にやること:\n・試作\n・評価\n\n困っていること:\nなし'), '・試作\n・評価')
+assert.equal(lib.nextActionOf('次にやること：10:30に連絡'), '10:30に連絡')
+assert.equal(lib.nextActionOf('次にやること：\n困っていること：部品'), null)
+assert.equal(lib.nextActionOf('来週は試作を頼む'), null)
+
+// 前回からの変化。同じ日でも、前回の報告より前の変更は入れない
+const change = (field, old_value, new_value, created_at, subtask_id = null, todo_id = 't') => ({ todo_id, subtask_id, field, old_value, new_value, created_at })
+const since = '2026-12-17T03:00:00.000Z'
+assert.deepEqual(plain(lib.changesSince('t', [{ id: 's1', title: '見積もり', done: 1 }, { id: 's2', title: '発注', done: 0 }], [
+  change('progress', '20', '40', '2026-12-17T01:00:00.000Z'),
+  change('progress', '40', '50', '2026-12-17T05:00:00.000Z'),
+  change('progress', '50', '60', '2026-12-18T05:00:00.000Z'),
+  change('due_date', '2027-01-05', '2027-01-08', '2026-12-18T05:00:00.000Z'),
+  change('progress', '0', '100', '2026-12-18T06:00:00.000Z', 's1'),
+  change('progress', '0', '100', '2026-12-18T06:00:00.000Z', 's2'),
+  change('progress', '0', '90', '2026-12-18T06:00:00.000Z', null, 'other')
+], since)), { progress: { from: 40, to: 60 }, due: { from: '2027-01-05', to: '2027-01-08' }, finishedSubTasks: ['見積もり'] })
+assert.deepEqual(plain(lib.changesSince('t', [], [change('progress', '40', '50', '2026-12-18T05:00:00Z'), change('progress', '50', '40', '2026-12-18T06:00:00Z')], since)),
+  { progress: null, due: null, finishedSubTasks: [] }, '元に戻した変更は出さない')
+
+// 送信
+const httpError = (status) => Object.assign(new Error(`HTTP ${status}`), { status })
+function fakeServer(plan = {}) {
+  const notes = []
+  const flags = []
+  const calls = []
+  return {
+    notes, flags, calls, plan,
+    api: {
+      userId: 'me',
+      create: async (todoId, body) => {
+        calls.push(`create:${todoId}`)
+        const step = plan[todoId]?.shift()
+        if (step === 'refuse') throw httpError(400)
+        if (step === 'offline') throw new Error('サーバーに接続できませんでした')
+        const created = { id: `n${notes.length + 1}`, todo_id: todoId, user_id: 'me', body }
+        notes.push(created)
+        if (step === 'lost') throw new Error('応答を確認できませんでした')
+        if (step === 'lost500') throw httpError(502)
+        return created
+      },
+      setNeedsDiscussion: async (id) => { if (plan.flag?.shift()) throw httpError(500); flags.push(id) },
+      listNotes: async (todoId) => { calls.push(`list:${todoId}`); return notes.filter((item) => item.todo_id === todoId) }
+    }
+  }
+}
+const send = async (server, items) => {
+  const states = {}
+  const result = await lib.sendReports(items, server.api, (id, state) => { states[id] = plain(state) })
+  return { result: plain(result), states }
+}
+const item = (todoId, extra = {}) => ({ todoId, body: `${todoId}の報告`, needsDiscussion: false, state: { status: 'idle' }, knownNoteIds: [], ...extra })
+
+;(async () => {
+  // 1件断られても次へ進み、直してから送り直すと1回だけ載る
+  let server = fakeServer({ b: ['refuse'] })
+  let run = await send(server, [item('a'), item('b'), item('c', { needsDiscussion: true })])
+  assert.deepEqual(run.result, { sent: ['a', 'c'], failed: 1 })
+  assert.equal(run.states.b.attempted, null)
+  assert.equal(server.flags.length, 1)
+  run = await send(server, [item('a', { state: { status: 'sent' } }), item('b', { state: run.states.b })])
+  assert.deepEqual(run.result, { sent: ['b'], failed: 0 })
+  assert.equal(server.notes.length, 3)
+
+  // 応答が返らなかった行は、送り直す前に載っているかを確かめる（同じ文を2回載せない）
+  for (const lost of ['lost', 'lost500']) {
+    server = fakeServer({ a: [lost] })
+    run = await send(server, [item('a', { needsDiscussion: true }), item('b')])
+    assert.equal(run.states.b?.status, lost === 'lost' ? undefined : 'sent', 'サーバーに届かないときは残りを送らない')
+    run = await send(server, [item('a', { needsDiscussion: true, state: run.states.a })])
+    assert.equal(run.states.a.status, 'sent')
+    assert.equal(server.notes.filter((entry) => entry.todo_id === 'a').length, 1)
+    assert.equal(server.flags.length, 1, '要相談の印は付ける')
+  }
+
+  // 前からある同じ文（「予定どおり進んでいます。」など）は、今回の投稿と取り違えない
+  server = fakeServer({ a: ['offline'] })
+  server.notes.push({ id: 'old', todo_id: 'a', user_id: 'me', body: 'aの報告' })
+  run = await send(server, [item('a', { knownNoteIds: ['old'] })])
+  run = await send(server, [item('a', { knownNoteIds: ['old'], state: run.states.a })])
+  assert.equal(server.notes.length, 2)
+
+  // 載っていた文を書き直していたときは、勝手に2つ目を載せない
+  server = fakeServer({ a: ['lost'] })
+  run = await send(server, [item('a')])
+  run = await send(server, [item('a', { body: '書き直した文', state: run.states.a })])
+  assert.equal(run.states.a.status, 'failed')
+  assert.equal(server.notes.length, 1)
+  run = await send(server, [item('a', { body: '書き直した文', state: run.states.a })])
+  assert.equal(server.notes.length, 2)
+
+  // 画面で進捗ログを読めていなかった行でも、送る前に読んで、二重に載せない
+  server = fakeServer({ a: ['lost'] })
+  run = await send(server, [item('a', { knownNoteIds: null })])
+  run = await send(server, [item('a', { knownNoteIds: null, state: run.states.a })])
+  assert.equal(run.states.a.status, 'sent')
+  assert.equal(server.notes.length, 1)
+
+  // 要相談だけ失敗したら、印だけをやり直す
+  server = fakeServer({ flag: [true] })
+  run = await send(server, [item('a', { needsDiscussion: true })])
+  assert.equal(run.states.a.status, 'flagFailed')
+  run = await send(server, [item('a', { needsDiscussion: true, state: run.states.a })])
+  assert.equal(run.states.a.status, 'sent')
+  assert.equal(server.notes.length, 1)
+  assert.equal(server.flags.length, 1)
+  console.log('batch-report: ok')
+})().catch((error) => { console.error(error); process.exit(1) })

@@ -169,6 +169,34 @@ async function runElectron() {
     await click('投稿')
     await until('document.body.innerText.includes("進捗ログを投稿しました")','Post retry')
     assert.equal((await js('window.api.progressNoteGetByRange("2000-01-01","2100-12-31")')).filter(n=>n.body==='送信しても残す本文').length,1,'Retry posts exactly once')
+    // まとめて報告: 書いた行だけを送り、応答が途切れた行は送り直しても二重に載らない。書きかけは残る
+    await js('(async()=>{const me=(await window.api.authGetCurrentUser()).id;const d=new Date();d.setDate(d.getDate()-5);const start=d.toISOString().slice(0,10);window.batchTasks=[];for(const title of ["まとめA","まとめB","まとめC"])window.batchTasks.push(await window.api.todoCreate({title,status:"active",assignee_id:me,start_date:start}))})()')
+    const batchIds = await js('window.batchTasks.map(t=>t.id)')
+    const batchType = (id, text) => js('(()=>{const i=document.querySelector("[data-batch-row=\\"'+id+'\\"] textarea");Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(i,'+JSON.stringify(text)+');i.dispatchEvent(new Event("input",{bubbles:true}));})();void 0')
+    const openBatch = async () => {
+      await main.loadURL(fixture.origin+'/?view=report')
+      await until('Boolean(document.querySelector("[data-batch-open]"))','Batch report offered')
+      await js('document.querySelector("[data-batch-open]").click();void 0')
+      await until('document.querySelectorAll("[data-batch-row]").length>=3','Batch rows visible')
+    }
+    // 前の手順で選んだ「先週」には今日が入らないので、直近7日に戻す（今日を含まない期間では出さない）
+    await js('localStorage.setItem("report.periodPreset","7");void 0')
+    await openBatch()
+    await batchType(batchIds[0],'まとめAの報告')
+    await batchType(batchIds[1],'まとめBの報告')
+    await openBatch()
+    assert.equal(await js('document.querySelector("[data-batch-row=\\"'+batchIds[0]+'\\"] textarea").value'),'まとめAの報告','Draft survives leaving the screen')
+    await until('document.body.innerText.includes("前回の報告はありません")','Previous report loaded')
+    await js('window.originalPost=window.api.progressNoteCreate;window.api.progressNoteCreate=async(id,body)=>{const n=await window.originalPost(id,body);if(body==="まとめAの報告"&&!window.lostOnce){window.lostOnce=true;throw new Error("UX応答なし")}return n};void 0')
+    await click('2件を投稿')
+    // 並び順によって残りは1件か2件になる（届かなかった行の後ろは送らない）
+    const retryBatch = 'Array.from(document.querySelectorAll("button")).find(b=>/^残り[12]件をもう一度$/.test(b.textContent)&&!b.disabled)'
+    await until('Boolean('+retryBatch+')','Unsent rows stay')
+    await js(retryBatch+'.click();void 0')
+    await until('Array.from(document.querySelectorAll("[data-batch-row]")).filter(e=>e.textContent.includes("投稿済み")).length===2','Both rows posted')
+    const batchBodies = (await js('window.api.progressNoteGetByRange("2000-01-01","2100-12-31")')).filter(n=>batchIds.includes(n.todo_id)).map(n=>n.body).sort()
+    assert.deepEqual(batchBodies,['まとめAの報告','まとめBの報告'],'Each written row is posted exactly once, blank rows are not')
+    await js('window.api.progressNoteCreate=window.originalPost;(async()=>{for(const id of '+JSON.stringify(batchIds)+')await window.api.todoArchive(id)})()')
     await main.loadURL(fixture.origin+'/?view=plan')
     await until('Boolean(document.querySelector("main button[aria-label$=今日の計画に入れる]"))','Plan candidate ready')
     await js('window.planRequests=0;window.originalPlanAdd=window.api.dailyPlanAdd;window.api.dailyPlanAdd=async()=>{window.planRequests++;await new Promise(r=>setTimeout(r,150));throw new Error("UX計画追加失敗")};window.unhandled=[];window.addEventListener("unhandledrejection",e=>{window.unhandled.push(String(e.reason));e.preventDefault()});(()=>{const b=document.querySelector("main button[aria-label$=今日の計画に入れる]");b.click();b.click();})();void 0')

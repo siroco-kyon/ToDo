@@ -52,7 +52,7 @@ function localDayStartIso(base = new Date()): string {
 export const REPORT_MEETING_WEEKDAY_SETTING = 'reportMeetingWeekday'
 /** 定例の前日の、この時刻（サーバーの時計の時）を過ぎたらリマインドを出す */
 export const REPORT_REMINDER_HOUR = 17
-/** この日数のあいだ進捗ログもメモの更新もない担当タスクを「報告がまだ」とする */
+/** 今日を含むこの日数のあいだ、進捗ログもメモの更新もない担当タスクを「報告がまだ」とする */
 export const REPORT_REMINDER_LOOKBACK_DAYS = 7
 
 /**
@@ -61,8 +61,10 @@ export const REPORT_REMINDER_LOOKBACK_DAYS = 7
  * 報告タブの「報告なし」（ReportView.tsx の buildRow）と同じ条件にする（報告タブは期間を選べる点だけが違う）
  */
 export function listUnreportedTodos(userId: string, now = new Date(), includePrivate = true): Array<{ id: string; title: string }> {
+  // 報告タブの「直近7日」と同じく、今日を含む7日（6日前の0時から）で数える
   const since = new Date(now)
-  since.setDate(since.getDate() - REPORT_REMINDER_LOOKBACK_DAYS)
+  since.setHours(0, 0, 0, 0)
+  since.setDate(since.getDate() - (REPORT_REMINDER_LOOKBACK_DAYS - 1))
   const sinceIso = since.toISOString()
   const privateClause = includePrivate ? '' : 'AND COALESCE(c.is_private, 0) = 0'
   return getDb().prepare(
