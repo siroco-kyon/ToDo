@@ -468,3 +468,4 @@ button:enabled:not([aria-disabled="true"], [draggable="true"]):active {
     scale:.975; transition-duration:45ms;
   }
 }
+.hakobi-report-row:hover { background: color-mix(in srgb, var(--slate-700) 32%, transparent); }
