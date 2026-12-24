@@ -24,6 +24,7 @@ import type {
   DesktopDownloadStat,
   CreateUserInput,
   UpdateUserInput,
+  NotificationLevel,
   UserNotification,
   TeamDashboard,
   TodoReportActivity,
@@ -538,8 +539,8 @@ export const api: Api = {
   },
   notificationMarkRead: (id) => post<UserNotification | null>(`/notifications/${id}/read`),
   notificationMarkAllRead: () => post<void>('/notifications/read-all'),
-  notificationPreferencesGet: () => get<Record<string, boolean>>('/notification-preferences'),
-  notificationPreferenceSet: (type, enabled) => post<{ type: string; enabled: boolean }>('/notification-preferences', { type, enabled }),
+  notificationPreferencesGet: () => get<Record<string, NotificationLevel>>('/notification-levels'),
+  notificationPreferenceSet: (type, level) => post<void>('/notification-levels', { type, level }),
   todoSubscriptionGet: (todoId) => get<{ subscribed: boolean }>(`/todos/${todoId}/subscription`),
   todoSubscriptionSet: (todoId, subscribed) => post<{ subscribed: boolean }>(`/todos/${todoId}/subscription`, { subscribed }),
 

@@ -1,10 +1,18 @@
 import React, { useEffect, useLayoutEffect, useMemo, useState, useRef } from 'react'
 import { useDialogFocus } from '../hooks/useDialogFocus'
 import type { UserNotification } from '../types'
+import { mainButtonStyle, plainButtonStyle, segmentButtonStyle } from '../lib/buttonStyles'
+import { canShowPopups, readPopupPause, subscribePopupPause, writePopupPause } from '../lib/popupRules'
+import { NotificationSettings } from './NotificationSettings'
 
 interface Props {
   notifications: UserNotification[]
   unreadCount: number
+  /** 見ている人の ID（ポップアップを止めておく時刻を、人ごとに覚える） */
+  userId: string
+  /** 一覧と受け取り方の設定の、どちらを出すか。開いているあいだに、ポップアップやトレイからも切り替わる */
+  page: 'list' | 'settings'
+  onPageChange: (page: 'list' | 'settings') => void
   onClose: () => void
   onSelect: (notification: UserNotification) => void
   onMarkAllRead: () => void
@@ -14,6 +22,9 @@ interface Props {
 export function NotificationPanel({
   notifications,
   unreadCount,
+  userId,
+  page,
+  onPageChange,
   onClose,
   onSelect,
   onMarkAllRead,
@@ -28,8 +39,7 @@ export function NotificationPanel({
   }, [])
   useDialogFocus(dialogRef)
   const [tab, setTab] = useState<'unread' | 'all'>('unread')
-  const [showSettings, setShowSettings] = useState(false)
-  const [preferences, setPreferences] = useState<Record<string, boolean>>({})
+  const showSettings = page === 'settings'
   const visibleNotifications = useMemo(() => tab === 'unread'
     ? notifications.filter((notification) => notification.read_at == null)
     : notifications, [notifications, tab])
@@ -40,50 +50,26 @@ export function NotificationPanel({
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [onClose])
 
-  useEffect(() => {
-    void window.api.notificationPreferencesGet().then(setPreferences).catch((error) => {
-      onShowToast(error instanceof Error ? error.message : '通知設定を読み込めませんでした', 'error')
-    })
-  }, [onShowToast])
-
-  const updatePreference = async (type: string, enabled: boolean): Promise<void> => {
-    const previous = preferences[type] !== false
-    setPreferences((current) => ({ ...current, [type]: enabled }))
-    try {
-      await window.api.notificationPreferenceSet(type, enabled)
-    } catch (error) {
-      setPreferences((current) => ({ ...current, [type]: previous }))
-      onShowToast(error instanceof Error ? error.message : '通知設定を保存できませんでした', 'error')
-    }
-  }
-
   return (
     <div style={backdropStyle} onMouseDown={onClose}>
       <section ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="notification-title" style={panelStyle} onMouseDown={(event) => event.stopPropagation()}>
         <header style={headerStyle}>
           <div>
-            <h2 id="notification-title" ref={titleRef} tabIndex={-1} style={titleStyle}>通知</h2>
-            <div style={subtitleStyle}>未読 {unreadCount} 件</div>
+            <h2 id="notification-title" ref={titleRef} tabIndex={-1} style={titleStyle}>{showSettings ? '通知の受け取り方' : '通知'}</h2>
+            {!showSettings && <div style={subtitleStyle}>未読 {unreadCount} 件</div>}
           </div>
           <div style={{ display: 'flex', gap: 8 }}>
-            <button onClick={onMarkAllRead} disabled={unreadCount === 0} style={buttonStyle(unreadCount > 0)}>
-              すべて既読
-            </button>
-            <button onClick={() => setShowSettings((value) => !value)} style={closeButtonStyle}>通知設定</button>
-            <button onClick={onClose} title="閉じる（Esc）" style={closeButtonStyle}>閉じる</button>
+            {!showSettings && <button onClick={onMarkAllRead} disabled={unreadCount === 0} style={mainButtonStyle(unreadCount > 0)}>すべて既読</button>}
+            <button onClick={() => onPageChange(showSettings ? 'list' : 'settings')} style={plainButtonStyle}>{showSettings ? '← 一覧へ' : '受け取り方'}</button>
+            <button onClick={onClose} aria-label="閉じる" title="閉じる（Esc）" style={closeButtonStyle}>×</button>
           </div>
         </header>
 
-        <div style={{ display: 'flex', gap: 6, padding: '8px 10px 0' }}>
-          <button onClick={() => setTab('unread')} style={buttonStyle(tab === 'unread')}>未読 {unreadCount}</button>
-          <button onClick={() => setTab('all')} style={buttonStyle(tab === 'all')}>すべて</button>
+        {showSettings ? <NotificationSettings onShowToast={onShowToast} /> : <>
+        <div role="group" aria-label="通知の絞り込み" style={{ display: 'flex', gap: 4, padding: '8px 10px 0' }}>
+          <button onClick={() => setTab('unread')} aria-pressed={tab === 'unread'} style={segmentButtonStyle(tab === 'unread')}>未読 {unreadCount}</button>
+          <button onClick={() => setTab('all')} aria-pressed={tab === 'all'} style={segmentButtonStyle(tab === 'all')}>すべて</button>
         </div>
-        {showSettings && <div style={{ margin: '8px 10px 0', padding: 10, borderRadius: 8, border: '1px solid var(--slate-700)', display: 'grid', gap: 6 }}>
-          {([['task_assigned', '担当への追加'], ['progress_reply', '返信・購読更新'], ['progress_reaction', 'いいね'], ['mention', 'メンション'], ['task_due', '期限通知'], ['report_reminder', '報告のリマインド']] as const).map(([type, label]) => {
-            const enabled = preferences[type] !== false
-            return <label key={type} style={{ display: 'flex', gap: 7, alignItems: 'center', color: 'var(--slate-300)', fontSize: '0.76rem' }}><input type="checkbox" checked={enabled} onChange={(event) => { void updatePreference(type, event.target.checked) }} />{label}</label>
-          })}
-        </div>}
 
         <div style={listStyle}>
           {visibleNotifications.length === 0 ? (
@@ -112,9 +98,41 @@ export function NotificationPanel({
             })
           )}
         </div>
+        {canShowPopups() && <PopupPause userId={userId} />}
+        </>}
       </section>
     </div>
   )
+}
+
+/** デスクトップ版だけの、ポップアップをしばらく止める操作 */
+function PopupPause({ userId }: { userId: string }): React.JSX.Element {
+  const [until, setUntil] = useState(() => readPopupPause(userId))
+  useEffect(() => {
+    const read = (): void => setUntil(readPopupPause(userId))
+    read()
+    const unsubscribe = subscribePopupPause(read)
+    const timer = window.setInterval(read, 30_000)
+    return () => { unsubscribe(); window.clearInterval(timer) }
+  }, [userId])
+  const endOfToday = (): number => { const end = new Date(); end.setHours(24, 0, 0, 0); return end.getTime() }
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 16px', borderTop: '1px solid var(--slate-800)', color: 'var(--text-subtle)', fontSize: 'var(--font-caption)' }}>
+      {until == null ? <>
+        <span style={{ marginRight: 'auto' }}>ポップアップを止める</span>
+        <button onClick={() => writePopupPause(userId, Date.now() + 60 * 60 * 1000)} style={smallButtonStyle}>1時間</button>
+        <button onClick={() => writePopupPause(userId, endOfToday())} style={smallButtonStyle}>今日いっぱい</button>
+      </> : <>
+        <span role="status" style={{ marginRight: 'auto' }}>ポップアップを{formatPauseEnd(until)}まで止めています</span>
+        <button onClick={() => writePopupPause(userId, null)} style={smallButtonStyle}>再開する</button>
+      </>}
+    </div>
+  )
+}
+
+function formatPauseEnd(until: number): string {
+  const end = new Date(until)
+  return end.getHours() === 0 && end.getMinutes() === 0 ? '今日の終わり' : ` ${end.getHours()}:${String(end.getMinutes()).padStart(2, '0')} `
 }
 
 function formatDateTime(value: string): string {
@@ -244,28 +262,5 @@ const metaStyle: React.CSSProperties = {
   fontSize: '0.72rem'
 }
 
-function buttonStyle(enabled: boolean): React.CSSProperties {
-  return {
-    padding: '6px 10px',
-    borderRadius: 7,
-    border: `1px solid ${enabled ? 'var(--blue-600)' : 'var(--slate-700)'}`,
-    background: enabled ? 'var(--blue-700)' : 'var(--slate-800)',
-    color: enabled ? 'var(--on-fill-blue-50)' : 'var(--slate-500)',
-    cursor: enabled ? 'pointer' : 'default',
-    fontSize: '0.76rem',
-    fontWeight: 700,
-    whiteSpace: 'nowrap'
-  }
-}
-
-const closeButtonStyle: React.CSSProperties = {
-  padding: '6px 10px',
-  borderRadius: 7,
-  border: '1px solid var(--slate-700)',
-  background: 'var(--gray-900)',
-  color: 'var(--slate-300)',
-  cursor: 'pointer',
-  fontSize: '0.76rem',
-  fontWeight: 700,
-  whiteSpace: 'nowrap'
-}
+const closeButtonStyle: React.CSSProperties = { ...plainButtonStyle, padding: '2px 11px', fontSize: 'var(--font-heading)', lineHeight: 1 }
+const smallButtonStyle: React.CSSProperties = { ...plainButtonStyle, padding: '3px 9px', fontSize: 'var(--font-caption)' }

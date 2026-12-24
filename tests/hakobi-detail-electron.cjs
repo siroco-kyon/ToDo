@@ -501,7 +501,7 @@ async function runElectron() {
     await js('Array.from(document.querySelectorAll("section[aria-labelledby=notification-title] button")).find(e=>e.textContent.includes("未保存確認テスト通知")).click();void 0;')
     await until('window.confirmCount===1', 'Notification skipped dirty confirmation')
     assert.equal(await js('Array.from(document.querySelectorAll("input")).some(e=>e.value==="通知から移動しても残す下書き")'), true)
-    await js('window.api.notificationList=window.originalNotificationList;window.api.notificationUnreadCount=window.originalUnread;Array.from(document.querySelectorAll("section[aria-labelledby=notification-title] button")).find(e=>e.textContent==="閉じる").click();void 0;')
+    await js('window.api.notificationList=window.originalNotificationList;window.api.notificationUnreadCount=window.originalUnread;Array.from(document.querySelectorAll("section[aria-labelledby=notification-title] button")).find(e=>e.getAttribute("aria-label")==="閉じる").click();void 0;')
     assert.deepEqual(await js('window.unhandled'), [])
     assert.equal(await runDOM(async () => {
       const headers = { 'Content-Type': 'application/json' }

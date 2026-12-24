@@ -4,6 +4,7 @@ import { useCurrentUser } from '../auth/UserContext'
 import { useDesktopTask } from './useDesktopTask'
 import { pickRecentTasks, readNotifiedMark, selectNewNotifications, toDesktopNotifications, writeNotifiedMark } from './desktopFeed'
 import { api, stopDesktopTimer, subscribeConnection } from '../lib/client'
+import { POPUP_RULES_SETTING, isPopupQuiet, parsePopupRules, readPopupPause, subscribePopupPause } from '@renderer/lib/popupRules'
 import { serverClockOffset } from '@renderer/lib/serverClock'
 import type { DesktopTaskShortcut } from '../../src/shared/desktop'
 
@@ -11,10 +12,20 @@ const RECENT_LOG_DAYS = 14
 // Due-date notifications are created when the list is read, so check again even without realtime events.
 const NOTIFICATION_POLL_MS = 5 * 60 * 1000
 
-/** Shows new team notifications as OS notifications and returns the unread count for the badge. */
-function useDesktopNotifications(userId: string): number | undefined {
+/**
+ * Shows new team notifications as OS notifications and returns the unread count for the badge.
+ * timing is null until the running timer is known. While pop-ups are quiet the mark stays put,
+ * so the same items are still new when they are allowed again.
+ */
+function useDesktopNotifications(userId: string, timing: boolean | null): number | undefined {
   const [unread, setUnread] = useState<number>()
+  const timingRef = useRef(timing)
+  timingRef.current = timing
+  const checkRef = useRef<() => void>(() => {})
+  useEffect(() => { checkRef.current() }, [timing])
   useEffect(() => {
+    let held = false
+    let pauseTimer: ReturnType<typeof setTimeout> | undefined
     let disposed = false
     let queue = Promise.resolve()
     const check = (): void => {
@@ -25,11 +36,34 @@ function useDesktopNotifications(userId: string): number | undefined {
         // The list holds every unread notification, so it also gives the badge count.
         setUnread(items.filter((item) => item.read_at == null).length)
         const { show, next } = selectNewNotifications(items, readNotifiedMark(userId))
+        const popups = show.filter((item) => item.popup !== false)
+        if (popups.length > 0) {
+          const rules = parsePopupRules(await api.settingsGet(POPUP_RULES_SETTING))
+          if (disposed) return
+          if (isPopupQuiet(rules, { timing: timingRef.current, pausedUntil: readPopupPause(userId), now: new Date() })) {
+            // Still loading the timer is not a hold: the check runs again as soon as it is known.
+            if (timingRef.current !== null) held = true
+            return
+          }
+          // The desktop app drops pop-ups while the main window is in front, so a held summary waits until the user looks away.
+          if (held && document.hasFocus()) return
+        }
         writeNotifiedMark(userId, next)
-        for (const notification of toDesktopNotifications(show)) await window.desktop?.notify?.(notification)
+        const notifications = toDesktopNotifications(popups, held)
+        held = false
+        for (const notification of notifications) await window.desktop?.notify?.(notification)
       }).catch((error) => console.error('[HAKOBI] 通知を確認できませんでした', error))
     }
+    checkRef.current = check
     check()
+    // Check again as soon as a pause ends, not at the next poll.
+    const watchPause = (): void => {
+      clearTimeout(pauseTimer)
+      const until = readPopupPause(userId)
+      if (until != null) pauseTimer = setTimeout(() => { watchPause(); check() }, Math.min(until - Date.now() + 1000, NOTIFICATION_POLL_MS))
+    }
+    watchPause()
+    const unsubscribePause = subscribePopupPause(() => { watchPause(); check() })
     let wasConnected: boolean | null = null
     const unsubscribeConnection = subscribeConnection((connected) => {
       // Notifications created while the PC slept or the server was unreachable arrive on reconnect.
@@ -37,11 +71,16 @@ function useDesktopNotifications(userId: string): number | undefined {
       wasConnected = connected
     })
     const unsubscribeChanges = api.onNotificationsChanged(() => check())
+    const onBlur = (): void => { if (held) check() }
+    window.addEventListener('blur', onBlur)
     const interval = setInterval(check, NOTIFICATION_POLL_MS)
     return () => {
       disposed = true
+      clearTimeout(pauseTimer)
+      unsubscribePause()
       unsubscribeConnection()
       unsubscribeChanges()
+      window.removeEventListener('blur', onBlur)
       clearInterval(interval)
     }
   }, [userId])
@@ -64,9 +103,9 @@ function useRecentTasks(userId: string, todos: Todo[], running: RunningState | n
 /** The main window supplies the tray state even while hidden, and runs the tray's timer commands. */
 export function DesktopCompanion(): null {
   const { user } = useCurrentUser()
-  const { todos, running, connected, now, refresh } = useDesktopTask()
+  const { todos, running, connected, loading, now, refresh } = useDesktopTask()
   const taskTitle = todos.find((todo) => todo.id === running?.todo_id)?.title ?? ''
-  const unreadCount = useDesktopNotifications(user.id)
+  const unreadCount = useDesktopNotifications(user.id, loading ? null : running != null)
   const recentTasks = useRecentTasks(user.id, todos, running)
   const latest = useRef({ running, refresh })
   latest.current = { running, refresh }

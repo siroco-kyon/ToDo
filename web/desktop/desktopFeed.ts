@@ -28,11 +28,14 @@ export function selectNewNotifications(items: UserNotification[], previous: Noti
   return { show, next }
 }
 
-/** A burst (for example after sleep) becomes one summary instead of a stack of OS notifications. */
-export function toDesktopNotifications(items: UserNotification[]): DesktopNotification[] {
-  if (items.length > SUMMARY_THRESHOLD) {
+/**
+ * A burst (for example after sleep) becomes one summary instead of a stack of OS notifications.
+ * held: the items waited until pop-ups were allowed again, so even two of them become one summary.
+ */
+export function toDesktopNotifications(items: UserNotification[], held = false): DesktopNotification[] {
+  if (items.length > (held ? 1 : SUMMARY_THRESHOLD)) {
     return [{
-      title: `新しい通知が${items.length}件あります`,
+      title: held ? `止めているあいだに通知が${items.length}件ありました` : `新しい通知が${items.length}件あります`,
       body: items.slice(-SUMMARY_THRESHOLD).reverse().map((item) => item.title).join('\n')
     }]
   }

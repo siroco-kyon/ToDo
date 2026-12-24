@@ -21,6 +21,8 @@ interface Props {
   canManageUsers?: boolean
   serverManaged?: boolean
   onManageUsers?: () => void
+  /** 通知の受け取り方の設定を開く（チームのみ） */
+  onNotificationSettings?: () => void
   onProgressReport?: () => void
   onDesktopImport?: () => void
   onMySummary?: () => void
@@ -105,7 +107,7 @@ function settingsTabStyle(active: boolean): React.CSSProperties {
   }
 }
 
-export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, fontFamily, onFontFamilyChange, fontScale, onFontScaleChange, canManageUsers = false, serverManaged = false, onManageUsers, onProgressReport, onDesktopImport, onMySummary, onExportClipboard, onExportFile }: Props): React.JSX.Element {
+export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, fontFamily, onFontFamilyChange, fontScale, onFontScaleChange, canManageUsers = false, serverManaged = false, onManageUsers, onNotificationSettings, onProgressReport, onDesktopImport, onMySummary, onExportClipboard, onExportFile }: Props): React.JSX.Element {
   const dialogRef = useRef<HTMLDivElement>(null)
   useDialogFocus(dialogRef)
   const [exporting, setExporting] = useState(false)
@@ -520,6 +522,14 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
             </label>)}
           </div>
           <p style={{ fontSize: '0.72rem', color: 'var(--slate-400)', marginTop: 12 }}>接続先・タイマー・通知・グローバルショートカットの設定は、このPCだけに保存されます。</p>
+        </section>}
+
+        {onNotificationSettings && <section>
+          <h3 style={sectionHead}>通知</h3>
+          <p style={{ fontSize: '0.75rem', color: 'var(--text-subtle)', margin: '6px 0 12px' }}>
+            種類ごとに、一覧だけ・ポップアップも・受け取らない を選べます。
+          </p>
+          <button onClick={onNotificationSettings} style={secondaryBtn}>通知の受け取り方を決める</button>
         </section>}
 
         {!showTeamTab && desktopReleaseSection}

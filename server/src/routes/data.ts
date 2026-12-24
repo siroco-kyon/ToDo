@@ -87,7 +87,10 @@ import {
   createNotification,
   markNotificationRead,
   markAllNotificationsRead,
-  REPORT_MEETING_WEEKDAY_SETTING
+  getNotificationLevels,
+  setNotificationLevel,
+  REPORT_MEETING_WEEKDAY_SETTING,
+  type CreateNotificationInput
 } from '../db/notifications'
 import type { ProgressNote, ProgressNoteComment, Todo } from '../db/types'
 
@@ -184,73 +187,47 @@ function notifyNewAssignments(actorUserId: string, before: Set<string>, after: T
   notifyUnreadChanged(changed)
 }
 
-function notifyProgressReply(
-  actorUserId: string,
-  note: ProgressNote | undefined,
-  parentComment: ProgressNoteComment | undefined,
-  commentId: string,
-  excluded = new Set<string>()
-): Set<string> {
-  if (!note) return new Set<string>()
+/** 通知の宛先と文。1人に当てはまる理由が2つ以上あってもよい */
+type Notice = { userId: string | null | undefined } & Pick<CreateNotificationInput, 'type' | 'title' | 'body'>
 
-  const recipients = new Set<string>()
-  if (note.user_id && note.user_id !== actorUserId) recipients.add(note.user_id)
-  if (parentComment?.user_id && parentComment.user_id !== actorUserId) recipients.add(parentComment.user_id)
-
-  const changed = new Set<string>()
-  for (const userId of recipients) {
-    if (excluded.has(userId)) continue
-    try {
-      const isParentRecipient = parentComment?.user_id === userId
-      const notification = createNotification({
-        userId,
-        type: 'progress_reply',
-        actorUserId,
-        todoId: note.todo_id,
-        progressNoteId: note.id,
-        progressCommentId: commentId,
-        title: isParentRecipient ? '返信に返信がありました' : '進捗に返信がありました',
-        body: `「${note.todo_title}」の${isParentRecipient ? '返信' : '進捗'}に返信がありました`
-      })
-      if (notification) changed.add(userId)
-    } catch (error) {
-      console.error('Failed to create progress reply notification', error)
+/**
+ * 1人に1件だけ知らせる。理由が2つ以上ある人には、ポップアップで受け取る種類を先に選ぶ
+ * （返信は一覧だけ・「@名前」はポップアップの人に、名前を入れて返信したときなど）。受け取り方が同じなら並びの先のもの
+ */
+function sendNotices(actorUserId: string, target: Omit<CreateNotificationInput, 'userId' | 'actorUserId' | 'type' | 'title' | 'body'>, notices: Notice[]): Set<string> {
+  const notified = new Set<string>()
+  for (const level of ['popup', 'list'] as const) {
+    for (const { userId, ...notice } of notices) {
+      if (!userId || notified.has(userId)) continue
+      try {
+        if (createNotification({ ...target, ...notice, userId, actorUserId }, level)) notified.add(userId)
+      } catch (error) {
+        console.error('Failed to create notification', error)
+      }
     }
   }
-  notifyUnreadChanged(changed)
-  return changed
+  return notified
 }
 
-function notifyMentions(actorUserId: string, body: string, note: ProgressNote, commentId?: string, excluded = new Set<string>()): Set<string> {
-  const changed = new Set<string>()
-  for (const user of listUsers()) {
-    if (!user.is_active || user.id === actorUserId || excluded.has(user.id)) continue
-    if (!containsMention(body, user.display_name) && !containsMention(body, user.username)) continue
-    const notification = createNotification({
-      userId: user.id, type: 'mention', actorUserId, todoId: note.todo_id,
-      progressNoteId: note.id, progressCommentId: commentId ?? null,
-      title: '進捗でメンションされました', body: `「${note.todo_title}」の進捗であなたがメンションされました`
-    })
-    if (notification) changed.add(user.id)
-  }
-  notifyUnreadChanged(changed)
-  return changed
+function mentionNotices(written: string, title: string, body: string): Notice[] {
+  return listUsers()
+    .filter((user) => user.is_active && (containsMention(written, user.display_name) || containsMention(written, user.username)))
+    .map((user) => ({ userId: user.id, type: 'mention', title, body }))
 }
 
-function notifySubscribers(actorUserId: string, note: ProgressNote, commentId?: string, excluded = new Set<string>()): Set<string> {
-  const rows = getDb().prepare('SELECT user_id FROM TodoSubscriptions WHERE todo_id = ? AND user_id != ?').all(note.todo_id, actorUserId) as Array<{ user_id: string }>
-  const changed = new Set<string>()
-  for (const row of rows) {
-    if (excluded.has(row.user_id)) continue
-    const notification = createNotification({
-      userId: row.user_id, type: 'progress_reply', actorUserId, todoId: note.todo_id,
-      progressNoteId: note.id, progressCommentId: commentId ?? null,
-      title: '購読中のタスクに更新があります', body: `「${note.todo_title}」に進捗が追加されました`
-    })
-    if (notification) changed.add(row.user_id)
-  }
-  notifyUnreadChanged(changed)
-  return changed
+/** 進捗ログの投稿・返信を、返信先の人・「@名前」で呼ばれた人・更新通知をオンにした人に知らせる */
+function notifyProgress(actorUserId: string, note: ProgressNote, written: string, reply?: { commentId: string; parent: ProgressNoteComment | undefined }): void {
+  const task = `「${note.todo_title}」`
+  const subscribers = getDb().prepare('SELECT user_id FROM TodoSubscriptions WHERE todo_id = ?').all(note.todo_id) as Array<{ user_id: string }>
+  const notified = sendNotices(actorUserId, { todoId: note.todo_id, progressNoteId: note.id, progressCommentId: reply?.commentId }, [
+    ...(reply ? [
+      { userId: reply.parent?.user_id, type: 'progress_reply' as const, title: '返信に返信がありました', body: `${task}の返信に返信がありました` },
+      { userId: note.user_id, type: 'progress_reply' as const, title: '進捗に返信がありました', body: `${task}の進捗に返信がありました` }
+    ] : []),
+    ...mentionNotices(written, '進捗でメンションされました', `${task}の進捗であなたがメンションされました`),
+    ...subscribers.map((row) => ({ userId: row.user_id, type: 'progress_reply' as const, title: '購読中のタスクに更新があります', body: `${task}に進捗が追加されました` }))
+  ])
+  notifyUnreadChanged(notified)
 }
 
 function findCommentInTree(comments: ProgressNoteComment[], commentId: string): ProgressNoteComment | undefined {
@@ -414,8 +391,7 @@ dataRouter.post('/desktop/quick-progress', (req, res) => run(res, () => getDb().
   if (req.body.expectedUserId !== req.user!.id) throw new Error('ログイン中のユーザーが変更されました')
   const { result, replayed } = createQuickProgress(req.user!.id, req.body)
   if (!replayed) {
-    const mentioned = notifyMentions(req.user!.id, result.note.body, result.note)
-    notifySubscribers(req.user!.id, result.note, undefined, mentioned)
+    notifyProgress(req.user!.id, result.note, result.note.body)
   }
   return result
 })(), ['progress', 'todo']))
@@ -453,7 +429,7 @@ dataRouter.delete('/plan/:id', (req, res) => run(res, () => deleteDailyPlanItem(
 dataRouter.get('/markdown', (req, res) => run(res, () => ({ markdown: generateDailyMarkdown(req.user!.id) })))
 
 // ─── Settings（表示設定と手順テンプレートは利用者ごと） ──
-const PER_USER_SETTING_KEYS = new Set(['themeMode', 'fontFamily', 'fontScale', 'workStepTemplates'])
+const PER_USER_SETTING_KEYS = new Set(['themeMode', 'fontFamily', 'fontScale', 'workStepTemplates', 'popupRules'])
 
 dataRouter.get('/settings/:key', (req, res) =>
   run(res, () => {
@@ -499,17 +475,14 @@ dataRouter.post('/notifications/read-all', (req, res) =>
     markAllNotificationsRead(req.user!.id)
     notifyUnreadChanged([req.user!.id])
   }))
-dataRouter.get('/notification-preferences', (req, res) => run(res, () => {
-  const rows = getDb().prepare('SELECT type, enabled FROM NotificationPreferences WHERE user_id = ?').all(req.user!.id) as Array<{ type: string; enabled: number }>
-  return Object.fromEntries(rows.map((row) => [row.type, Boolean(row.enabled)]))
-}))
-dataRouter.post('/notification-preferences', (req, res) => run(res, () => {
-  const type = String(req.body.type ?? '')
-  if (!['progress_reply', 'task_assigned', 'progress_reaction', 'task_due', 'mention', 'report_reminder'].includes(type)) throw new Error('通知種別が不正です')
-  const enabled = Boolean(req.body.enabled)
-  getDb().prepare('INSERT INTO NotificationPreferences (user_id, type, enabled) VALUES (?, ?, ?) ON CONFLICT(user_id, type) DO UPDATE SET enabled = excluded.enabled').run(req.user!.id, type, enabled ? 1 : 0)
-  return { type, enabled }
-}))
+dataRouter.get('/notification-levels', (req, res) => run(res, () => getNotificationLevels(req.user!.id)))
+dataRouter.post('/notification-levels', (req, res) =>
+  run(res, () => setNotificationLevel(req.user!.id, String(req.body.type ?? ''), String(req.body.level ?? ''))))
+// サーバーを更新する前から開いたままの画面は、オンとオフだけでやり取りする
+dataRouter.get('/notification-preferences', (req, res) => run(res, () =>
+  Object.fromEntries(Object.entries(getNotificationLevels(req.user!.id)).map(([type, level]) => [type, level !== 'off']))))
+dataRouter.post('/notification-preferences', (req, res) =>
+  run(res, () => setNotificationLevel(req.user!.id, String(req.body.type ?? ''), req.body.enabled ? 'popup' : 'off')))
 
 // ─── Progress notes (shared) ──────────────────────────────────
 dataRouter.get('/todos/:todoId/progress-notes', (req, res) =>
@@ -556,8 +529,7 @@ dataRouter.get('/todo-changes', (req, res) =>
 dataRouter.post('/todos/:todoId/progress-notes', (req, res) =>
   run(res, () => {
     const created = createProgressNote(req.params.todoId, req.user!.id, req.body.body)
-    const mentioned = notifyMentions(req.user!.id, req.body.body, created)
-    notifySubscribers(req.user!.id, created, undefined, mentioned)
+    notifyProgress(req.user!.id, created, req.body.body)
     return created
   }, 'progress'))
 dataRouter.put('/progress-notes/:id', (req, res) =>
@@ -593,12 +565,7 @@ dataRouter.post('/progress-notes/:id/comments', (req, res) =>
       if(req.body.resolve)result.note=setProgressNoteNeedsDiscussion(req.params.id,false,actor)
       return result
     })()
-    const notified = notifyProgressReply(req.user!.id, note, parentComment, created.commentId)
-    if (note) {
-      const mentioned = notifyMentions(req.user!.id, req.body.body, note, created.commentId, notified)
-      mentioned.forEach((userId) => notified.add(userId))
-      notifySubscribers(req.user!.id, note, created.commentId, notified)
-    }
+    if (note) notifyProgress(req.user!.id, note, req.body.body, { commentId: created.commentId, parent: parentComment })
     return created.note
   }, 'progress'))
 dataRouter.put('/progress-note-comments/:id', (req, res) =>
@@ -645,26 +612,18 @@ function tweetExcerpt(body: string): string {
 const tweetRow = (id: string): { user_id: string | null; body: string } | undefined =>
   getDb().prepare('SELECT user_id, body FROM Tweets WHERE id = ?').get(id) as { user_id: string | null; body: string } | undefined
 
-/** 返信先の人・元のつぶやきの人・「@名前」で呼ばれた人に、1人1件だけ知らせる。投稿しただけでは誰にも知らせない */
+/** 返信先の人・元のつぶやきの人・「@名前」で呼ばれた人に知らせる。新しいつぶやきは、受け取ると選んだ人だけに届く */
 function notifyTweet(actorUserId: string, tweetId: string, threadId: string, parentId: string | null): Set<string> {
-  const notified = new Set<string>()
-  const send = (userId: string | null | undefined, type: 'progress_reply' | 'mention', title: string, body: string): void => {
-    if (userId && !notified.has(userId) && createNotification({ userId, type, actorUserId, tweetId, title, body })) notified.add(userId)
-  }
-  if (parentId && parentId !== threadId) {
-    const parent = tweetRow(parentId)
-    send(parent?.user_id, 'progress_reply', '返信に返信がありました', `「${tweetExcerpt(parent?.body ?? '')}」に返信がありました`)
-  }
-  if (parentId) {
-    const thread = tweetRow(threadId)
-    send(thread?.user_id, 'progress_reply', 'つぶやきに返信がありました', `「${tweetExcerpt(thread?.body ?? '')}」に返信がありました`)
-  }
-  const body = tweetRow(tweetId)?.body ?? ''
-  for (const user of listUsers()) {
-    if (!user.is_active || (!containsMention(body, user.display_name) && !containsMention(body, user.username))) continue
-    send(user.id, 'mention', 'つぶやきでメンションされました', `「${tweetExcerpt(body)}」であなたがメンションされました`)
-  }
-  return notified
+  const written = tweetRow(tweetId)?.body ?? ''
+  const parent = parentId && parentId !== threadId ? tweetRow(parentId) : undefined
+  const thread = parentId ? tweetRow(threadId) : undefined
+  return sendNotices(actorUserId, { tweetId }, [
+    { userId: parent?.user_id, type: 'progress_reply', title: '返信に返信がありました', body: `「${tweetExcerpt(parent?.body ?? '')}」に返信がありました` },
+    { userId: thread?.user_id, type: 'progress_reply', title: 'つぶやきに返信がありました', body: `「${tweetExcerpt(thread?.body ?? '')}」に返信がありました` },
+    ...mentionNotices(written, 'つぶやきでメンションされました', `「${tweetExcerpt(written)}」であなたがメンションされました`),
+    ...(parentId ? [] : listUsers().filter((user) => user.is_active)
+      .map((user) => ({ userId: user.id, type: 'tweet' as const, title: '新しいつぶやき', body: `「${tweetExcerpt(written)}」` })))
+  ])
 }
 
 dataRouter.get('/tweets', (req, res) =>
