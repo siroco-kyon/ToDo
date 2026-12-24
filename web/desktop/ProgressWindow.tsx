@@ -5,6 +5,7 @@ import { HttpError, postQuickProgress, type QuickProgressRequest } from '../lib/
 import { elapsedTime, useDesktopContext, useDesktopTask } from './useDesktopTask'
 import { listProgressDrafts, progressDraftKey, readProgressDraft, transferProgressDraft, writeProgressDraft, type ProgressDraft } from './progressDrafts'
 import { subscribeProgressTarget } from './progressTarget'
+import { TweetPanel, useTweet } from './TweetPanel'
 import './desktop.css'
 
 function newRequestId(): string {
@@ -17,6 +18,10 @@ export function ProgressWindow(): React.JSX.Element {
   const { user } = useCurrentUser()
   const context = useDesktopContext()
   const { todos, running, connected, loading, error, now, refresh } = useDesktopTask()
+  // 「進捗」と「つぶやき」の切り替え。切り替えても、それぞれの書きかけは残る
+  const [mode, setMode] = useState<'progress' | 'tweet'>('progress')
+  const tweet = useTweet(user.id, connected)
+  const writingTweet = mode === 'tweet' && Boolean(tweet.body.trim())
   const [selectedId, setSelectedId] = useState(() => new URLSearchParams(location.hash.split('?')[1] ?? '').get('todo') ?? '')
   const selectedRef = useRef(selectedId)
   const draftRef = useRef<ProgressDraft>(readProgressDraft(localStorage, user.id, selectedId))
@@ -56,7 +61,15 @@ export function ProgressWindow(): React.JSX.Element {
     }
     applyTarget(todoId)
   }, [applyTarget])
-  useEffect(() => subscribeProgressTarget(selectTarget), [selectTarget])
+  // タスクを指定して開かれたら「進捗」に戻す。計測中は Ctrl+Alt+P でも作業中のタスクが指定されるので、書きかけのつぶやきがあれば切り替えない
+  useEffect(() => subscribeProgressTarget((todoId) => { if (!writingTweet) setMode('progress'); selectTarget(todoId) }), [selectTarget, writingTweet])
+  // 投稿の結果を見ないまま切り替えたり閉じたりしないように、送信中は止める
+  const busy = pending || tweet.sending
+  const bodyField = (): HTMLTextAreaElement | null => document.querySelector(mode === 'tweet' ? '#quick-tweet-body' : '#quick-progress-body')
+  // 切り替えると入力欄が作り直されてカーソルが先頭に戻るので、書きかけの末尾に置く
+  useEffect(() => { const field = bodyField(); field?.setSelectionRange(field.value.length, field.value.length) }, [mode])
+  // 送信中は入力欄やボタンを押せなくするのでフォーカスが外れる。終わったら続けて書けるように戻す
+  useEffect(() => { if (!busy) bodyField()?.focus() }, [mode, busy])
   useEffect(() => {
     active.current = true
     const onStorage = (event: StorageEvent): void => {
@@ -140,7 +153,6 @@ export function ProgressWindow(): React.JSX.Element {
         const nextTarget = queuedTarget.current
         queuedTarget.current = null
         if (nextTarget) selectTarget(nextTarget)
-        textareaRef.current?.focus()
         // Updating the display cannot hold posting, closing, or draft recovery hostage.
         void refresh()
       }
@@ -163,16 +175,21 @@ export function ProgressWindow(): React.JSX.Element {
   }
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape' && !pendingRef.current && !event.isComposing) void window.desktop?.hideWindow()
+      if (event.key === 'Escape' && !event.defaultPrevented && !busy && !event.isComposing) void window.desktop?.hideWindow()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [])
+  }, [busy])
   const destination = transferTo ? readProgressDraft(localStorage, user.id, transferTo) : null
   return <div className="hakobi-desktop progress-window">
     <header><span className="brand">HAKOBI <span className="group">{context?.groupName}</span></span>
-      <button aria-label="閉じる" disabled={pending} onClick={() => void window.desktop?.hideWindow()}>×</button></header>
-    <h1>進捗をひとこと</h1>
+      <button aria-label="閉じる" disabled={busy} onClick={() => void window.desktop?.hideWindow()}>×</button></header>
+    <div className="title-row"><h1>{mode === 'tweet' ? 'つぶやく' : '進捗をひとこと'}</h1>
+      <div className="mode-switch" role="group" aria-label="書くもの">
+        <button aria-pressed={mode === 'progress'} disabled={busy} onClick={() => setMode('progress')}>進捗</button>
+        <button aria-pressed={mode === 'tweet'} disabled={busy} onClick={() => setMode('tweet')}>つぶやき</button>
+      </div></div>
+    {mode === 'tweet' ? <TweetPanel tweet={tweet} userId={user.id} connected={connected} /> : <>
     <p className="hint">{user.display_name} として投稿 · 下書きはこのPCに保存</p>
     <div className="draft-tools"><button aria-expanded={showDrafts} aria-controls="quick-progress-drafts" onClick={() => { reloadDrafts(); setShowDrafts(!showDrafts) }}>保存した下書き（{savedDrafts.length}）</button>
       <button disabled={!body || pending} onClick={() => void copyBody()}>本文をコピー</button></div>
@@ -214,5 +231,6 @@ export function ProgressWindow(): React.JSX.Element {
       {destination?.attempt ? <p className="draft-warning">移し先に未確認の送信があります。先にその送信結果を確認してください。</p> : destination?.body && <><p>移し先の下書きの末尾に追記します。</p><pre>{destination.body}</pre></>}
       <button disabled={!transferTo || Boolean(destination?.attempt)} onClick={moveDraft}>{destination?.body ? '移し先の下書きに追記する' : 'このタスクへ移す'}</button>
     </section>}
+    </>}
   </div>
 }

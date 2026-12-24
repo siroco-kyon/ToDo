@@ -242,7 +242,7 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
     { key: 'globalShortcutFocus', label: 'アプリを最前面に表示', value: 'CommandOrControl+Alt+T', editing: false },
     { key: 'globalShortcutQuickAdd', label: 'クイック追加モーダル', value: 'CommandOrControl+Alt+N', editing: false },
     { key: 'globalShortcutExport', label: 'Markdownコピー', value: 'CommandOrControl+Alt+E', editing: false },
-    ...(window.desktop ? [{ key: 'globalShortcutProgress', label: '進捗のクイック投稿', value: 'CommandOrControl+Alt+P', editing: false }] : [])
+    ...(window.desktop ? [{ key: 'globalShortcutProgress', label: '進捗・つぶやきをすぐ書く', value: 'CommandOrControl+Alt+P', editing: false }] : [])
   ])
   const [iconDataUrl, setIconDataUrl] = useState('')
   const [dataDir, setDataDir] = useState('')
@@ -508,7 +508,7 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button onClick={() => void window.desktop?.openConnectionSettings()} style={secondaryBtn}>接続先を変更</button>
             <button disabled={desktopContext.serverVersion < 1} onClick={() => void window.desktop?.openTimer()} style={secondaryBtn}>右下タイマーを表示</button>
-            <button disabled={desktopContext.serverVersion < 1} onClick={() => void window.desktop?.openQuickProgress()} style={secondaryBtn}>進捗をひとこと</button>
+            <button disabled={desktopContext.serverVersion < 1} onClick={() => void window.desktop?.openQuickProgress()} style={secondaryBtn}>進捗・つぶやきをすぐ書く</button>
           </div>
           {desktopContext.serverVersion < 1 && <p style={{ fontSize: '0.75rem', color: 'var(--amber-400)', marginTop: 8 }}>タイマーとクイック投稿を使うにはサーバー版を更新してください。</p>}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 14, fontSize: '0.8rem', color: 'var(--slate-300)' }}>
