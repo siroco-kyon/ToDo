@@ -1,0 +1,52 @@
+// 色のトークンの組み合わせが読める濃さかを、theme.css の値から計算で確かめる（画面も DB も使わない）
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+
+const css = fs.readFileSync(path.join(__dirname, '../src/renderer/src/styles/theme.css'), 'utf8').replace(/\r\n/g, '\n')
+const block = (selector) => {
+  const start = css.indexOf(`\n${selector} {\n`)
+  assert.ok(start >= 0, `${selector} が theme.css にない`)
+  return Object.fromEntries([...css.slice(start, css.indexOf('\n}', start)).matchAll(/--([\w-]+):\s*(#[0-9a-f]{6});/gi)].map((m) => [m[1], m[2]]))
+}
+const dark = block(':root')
+const light = { ...dark, ...block(':root[data-theme="light"]') }
+
+const luminance = (hex) => {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+const contrast = (a, b) => {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x)
+  return (hi + 0.05) / (lo + 0.05)
+}
+
+const surfaces = ['slate-900', 'gray-900', 'c-0b1220', 'c-0d1525']
+const texts = ['slate-100', 'slate-200', 'slate-300', 'slate-400', 'text-subtle', 'blue-300', 'blue-400', 'red-300', 'red-400', 'amber-200', 'green-400', 'indigo-200']
+const pairs = [
+  ...surfaces.flatMap((surface) => texts.map((text) => [text, surface, 4.5])),
+  // 選んでいる切り替えの面
+  ...['slate-100', 'slate-200', 'slate-300'].map((text) => [text, 'slate-800', 4.5]),
+  // 塗りの上の文字
+  ...['blue-600', 'blue-700', 'red-600', 'indigo-600', 'indigo-700', 'emerald-700', 'green-700'].map((fill) => ['on-fill-white', fill, 4.5]),
+  ['on-fill-blue-50', 'blue-600', 4.5],
+  ['blue-200', 'blue-950', 4.5],
+  ['blue-100', 'blue-950', 4.5],
+  // 入力欄の枠は、これより薄くしない
+  ['slate-700', 'slate-900', 1.35]
+]
+const failures = []
+for (const [theme, tokens] of [['dark', dark], ['light', light]]) {
+  for (const [text, surface, minimum] of pairs) {
+    assert.ok(tokens[text] && tokens[surface], `${text} / ${surface} が theme.css にない`)
+    const ratio = contrast(tokens[text], tokens[surface])
+    if (ratio < minimum) failures.push(`${theme}: ${text} × ${surface} = ${ratio.toFixed(2)}（${minimum} 以上が必要）`)
+  }
+}
+// カードは地と見分けられる明るさにする（枠線だけに頼らない）
+for (const [theme, tokens] of [['dark', dark], ['light', light]]) {
+  const ratio = contrast(tokens['gray-900'], tokens['slate-900'])
+  if (ratio < 1.08) failures.push(`${theme}: カードと地の差 = ${ratio.toFixed(2)}（1.08 以上が必要）`)
+}
+assert.deepEqual(failures, [])
+console.log('theme-contrast: ok')

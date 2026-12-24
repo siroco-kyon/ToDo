@@ -340,9 +340,9 @@ function SummaryCard({
 }): React.JSX.Element {
   return (
     <div title={detail} style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
-      <span style={{ fontSize: '0.72rem', color: 'var(--text-subtle)' }}>{label}</span>
-      <span style={{ fontSize: '0.95rem', color: tone, fontWeight: 700, whiteSpace: 'nowrap' }}>{value}</span>
-      <span style={{ fontSize: '0.7rem', color: 'var(--slate-400)' }}>{detail}</span>
+      <span style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>{label}</span>
+      <span style={{ fontSize: 'var(--font-title)', color: tone, fontWeight: 700, whiteSpace: 'nowrap' }}>{value}</span>
+      <span style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>{detail}</span>
     </div>
   )
 }
@@ -367,8 +367,8 @@ function Section({
       }}
     >
       <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 10, marginBottom: 12, flexWrap: 'wrap' }}>
-        <div style={{ fontSize: '0.95rem', color: 'var(--slate-50)', fontWeight: 700 }}>{title}</div>
-        {subtitle && <div style={{ fontSize: '0.76rem', color: 'var(--text-subtle)' }}>{subtitle}</div>}
+        <div style={{ fontSize: 'var(--font-title)', color: 'var(--slate-50)', fontWeight: 700 }}>{title}</div>
+        {subtitle && <div style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>{subtitle}</div>}
       </div>
       {children}
     </section>
@@ -376,7 +376,7 @@ function Section({
 }
 
 function EmptyState({ label }: { label: string }): React.JSX.Element {
-  return <div style={{ color: 'var(--text-subtle)', fontSize: '0.82rem', padding: '4px 2px', lineHeight: 1.6 }}>{label}</div>
+  return <div style={{ color: 'var(--text-subtle)', fontSize: 'var(--font-note)', padding: '4px 2px', lineHeight: 1.6 }}>{label}</div>
 }
 
 const inputStyle: React.CSSProperties = {
@@ -386,7 +386,7 @@ const inputStyle: React.CSSProperties = {
   border: '1px solid var(--slate-700)',
   borderRadius: 8,
   color: 'var(--slate-200)',
-  fontSize: '0.84rem',
+  fontSize: 'var(--font-note)',
   outline: 'none',
   boxSizing: 'border-box'
 }
@@ -399,7 +399,7 @@ function actionBtn(background: string, color: string, borderColor: string): Reac
     borderRadius: 8,
     padding: '6px 10px',
     cursor: 'pointer',
-    fontSize: '0.76rem',
+    fontSize: 'var(--font-caption)',
     fontWeight: 700,
     whiteSpace: 'nowrap'
   }
@@ -413,7 +413,7 @@ function miniActionBtn(background: string, color: string): React.CSSProperties {
     borderRadius: 6,
     padding: '3px 7px',
     cursor: 'pointer',
-    fontSize: '0.66rem',
+    fontSize: 'var(--font-caption)',
     lineHeight: 1.2,
     whiteSpace: 'nowrap',
     // 押せる範囲は 24px 以上
@@ -424,7 +424,7 @@ function miniActionBtn(background: string, color: string): React.CSSProperties {
 
 const laneHeaderStyle: React.CSSProperties = {
   textAlign: 'center',
-  fontSize: '0.74rem',
+  fontSize: 'var(--font-caption)',
   color: 'var(--slate-400)',
   background: 'var(--slate-900)',
   border: '1px solid var(--slate-800)',
@@ -481,13 +481,13 @@ function CandidateCard({
       title="ドラッグで時間割へ置けます。クリックで置くときは「時間に置く」を押してください。"
     >
       <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ fontSize: '0.86rem', color: 'var(--slate-200)', fontWeight: 600, lineHeight: 1.4 }}>{todo.title}</div>
-        {note && <div style={{ fontSize: '0.7rem', color: 'var(--indigo-300)', marginTop: 3 }}>{note}</div>}
+        <div style={{ fontSize: 'var(--font-control)', color: 'var(--slate-200)', fontWeight: 600, lineHeight: 1.4 }}>{todo.title}</div>
+        {note && <div style={{ fontSize: 'var(--font-caption)', color: 'var(--indigo-300)', marginTop: 3 }}>{note}</div>}
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 6 }}>
           {todo.category_name && (
             <span
               style={{
-                fontSize: '0.68rem',
+                fontSize: 'var(--font-caption)',
                 color: dataInk(todo.category_color ?? 'var(--indigo-300)'),
                 background: `color-mix(in srgb, ${todo.category_color ?? 'var(--indigo-500)'} 12.5%, transparent)`,
                 borderRadius: 999,
@@ -497,10 +497,10 @@ function CandidateCard({
               {todo.category_name}
             </span>
           )}
-          <span style={{ fontSize: '0.72rem', color: 'var(--slate-300)' }}>{formatDueLabel(todo.due_date, todayKey)}</span>
-          <span style={{ fontSize: '0.72rem', color: 'var(--amber-400)' }}>優先度 {PRIORITY_LABELS[todo.priority] ?? todo.priority}</span>
+          <span style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-300)' }}>{formatDueLabel(todo.due_date, todayKey)}</span>
+          <span style={{ fontSize: 'var(--font-caption)', color: 'var(--amber-400)' }}>優先度 {PRIORITY_LABELS[todo.priority] ?? todo.priority}</span>
           {plannedCount > 0 && (
-            <span style={{ fontSize: '0.68rem', color: 'var(--blue-300)', background: 'color-mix(in srgb, var(--blue-900) 25.1%, transparent)', borderRadius: 999, padding: '2px 8px' }}>
+            <span style={{ fontSize: 'var(--font-caption)', color: 'var(--blue-300)', background: 'color-mix(in srgb, var(--blue-900) 25.1%, transparent)', borderRadius: 999, padding: '2px 8px' }}>
               配置済み ×{plannedCount}
             </span>
           )}
@@ -587,7 +587,7 @@ function UnscheduledCard({
       <div style={{ flex: 1, minWidth: 0 }}>
         <button
           onClick={() => onSelect(item.todo_id)}
-          style={{ background: 'transparent', border: 'none', padding: 0, color: 'var(--slate-200)', cursor: 'pointer', fontSize: '0.86rem', fontWeight: 600, textAlign: 'left', lineHeight: 1.4 }}
+          style={{ background: 'transparent', border: 'none', padding: 0, color: 'var(--slate-200)', cursor: 'pointer', fontSize: 'var(--font-control)', fontWeight: 600, textAlign: 'left', lineHeight: 1.4 }}
         >
           {item.status === 'on_hold' && <span style={{ color: 'var(--purple-300)' }}>保留中 · </span>}{item.title}
         </button>
@@ -595,7 +595,7 @@ function UnscheduledCard({
           {item.category_name && (
             <span
               style={{
-                fontSize: '0.68rem',
+                fontSize: 'var(--font-caption)',
                 color: dataInk(item.category_color ?? 'var(--indigo-300)'),
                 background: `color-mix(in srgb, ${item.category_color ?? 'var(--indigo-500)'} 12.5%, transparent)`,
                 borderRadius: 999,
@@ -605,8 +605,8 @@ function UnscheduledCard({
               {item.category_name}
             </span>
           )}
-          <span style={{ fontSize: '0.72rem', color: 'var(--slate-300)' }}>{formatDueLabel(item.due_date, todayKey)}</span>
-          <span style={{ fontSize: '0.72rem', color: 'var(--slate-400)' }}>{formatMinutes(normalizeDuration(item.estimated_minutes))}</span>
+          <span style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-300)' }}>{formatDueLabel(item.due_date, todayKey)}</span>
+          <span style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>{formatMinutes(normalizeDuration(item.estimated_minutes))}</span>
         </div>
       </div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'stretch' }}>
@@ -1241,8 +1241,8 @@ export function PlanView({
             }}
             >
               <div style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
-              <span style={{ fontSize: '0.72rem', color: 'var(--text-subtle)' }}>日付</span>
-              <span style={{ fontSize: '0.95rem', color: 'var(--slate-50)', fontWeight: 700 }}>{date}</span>
+              <span style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>日付</span>
+              <span style={{ fontSize: 'var(--font-title)', color: 'var(--slate-50)', fontWeight: 700 }}>{date}</span>
             </div>
             <SummaryCard label="予定" value={`${timedCount}件`} detail="時間あり" tone="var(--blue-400)" />
             <SummaryCard label="未定" value={`${unscheduledItems.length}件`} detail="まだ時刻なし" tone="var(--amber-400)" />
@@ -1262,7 +1262,7 @@ export function PlanView({
                   borderRadius: 12,
                   padding: '10px 12px',
                   color: 'var(--blue-100)',
-                  fontSize: '0.8rem',
+                  fontSize: 'var(--font-note)',
                   lineHeight: 1.6
                 }}
               >
@@ -1286,13 +1286,13 @@ export function PlanView({
                       required
                       value={placementTime}
                       onChange={(event) => setPlacementTime(event.target.value)}
-                      style={{ padding: '4px 8px', borderRadius: 8, border: '1px solid var(--blue-600)', background: 'var(--slate-900)', color: 'var(--slate-100)', fontSize: '0.8rem' }}
+                      style={{ padding: '4px 8px', borderRadius: 8, border: '1px solid var(--blue-600)', background: 'var(--slate-900)', color: 'var(--slate-100)', fontSize: 'var(--font-note)' }}
                     />
                   </label>
-                  <button type="submit" style={{ padding: '5px 12px', borderRadius: 8, border: '1px solid var(--blue-600)', background: 'var(--blue-700)', color: 'var(--on-fill-blue-50)', cursor: 'pointer', fontSize: '0.78rem', fontWeight: 700 }}>
+                  <button type="submit" style={{ padding: '5px 12px', borderRadius: 8, border: '1px solid var(--blue-600)', background: 'var(--blue-700)', color: 'var(--on-fill-blue-50)', cursor: 'pointer', fontSize: 'var(--font-caption)', fontWeight: 700 }}>
                     この時刻に置く
                   </button>
-                  <button type="button" onClick={clearPlacement} style={{ padding: '5px 12px', borderRadius: 8, border: '1px solid var(--slate-600)', background: 'transparent', color: 'var(--slate-200)', cursor: 'pointer', fontSize: '0.78rem' }}>
+                  <button type="button" onClick={clearPlacement} style={{ padding: '5px 12px', borderRadius: 8, border: '1px solid var(--slate-600)', background: 'transparent', color: 'var(--slate-200)', cursor: 'pointer', fontSize: 'var(--font-caption)' }}>
                     やめる
                   </button>
                 </form>
@@ -1333,7 +1333,7 @@ export function PlanView({
                           left: 0,
                           right: 0,
                           textAlign: 'right',
-                          fontSize: '0.72rem',
+                          fontSize: 'var(--font-caption)',
                           color: 'var(--text-subtle)'
                         }}
                       >
@@ -1448,7 +1448,7 @@ export function PlanView({
                           top: '-0.7em',
                           // 時刻の列（幅72px＋間12px）の左端に置き、右寄せの「18:00」などの時刻と重ならないようにする
                           left: -84,
-                          fontSize: '0.68rem',
+                          fontSize: 'var(--font-caption)',
                           lineHeight: 1.2,
                           whiteSpace: 'nowrap',
                           color: 'var(--orange-200)',
@@ -1477,7 +1477,7 @@ export function PlanView({
                           position: 'absolute',
                           top: -10,
                           left: 10,
-                          fontSize: '0.68rem',
+                          fontSize: 'var(--font-caption)',
                           color: 'var(--blue-200)',
                           background: 'var(--blue-950)',
                           borderRadius: 999,
@@ -1529,19 +1529,19 @@ export function PlanView({
                           }}
                         >
                           {compactPreview ? (
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.74rem', fontWeight: 700 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--font-caption)', fontWeight: 700 }}>
                               <span style={{ color: 'var(--blue-200)', whiteSpace: 'nowrap' }}>{offsetToClock(previewTarget.minutes)}</span>
                               <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{activePreview.title}</span>
                             </div>
                           ) : (
                             <>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.7rem', fontWeight: 700 }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--font-caption)', fontWeight: 700 }}>
                                 <span>
                                   {offsetToClock(previewTarget.minutes)} - {offsetToClock(Math.min(previewTarget.minutes + activePreview.durationMinutes, TIMELINE_TOTAL_MINUTES))}
                                 </span>
                                 <span style={{ fontWeight: 500, color: 'var(--blue-200)' }}>{formatMinutes(activePreview.durationMinutes)}</span>
                               </div>
-                              <div style={{ marginTop: 6, fontSize: '0.8rem', fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              <div style={{ marginTop: 6, fontSize: 'var(--font-note)', fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                 {activePreview.title}
                               </div>
                             </>
@@ -1603,16 +1603,16 @@ export function PlanView({
                         >
                           {/* 時刻とボタンの行は折り返さない（折り返すと、低いブロックでタスク名が押し出されて消える）。狭いときは時刻を省略する */}
                           <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flexShrink: 0 }}>
-                            <span style={{ fontSize: '0.7rem', color: 'var(--blue-100)', fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>
+                            <span style={{ fontSize: 'var(--font-caption)', color: 'var(--blue-100)', fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>
                               {offsetToClock(item.startMinutes)} - {offsetToClock(item.endMinutes)}
                             </span>
                             {!compactBlock && item.status === 'done' && (
-                              <span style={{ fontSize: '0.62rem', color: 'var(--green-300)', background: 'var(--green-950)', borderRadius: 999, padding: '1px 6px' }}>
+                              <span style={{ fontSize: 'var(--font-caption)', color: 'var(--green-300)', background: 'var(--green-950)', borderRadius: 999, padding: '1px 6px' }}>
                                 完了
                               </span>
                             )}
                             {!compactBlock && runningTodoId === item.todo_id && (
-                              <span style={{ fontSize: '0.62rem', color: 'var(--green-300)', background: 'var(--green-950)', borderRadius: 999, padding: '1px 6px' }}>
+                              <span style={{ fontSize: 'var(--font-caption)', color: 'var(--green-300)', background: 'var(--green-950)', borderRadius: 999, padding: '1px 6px' }}>
                                 計測中
                               </span>
                             )}
@@ -1751,7 +1751,7 @@ export function PlanView({
                               padding: 0,
                               color: 'var(--slate-50)',
                               cursor: 'pointer',
-                              fontSize: '0.84rem',
+                              fontSize: 'var(--font-note)',
                               fontWeight: 700,
                               textAlign: 'left',
                               overflow: 'hidden',
@@ -1763,7 +1763,7 @@ export function PlanView({
                           </button>
 
                           {showBlockMeta && (
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: '0.68rem', color: 'var(--slate-300)', minHeight: 0, overflow: 'hidden' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 'var(--font-caption)', color: 'var(--slate-300)', minHeight: 0, overflow: 'hidden' }}>
                               {item.category_name && <span>{item.category_name}</span>}
                               <span>{dueLabel}</span>
                               <span>{formatMinutes(item.durationMinutes)}</span>
@@ -1798,7 +1798,7 @@ export function PlanView({
         <div style={{ flex: '0.9 1 270px', display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}>
           <HoldReviewList todos={todos} currentUserId={currentUserId} date={date} onSelectTodo={onSelectTodo} onShowToast={onShowToast} />
           <Section title="時刻が未定のタスク" subtitle="まだ時刻を決めていないタスクです。ドラッグかクリックで時間割に置けます。">
-            <div role="status" style={addedNotice ? { marginBottom: 10, padding: '6px 10px', borderRadius: 8, background: 'var(--green-950)', border: '1px solid var(--green-700)', color: 'var(--green-200)', fontSize: '0.78rem', lineHeight: 1.5 } : { position: 'fixed', top: 0, left: 0, width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>
+            <div role="status" style={addedNotice ? { marginBottom: 10, padding: '6px 10px', borderRadius: 8, background: 'var(--green-950)', border: '1px solid var(--green-700)', color: 'var(--green-200)', fontSize: 'var(--font-caption)', lineHeight: 1.5 } : { position: 'fixed', top: 0, left: 0, width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>
               {addedNotice}
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -1881,7 +1881,7 @@ export function PlanView({
           </Section>
 
           <Section title="使い方">
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, color: 'var(--slate-400)', fontSize: '0.8rem', lineHeight: 1.6 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, color: 'var(--slate-400)', fontSize: 'var(--font-note)', lineHeight: 1.6 }}>
               <div>候補や時刻が未定のタスクは、ドラッグして時間割へ落とすか、「時間に置く」を押してから空き時間をクリックすると配置できます。</div>
               <div>時間割のブロックは、ドラッグで開始時刻、下端ドラッグで長さを調整できます。</div>
               <div>同じタスクは1日に何個でも置けます。ブロックの「複製」を押すか、「タスクを探す」から同じタスクをもう一度ドラッグしてください。</div>

@@ -3,6 +3,7 @@ import type { PublicUser } from '../types'
 import { RunningTimerDisplay } from './TimerDisplay'
 import { handleTablistKeyDown, tabStopIndex } from '../lib/tablistKeys'
 import './Toolbar.css'
+import { filledButtonStyle } from '../lib/buttonStyles'
 
 interface Props {
   isTimerRunning: boolean
@@ -292,7 +293,7 @@ export function Toolbar({
 
       <div ref={rightGroupRef} style={tabsOwnRow ? { display: 'flex', alignItems: 'center', gap: 8, marginLeft: 'auto', flexWrap: 'wrap', maxWidth: '75vw', gridColumn: '2 / -1', justifySelf: 'end' } : { display: 'flex', alignItems: 'center', gap: 8, marginLeft: 'auto', flexWrap: 'wrap', maxWidth: '55vw' }}>
         {isTimerRunning && (
-          <span style={{ display: 'inline-flex', alignItems: 'center', fontSize: '0.74rem', color: 'var(--green-400)', background: 'var(--green-950)', border: '1px solid var(--green-900)', borderRadius: 999, whiteSpace: 'nowrap', overflow: 'hidden' }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', fontSize: 'var(--font-caption)', color: 'var(--green-400)', background: 'var(--green-950)', border: '1px solid var(--green-900)', borderRadius: 999, whiteSpace: 'nowrap', overflow: 'hidden' }}>
             {runningTask?.title && onOpenRunningTask ? (
               <button
                 type="button"
@@ -313,7 +314,7 @@ export function Toolbar({
                 onClick={onStopTimer}
                 aria-label="計測を止める"
                 title="計測を止める"
-                style={{ alignSelf: 'stretch', minWidth: 30, padding: '0 9px', background: 'transparent', border: 'none', borderLeft: '1px solid var(--green-900)', color: 'inherit', cursor: 'pointer', fontSize: '0.8rem' }}
+                style={{ alignSelf: 'stretch', minWidth: 30, padding: '0 9px', background: 'transparent', border: 'none', borderLeft: '1px solid var(--green-900)', color: 'inherit', cursor: 'pointer', fontSize: 'var(--font-note)' }}
               >
                 ■
               </button>
@@ -332,7 +333,7 @@ export function Toolbar({
         {onOpenCommandPalette && (
           <button onClick={onOpenCommandPalette} title="タスクや画面を検索して移動します（Ctrl+K）" aria-label="移動・検索（Ctrl+K）" aria-keyshortcuts="Control+K" style={menuButtonStyle(false)}>
             🔍<span className="hakobi-toolbar-roomy-only"> 移動・検索</span><span className="hakobi-toolbar-search-label">検索</span>
-            <span aria-hidden="true" className="hakobi-toolbar-wide-only" style={{ fontSize: '0.66rem', color: 'var(--slate-400)', border: '1px solid var(--slate-700)', borderRadius: 4, padding: '0 4px' }}>Ctrl+K</span>
+            <span aria-hidden="true" className="hakobi-toolbar-wide-only" style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)', border: '1px solid var(--slate-700)', borderRadius: 4, padding: '0 4px' }}>Ctrl+K</span>
           </button>
         )}
 
@@ -370,7 +371,7 @@ export function Toolbar({
               <span aria-hidden="true" className="hakobi-toolbar-narrow-only">⚙</span>
               <span className="hakobi-toolbar-wide-only">{currentUser.display_name}</span>
               {currentUser.role === 'admin' && (
-                <span className="hakobi-toolbar-wide-only" style={{ fontSize: '0.64rem', fontWeight: 700, color: 'var(--amber-400)', background: 'var(--amber-950)', borderRadius: 6, padding: '1px 6px' }}>管理者</span>
+                <span className="hakobi-toolbar-wide-only" style={{ fontSize: 'var(--font-caption)', fontWeight: 700, color: 'var(--amber-400)', background: 'var(--amber-950)', borderRadius: 6, padding: '1px 6px' }}>管理者</span>
               )}
             </>
           ) : 'メニュー'}
@@ -445,7 +446,7 @@ function ToolbarMenu({ menuKey, label, buttonContent, title, sections, footer, a
         style={menuButtonStyle(open)}
       >
         {buttonContent}
-        <span aria-hidden="true" style={{ fontSize: '0.62rem', color: 'var(--text-subtle)', marginLeft: 2 }}>▼</span>
+        <span aria-hidden="true" style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', marginLeft: 2 }}>▼</span>
       </button>
       {open && (
         <div
@@ -458,7 +459,7 @@ function ToolbarMenu({ menuKey, label, buttonContent, title, sections, footer, a
         >
           {sections.map((section, sectionIndex) => (
             <div key={section.key} role="group" aria-label={section.title} style={{ borderTop: sectionIndex > 0 ? '1px solid var(--slate-800)' : 'none', paddingTop: sectionIndex > 0 ? 4 : 0, marginTop: sectionIndex > 0 ? 4 : 0 }}>
-              {section.title && <div style={{ padding: '4px 10px 2px', fontSize: '0.7rem', fontWeight: 700, color: 'var(--slate-400)' }}>{section.title}</div>}
+              {section.title && <div style={{ padding: '4px 10px 2px', fontSize: 'var(--font-caption)', fontWeight: 700, color: 'var(--slate-400)' }}>{section.title}</div>}
               {section.items.map((item) => (
                 <button
                   key={item.key}
@@ -481,7 +482,7 @@ function ToolbarMenu({ menuKey, label, buttonContent, title, sections, footer, a
               ))}
             </div>
           ))}
-          {footer && <div style={{ borderTop: '1px solid var(--slate-800)', marginTop: 4, padding: '6px 10px 2px', fontSize: '0.72rem', color: 'var(--slate-400)', lineHeight: 1.5 }}>{footer}</div>}
+          {footer && <div style={{ borderTop: '1px solid var(--slate-800)', marginTop: 4, padding: '6px 10px 2px', fontSize: 'var(--font-caption)', color: 'var(--slate-400)', lineHeight: 1.5 }}>{footer}</div>}
         </div>
       )}
     </div>
@@ -492,24 +493,11 @@ const groupStyle: React.CSSProperties = {
   display: 'flex',
   alignItems: 'center',
   gap: 2,
-  padding: 3,
-  background: 'var(--gray-900)',
-  border: '1px solid var(--gray-800)',
-  borderRadius: 12,
+  padding: 0,
   flexWrap: 'wrap'
 }
 
-const primaryButtonStyle: React.CSSProperties = {
-  padding: '8px 12px',
-  background: 'var(--blue-600)',
-  border: '1px solid var(--blue-700)',
-  borderRadius: 8,
-  color: 'var(--on-fill-blue-50)',
-  cursor: 'pointer',
-  fontSize: '0.84rem',
-  fontWeight: 700,
-  whiteSpace: 'nowrap'
-}
+const primaryButtonStyle: React.CSSProperties = { ...filledButtonStyle, padding: '7px 12px' }
 
 const menuPopoverStyle: React.CSSProperties = {
   position: 'absolute',
@@ -535,7 +523,7 @@ function menuButtonStyle(open: boolean): React.CSSProperties {
     borderRadius: 8,
     color: 'var(--slate-200)',
     cursor: 'pointer',
-    fontSize: '0.78rem',
+    fontSize: 'var(--font-caption)',
     fontWeight: 700,
     whiteSpace: 'nowrap'
   }
@@ -548,7 +536,7 @@ const stateChipStyle: React.CSSProperties = {
   background: 'var(--indigo-950)',
   color: 'var(--indigo-200)',
   cursor: 'pointer',
-  fontSize: '0.72rem',
+  fontSize: 'var(--font-caption)',
   fontWeight: 700,
   whiteSpace: 'nowrap'
 }
@@ -560,12 +548,12 @@ function notificationButtonStyle(active: boolean): React.CSSProperties {
     gap: 6,
     minHeight: 32,
     padding: '6px 10px',
-    background: active ? 'var(--blue-950)' : 'var(--slate-900)',
-    border: `1px solid ${active ? 'var(--blue-600)' : 'var(--slate-700)'}`,
+    background: 'transparent',
+    border: '1px solid var(--slate-700)',
     borderRadius: 8,
-    color: active ? 'var(--blue-100)' : 'var(--slate-300)',
+    color: active ? 'var(--slate-100)' : 'var(--slate-300)',
     cursor: 'pointer',
-    fontSize: '0.76rem',
+    fontSize: 'var(--font-caption)',
     fontWeight: 700,
     whiteSpace: 'nowrap'
   }
@@ -582,7 +570,7 @@ const notificationBadgeStyle: React.CSSProperties = {
   display: 'inline-flex',
   alignItems: 'center',
   justifyContent: 'center',
-  fontSize: '0.68rem',
+  fontSize: 'var(--font-caption)',
   lineHeight: 1,
   fontWeight: 800
 }
@@ -598,7 +586,7 @@ const tabBadgeStyle: React.CSSProperties = {
   display: 'inline-flex',
   alignItems: 'center',
   justifyContent: 'center',
-  fontSize: '0.64rem',
+  fontSize: 'var(--font-caption)',
   lineHeight: 1,
   fontWeight: 800,
   verticalAlign: 'middle'
@@ -611,16 +599,18 @@ const todoBadgeStyle: React.CSSProperties = {
   color: 'var(--on-fill-indigo-100)'
 }
 
+// 選んでいるタブは明るい文字と下線。塗りの「タスクを追加」と見分けられるようにする
 function viewButtonStyle(active: boolean): React.CSSProperties {
   return {
-    padding: '6px 10px',
-    background: active ? 'var(--blue-600)' : 'transparent',
-    border: '1px solid transparent',
-    borderRadius: 8,
-    color: active ? 'var(--on-fill-blue-50)' : 'var(--slate-400)',
+    padding: '7px 10px',
+    background: 'transparent',
+    border: 'none',
+    borderRadius: 6,
+    boxShadow: active ? 'inset 0 -2px 0 var(--blue-400)' : 'none',
+    color: active ? 'var(--slate-100)' : 'var(--slate-400)',
     cursor: 'pointer',
-    fontSize: '0.8rem',
-    fontWeight: 700,
+    fontSize: 'var(--font-control)',
+    fontWeight: active ? 700 : 500,
     whiteSpace: 'nowrap'
   }
 }

@@ -253,7 +253,7 @@ const RANGE_PRESETS: Array<{ key: Exclude<RangePreset, null>; label: string; sta
   { key: '30d', label: '30日', startOffset: -15, endOffset: 15 },
   { key: '90d', label: '90日', startOffset: -45, endOffset: 45 }
 ]
-const GANTT_SURFACE = 'var(--c-2a2d3e)'
+const GANTT_SURFACE = 'var(--slate-900)'
 const GANTT_SURFACE_RAISED = 'var(--c-303449)'
 const GANTT_SURFACE_PRESSED = 'var(--c-242839)'
 const GANTT_SURFACE_DARK = 'var(--c-1d2030)'
@@ -286,7 +286,7 @@ const NON_WORKING_HEADER = 'color-mix(in srgb, var(--slate-400) 13%, transparent
 const TASK_DIVIDER_COLOR = 'var(--c-3b4258)'
 const SUBTASK_DIVIDER_COLOR = 'var(--c-23283a)'
 /** サブタスク行の背景（親タスクより少し暗くして、配下だと分かるようにする） */
-const GANTT_SUBTASK_SURFACE = 'var(--c-23263a)'
+const GANTT_SUBTASK_SURFACE = 'var(--slate-900)'
 
 function getTodayKey(): string {
   const now = new Date()
@@ -3395,7 +3395,7 @@ function GanttViewContent({
       {/* 見出しは1段の道具バー。期間・単位・ズームの操作をここに出し、件数や凡例は表示設定の中へ */}
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginRight: 4 }}>
-          <div style={{ fontSize: '0.95rem', color: 'var(--slate-50)', fontWeight: 700, whiteSpace: 'nowrap' }}>ガントチャート</div>
+          <div style={{ fontSize: 'var(--font-title)', color: 'var(--slate-50)', fontWeight: 700, whiteSpace: 'nowrap' }}>ガントチャート</div>
           {listFilters}
         </div>
 
@@ -3524,7 +3524,7 @@ function GanttViewContent({
           style={settingsPanelStyle}
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-            <h2 style={{ margin: 0, fontSize: '0.86rem', color: 'var(--slate-50)', fontWeight: 700 }}>表示設定</h2>
+            <h2 style={{ margin: 0, fontSize: 'var(--font-control)', color: 'var(--slate-50)', fontWeight: 700 }}>表示設定</h2>
             <button ref={settingsCloseRef} onClick={() => { setControlsCollapsed(true); window.requestAnimationFrame(() => settingsToggleRef.current?.focus()) }} style={floatingCloseButtonStyle}>閉じる</button>
           </div>
 
@@ -3890,7 +3890,7 @@ function GanttViewContent({
           <div style={centerEmptyStyle}>タスクを読み込み中...</div>
         ) : !hasAnyTodos ? (
           <div style={{ ...centerEmptyStyle, flexDirection: 'column' }}>
-            <div style={{ fontSize: '0.95rem', fontWeight: 700, color: 'var(--slate-200)' }}>まだタスクがありません</div>
+            <div style={{ fontSize: 'var(--font-title)', fontWeight: 700, color: 'var(--slate-200)' }}>まだタスクがありません</div>
             <div style={{ marginTop: 6, fontSize: 'var(--font-control)', color: 'var(--slate-400)' }}>
               タスクを追加すると、開始日から期限までが横棒で表示されます。バーをドラッグすると日程を変えられます。
             </div>
@@ -4043,7 +4043,7 @@ function GanttViewContent({
                             ▾
                           </button>
                           <span aria-hidden="true" style={{ width: 9, height: 9, borderRadius: '50%', background: section.color, flexShrink: 0 }} />
-                          <span style={{ color: GANTT_TEXT, fontSize: '0.86rem', fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{section.label}</span>
+                          <span style={{ color: GANTT_TEXT, fontSize: 'var(--font-control)', fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{section.label}</span>
                           <span style={categoryCountBadgeStyle}>{section.totalCount}</span>
                           {section.allDone && <span style={{ ...statusDotStyle, width: 8, height: 8, background: STATUS_TONE.done.fill }} title="すべて完了" />}
                           {onAddTodo && !isReorderMode && (
@@ -5008,7 +5008,7 @@ function GanttViewContent({
               aria-expanded={unscheduledOpen}
               aria-controls="gantt-unscheduled-list"
               onClick={() => toggleUnscheduledOpen(!unscheduledOpen)}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 8, background: 'transparent', border: 'none', padding: '4px 2px', cursor: 'pointer', fontSize: '0.92rem', color: 'var(--slate-50)', fontWeight: 700 }}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 8, background: 'transparent', border: 'none', padding: '4px 2px', cursor: 'pointer', fontSize: 'var(--font-control)', color: 'var(--slate-50)', fontWeight: 700 }}
             >
               <span aria-hidden="true" style={{ display: 'inline-block', width: 12, color: 'var(--slate-400)', transform: unscheduledOpen ? 'rotate(90deg)' : 'none', transition: 'transform 0.15s' }}>▶</span>
               未配置タスク（日付なし） {unscheduledGroups.length}件
@@ -5022,7 +5022,7 @@ function GanttViewContent({
             <div id="gantt-unscheduled-list" style={{ marginTop: 12, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 10 }}>
               {unscheduledGroups.map((group) => (
                 <div key={group.todo.id} style={{ background: 'var(--slate-900)', border: '1px solid var(--slate-800)', borderRadius: 12, padding: '12px 13px' }}>
-                  <button onClick={() => onSelectTodo(group.todo.id)} style={{ background: 'transparent', border: 'none', padding: 0, color: 'var(--slate-200)', cursor: 'pointer', fontSize: '0.84rem', fontWeight: 700, textAlign: 'left' }}>
+                  <button onClick={() => onSelectTodo(group.todo.id)} style={{ background: 'transparent', border: 'none', padding: 0, color: 'var(--slate-200)', cursor: 'pointer', fontSize: 'var(--font-note)', fontWeight: 700, textAlign: 'left' }}>
                     <span className={group.todo.list_mode ? 'gantt-kind list' : 'gantt-kind'}>{group.todo.list_mode ? 'ToDoリスト' : 'タスク'}</span> {group.todo.title}
                   </button>
                   <div style={{ marginTop: 6, display: 'flex', gap: 8, flexWrap: 'wrap', fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>
@@ -5057,7 +5057,7 @@ const inputStyle: React.CSSProperties = {
   border: '1px solid var(--slate-700)',
   borderRadius: 8,
   color: 'var(--slate-200)',
-  fontSize: '0.82rem',
+  fontSize: 'var(--font-note)',
   outline: 'none'
 }
 
@@ -5260,7 +5260,7 @@ function subTaskAddButtonStyle(disabled: boolean): React.CSSProperties {
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
-    fontSize: '0.9rem',
+    fontSize: 'var(--font-control)',
     fontWeight: 800,
     boxShadow: 'none'
   }
@@ -5299,9 +5299,9 @@ function inlineCancelButtonStyle(disabled: boolean): React.CSSProperties {
 const headerActionButtonStyle: React.CSSProperties = {
   padding: '6px 10px',
   borderRadius: 6,
-  border: '1px solid var(--blue-600)',
-  background: 'var(--blue-950)',
-  color: 'var(--blue-100)',
+  border: '1px solid var(--slate-700)',
+  background: 'transparent',
+  color: 'var(--slate-200)',
   cursor: 'pointer',
   fontSize: 'var(--font-caption)',
   fontWeight: 700
@@ -5418,11 +5418,12 @@ function toolButtonStyle(active: boolean, disabled = false): React.CSSProperties
     padding: '4px 8px',
     borderRadius: 6,
     border: 'none',
-    background: active ? 'var(--blue-600)' : 'transparent',
-    color: disabled ? 'var(--slate-600)' : active ? 'var(--on-fill-blue-50)' : 'var(--slate-300)',
+    // 選んだものは一段明るい面と太字（塗りのボタンと見分ける）
+    background: active ? 'var(--slate-700)' : 'transparent',
+    color: disabled ? 'var(--slate-600)' : active ? 'var(--slate-100)' : 'var(--slate-300)',
     cursor: disabled ? 'not-allowed' : 'pointer',
     fontSize: 'var(--font-control)',
-    fontWeight: 700,
+    fontWeight: active ? 700 : 500,
     whiteSpace: 'nowrap'
   }
 }

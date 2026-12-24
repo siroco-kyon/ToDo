@@ -12,6 +12,7 @@ import { dataInk } from '../lib/theme'
 import { taskOptionLabel } from '../lib/taskLabel'
 
 import { confirmAction } from '../lib/confirm'
+import { mainButtonStyle } from '../lib/buttonStyles'
 export interface ProgressTimelineFocusTarget {
   date?: string | null
   todoId?: string | null
@@ -653,7 +654,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
         </div>
         <div style={{ flex: 1, minWidth: 0, paddingBottom: 4 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
-            <span style={{ color: 'var(--slate-200)', fontSize: '0.82rem', fontWeight: 800 }}>{authorName}</span>
+            <span style={{ color: 'var(--slate-200)', fontSize: 'var(--font-note)', fontWeight: 800 }}>{authorName}</span>
             <span style={{ color: 'var(--text-subtle)', fontSize: 'var(--font-caption)' }}>{formatDateTime(comment.created_at)}</span>
             {comment.updated_at !== comment.created_at && <span style={editedStyle}>編集済み</span>}
             {userId && isUnseen(comment, userId, seenBefore) && <span style={newBadgeStyle}>新着</span>}
@@ -706,7 +707,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
     <div style={{ height: '100%', overflow: 'hidden', display: 'flex', flexDirection: 'column', background: 'var(--slate-900)' }}>
       <div style={headerStyle}>
         <div>
-          <div style={{ fontSize: '1rem', color: 'var(--slate-50)', fontWeight: 800 }}>進捗タイムライン</div>
+          <div style={{ fontSize: 'var(--font-title)', color: 'var(--slate-50)', fontWeight: 800 }}>進捗タイムライン</div>
           <div style={{ marginTop: 3, color: 'var(--text-subtle)', fontSize: 'var(--font-control)' }}>進捗ログと返信を時系列で確認します。{users.length > 0 && '投稿者はこの画面で選べます（一覧の担当とは別）。'}</div>
           <div style={{ marginTop: 3, color: 'var(--text-subtle)', fontSize: 'var(--font-control)' }}>
             {range.from === range.to ? range.from : `${range.from} ～ ${range.to}`} ・ 投稿 {visibleNotes.length}件 / 返信 {totalComments}件
@@ -874,7 +875,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
                 </div>
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                    <span style={{ color: 'var(--slate-50)', fontSize: '0.9rem', fontWeight: 800 }}>{authorName}</span>
+                    <span style={{ color: 'var(--slate-50)', fontSize: 'var(--font-control)', fontWeight: 800 }}>{authorName}</span>
                     <span style={{ color: 'var(--text-subtle)', fontSize: 'var(--font-caption)' }}>{formatDateTime(note.created_at)}</span>
                     {note.last_reply_at && (
                       <span style={{ color: 'var(--slate-400)', fontSize: 'var(--font-caption)' }}>最終返信：{formatDateTime(note.last_reply_at)}</span>
@@ -1050,7 +1051,7 @@ const inputStyle: React.CSSProperties = {
   border: '1px solid var(--slate-700)',
   borderRadius: 8,
   color: 'var(--slate-200)',
-  fontSize: '0.84rem',
+  fontSize: 'var(--font-note)',
   outline: 'none',
   boxSizing: 'border-box'
 }
@@ -1062,7 +1063,7 @@ const postInputStyle: React.CSSProperties = {
   background: 'var(--c-0b1220)',
   resize: 'vertical',
   lineHeight: 1.55,
-  fontSize: '0.95rem'
+  fontSize: 'var(--font-title)'
 }
 
 function chipStyle(active: boolean): React.CSSProperties {
@@ -1089,18 +1090,7 @@ const secondaryButtonStyle: React.CSSProperties = {
   fontWeight: 800
 }
 
-function primaryPostButtonStyle(active: boolean): React.CSSProperties {
-  return {
-    padding: '8px 18px',
-    borderRadius: 999,
-    border: `1px solid ${active ? 'var(--blue-600)' : 'var(--slate-700)'}`,
-    background: active ? 'var(--blue-600)' : 'var(--slate-800)',
-    color: active ? 'var(--on-fill-blue-50)' : 'var(--slate-500)',
-    cursor: active ? 'pointer' : 'not-allowed',
-    fontSize: '0.84rem',
-    fontWeight: 900
-  }
-}
+const primaryPostButtonStyle = mainButtonStyle
 
 function pillButtonStyle(active: boolean): React.CSSProperties {
   return {
@@ -1131,14 +1121,14 @@ const postBodyStyle: React.CSSProperties = {
   whiteSpace: 'pre-wrap',
   lineHeight: 1.65,
   color: 'var(--blue-100)',
-  fontSize: '0.94rem',
+  fontSize: 'var(--font-title)',
   wordBreak: 'break-word'
 }
 
 const commentBodyStyle: React.CSSProperties = {
   marginTop: 5,
   color: 'var(--slate-300)',
-  fontSize: '0.84rem',
+  fontSize: 'var(--font-note)',
   lineHeight: 1.55,
   whiteSpace: 'pre-wrap',
   wordBreak: 'break-word'
@@ -1233,7 +1223,7 @@ const verticalLineStyle: React.CSSProperties = {
 const emptyStyle: React.CSSProperties = {
   padding: 32,
   color: 'var(--text-subtle)',
-  fontSize: '0.9rem',
+  fontSize: 'var(--font-control)',
   textAlign: 'center',
   borderBottom: '1px solid var(--slate-800)'
 }

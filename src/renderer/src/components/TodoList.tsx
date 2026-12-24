@@ -196,7 +196,7 @@ function TodoItem({
         <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
           {/* ドラッグハンドル */}
           {isManualSort && !isArchived && (
-            <span style={{ color: 'var(--text-subtle)', fontSize: '0.8rem', cursor: 'grab', flexShrink: 0, marginTop: 2, userSelect: 'none' }}>⠿</span>
+            <span style={{ color: 'var(--text-subtle)', fontSize: 'var(--font-note)', cursor: 'grab', flexShrink: 0, marginTop: 2, userSelect: 'none' }}>⠿</span>
           )}
 
           {/* 完了チェック。ToDoリストは中の項目をチェックして使うので、一覧からは終えられないようにする */}
@@ -204,7 +204,7 @@ function TodoItem({
             <span
               title="ToDoリスト。▸ で項目を開くと、ここでチェックできます"
               aria-label="ToDoリスト"
-              style={{ width: 17, height: 17, flexShrink: 0, marginTop: 2, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--indigo-300)', fontSize: '0.8rem' }}
+              style={{ width: 17, height: 17, flexShrink: 0, marginTop: 2, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--indigo-300)', fontSize: 'var(--font-note)' }}
             >
               ☑
             </span>
@@ -230,14 +230,14 @@ function TodoItem({
               </span>
             </button>
           ) : (
-            <span style={{ fontSize: '0.75rem', color: 'var(--text-subtle)', flexShrink: 0, marginTop: 2 }}>📦</span>
+            <span style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', flexShrink: 0, marginTop: 2 }}>📦</span>
           )}
 
           {/* タイトル・メタ */}
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
               <span style={{
-                fontSize: '0.88rem',
+                fontSize: 'var(--font-control)',
                 color: isArchived || todo.status === 'done' ? 'var(--slate-400)' : 'var(--slate-200)',
                 textDecoration: todo.status === 'done' || isArchived ? 'line-through' : 'none',
                 overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0
@@ -245,16 +245,16 @@ function TodoItem({
                 {todo.is_personal ? <span title="自分だけのタスク">🔒 </span> : null}<Highlight text={todo.title} query={searchQuery} />
               </span>
               {isRunning && (
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: '0.75rem', background: 'color-mix(in srgb, var(--green-400) 12.5%, transparent)', color: 'var(--green-400)', padding: '1px 5px', borderRadius: 99, flexShrink: 0 }}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 'var(--font-caption)', background: 'color-mix(in srgb, var(--green-400) 12.5%, transparent)', color: 'var(--green-400)', padding: '1px 5px', borderRadius: 99, flexShrink: 0 }}>
                   ●<RunningTimerDisplay startTime={timerStartTime} />
                 </span>
               )}
               {todo.recurrence && !isArchived && (
                 <span title={`繰り返し: ${todoRecurrenceLabel(todo) ?? todo.recurrence}`}
-                  style={{ fontSize: '0.75rem', color: 'var(--indigo-400)', flexShrink: 0 }}>🔁</span>
+                  style={{ fontSize: 'var(--font-caption)', color: 'var(--indigo-400)', flexShrink: 0 }}>🔁</span>
               )}
               {listMode && checklist && !isArchived && (
-                <span title={checklistBadgeTitle(checklist)} style={{ fontSize: '0.75rem', color: 'var(--indigo-300)', border: '1px solid var(--indigo-700)', borderRadius: 99, padding: '0 6px', flexShrink: 0, whiteSpace: 'nowrap' }}>
+                <span title={checklistBadgeTitle(checklist)} style={{ fontSize: 'var(--font-caption)', color: 'var(--indigo-300)', border: '1px solid var(--indigo-700)', borderRadius: 99, padding: '0 6px', flexShrink: 0, whiteSpace: 'nowrap' }}>
                   {checklistBadgeText(checklist)}
                 </span>
               )}
@@ -265,7 +265,7 @@ function TodoItem({
                   aria-expanded={expanded}
                   aria-label={expanded ? `${todo.title}の項目を閉じる` : `${todo.title}の項目を開く`}
                   title={expanded ? '項目を閉じる' : '項目を開いて、ここでチェックする'}
-                  style={{ background: 'none', border: 'none', padding: '0 2px', cursor: 'pointer', color: 'var(--indigo-300)', fontSize: '0.72rem', flexShrink: 0, transform: expanded ? 'rotate(90deg)' : 'none', transition: 'transform 0.15s ease' }}
+                  style={{ background: 'none', border: 'none', padding: '0 2px', cursor: 'pointer', color: 'var(--indigo-300)', fontSize: 'var(--font-caption)', flexShrink: 0, transform: expanded ? 'rotate(90deg)' : 'none', transition: 'transform 0.15s ease' }}
                 >
                   ▸
                 </button>
@@ -298,10 +298,10 @@ function TodoItem({
 
             {/* 幅が足りないときは詰めずに折り返す（カテゴリ名や期限を読めることを優先する） */}
             <div style={{ display: 'flex', alignItems: 'center', gap: 5, rowGap: 2, marginTop: 3, minWidth: 0, flexWrap: 'wrap' }}>
-              {todo.status === 'on_hold' && <span style={{ fontSize: '0.75rem', color: 'var(--purple-300)', flexShrink: 0, whiteSpace: 'nowrap' }}>保留中</span>}
+              {todo.status === 'on_hold' && <span style={{ fontSize: 'var(--font-caption)', color: 'var(--purple-300)', flexShrink: 0, whiteSpace: 'nowrap' }}>保留中</span>}
               {todo.category_name && (
                 <span title={todo.category_name} style={{
-                  fontSize: '0.75rem', padding: '1px 5px', borderRadius: 99,
+                  fontSize: 'var(--font-caption)', padding: '1px 5px', borderRadius: 99,
                   background: `color-mix(in srgb, ${todo.category_color ?? 'var(--indigo-500)'} 18.8%, transparent)`,
                   color: dataInk(todo.category_color ?? 'var(--indigo-500)'),
                   // 1文字ずつ縦に折れないようにする。とても長い名前だけ「…」で切る
@@ -311,12 +311,12 @@ function TodoItem({
                 </span>
               )}
               {todo.priority >= 4 && !isArchived && (
-                <span style={{ fontSize: '0.75rem', color: todo.priority === 5 ? 'var(--red-500)' : 'var(--amber-500)', flexShrink: 0 }}>
+                <span style={{ fontSize: 'var(--font-caption)', color: todo.priority === 5 ? 'var(--red-500)' : 'var(--amber-500)', flexShrink: 0 }}>
                   {'!'.repeat(todo.priority - 3)}
                 </span>
               )}
               {todo.due_date && !isArchived && (
-                <span title={`期限 ${todo.due_date.slice(0, 10)}`} style={{ fontSize: '0.75rem', color: dueColor || 'var(--slate-400)', fontWeight: dueColor ? 700 : 400, whiteSpace: 'nowrap', flexShrink: 0 }}>
+                <span title={`期限 ${todo.due_date.slice(0, 10)}`} style={{ fontSize: 'var(--font-caption)', color: dueColor || 'var(--slate-400)', fontWeight: dueColor ? 700 : 400, whiteSpace: 'nowrap', flexShrink: 0 }}>
                   {formatDueLabel(todo.due_date, todo.status === 'done')}
                 </span>
               )}
@@ -344,7 +344,7 @@ function TodoItem({
                 </span>
               )}
               {!isArchived && prog > 0 && (
-                <span style={{ fontSize: '0.75rem', color: progressColor(prog), marginLeft: 'auto', flexShrink: 0 }}>
+                <span style={{ fontSize: 'var(--font-caption)', color: progressColor(prog), marginLeft: 'auto', flexShrink: 0 }}>
                   {prog}%
                 </span>
               )}
@@ -371,7 +371,7 @@ function TodoItem({
         </div>
       )}
       {canExpand && expanded && shownItems.length === 0 && (
-        <div style={{ padding: '0 12px 8px 37px', fontSize: '0.75rem', color: 'var(--slate-400)' }}>まだのやることはありません</div>
+        <div style={{ padding: '0 12px 8px 37px', fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>まだのやることはありません</div>
       )}
 
       {/* プログレスバー（ToDoリストは進捗率を使わない） */}
@@ -490,18 +490,18 @@ export function TodoList({
 
   // 読み込みが終わるまでは「まだタスクがありません」を出さない（あるのに一瞬「ない」と見える）
   if (todos.length === 0 && dataLoading) {
-    return <div role="status" style={{ padding: '28px 18px', color: 'var(--slate-400)', textAlign: 'center', fontSize: '0.84rem' }}>タスクを読み込み中…</div>
+    return <div role="status" style={{ padding: '28px 18px', color: 'var(--slate-400)', textAlign: 'center', fontSize: 'var(--font-note)' }}>タスクを読み込み中…</div>
   }
 
   if (todos.length === 0 && !hasAnyTodos) {
     return (
       <div style={{ padding: '28px 18px', color: 'var(--slate-300)', textAlign: 'center' }}>
-        <div style={{ fontSize: '0.95rem', fontWeight: 700, color: 'var(--slate-200)' }}>まだタスクがありません</div>
-        <div style={{ marginTop: 8, fontSize: '0.8rem', lineHeight: 1.6, color: 'var(--slate-400)' }}>
+        <div style={{ fontSize: 'var(--font-title)', fontWeight: 700, color: 'var(--slate-200)' }}>まだタスクがありません</div>
+        <div style={{ marginTop: 8, fontSize: 'var(--font-note)', lineHeight: 1.6, color: 'var(--slate-400)' }}>
           追加したタスクはここに並び、ガントでは開始日から期限までの横棒で表示されます。
         </div>
         {onAddTodo && (
-          <button onClick={onAddTodo} style={{ marginTop: 14, padding: '8px 14px', borderRadius: 8, border: '1px solid var(--blue-600)', background: 'var(--blue-700)', color: 'var(--on-fill-blue-50)', cursor: 'pointer', fontSize: '0.84rem', fontWeight: 700 }}>
+          <button onClick={onAddTodo} style={{ marginTop: 14, padding: '8px 14px', borderRadius: 8, border: '1px solid var(--blue-600)', background: 'var(--blue-700)', color: 'var(--on-fill-blue-50)', cursor: 'pointer', fontSize: 'var(--font-note)', fontWeight: 700 }}>
             ＋ 最初のタスクを追加
           </button>
         )}
@@ -512,9 +512,9 @@ export function TodoList({
   if (todos.length === 0) {
     // 絞り込みで隠れているだけなのに「タスクがありません」と出すと、消えたと思われる
     const filtered = Boolean(searchQuery) || hasOtherFilters
-    const emptyButtonStyle: React.CSSProperties = { padding: '6px 10px', borderRadius: 7, border: '1px solid var(--slate-700)', background: 'var(--blue-950)', color: 'var(--blue-100)', cursor: 'pointer', fontSize: '0.8rem' }
+    const emptyButtonStyle: React.CSSProperties = { padding: '6px 10px', borderRadius: 7, border: '1px solid var(--slate-700)', background: 'var(--blue-950)', color: 'var(--blue-100)', cursor: 'pointer', fontSize: 'var(--font-note)' }
     return (
-      <div style={{ padding: 24, color: 'var(--slate-400)', textAlign: 'center', fontSize: '0.9rem' }}>
+      <div style={{ padding: 24, color: 'var(--slate-400)', textAlign: 'center', fontSize: 'var(--font-control)' }}>
         <div>{searchQuery ? '検索に合うタスクはありません' : filtered ? '絞り込み条件に合うタスクはありません' : 'タスクがありません'}</div>
         <div style={{ display: 'flex', gap: 6, justifyContent: 'center', flexWrap: 'wrap', marginTop: 10 }}>
           {searchQuery && <button onClick={onClearSearch} style={emptyButtonStyle}>検索をクリア</button>}
@@ -560,7 +560,7 @@ function actionBtn(color: string): React.CSSProperties {
   return {
     background: `color-mix(in srgb, ${color} 12.5%, transparent)`, border: `1px solid color-mix(in srgb, ${color} 37.6%, transparent)`,
     borderRadius: 4, color, cursor: 'pointer',
-    fontSize: '0.78rem', padding: '2px 5px', lineHeight: 1
+    fontSize: 'var(--font-caption)', padding: '2px 5px', lineHeight: 1
   }
 }
 
@@ -569,6 +569,6 @@ function avatarStyle(color: string | null | undefined): React.CSSProperties {
     display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
     width: 17, height: 17, borderRadius: '50%', flexShrink: 0,
     background: color ?? 'var(--slate-500)', border: '1px solid var(--c-0d1525)',
-    color: 'var(--ink-on-data)', fontSize: '0.66rem', fontWeight: 800, textTransform: 'uppercase'
+    color: 'var(--ink-on-data)', fontSize: 'var(--font-caption)', fontWeight: 800, textTransform: 'uppercase'
   }
 }

@@ -28,6 +28,7 @@ import { taskOptionLabel } from '../lib/taskLabel'
 import { TODO_RECURRENCE_OPTIONS, nextRecurrenceDue, recurrenceDoneMessage, recurrenceKindLabel, recurrenceReopenMessage, todoRecurrenceLabel } from '../lib/recurrence'
 import { notifyReopenedRecurrence } from '../lib/recurrenceUndo'
 import { confirmAction } from '../lib/confirm'
+import { mainButtonStyle, plainButtonStyle } from '../lib/buttonStyles'
 
 interface Props {
   todo: Todo | null
@@ -76,7 +77,7 @@ const inputStyle: React.CSSProperties = {
   border: '1px solid var(--slate-700)',
   borderRadius: 6,
   color: 'var(--slate-200)',
-  fontSize: '0.9rem',
+  fontSize: 'var(--font-control)',
   outline: 'none',
   boxSizing: 'border-box'
 }
@@ -1237,11 +1238,11 @@ export function TodoDetail({
                       timerStoppingRef.current = false
                       if (mountedRef.current) setTimerStopping(false)
                     })
-                  }} style={buttonStyle('var(--red-500)')}>{timerStopping ? '停止中…' : '停止'}</button>
+                  }} style={buttonStyle('var(--red-600)')}>{timerStopping ? '停止中…' : '停止'}</button>
                 </>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6 }}>
-                  <button disabled={todo.status === 'on_hold'} aria-describedby={todo.status === 'on_hold' ? `timer-blocked-${todo.id}` : undefined} onClick={() => void onStartTimer(todo.id)} title="このタスクの作業時間を計り始めます（終わったら「停止」）" style={buttonStyle(todo.status === 'on_hold' ? 'var(--slate-700)' : 'var(--green-400)', todo.status === 'on_hold' ? 'var(--text-subtle)' : 'var(--black)')}>計測開始</button>
+                  <button disabled={todo.status === 'on_hold'} aria-describedby={todo.status === 'on_hold' ? `timer-blocked-${todo.id}` : undefined} onClick={() => void onStartTimer(todo.id)} title="このタスクの作業時間を計り始めます（終わったら「停止」）" style={mainButtonStyle(todo.status !== 'on_hold')}>計測開始</button>
                   {todo.status === 'on_hold' && <span id={`timer-blocked-${todo.id}`} style={{ fontSize: 'var(--font-control)', color: 'var(--text-subtle)', maxWidth: '20rem' }}>保留中です。上の「進行中に戻す」から再開すると計測できます。</span>}
                 </div>
               )}
@@ -1302,7 +1303,7 @@ export function TodoDetail({
                 </div>
               )}
               {!editingListMode && editData.recurrence && (
-                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.82rem', color: 'var(--slate-300)', cursor: 'pointer' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--font-note)', color: 'var(--slate-300)', cursor: 'pointer' }}>
                   <input
                     type="checkbox"
                     checked={(editData.recurrence_copy_subtasks ?? 0) === 1}
@@ -1313,7 +1314,7 @@ export function TodoDetail({
                 </label>
               )}
               {!editingListMode && editData.recurrence && (
-                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.82rem', color: 'var(--slate-300)', cursor: 'pointer' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--font-note)', color: 'var(--slate-300)', cursor: 'pointer' }}>
                   <input
                     type="checkbox"
                     checked={(editData.recurrence_skip_weekends ?? 0) === 1}
@@ -1324,7 +1325,7 @@ export function TodoDetail({
                 </label>
               )}
               {!editingListMode && editData.recurrence && (
-                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.82rem', color: 'var(--slate-300)', cursor: 'pointer' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--font-note)', color: 'var(--slate-300)', cursor: 'pointer' }}>
                   <input
                     type="checkbox"
                     checked={(editData.recurrence_skip_holidays ?? 0) === 1}
@@ -1399,7 +1400,7 @@ export function TodoDetail({
               </div>
               {todo.status === 'done' ? (
                 <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap', padding: '4px 0' }}>
-                  <span style={{ color: 'var(--green-400)', fontSize: '1rem', fontWeight: 800 }}>✓ 完了</span>
+                  <span style={{ color: 'var(--green-400)', fontSize: 'var(--font-title)', fontWeight: 800 }}>✓ 完了</span>
                   {(todo.progress ?? 0) < 100 && <span style={{ color: 'var(--text-subtle)', fontSize: 'var(--font-caption)' }}>完了にしたときの進捗は {todo.progress ?? 0}% でした（書き直す必要はありません）</span>}
                 </div>
               ) : (
@@ -1638,7 +1639,7 @@ export function TodoDetail({
                   aria-label="追加するサブタスク名"
                   placeholder="＋ サブタスクを追加（Enterで追加・Shift+Enterで改行）"
                   rows={newSubTask.title.includes('\n') ? Math.min(6, newSubTask.title.split('\n').length + 1) : 1}
-                  style={{ ...inputStyle, fontSize: '0.84rem', padding: '7px 9px', resize: 'vertical', flex: 1 }}
+                  style={{ ...inputStyle, fontSize: 'var(--font-note)', padding: '7px 9px', resize: 'vertical', flex: 1 }}
                 />
                 <button type="submit" disabled={!newSubTask.title.trim()} style={buttonStyle(newSubTask.title.trim() ? 'var(--blue-600)' : 'var(--slate-800)', newSubTask.title.trim() ? 'var(--on-fill-white)' : 'var(--slate-500)')}>追加</button>
               </div>
@@ -1713,7 +1714,7 @@ export function TodoDetail({
                   )}
                 </select>
                 <input type="number" min={0} max={60} value={dependencyDraft.lagDays} onChange={(event) => setDependencyDraft((previous) => ({ ...previous, lagDays: event.target.value }))} placeholder="待機日数" aria-label="待機日数" title="先行タスクの完了から、何日空けて始めるか" style={{ ...inputStyle, flex: '0 0 88px', width: 88 }} />
-                <button onClick={() => void handleCreateDependency()} style={buttonStyle('var(--blue-600)')}>追加</button>
+                <button onClick={() => void handleCreateDependency()} style={mainButtonStyle()}>追加</button>
               </div>
               <DependencyList title="先行タスク" items={predecessorDependencies} getTodoId={(item) => item.predecessor_todo_id} getTitle={(item) => allTodos.find((candidate) => candidate.id === item.predecessor_todo_id)?.title ?? '不明なタスク'} reload={() => todoId ? loadDependencies(todoId) : Promise.resolve()} onShowToast={onShowToast} />
               <DependencyList title="後続タスク" items={successorDependencies} getTodoId={(item) => item.successor_todo_id} getTitle={(item) => allTodos.find((candidate) => candidate.id === item.successor_todo_id)?.title ?? '不明なタスク'} reload={() => todoId ? loadDependencies(todoId) : Promise.resolve()} onShowToast={onShowToast} />
@@ -1728,11 +1729,11 @@ export function TodoDetail({
           <section>
             <h3 style={sectionTitleStyle}>作業ログ</h3>
             {logs.length === 0 ? (
-              <div style={{ color: 'var(--slate-400)', fontSize: '0.85rem' }}>ログはまだありません</div>
+              <div style={{ color: 'var(--slate-400)', fontSize: 'var(--font-control)' }}>ログはまだありません</div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                 {logs.map((log) => (
-                  <div key={log.id} style={{ background: 'var(--slate-800)', borderRadius: 6, padding: '8px 12px', fontSize: '0.82rem', color: 'var(--slate-400)' }}>
+                  <div key={log.id} style={{ background: 'var(--slate-800)', borderRadius: 6, padding: '8px 12px', fontSize: 'var(--font-note)', color: 'var(--slate-400)' }}>
                     <span style={{ color: 'var(--slate-200)' }}>{formatTime(new Date(log.start_time))} - {formatTime(new Date(log.end_time))}</span>
                     <span style={{ marginLeft: 8, color: 'var(--green-400)' }}>{Math.round(log.duration_seconds / 60)}分</span>
                     {log.note && <span style={{ marginLeft: 8 }}>メモ: {log.note}</span>}
@@ -1805,7 +1806,7 @@ export function TodoDetail({
               {fieldError?.field === 'title' && <div id="detail-title-error" role="alert" style={fieldErrorStyle}>{fieldError.message}</div>}
             </>
           ) : (
-            <h2 ref={titleHeadingRef} tabIndex={-1} style={{ fontSize: '1.1rem', color: 'var(--slate-200)', lineHeight: 1.4, margin: 0, overflowWrap: 'anywhere' }}>{todo.title}</h2>
+            <h2 ref={titleHeadingRef} tabIndex={-1} style={{ fontSize: 'var(--font-heading)', color: 'var(--slate-200)', lineHeight: 1.4, margin: 0, overflowWrap: 'anywhere' }}>{todo.title}</h2>
           )}
         </div>
         <div style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -1813,7 +1814,7 @@ export function TodoDetail({
             <button
               onClick={() => void toggleDone()}
               title={isDone ? '完了を取り消して、未完了に戻します' : listMode ? 'このToDoリストを使い終えたときに押します（中の項目のチェックとは別です）' : 'このタスクを完了にします'}
-              style={isDone ? buttonStyle('var(--slate-700)', 'var(--slate-300)') : listMode ? buttonStyle('var(--slate-700)', 'var(--slate-300)') : buttonStyle('var(--green-700)', 'var(--on-fill-green-50)')}
+              style={isDone || listMode ? plainButtonStyle : { ...plainButtonStyle, borderColor: 'var(--green-600)', color: 'var(--green-300)' }}
             >
               {isDone ? '完了を取り消す' : listMode ? 'リストを終える' : '✓ 完了にする'}
             </button>
@@ -1823,18 +1824,18 @@ export function TodoDetail({
             <button
               onClick={() => void onUpdate(todo.id, { status: todo.status === 'on_hold' ? 'active' : 'on_hold' }).then(() => onShowToast(todo.status === 'on_hold' ? '進行中に戻しました' : 'タスクを保留しました')).catch(() => onShowToast('状態を変更できませんでした', 'error'))}
               title={todo.status === 'on_hold' ? '保留をやめて、進行中に戻します' : '待ち状態などで作業を止めるときに使います。保留中は報告タブでも分かるように表示されます'}
-              style={buttonStyle('var(--purple-800)')}
+              style={plainButtonStyle}
             >
               {todo.status === 'on_hold' ? '進行中に戻す' : '保留する'}
             </button>
           )}
           {!editing && !isDone && !isArchived && (
-            <button onClick={() => void onAddToTodayPlan(todo.id)} disabled={isInTodayPlan} title="「計画」タブの今日の予定に入れます" style={buttonStyle(isInTodayPlan ? 'var(--slate-800)' : 'var(--blue-900)', isInTodayPlan ? 'var(--slate-500)' : 'var(--blue-100)')}>
+            <button onClick={() => void onAddToTodayPlan(todo.id)} disabled={isInTodayPlan} title="「計画」タブの今日の予定に入れます" style={isInTodayPlan ? { ...plainButtonStyle, color: 'var(--slate-500)' } : plainButtonStyle}>
               {isInTodayPlan ? '今日の計画に追加済み' : '今日の計画に追加'}
             </button>
           )}
-          {editing && <button onClick={() => void handleSave()} disabled={saving} title="変更を保存します（Ctrl+Enter）" aria-keyshortcuts="Control+Enter Meta+Enter" style={buttonStyle('var(--indigo-500)')}>{saving ? '保存中…' : '変更を保存'}</button>}
-          <button ref={editButtonRef} onClick={() => void (editing ? cancelEditing() : startEditing())} disabled={saving} title={editing ? undefined : 'タスク名・説明・繰り返し・サブ担当などをまとめて編集します'} style={buttonStyle('var(--slate-700)')}>
+          {editing && <button onClick={() => void handleSave()} disabled={saving} title="変更を保存します（Ctrl+Enter）" aria-keyshortcuts="Control+Enter Meta+Enter" style={mainButtonStyle()}>{saving ? '保存中…' : '変更を保存'}</button>}
+          <button ref={editButtonRef} onClick={() => void (editing ? cancelEditing() : startEditing())} disabled={saving} title={editing ? undefined : 'タスク名・説明・繰り返し・サブ担当などをまとめて編集します'} style={plainButtonStyle}>
             {editing ? '編集をやめる' : '編集'}
           </button>
           {editing && <span style={{ fontSize: 'var(--font-control)', color: 'var(--text-subtle)' }}>編集中・Ctrl+Enter で保存</span>}
@@ -1844,7 +1845,7 @@ export function TodoDetail({
               onClick={() => void toggleSubscription()}
               title={subscribed ? 'このタスクに進捗ログや返信が付くと通知が届きます。押すとオフにします' : 'このタスクに進捗ログや返信が付いたら通知を受け取ります'}
               aria-pressed={subscribed}
-              style={buttonStyle(subscribed ? 'var(--green-900)' : 'var(--slate-700)')}
+              style={plainButtonStyle}
             >
               {subscribed ? '🔔 更新通知: オン' : '🔕 更新通知: オフ'}
             </button>
@@ -2025,7 +2026,7 @@ function TodoHistory({ todoId, refreshKey,notes,logs }: { todoId: string; refres
           <button type="button" onClick={() => void load(0)} style={{ marginLeft: 8, padding: '2px 8px', borderRadius: 6, border: '1px solid var(--red-500)', background: 'var(--red-950)', color: 'var(--red-200)', cursor: 'pointer', fontSize: 'var(--font-control)' }}>再試行</button>
         </div>
       ) : events.length === 0 ? (
-        <div style={{ color: 'var(--slate-400)', fontSize: '0.85rem' }}>{loading ? '読み込み中…' : '変更はまだありません'}</div>
+        <div style={{ color: 'var(--slate-400)', fontSize: 'var(--font-control)' }}>{loading ? '読み込み中…' : '変更はまだありません'}</div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
           {events.map((entry) => (
@@ -2098,7 +2099,7 @@ function DependencyList({ title, items, getTodoId, getTitle, reload, onShowToast
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           {items.map((item) => (
             <div key={item.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px', borderRadius: 8, background: 'var(--slate-900)', flexWrap: 'wrap' }}>
-              <button onClick={() => void window.api.windowOpenTodo(getTodoId(item))} style={{ background: 'none', border: 'none', padding: 0, color: 'var(--slate-200)', cursor: 'pointer', fontSize: '0.82rem', fontWeight: 700 }}>{getTitle(item)}</button>
+              <button onClick={() => void window.api.windowOpenTodo(getTodoId(item))} style={{ background: 'none', border: 'none', padding: 0, color: 'var(--slate-200)', cursor: 'pointer', fontSize: 'var(--font-note)', fontWeight: 700 }}>{getTitle(item)}</button>
               <span style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>待機 {item.lag_days}日</span>
               <div style={{ marginLeft: 'auto', display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                 {/* 期限の「+1日」と見分けられるよう「待機」と書く */}
@@ -2158,7 +2159,7 @@ function SubTaskDragHandle({ title, disabled, onDragStart, onDragEnd, onMove }: 
         background: hovered && !disabled ? 'var(--slate-800)' : 'transparent',
         color: disabled ? 'var(--slate-700)' : hovered ? 'var(--slate-300)' : 'var(--text-subtle)',
         cursor: disabled ? 'default' : 'grab',
-        fontSize: '0.95rem',
+        fontSize: 'var(--font-title)',
         userSelect: 'none'
       }}
     >
@@ -2207,7 +2208,7 @@ function EditableSubTaskItem({ subTask, users, onChange, onDelete }: { subTask: 
     <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, padding: '8px 10px', borderRadius: 8, background: 'var(--slate-800)' }}>
       <button onClick={() => onChange({ done: !subTask.done, progress: subTask.done ? Math.min(progress, 99) : 100 })} style={{ width: 16, height: 16, borderRadius: 3, marginTop: 8, border: `2px solid ${subTask.done ? 'var(--green-400)' : 'var(--slate-600)'}`, background: subTask.done ? 'var(--green-400)' : 'transparent', cursor: 'pointer' }} />
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 6 }}>
-        <input value={subTask.title} onChange={(event) => onChange({ title: event.target.value })} placeholder="サブタスク名" style={{ ...inputStyle, fontSize: '0.82rem', padding: '6px 8px' }} />
+        <input value={subTask.title} onChange={(event) => onChange({ title: event.target.value })} placeholder="サブタスク名" style={{ ...inputStyle, fontSize: 'var(--font-note)', padding: '6px 8px' }} />
         <textarea value={subTask.description} onChange={(event) => onChange({ description: event.target.value })} placeholder="メモ..." rows={2} style={{ ...inputStyle, fontSize: 'var(--font-control)', padding: '6px 8px', resize: 'vertical', minHeight: 56 }} />
         {users.length > 0 && <SubTaskAssigneeSelect users={users} value={subTask.assignee_id} onChange={(assigneeId) => onChange({ assignee_id: assigneeId })} />}
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
@@ -2336,7 +2337,7 @@ function ReadonlySubTaskItem({ subTask, users, onToggle, onSave, onDelete, onSho
           onKeyDown={(event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); void handleSave() } }}
           placeholder="サブタスク名"
           autoFocus
-          style={{ ...inputStyle, fontSize: '0.82rem', padding: '6px 8px' }}
+          style={{ ...inputStyle, fontSize: 'var(--font-note)', padding: '6px 8px' }}
         />
         <textarea value={draft.description} onChange={(event) => setDraft((previous) => ({ ...previous, description: event.target.value }))} placeholder="メモ..." rows={2} style={{ ...inputStyle, fontSize: 'var(--font-control)', padding: '6px 8px', resize: 'vertical', minHeight: 56 }} />
         {users.length > 0 && <SubTaskAssigneeSelect users={users} value={draft.assignee_id} onChange={(assigneeId) => setDraft((previous) => ({ ...previous, assignee_id: assigneeId }))} />}
@@ -2376,7 +2377,7 @@ function ReadonlySubTaskItem({ subTask, users, onToggle, onSave, onDelete, onSho
         <span aria-hidden="true" style={{ width: 16, height: 16, borderRadius: 3, boxSizing: 'border-box', border: `2px solid ${subTask.done ? 'var(--green-400)' : 'var(--slate-600)'}`, background: subTask.done ? 'var(--green-400)' : 'transparent' }} />
       </button>
       <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ fontSize: '0.85rem', color: subTask.done ? 'var(--slate-600)' : 'var(--slate-300)', textDecoration: subTask.done ? 'line-through' : 'none', wordBreak: 'break-word' }}>{subTask.title}</div>
+        <div style={{ fontSize: 'var(--font-control)', color: subTask.done ? 'var(--slate-600)' : 'var(--slate-300)', textDecoration: subTask.done ? 'line-through' : 'none', wordBreak: 'break-word' }}>{subTask.title}</div>
         {(assigneeName || subTask.start_date || subTask.due_date) && (
           <div style={{ marginTop: 4, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>
             {assigneeName && <AssigneeChip name={assigneeName} color={subTask.assignee_color ?? null} fontSize={0.66} />}
@@ -2680,7 +2681,7 @@ function QuickProperties({ todo, categories, users, onUpdate, onShowToast }: {
             <span style={{ width: '100%', fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>依存関係のある後続タスクも自動で再計算されます</span>
           </div>
         ) : (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: '0.82rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 'var(--font-note)' }}>
             <span style={{ color: 'var(--slate-300)' }}>開始 {todo.start_date ? formatShortDate(todo.start_date) : '未設定'}</span>
             {listMode && !todo.due_date ? (
               <span style={{ color: 'var(--indigo-300)' }} title="期限を決めるときは「変更」から入れます。使い終えたら「リストを終える」を押します">→ 期限なし</span>
@@ -2730,7 +2731,7 @@ function Badge({ children, color }: { children: React.ReactNode; color: string }
 }
 
 function buttonStyle(background: string, color = textOnFill(background)): React.CSSProperties {
-  return { padding: '6px 12px', background, border: 'none', borderRadius: 6, color, cursor: 'pointer', fontSize: '0.85rem', fontWeight: 'bold', whiteSpace: 'nowrap' }
+  return { padding: '6px 12px', background, border: 'none', borderRadius: 6, color, cursor: 'pointer', fontSize: 'var(--font-control)', fontWeight: 'bold', whiteSpace: 'nowrap' }
 }
 
 function progressColor(progress: number): string {
