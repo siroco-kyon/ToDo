@@ -10,7 +10,7 @@ import { isAddressedToUser, isUnseen, noteHasUnseen, readProgressSeenAt, writePr
 import { serverNow } from '../lib/serverClock'
 import { NoteMenu, discussionBadgeStyle } from './ProgressNoteThread'
 import { fromTweet, isTweet, loadTimeline, readShowTweets, timelineApi, writeShowTweets, type TimelineItem } from '../lib/timelineItems'
-import { useStoredDrafts } from '../hooks/useStoredDrafts'
+import { tweetDraftKey, useStoredDrafts } from '../hooks/useStoredDrafts'
 import { dataInk } from '../lib/theme'
 import { taskOptionLabel } from '../lib/taskLabel'
 
@@ -795,7 +795,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
             <TweetComposer
               avatar={<Avatar name={currentAuthorName} color={currentAuthorColor} size={42} />}
               users={mentionCandidates}
-              draftKey={`progress-timeline-tweet-draft${draftSuffix}`}
+              draftKey={tweetDraftKey(currentUser?.id)}
               onPosted={(tweet) => {
                 // 知らせ（onDataChanged）の読み直しが先に済んでいても、2つ並べない
                 if (isInRange(getDateKeyFromIso(tweet.created_at), range)) setNotes((previous) => [normalizeNote(fromTweet(tweet)), ...previous.filter((note) => note.id !== tweet.id)])
