@@ -1031,6 +1031,12 @@ export function App(): React.JSX.Element {
     [compareTodos, lensTodos, matchesListFilters]
   )
 
+  // 「まとめて報告」は、検索・カテゴリの絞り込みに関係なく自分の担当をすべて出す
+  const batchReportTodos = useMemo(
+    () => lensTodos.filter((todo) => !todo.is_personal && !todo.legacy_excluded && todo.status !== 'archived').sort(compareTodos),
+    [compareTodos, lensTodos]
+  )
+
   // タイマーの秒更新では変化せず、概要の集計元が実際に変わったときだけ更新されるキー。
   const overviewDataRevision = useMemo(() => JSON.stringify({
     todos: todos.map((todo) => [
@@ -1052,6 +1058,8 @@ export function App(): React.JSX.Element {
   // チームの数（超過・遅れ・報告なし）から開いたときに、開いた画面へ一度だけ渡す絞り込み（画面は開いたときにだけ読む）
   const [ganttInitialHealthFilter, setGanttInitialHealthFilter] = useState<'overdue' | 'behind' | null>(null)
   const [reportFocusAssigneeId, setReportFocusAssigneeId] = useState<string | null>(null)
+  // 定例の前日の通知から「まとめて報告」を開く合図（押すたびに変わる値）
+  const [reportBatchRequest, setReportBatchRequest] = useState<number | null>(null)
   // チームからほかの人のタスクをガントで見るときは、担当の絞り込みを一時的に借りる。
   // ガントを離れたら元の絞り込みに戻す（以前は自分の計画の候補まで、その人のタスクに絞られたままだった）
   const borrowedAssigneeRef = useRef<{ previous: string | null } | null>(null)
@@ -1068,7 +1076,8 @@ export function App(): React.JSX.Element {
   useEffect(() => {
     if (activeView !== 'gantt' && ganttInitialHealthFilter) setGanttInitialHealthFilter(null)
     if (activeView !== 'report' && reportFocusAssigneeId) setReportFocusAssigneeId(null)
-  }, [activeView, ganttInitialHealthFilter, reportFocusAssigneeId])
+    if (activeView !== 'report' && reportBatchRequest != null) setReportBatchRequest(null)
+  }, [activeView, ganttInitialHealthFilter, reportBatchRequest, reportFocusAssigneeId])
 
   // 上部のタブで画面を切り替える。表示中のタブをもう一度押しても、ほかの画面には移らない
   const toggleCenterView = useCallback(async (view: CenterView) => {
@@ -1115,8 +1124,9 @@ export function App(): React.JSX.Element {
         })
         setActiveView('progress')
       } else if (notification.type === 'report_reminder') {
-        // 報告のリマインドは報告タブで、自分の未報告を確かめてもらう
+        // 報告のリマインドは、自分の未報告を並べた「まとめて報告」を開く
         if (navigationStateRef.current.detailDirty && !(await confirmAction('未保存の変更があります。報告タブへ移動しますか？\n移動すると、詳細で入力中の変更は消えます。', { confirmLabel: '移動する', cancelLabel: '詳細に戻る', danger: true }))) return
+        setReportBatchRequest(Date.now())
         setActiveView('report')
       } else if (notification.todo_id) {
         openTodoDetail(notification.todo_id)
@@ -2176,6 +2186,8 @@ export function App(): React.JSX.Element {
               onShowToast={showToast}
               onCreateTodo={handleAdd}
               initialUnreportedAssigneeId={reportFocusAssigneeId}
+              batchTodos={batchReportTodos}
+              openBatchRequest={reportBatchRequest}
             />
           ) : activeView === 'todo' ? (
             <TodoListsView childrenList={allSubTasks}

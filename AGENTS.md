@@ -76,6 +76,8 @@ src/renderer/src/components/TodoDetail.tsx    タスク詳細
 src/renderer/src/components/PlanView.tsx      今日の計画
 src/renderer/src/components/WorkLogSummary.tsx 作業ログ
 src/renderer/src/components/ReportView.tsx    報告タブ（定例用。担当者別に進捗ログを返信まで全文表示・鮮度判定）
+src/renderer/src/components/ReportAttentionRow.tsx 報告タブの1行表示（並びの区分は lib/reportAttention.ts）
+src/renderer/src/components/BatchReport.tsx    まとめて報告（計算と1件ずつの送信は lib/batchReport.ts）
 src/renderer/src/components/ReportSettingsPanel.tsx 報告タブの表示設定（カテゴリ・状態・対象・サブタスク・小見出し・隠したタスク）
 src/renderer/src/lib/reportViewSettings.ts     報告タブの表示設定の型と保存（見ている人ごと。キーにユーザーID）
 src/renderer/src/components/MeetingMode.tsx    報告タブの定例モード（1人ずつ表示・持ち時間・その場でタスク作成・議事録のコピー）

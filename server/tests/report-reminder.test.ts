@@ -61,6 +61,9 @@ test('報告のリマインドは定例の前日の17時から、報告がまだ
     todos.createTodo({ title: '今日から', status: 'not_started', assignee_id: 'u1', start_date: '2026-10-15' }, 'u1')
     assert.ok(!notifications.listUnreportedTodos('u1', thursday(18)).some((todo) => todo.title === '今日から'), '今日から始めるタスクは数えない')
     assert.deepEqual(notifications.listUnreportedTodos('u2', thursday(18)), [], '直近7日に進捗ログがあれば数えない')
+    // 直近7日は今日を含めて数える（10-15 なら 10-09 から）。時刻では変わらない
+    assert.deepEqual(notifications.listUnreportedTodos('u2', new Date(2026, 9, 21, 23)), [], '6日前の報告は直近7日に入る')
+    assert.deepEqual(notifications.listUnreportedTodos('u2', new Date(2026, 9, 22, 1)).map((todo) => todo.title), ['報告済み'], '7日前の報告は入らない')
     const team = await import('../src/db/team')
     const workloads = team.getTeamWorkloads()
     assert.equal(workloads.find((member) => member.user_id === 'u1')?.unreported_tasks, notifications.listUnreportedTodos('u1').length, 'チームの集計は今日の時点で数える')
