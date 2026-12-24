@@ -1,0 +1,24 @@
+import React from 'react'
+
+/**
+ * 線で描く小さいアイコン（16×16・太さ1.5）。色は親の文字の色になる。
+ * アイコンだけのボタンにするときは、ボタンに title と aria-label を付ける
+ */
+const PATHS = {
+  plus: 'M8 3v10M3 8h10',
+  undo: 'M6.2 3.2 2.8 6.6l3.4 3.4M3.2 6.6h6.9a3.2 3.2 0 0 1 0 6.4H7.4',
+  newWindow: 'M9.5 2.5h4v4M13.3 2.7 8 8M6.8 3.5H3.7a1.2 1.2 0 0 0-1.2 1.2v7.6a1.2 1.2 0 0 0 1.2 1.2h7.6a1.2 1.2 0 0 0 1.2-1.2V9.2',
+  comment: 'M3.7 3h8.6a1.2 1.2 0 0 1 1.2 1.2v5.4a1.2 1.2 0 0 1-1.2 1.2H8.2L5 13.4v-2.6H3.7a1.2 1.2 0 0 1-1.2-1.2V4.2A1.2 1.2 0 0 1 3.7 3Z',
+  pause: 'M5.7 4v8M10.3 4v8',
+  play: 'M5.4 3.6v8.8L12.4 8Z'
+} as const
+
+export type LineIconName = keyof typeof PATHS
+
+export function LineIcon({ name, size = '1rem' }: { name: LineIconName; size?: string }): React.JSX.Element {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" style={{ width: size, height: size, flexShrink: 0, display: 'block' }}>
+      <path d={PATHS[name]} />
+    </svg>
+  )
+}

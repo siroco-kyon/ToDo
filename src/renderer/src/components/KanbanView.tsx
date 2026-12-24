@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Category, Todo, TodoStatus } from '../types'
 import { checklistBadgeText, checklistBadgeTitle, type ChecklistSummary } from '../lib/todoList'
-import { dataInk } from '../lib/theme'
+import { dataInk, inkOnData } from '../lib/theme'
 import { todoRecurrenceLabel } from '../lib/recurrence'
 import { dueStateSuffix, formatShortDate } from '../lib/dueDate'
 
@@ -63,7 +63,7 @@ function avatarStyle(color: string | null | undefined): React.CSSProperties {
     display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
     width: 16, height: 16, borderRadius: '50%', flexShrink: 0,
     background: color ?? 'var(--slate-500)', border: '1px solid var(--slate-900)',
-    color: 'var(--ink-on-data)', fontSize: 'var(--font-caption)', fontWeight: 800, textTransform: 'uppercase'
+    color: inkOnData(color), fontSize: 'var(--font-caption)', fontWeight: 800, textTransform: 'uppercase'
   }
 }
 

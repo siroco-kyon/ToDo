@@ -112,14 +112,32 @@ async function main() {
       win.setContentSize(920,800);await settle()
       const kinds=await js(\`Array.from(document.querySelectorAll('[data-gantt-row-title] .gantt-kind')).map(kind=>{
         const button=kind.closest('button'), text=button.querySelector('.gantt-name-text')
-        return [kind.textContent, kind.offsetWidth>0 && kind.getBoundingClientRect().right<=button.getBoundingClientRect().right+1 && text.offsetWidth>0]
+        return [kind.getAttribute('aria-label'), kind.offsetWidth>0 && kind.getBoundingClientRect().right<=button.getBoundingClientRect().right+1 && text.offsetWidth>0]
       })\`)
-      assert.deepEqual(kinds, [['タスク',true],['ToDoリスト',true]])
+      assert.deepEqual(kinds, [['タスク（進行中）',true],['ToDoリスト',true]])
+      // 名前は左の表だけに出し、ToDoリストは細い線にする。バーの名前は表示設定で足せる
+      const barText='Array.from(document.querySelectorAll("div")).find(e=>e.title.startsWith("バー検査")&&e.style.position==="absolute").textContent'
+      assert.match(await js(barText),/^[0-9]+日遅れ$/)
+      assert.equal(await js('document.querySelectorAll("[data-gantt-list-line]").length'),1)
+      // 行のボタンは選んだ行だけに出す。隠している間もフォーカスは受け取れる（手順の画面を閉じたときに戻れる）
+      win.webContents.focus()
+      const toolOpacity='Array.from(document.querySelectorAll(".tarbo-gantt-row-tool,.flow-step-empty")).filter(e=>e.closest("[data-gantt-todo-id=A]")).map(e=>getComputedStyle(e).opacity)'
+      assert.deepEqual(await js(toolOpacity),['0','0','0'])
+      await js('document.querySelector("[data-gantt-todo-id=A] .flow-step-empty").focus()');await settle()
+      assert.equal(await js('document.activeElement.classList.contains("flow-step-empty")'),true,'A hidden row button must accept focus')
+      assert.deepEqual(await js(toolOpacity),['1','1','1'])
+      await js('document.activeElement.blur()');await settle()
       await js('window.childrenForTest=[{id:"child",todo_id:"B",title:"日次点検",start_date:"2026-10-09",done:0}];window.listeners.forEach(cb=>cb("subtask"))')
       await until('document.body.innerText.includes("日次点検")','List child missing before hiding')
       await click('表示設定')
       const listToggle='Array.from(document.querySelectorAll("#gantt-view-settings label")).find(e=>e.textContent==="ToDoリストを表示").querySelector("input")'
       assert.equal(await js(listToggle+'.checked'),true,'Old settings must keep lists visible')
+      const nameToggle='Array.from(document.querySelectorAll("#gantt-view-settings label")).find(e=>e.textContent==="バーにもタスク名を出す").querySelector("input")'
+      assert.equal(await js(nameToggle+'.checked'),false)
+      await js(nameToggle+'.click()');await settle()
+      assert.match(await js(barText),/^バー検査[0-9]+日遅れ$/)
+      assert.equal(await js('JSON.parse(localStorage.getItem("gantt-view-settings")).showBarNames'),true)
+      await js(nameToggle+'.click()');await settle()
       const dateBeforeHiding=(await snapshot()).leftDate
       await js(listToggle+'.click()');await settle()
       assert.equal((await snapshot()).leftDate,dateBeforeHiding)
@@ -269,6 +287,20 @@ async function main() {
       await until('document.querySelector("dialog input").value==="2026-10-10"','Reminder date was not saved')
       await js('document.querySelector("dialog").close()')
       assert.equal(await js('window.rows.find(row=>row.id==="A").status'),'on_hold')
+      // いつも出ている「再開」は、行を選んでほかのボタンが出ても同じ場所に留まる（ずれると、隣の「＋」を押してしまう）
+      const resumeLeft=()=>js('(()=>{const row=document.querySelector("[data-gantt-todo-id=A]"),resume=row.querySelector("button[aria-label$=進行中に戻す]").getBoundingClientRect();return [Math.round(resume.left),Array.from(row.querySelectorAll(".tarbo-gantt-row-tool")).every(e=>e.getBoundingClientRect().right<=resume.left+1)]})()')
+      await js('document.activeElement.blur()');await settle()
+      const [resting]=await resumeLeft()
+      await js('document.querySelector("[data-gantt-todo-id=A] [data-gantt-row-title]").focus()');await settle()
+      assert.deepEqual(await resumeLeft(),[resting,true],'Showing the row tools must not move the resume button')
+      // 完了を取り消して 100% のまま進行中に戻ったタスクを、0% と見間違えない
+      await js('document.activeElement.blur();window.update("A",{status:"active",progress:100})');await settle()
+      assert.equal(await js('document.querySelector("[data-gantt-todo-id=A] .gantt-kind").getAttribute("aria-label")'),'タスク（進行中 100%）')
+      assert.match(await js(barText),/^100%/)
+      // 期限を大きく過ぎてバーが画面の左に隠れ、斜線だけが見えているときも、進捗と超過日数が読める
+      await js('window.update("A",{progress:40,start_date:"2026-08-01",due_date:"2026-09-20"})');await settle()
+      await click('今日');await delay(250);await settle()
+      await until('Array.from(document.querySelectorAll("[data-gantt-todo-id=A] span")).some(e=>/^40% [0-9]+日超過$/.test(e.textContent)&&e.getBoundingClientRect().left>window.chart().getBoundingClientRect().left+300&&e.getBoundingClientRect().right<window.innerWidth)','An overdue bar left of the view must keep its label readable')
       assert.deepEqual(await js('window.unhandled'),[])
       await js('window.unmount()')
       console.log('Gantt scroll regressions passed: column resize, forced colors, real bar resize, range shifts, refresh, window resize, zoom, display units, explicit today and saved viewport')

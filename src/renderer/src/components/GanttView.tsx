@@ -5,15 +5,17 @@ import { BatchPanel } from './BatchPanel'
 import { ProgressSlider } from './ProgressSlider'
 import { withSteps } from '../lib/stepCompletion'
 import { StepButton, useSteps } from './WorkSteps'
+import { LineIcon } from './LineIcon'
+import { TaskStateIcon, taskStateColor } from './TaskStateIcon'
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Category, CreateSubTaskInput, ProgressNote, PublicUser, SubTask, Todo, TodoDependency, TodoStatus, UpdateSubTaskInput, UpdateTodoInput } from '../types'
 import { discussionBadgeStyle } from './ProgressNoteThread'
 import { HoldReviewDate } from './HoldReview'
 import { buildPreview } from '../lib/ganttPreview'
 import { canReviewHold } from '../lib/holdReview'
-import { buildChecklistSummaries, checklistBadgeText } from '../lib/todoList'
+import { buildChecklistSummaries, checklistBadgeText, checklistBadgeTitle, checklistCountText } from '../lib/todoList'
 import { autoScrollNearEdge, dropPositionOf, moveIdBy, moveIdTo, type DropPosition } from '../lib/reorder'
-import { dataInk } from '../lib/theme'
+import { dataInk, inkOnData } from '../lib/theme'
 import { GANTT_VIEW_EVENT, type GanttViewRequest } from '../lib/appEvents'
 import { formatShortDate } from '../lib/dueDate'
 import { BEHIND_THRESHOLD_OPTIONS, DEFAULT_BEHIND_THRESHOLD_DAYS, GANTT_VIEW_SETTINGS_STORAGE_KEY, behindDaysLabel, calculateSchedule, isBehindSchedule, isScheduleTracked, type ScheduleOptions } from '../lib/scheduleHealth'
@@ -175,6 +177,8 @@ interface ScheduleHealthInfo {
   /** 予定より何日分遅れているか（先行しているときは負） */
   behindDays: number
   label: string
+  /** バーに出す短い書き方（例: 2日遅れ・1日超過） */
+  shortLabel?: string
   accent: string
   background: string
   text: string
@@ -402,6 +406,7 @@ interface PersistedGanttViewSettings {
   workingDaysOnly: boolean
   statusFilter: StatusFilter
   showTodoLists: boolean
+  showBarNames: boolean
   showSubtasks: boolean
   showOutOfRange: boolean
   showUnscheduled: boolean
@@ -522,6 +527,7 @@ function defaultGanttViewSettings(): PersistedGanttViewSettings {
     workingDaysOnly: false,
     statusFilter: 'active',
     showTodoLists: true,
+    showBarNames: false,
     showSubtasks: true,
     showOutOfRange: true,
     showUnscheduled: true,
@@ -560,6 +566,7 @@ function loadGanttViewSettings(): PersistedGanttViewSettings {
         ? parsed.statusFilter
         : defaults.statusFilter,
       showTodoLists: typeof parsed.showTodoLists === 'boolean' ? parsed.showTodoLists : defaults.showTodoLists,
+      showBarNames: typeof parsed.showBarNames === 'boolean' ? parsed.showBarNames : defaults.showBarNames,
       showSubtasks: typeof parsed.showSubtasks === 'boolean' ? parsed.showSubtasks : defaults.showSubtasks,
       showOutOfRange: typeof parsed.showOutOfRange === 'boolean' ? parsed.showOutOfRange : defaults.showOutOfRange,
       showUnscheduled: typeof parsed.showUnscheduled === 'boolean' ? parsed.showUnscheduled : defaults.showUnscheduled,
@@ -748,7 +755,7 @@ function getScheduleHealth(todo: Todo, todoBar: TodoBar | null, todayKey: string
   if (!todo.due_date) return null
 
   if (daysOverdue > 0 && progress < 100) {
-    return { status: 'overdue', expectedProgress, delta, behindDays, label: `期限を${daysOverdue}日超過`, accent: 'var(--red-500)', background: 'var(--red-950)', text: 'var(--red-200)' }
+    return { status: 'overdue', expectedProgress, delta, behindDays, label: `期限を${daysOverdue}日超過`, shortLabel: `${daysOverdue}日超過`, accent: 'var(--red-500)', background: 'var(--red-950)', text: 'var(--red-200)' }
   }
 
   if (todayKey < todoBar.startDate && progress === 0) {
@@ -757,7 +764,7 @@ function getScheduleHealth(todo: Todo, todoBar: TodoBar | null, todayKey: string
 
   // 遅れは、開始日と期限があり、保留中でないタスクだけ（報告タブ・チームタブと同じ。lib/scheduleHealth の isScheduleTracked）
   if (isScheduleTracked(todo) && isBehindSchedule(expectedProgress, progress, behindDays, options.behindThresholdDays)) {
-    return { status: 'behind', expectedProgress, delta, behindDays, label: behindDaysLabel(behindDays), accent: 'var(--amber-500)', background: 'var(--amber-950)', text: 'var(--amber-200)' }
+    return { status: 'behind', expectedProgress, delta, behindDays, label: behindDaysLabel(behindDays), shortLabel: behindDays < 1 ? '遅れ' : `${Math.round(behindDays)}日遅れ`, accent: 'var(--amber-500)', background: 'var(--amber-950)', text: 'var(--amber-200)' }
   }
 
   if (-behindDays >= options.behindThresholdDays) {
@@ -951,6 +958,11 @@ function todoMatchesQuery(todo: Todo, subTasks: SubTask[], normalizedQuery: stri
     ))
 }
 
+/** バーに出す文字のおおよその幅（全角は約12px、半角は約7px） */
+function barTextWidth(text: string): number {
+  return Array.from(text).reduce((sum, char) => sum + (char.charCodeAt(0) < 0x2000 ? 7 : 12), 0)
+}
+
 function barStartLabel(dateStr: string, scale: TimeScale): string {
   if (scale === 'month') return String(parseDateKey(dateStr).getMonth() + 1)
   if (scale === 'year') return String(parseDateKey(dateStr).getFullYear())
@@ -1013,6 +1025,8 @@ function GanttViewContent({
   const [loading, setLoading] = useState(true)
   const [statusFilter, setStatusFilter] = useState<StatusFilter>(initialSettings.statusFilter)
   const [showTodoLists, setShowTodoLists] = useState(initialSettings.showTodoLists)
+  // 名前は左の表にいつも出ているので、バーには既定で出さない（同じ名前が2回並んで文字が多く見えていた）
+  const [showBarNames, setShowBarNames] = useState(initialSettings.showBarNames)
   // 表示対象だけを絞る。依存関係の再計算・元に戻す処理には非表示のタスクも必要。
   const rowTodos = useMemo(() => showTodoLists ? todos : todos.filter(todo => !todo.list_mode), [showTodoLists, todos])
   const rowTodoIds = useMemo(() => new Set(rowTodos.map(todo => todo.id)), [rowTodos])
@@ -1180,8 +1194,6 @@ function GanttViewContent({
     if (overflow <= 0) return scaled
     return { ...scaled, title: Math.max(Math.round(150 * leftColumnScale), scaled.title - overflow) }
   }, [chartAreaWidth, hasCustomColumnWidths, leftColumnScale, leftColumnWidths, visibleLeftColumns])
-  // タスク名の列が狭いときは、行の「保留」「＋」をマウスを乗せたとき・キーボードで選んだときだけ出す（名前の場所を空ける）
-  const compactRowTools = displayedLeftColumnWidths.title < 260 * leftColumnScale
   const leftGridTemplate = useMemo(() => leftGridTemplateFor(displayedLeftColumnWidths, visibleLeftColumns), [displayedLeftColumnWidths, visibleLeftColumns])
   const leftTableWidth = useMemo(() => leftTableWidthFor(displayedLeftColumnWidths, visibleLeftColumns), [displayedLeftColumnWidths, visibleLeftColumns])
   // 時間軸を残すための40%制限を、読み上げる最大値とキー操作にも反映する。
@@ -1326,6 +1338,7 @@ function GanttViewContent({
       workingDaysOnly,
       statusFilter,
       showTodoLists,
+      showBarNames,
       showSubtasks,
       showOutOfRange,
       showUnscheduled,
@@ -1352,6 +1365,7 @@ function GanttViewContent({
     showBaseline,
     showScheduleSignals,
     showTodoLists,
+    showBarNames,
     showSubtasks,
     showOutOfRange,
     showUnscheduled,
@@ -3469,25 +3483,22 @@ function GanttViewContent({
           <button
             onClick={() => void performUndo()}
             disabled={!lastUndoEntry || undoPending}
-            title={lastUndoEntry ? `戻す: ${lastUndoEntry.label}（Ctrl+Z）` : 'ガントで動かした日程や依存関係を1つ戻せます（いまは戻すものがありません）。詳細での変更は、知らせの「元に戻す」で戻せます'}
+            title={undoPending ? '戻しています' : lastUndoEntry ? `1つ戻る: ${lastUndoEntry.label}（Ctrl+Z）` : '1つ戻る（いまは戻すものがありません）。ガントで動かした日程や依存関係を戻せます。詳細での変更は、知らせの「元に戻す」で戻せます'}
+            aria-label={undoPending ? '戻しています' : '1つ戻る'}
             style={{
-              ...headerActionButtonStyle,
-              border: `1px solid ${lastUndoEntry && !undoPending ? 'var(--green-600)' : 'var(--slate-700)'}`,
-              background: lastUndoEntry && !undoPending ? 'var(--green-900)' : 'var(--slate-900)',
-              color: lastUndoEntry && !undoPending ? 'var(--green-100)' : 'var(--slate-500)',
+              ...headerIconButtonStyle,
+              color: lastUndoEntry && !undoPending ? 'var(--slate-100)' : 'var(--slate-600)',
               cursor: lastUndoEntry && !undoPending ? 'pointer' : 'not-allowed'
             }}
           >
-            {undoPending ? '戻しています...' : '1つ戻る'}
+            <LineIcon name="undo" />
           </button>
           <button
             onClick={() => setIsReorderMode((previous) => !previous)}
             disabled={reorderPending || (!isReorderMode && !canStartReorderMode)}
             style={{
               ...headerActionButtonStyle,
-              border: `1px solid ${isReorderMode ? 'var(--green-600)' : 'var(--blue-600)'}`,
-              background: isReorderMode ? 'var(--green-900)' : 'var(--blue-950)',
-              color: isReorderMode ? 'var(--green-100)' : 'var(--blue-100)',
+              ...(isReorderMode ? { border: '1px solid var(--green-600)', background: 'var(--green-900)', color: 'var(--green-100)' } : {}),
               cursor: reorderPending || (!isReorderMode && !canStartReorderMode) ? 'not-allowed' : 'pointer',
               opacity: reorderPending || (!isReorderMode && !canStartReorderMode) ? 0.55 : 1
             }}
@@ -3499,8 +3510,8 @@ function GanttViewContent({
             表示設定
           </button>
           {!standalone && onOpenSeparateWindow && (
-            <button onClick={onOpenSeparateWindow} style={headerActionButtonStyle}>
-              別ウィンドウで開く
+            <button onClick={onOpenSeparateWindow} title="別ウィンドウで開く" aria-label="別ウィンドウで開く" style={headerIconButtonStyle}>
+              <LineIcon name="newWindow" />
             </button>
           )}
           {standalone && <div style={standaloneBadgeStyle}>別ウィンドウ表示</div>}
@@ -3544,7 +3555,12 @@ function GanttViewContent({
                 {showScheduleSignals && scheduleHealthSummary.future > 0 && <span style={healthSummaryChipStyle('var(--slate-900)', 'var(--slate-500)', 'var(--slate-300)')}>開始前 {scheduleHealthSummary.future}</span>}
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }} aria-label="凡例">
-                <span style={legendItemStyle()}><span style={{ width: 10, height: 10, borderRadius: 2, background: STATUS_TONE.on_hold.background, border: `1px solid ${STATUS_TONE.on_hold.border}` }} />保留中</span>
+                <span style={legendItemStyle()}><TaskStateIcon decorative status="not_started" />未着手</span>
+                <span style={legendItemStyle()}><TaskStateIcon decorative status="active" progress={40} />進行中（塗りは進捗）</span>
+                <span style={legendItemStyle()}><TaskStateIcon decorative status="on_hold" />保留中</span>
+                <span style={legendItemStyle()}><TaskStateIcon decorative status="done" />完了</span>
+                <span style={legendItemStyle()}><TaskStateIcon decorative status="active" list />ToDoリスト</span>
+                <span style={legendItemStyle()}><span style={{ ...discussionBadgeStyle, padding: '1px 4px', display: 'inline-flex' }}><LineIcon name="comment" size="0.8125rem" /></span>要相談（数は件数）</span>
                 <span style={legendItemStyle()}><span style={{ width: 2, height: 12, background: TODAY_LINE_COLOR }} />今日</span>
                 {timeScale === 'day' && (
                   <span style={legendItemStyle()}><span style={{ width: 10, height: 10, borderRadius: 2, background: 'color-mix(in srgb, var(--slate-400) 25%, transparent)', border: '1px solid color-mix(in srgb, var(--slate-400) 40%, transparent)' }} />土日祝</span>
@@ -3558,6 +3574,13 @@ function GanttViewContent({
                   </>
                 )}
               </div>
+              {assigneeOptions.length > 0 && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }} aria-label="担当の丸">
+                  {assigneeOptions.map((user) => (
+                    <span key={user.id} style={legendItemStyle()}><span aria-hidden="true" style={assigneeInitialStyle(user.color, 16)}>{assigneeInitial(user.display_name)}</span>{user.display_name}</span>
+                  ))}
+                </div>
+              )}
             </div>
 
             <div style={settingsSectionStyle}>
@@ -3587,7 +3610,11 @@ function GanttViewContent({
                   </label>
                 ))}
               </div>
-              <div style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>タスク名はいつも出します。バーの上にも担当と進捗が出ます。</div>
+              <div style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>タスク名はいつも出します。バーには担当の頭文字・進捗・遅れが出ます。</div>
+              <label style={toggleLabelStyle}>
+                <input type="checkbox" checked={showBarNames} onChange={(event) => setShowBarNames(event.target.checked)} />
+                <span>バーにもタスク名を出す</span>
+              </label>
             </div>
 
             <div style={settingsSectionStyle}>
@@ -4058,9 +4085,10 @@ function GanttViewContent({
                               }}
                               title={`「${section.label}」にタスクを追加`}
                               aria-label={`${section.label}にタスクを追加`}
-                              style={{ ...subTaskAddButtonStyle(false), marginLeft: 'auto', width: 'auto', padding: '0 8px', fontSize: 'var(--font-caption)' }}
+                              className="gantt-ghost"
+                              style={{ marginLeft: 'auto' }}
                             >
-                              ＋ 追加
+                              <LineIcon name="plus" />
                             </button>
                           )}
                         </div>
@@ -4134,7 +4162,7 @@ function GanttViewContent({
                 // 期限を過ぎているタスクは、期限から今日までを斜線で延ばして遅れを見せる
                 // 遅れ・期限超過は、バーの色に加えて文字でも出す（色の見分けが付きにくい人にも分かるように）
                 const scheduleStatusText = showScheduleSignals && group.todo.status !== 'on_hold' && (scheduleHealth?.status === 'behind' || scheduleHealth?.status === 'overdue')
-                  ? scheduleHealth.label
+                  ? scheduleHealth.shortLabel ?? scheduleHealth.label
                   : null
                 const overdueTail = showScheduleSignals && scheduleHealth?.status === 'overdue' && displayedTodoBar && todoVisible && !todoOutsideRange && todayX !== null && todayX > barEnd
                   ? { left: barEnd, width: Math.min(todayX, timelineWidth) - barEnd, title: `${scheduleHealth.label}（期限 ${shortDateLabel(displayedTodoBar.endDate)} から今日まで）` }
@@ -4142,17 +4170,31 @@ function GanttViewContent({
                 const discussionCount = discussionCountByTodo.get(group.todo.id) ?? 0
                 const sectionStripeColor = showCategoryGrouping ? section.color : (group.todo.category_color ?? 'transparent')
                 // 要相談の印は、バーの右外にある依存関係のつかみ（または期限超過の斜線）を避けて置く
+                const listLine = listMode && !todoOutsideRange
                 const discussionMarkerLeft = Math.min(overdueTail ? overdueTail.left + overdueTail.width + 6 : barEnd + 18, Math.max(timelineWidth - 60, 0))
-                // バーが短くて名前が入らないときは、バーの右の外（依存関係のつかみ・期限超過の斜線・要相談の印の後ろ）に名前を出す
-                const parentTitleText = `${listMode ? 'ToDoリスト · ' : group.todo.status === 'on_hold' ? '保留中 · ' : ''}${group.todo.title}`
-                const parentTitleWidth = (Array.from(parentTitleText).reduce((sum, char) => sum + (char.charCodeAt(0) < 0x2000 ? 7 : 11.5), 0) + 24) * Math.max(1, textScale)
-                // 期間の左に切れていて、見えている部分が名前より短いときも外に出す（「者・70%…」のように名前が欠けていた）
-                const clippedAtLeft = barLeft < settledScrollLeft && barEnd > settledScrollLeft && barEnd - settledScrollLeft < parentTitleWidth + 90
-                const parentLabelOutside = Boolean(displayedTodoBar && todoVisible && !todoOutsideRange && (barWidth <= 56 || barWidth < parentTitleWidth || clippedAtLeft))
-                const progressInside = !listMode && !clippedAtLeft && barWidth >= 56 * Math.max(1, textScale)
+                const labelScale = Math.max(1, textScale)
+                // バーに出すのは担当の丸・進捗・遅れだけ。名前は左の表にいつも出ているので、表示設定で選んだときだけ足す
+                const barTitle = showBarNames ? group.todo.title : ''
+                const finished = group.todo.status === 'done' || group.todo.status === 'archived'
+                const barNote = listMode ? '' : [
+                  progress > 0 && !(finished && progress === 100) ? `${progress}%` : null,
+                  group.todo.status === 'on_hold' ? '保留中' : scheduleStatusText
+                ].filter(Boolean).join(' ')
+                const showAssigneeMark = groupMode !== 'assignee' && Boolean(group.todo.assignee_name)
+                // 期間の左に切れているときは、見えている長さに入るかで決める（「者・70%…」のように文字が欠けていた）。
+                // 期限超過の斜線だけが見えているときは、斜線の右に出す（いちばん遅れているタスクほど何も読めなかった）
+                const shownBarWidth = barLeft >= settledScrollLeft ? barWidth
+                  : barEnd > settledScrollLeft ? barEnd - settledScrollLeft
+                    : overdueTail && overdueTail.left + overdueTail.width > settledScrollLeft ? 0 : barWidth
+                const markInside = showAssigneeMark && shownBarWidth >= 34 * labelScale
+                const barText = [barTitle, barNote].filter(Boolean).join(' ')
+                const textInside = !listMode && barText !== '' && shownBarWidth >= (barTextWidth(barText) + (markInside ? 22 : 0)) * labelScale + 24
+                // 入らないものは、バーの右の外（依存関係のつかみ・期限超過の斜線・要相談の印の後ろ）に出す
+                const labelOutside = Boolean(displayedTodoBar && todoVisible && !todoOutsideRange && ((barText !== '' && !textInside) || (showAssigneeMark && !markInside)))
+                const checklistCount = listMode && checklistSummary ? checklistCountText(checklistSummary) : ''
                 const parentLabelLeft = discussionCount > 0
-                  ? discussionMarkerLeft + 64
-                  : overdueTail ? overdueTail.left + overdueTail.width + 8 : barEnd + 22
+                  ? discussionMarkerLeft + 42 * labelScale
+                  : overdueTail ? overdueTail.left + overdueTail.width + 8 : barEnd + (listMode ? 8 : 22)
                 const barTooltip = displayedTodoBar
                   ? buildTodoBarTooltip({
                     todo: group.todo,
@@ -4166,6 +4208,11 @@ function GanttViewContent({
                     checklistText
                   })
                   : undefined
+                // バーの外に出した丸にも、バーと同じ説明とクリックを付ける（頭文字だけでは誰か分からないことがある）
+                const assigneeMark = (
+                  <span aria-hidden="true" title={markInside ? undefined : barTooltip} onClick={markInside ? undefined : () => handleChartItemSelect(group.todo.id)}
+                    style={{ ...assigneeInitialStyle(group.todo.assignee_color, 16), textShadow: 'none', ...(markInside ? {} : { pointerEvents: 'auto', cursor: 'pointer' }) }}>{assigneeInitial(group.todo.assignee_name)}</span>
+                )
 
                 return (
                   <div
@@ -4197,7 +4244,7 @@ function GanttViewContent({
                     >
                       <div style={{ position: 'sticky', left: 0, zIndex: 4, width: leftTableWidth, minWidth: leftTableWidth, boxSizing: 'border-box', background: 'var(--slate-900)', borderRight: '1px solid var(--slate-800)', padding: '0 8px', borderLeft: `3px solid ${sectionStripeColor}` }}>
                         <div {...leftGridAttributes} style={{ ...leftRowGridStyle, gridTemplateColumns: leftGridTemplate }}>
-                          <div className={compactRowTools ? 'gantt-name-compact' : undefined} style={{ minWidth: 0, display: 'flex', alignItems: 'center', gap: compactRowTools ? 2 : 6 }}>
+                          <div style={{ minWidth: 0, display: 'flex', alignItems: 'center', gap: 2 }}>
                           {isReorderMode && (
                             <div
                               draggable={!reorderPending}
@@ -4252,29 +4299,28 @@ function GanttViewContent({
                               aria-keyshortcuts="ArrowUp ArrowDown Alt+ArrowRight Alt+ArrowLeft Alt+Shift+ArrowRight Alt+Shift+ArrowLeft"
                               title={[
                                 group.todo.title,
+                                group.todo.assignee_name ? `担当: ${group.todo.assignee_name}` : null,
                                 group.todo.category_name ? `カテゴリ: ${group.todo.category_name}` : null,
                                 canToggleSubtasks ? `サブタスク: ${group.datedSubTasks.length}件` : null,
                                 group.undatedSubTaskCount > 0 ? `日付未設定サブタスク: ${group.undatedSubTaskCount}件` : null,
                                 clipped ? '表示範囲外あり' : null,
                                 '↑↓ で前後の行へ。Alt+→ / Alt+← で期限を1日ずらす（Shift も押すと日程ごと）'
                               ].filter(Boolean).join('\n')}
-                              className={compactRowTools ? 'gantt-task-name stacked' : 'gantt-task-name'}
-                              style={tableTitleButtonStyle}
+                              className="gantt-task-name"
+                              style={{ ...tableTitleButtonStyle, fontWeight: 400 }}
                             >
-                              <span className={listMode ? 'gantt-kind list' : 'gantt-kind'} title={tone.label}>
-                                <span aria-hidden="true" style={{ background: tone.fill }} />
-                                {listMode ? 'ToDoリスト' : 'タスク'}
-                              </span>
+                              <TaskStateIcon className={listMode ? 'gantt-kind list' : 'gantt-kind'} status={group.todo.status} progress={progress} list={listMode} />
                               <span className="gantt-name-text">
                                 {group.todo.is_personal ? <span title="自分だけのタスク">🔒 </span> : null}{group.todo.title}
                               </span>
+                              {checklistCount && checklistSummary && <span className="gantt-list-count" title={checklistBadgeTitle(checklistSummary)}>{checklistCount}</span>}
                             </button>
                             <StepButton store={stepStore} todo={group.todo} childrenList={subTasks} viewer={currentUserId} compact />
                             {group.todo.status !== 'done' && group.todo.status !== 'archived' && (
                               // 保留中のタスクだけ紫の「再開」ボタンを常に出す。
                               // 保留していないタスクの「保留する」ボタンは、行にマウスを乗せたときだけ控えめに出す
                               <button
-                                className={group.todo.status === 'on_hold' ? undefined : compactRowTools ? 'tarbo-gantt-hold-toggle tarbo-gantt-compact-tool' : 'tarbo-gantt-hold-toggle'}
+                                className={group.todo.status === 'on_hold' ? 'gantt-ghost' : 'gantt-ghost tarbo-gantt-row-tool'}
                                 onClick={() => {
                                   const todo = group.todo
                                   const previousStatus = todo.status
@@ -4294,14 +4340,14 @@ function GanttViewContent({
                                 title={group.todo.status === 'on_hold' ? '保留中です。押すと進行中に戻します' : 'タスクを保留する'}
                                 aria-label={group.todo.status === 'on_hold' ? `「${group.todo.title}」を進行中に戻す` : `「${group.todo.title}」を保留する`}
                                 tabIndex={rowTabbable ? 0 : -1}
-                                style={{ ...subTaskAddButtonStyle(false), color: group.todo.status === 'on_hold' ? 'var(--purple-300)' : 'var(--slate-400)' }}
-                              >{group.todo.status === 'on_hold' ? '▶' : <span aria-hidden="true" style={{ fontSize: '0.62em', letterSpacing: '-0.1em' }}>❚❚</span>}</button>
+                                style={group.todo.status === 'on_hold' ? { color: 'var(--purple-300)' } : undefined}
+                              ><LineIcon name={group.todo.status === 'on_hold' ? 'play' : 'pause'} /></button>
                             )}
                             {canReviewHold(group.todo, currentUserId) && (
-                              <button type="button" className="tarbo-gantt-compact-tool"
+                              <button type="button" className="gantt-ghost tarbo-gantt-row-tool"
                                 onClick={() => setReviewId(group.todo.id)} tabIndex={rowTabbable ? 0 : -1}
                                 aria-label={`「${group.todo.title}」の再確認日を設定`} title="再確認日を設定"
-                                style={{ ...subTaskAddButtonStyle(false), color: 'var(--purple-300)' }}>
+                                style={{ color: 'var(--purple-300)' }}>
                                 <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
                                   <rect x="2" y="3" width="12" height="11" rx="2" /><path d="M2 7H14M5 1V5M11 1V5M6 10L8 12L11 9" />
                                 </svg>
@@ -4316,10 +4362,9 @@ function GanttViewContent({
                               title="サブタスクを追加"
                               aria-label={`「${group.todo.title}」にサブタスクを追加`}
                               tabIndex={rowTabbable ? 0 : -1}
-                              className={compactRowTools ? 'tarbo-gantt-compact-tool' : undefined}
-                              style={subTaskAddButtonStyle(creatingSubTask || isReorderMode)}
+                              className="gantt-ghost tarbo-gantt-row-tool"
                             >
-                              +
+                              <LineIcon name="plus" />
                             </button>
                           </div>
                           {editingTodoCell?.todoId === group.todo.id && editingTodoCell.field === 'start_date' ? (
@@ -4372,7 +4417,7 @@ function GanttViewContent({
                             />
                           ) : (
                             listMode ? (
-                              <span title={`ToDoリストの項目: ${checklistText ?? ''}（詳細か ToDo タブでチェックします）`} style={{ ...tableCellButtonStyle, cursor: 'default', color: 'var(--indigo-300)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{checklistText}</span>
+                              <span title={`ToDoリストは進捗率を使いません（項目は ${checklistText ?? 'なし'}）`} style={{ ...tableCellButtonStyle, cursor: 'default' }}>-</span>
                             ) : (
                             <div style={{display:'flex',flexDirection:'column-reverse',alignItems:'stretch',justifyContent:'center',minWidth:0,gap:0,position:'relative'}}>
                             <div style={{position:'absolute',bottom:-7,left:4,right:4}}>
@@ -4486,15 +4531,17 @@ function GanttViewContent({
                             ref={(node) => setDependencyTargetBarRef(group.todo.id, todoOutsideRange ? null : node)}
                             onClick={() => handleChartItemSelect(group.todo.id)}
                             title={barTooltip}
-                            style={{ position: 'absolute', left: barLeft, top: (PARENT_ROW_HEIGHT - PARENT_BAR_HEIGHT) / 2, width: barWidth, height: PARENT_BAR_HEIGHT, borderRadius: 4, background: barTone.track, border: `1px ${todoOutsideRange || listMode ? 'dashed' : 'solid'} ${barTone.border}`, boxSizing: 'border-box', opacity: group.todo.status === 'done' ? 0.75 : 1, boxShadow: activeState ? '0 0 0 2px color-mix(in srgb, var(--blue-500) 28%, transparent)' : isDependencySource || isDependencyTarget ? '0 0 0 2px color-mix(in srgb, var(--sky-400) 42%, transparent)' : 'none', cursor: todoOutsideRange || !barEditable ? 'pointer' : 'grab' }}
+                            style={{ position: 'absolute', left: barLeft, top: (PARENT_ROW_HEIGHT - PARENT_BAR_HEIGHT) / 2, width: barWidth, height: PARENT_BAR_HEIGHT, borderRadius: 4, ...(listLine ? {} : { background: barTone.track, border: `1px ${todoOutsideRange ? 'dashed' : 'solid'} ${barTone.border}` }), boxSizing: 'border-box', opacity: group.todo.status === 'done' && !listLine ? 0.75 : 1, boxShadow: activeState ? '0 0 0 2px color-mix(in srgb, var(--blue-500) 28%, transparent)' : isDependencySource || isDependencyTarget ? '0 0 0 2px color-mix(in srgb, var(--sky-400) 42%, transparent)' : 'none', cursor: todoOutsideRange || !barEditable ? 'pointer' : 'grab' }}
                           >
-                            {/* 塗りは内側で切り取る。バー自体は overflow を切らない（タスク名を sticky で左端に留めるため） */}
-                            <div style={{ position: 'absolute', inset: 0, borderRadius: 3, overflow: 'hidden', pointerEvents: 'none' }}>
-                              <div style={{ position: 'absolute', top: 0, bottom: 0, left: 0, width: `${progress}%`, background: barTone.fill }} />
-                              {group.todo.assignee_color && (
-                                <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: 4, background: group.todo.assignee_color }} />
-                              )}
-                            </div>
+                            {listLine ? (
+                              // ToDoリストは予定のバーではない（ドラッグでも動かない）ので、細い線にして見分けられるようにする
+                              <div aria-hidden="true" data-gantt-list-line="" style={{ position: 'absolute', left: 0, right: 0, top: '50%', height: 4, marginTop: -2, borderRadius: 2, background: `color-mix(in srgb, ${taskStateColor(group.todo.status, true)} 75%, transparent)`, pointerEvents: 'none' }} />
+                            ) : (
+                              // 塗りは内側で切り取る。バー自体は overflow を切らない（担当の丸と進捗を sticky で左端に留めるため）
+                              <div style={{ position: 'absolute', inset: 0, borderRadius: 3, overflow: 'hidden', pointerEvents: 'none' }}>
+                                <div style={{ position: 'absolute', top: 0, bottom: 0, left: 0, width: `${progress}%`, background: barTone.fill }} />
+                              </div>
+                            )}
                             <div
                               onPointerDown={(event) => {
                                 if (event.button !== 0 || !barEditable || todoOutsideRange) return
@@ -4504,19 +4551,12 @@ function GanttViewContent({
                             >
                               {todoOutsideRange ? (
                                 <span style={{ fontSize: 'var(--font-caption)', fontWeight: 800, whiteSpace: 'nowrap' }}>{todoOutsideRange === 'before' ? '← 期間前' : '期間後 →'}</span>
-                              ) : parentLabelOutside ? (
-                                progressInside && <span style={{ fontSize: 'var(--font-caption)', fontWeight: 700, whiteSpace: 'nowrap', textShadow: 'var(--bar-label-shadow)' }}>{progress}%</span>
-                              ) : barWidth > 56 && (
-                                // 開始日が画面の左外にあっても、見えている範囲の左端にタスク名を出し続ける
-                                <span style={{ position: 'sticky', left: leftTableWidth + 10, display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0, maxWidth: '100%', overflow: 'hidden', whiteSpace: 'nowrap', textShadow: 'var(--bar-label-shadow)' }}>
-                                  <span style={{ fontSize: 'var(--font-caption)', fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis' }}>{parentTitleText}</span>
-                                  {barWidth > 170 ? (
-                                    <span style={{ fontSize: 'var(--font-caption)', fontWeight: 600, opacity: 0.9, flexShrink: 0 }}>
-                                      {[group.todo.assignee_name, listMode ? checklistText : `${progress}%`, scheduleStatusText].filter(Boolean).join('・')}
-                                    </span>
-                                  ) : scheduleStatusText && (
-                                    <span style={{ fontSize: 'var(--font-caption)', fontWeight: 700, flexShrink: 0 }}>{scheduleStatusText}</span>
-                                  )}
+                              ) : (markInside || textInside) && (
+                                // 開始日が画面の左外にあっても、見えている範囲の左端に出し続ける
+                                <span style={{ position: 'sticky', left: leftTableWidth + 10, display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0, maxWidth: '100%', overflow: 'hidden', whiteSpace: 'nowrap', fontSize: 'var(--font-caption)', fontWeight: 700, textShadow: 'var(--bar-label-shadow)' }}>
+                                  {markInside && assigneeMark}
+                                  {textInside && barTitle && <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{barTitle}</span>}
+                                  {textInside && barNote && <span style={{ flexShrink: 0 }}>{barNote}</span>}
                                 </span>
                               )}
                             </div>
@@ -4535,23 +4575,22 @@ function GanttViewContent({
                             top: (PARENT_ROW_HEIGHT - PARENT_BAR_HEIGHT) / 2 - 2, height: PARENT_BAR_HEIGHT + 4, borderRadius: 5, boxSizing: 'border-box'
                           }} />
                         )}
-                        {parentLabelOutside && (
+                        {labelOutside && (
                           <span
                             aria-hidden="true"
-                            style={{ position: 'absolute', left: parentLabelLeft, top: 0, height: PARENT_ROW_HEIGHT, display: 'flex', alignItems: 'center', gap: 6, fontSize: 'var(--font-caption)', fontWeight: 700, color: GANTT_TEXT, whiteSpace: 'nowrap', pointerEvents: 'none', zIndex: 1 }}
+                            style={{ position: 'absolute', left: parentLabelLeft, top: 0, height: PARENT_ROW_HEIGHT, display: 'flex', alignItems: 'center', gap: 6, fontSize: 'var(--font-caption)', color: GANTT_TEXT, whiteSpace: 'nowrap', pointerEvents: 'none', zIndex: 1 }}
                           >
-                            <span style={{ maxWidth: '32ch', overflow: 'hidden', textOverflow: 'ellipsis' }}>{parentTitleText}</span>
-                            <span style={{ fontSize: 'var(--font-caption)', fontWeight: 600, color: GANTT_MUTED }}>
-                              {[group.todo.assignee_name, listMode ? checklistText : progressInside ? null : `${progress}%`, scheduleStatusText].filter(Boolean).join('・')}
-                            </span>
+                            {showAssigneeMark && !markInside && assigneeMark}
+                            {!textInside && barTitle && <span style={{ maxWidth: '32ch', overflow: 'hidden', textOverflow: 'ellipsis' }}>{barTitle}</span>}
+                            {!textInside && barNote && <span style={{ color: GANTT_MUTED }}>{barNote}</span>}
                           </span>
                         )}
                         {discussionCount > 0 && displayedTodoBar && todoVisible && !todoOutsideRange && (
                           <button type="button" onPointerDown={e=>e.stopPropagation()} onClick={e=>{e.stopPropagation();setDiscussionTask(group.todo.id)}}
-                            title={`要相談 ${discussionCount}件を開いて返信`}
-                            style={{ ...discussionBadgeStyle, cursor:'pointer',pointerEvents:'auto',position: 'absolute', left: discussionMarkerLeft, top: (PARENT_ROW_HEIGHT - 16) / 2, lineHeight: '14px', background: 'var(--c-0b1220)', zIndex: 2 }}
+                            title={`要相談 ${discussionCount}件を開いて返信`} aria-label={`要相談 ${discussionCount}件を開いて返信`}
+                            style={{ ...discussionBadgeStyle, cursor:'pointer',pointerEvents:'auto',position: 'absolute', left: discussionMarkerLeft, top: (PARENT_ROW_HEIGHT - 20) / 2, height: 20, padding: '0 6px', display: 'inline-flex', alignItems: 'center', gap: 3, background: 'var(--c-0b1220)', zIndex: 2 }}
                           >
-                            要相談{discussionCount > 1 ? ` ${discussionCount}` : ''}
+                            <LineIcon name="comment" size="0.8125rem" />{discussionCount}
                           </button>
                         )}
                         {barEditable && !todoOutsideRange && dependencyGeometry && (
@@ -4628,7 +4667,10 @@ function GanttViewContent({
                       // 名前が入る長さか（全角は約1文字10px、半角は約6px として見積もる）
                       const subTaskOverdue = !subTask.done && subTaskTone(subTask, todayKey).statusLabel === '期限超過'
                       const subTaskLabelWidth = Array.from(`${subTaskProgress}% ${subTask.title}`).reduce((sum, char) => sum + (char.charCodeAt(0) < 0x2000 ? 6 : 10), 0) + 16
-                      const subTaskLabelOutside = !subTaskOutsideRange && unitWidth >= UNIT_WIDTH[timeScale].normal && subTaskBarWidth < subTaskLabelWidth
+                      const subTaskLabelOutside = showBarNames && !subTaskOutsideRange && unitWidth >= UNIT_WIDTH[timeScale].normal && subTaskBarWidth < subTaskLabelWidth
+                      // 名前を出さないときは、進捗と期限超過の印だけ（入らない短いバーでは右の外に出す）
+                      const subTaskNote = [subTaskOverdue ? '⚠' : null, subTaskProgress > 0 && subTaskProgress < 100 ? `${subTaskProgress}%` : null].filter(Boolean).join(' ')
+                      const subTaskNoteOutside = !showBarNames && !subTaskOutsideRange && subTaskNote !== '' && subTaskBarWidth < barTextWidth(subTaskNote) * Math.max(1, textScale) + 14
                       const baselineVisible = baselineBar
                         ? intersectsRange(baselineBar.startDate, baselineBar.endDate, normalizedRange.start, normalizedRange.end)
                         : false
@@ -4698,7 +4740,7 @@ function GanttViewContent({
                                     color: tone.text,
                                     cursor: 'text',
                                     fontSize: 'var(--font-caption)',
-                                    fontWeight: 600,
+                                    fontWeight: 400,
                                     textDecoration: Boolean(subTask.done) ? 'line-through' : 'none'
                                   }}
                                 >
@@ -4844,9 +4886,10 @@ function GanttViewContent({
                                 }}
                                 style={{ position: 'absolute', left: 4, right: 4, top: 0, bottom: 0, display: 'flex', alignItems: 'center', justifyContent: subTaskOutsideRange ? 'center' : 'flex-start', cursor: subTaskOutsideRange || !isTimelineEditable ? 'pointer' : 'grab', zIndex: 2 }}
                               >
-                                <span style={{ position: subTaskOutsideRange ? undefined : 'sticky', left: leftTableWidth + 10, maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: 'var(--font-caption)', fontWeight: 700, padding: '0 2px', whiteSpace: 'nowrap', textShadow: 'var(--bar-label-shadow)', textDecoration: Boolean(subTask.done) ? 'line-through' : 'none' }}>
+                                <span style={{ position: subTaskOutsideRange ? undefined : 'sticky', left: leftTableWidth + 10, maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: 'var(--font-caption)', fontWeight: 700, padding: '0 2px', whiteSpace: 'nowrap', textShadow: 'var(--bar-label-shadow)', textDecoration: Boolean(subTask.done) && showBarNames && !subTaskOutsideRange ? 'line-through' : 'none' }}>
                                   {subTaskOutsideRange
                                     ? subTaskOutsideRange === 'before' ? '← 期間前' : '期間後 →'
+                                    : !showBarNames ? (subTaskNoteOutside ? null : subTaskNote)
                                     : subTaskLabelOutside
                                       ? `${subTaskOverdue ? '⚠ ' : ''}${subTaskProgress}%`
                                       : <>{subTaskOverdue ? '⚠ ' : ''}{Boolean(subTask.done) && unitWidth >= UNIT_WIDTH[timeScale].normal ? '完了 ' : ''}{unitWidth >= UNIT_WIDTH[timeScale].normal ? `${subTaskProgress}% ${subTask.title}` : barStartLabel(displayedBar.startDate, timeScale)}</>}
@@ -4859,8 +4902,8 @@ function GanttViewContent({
                                 </>
                               )}
                             </div>
-                            {/* バーが短くて名前が入らないときは、バーの右の外に名前を出す（「⚠ 0...」で切れて読めなかったため） */}
-                            {subTaskLabelOutside && (
+                            {/* バーが短くて文字が入らないときは、バーの右の外に出す（「⚠ 0...」で切れて読めなかったため） */}
+                            {(subTaskLabelOutside || subTaskNoteOutside) && (
                               <span
                                 aria-hidden="true"
                                 style={{
@@ -4878,7 +4921,7 @@ function GanttViewContent({
                                   textDecoration: Boolean(subTask.done) ? 'line-through' : 'none'
                                 }}
                               >
-                                {subTaskOverdue ? '期限超過 ' : ''}{Boolean(subTask.done) ? '完了 ' : ''}{subTask.title}
+                                {subTaskNoteOutside ? subTaskNote : <>{subTaskOverdue ? '期限超過 ' : ''}{Boolean(subTask.done) ? '完了 ' : ''}{subTask.title}</>}
                               </span>
                             )}
                           </div>
@@ -5022,8 +5065,9 @@ function GanttViewContent({
             <div id="gantt-unscheduled-list" style={{ marginTop: 12, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 10 }}>
               {unscheduledGroups.map((group) => (
                 <div key={group.todo.id} style={{ background: 'var(--slate-900)', border: '1px solid var(--slate-800)', borderRadius: 12, padding: '12px 13px' }}>
-                  <button onClick={() => onSelectTodo(group.todo.id)} style={{ background: 'transparent', border: 'none', padding: 0, color: 'var(--slate-200)', cursor: 'pointer', fontSize: 'var(--font-note)', fontWeight: 700, textAlign: 'left' }}>
-                    <span className={group.todo.list_mode ? 'gantt-kind list' : 'gantt-kind'}>{group.todo.list_mode ? 'ToDoリスト' : 'タスク'}</span> {group.todo.title}
+                  <button onClick={() => onSelectTodo(group.todo.id)} style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'transparent', border: 'none', padding: 0, color: 'var(--slate-200)', cursor: 'pointer', fontSize: 'var(--font-note)', fontWeight: 700, textAlign: 'left' }}>
+                    <TaskStateIcon status={group.todo.status} progress={group.todo.progress} list={Boolean(group.todo.list_mode)} />
+                    <span>{group.todo.title}</span>
                   </button>
                   <div style={{ marginTop: 6, display: 'flex', gap: 8, flexWrap: 'wrap', fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>
                     {group.todo.priority >= 4 && (
@@ -5130,7 +5174,7 @@ function assigneeInitialStyle(color: string | null | undefined, size: number): R
     height: size,
     borderRadius: '50%',
     background: color ?? 'var(--slate-500)',
-    color: 'var(--slate-50)',
+    color: inkOnData(color),
     display: 'inline-flex',
     alignItems: 'center',
     justifyContent: 'center',
@@ -5231,8 +5275,8 @@ function categoryCollapseButtonStyle(collapsed: boolean): React.CSSProperties {
     width: 24,
     height: 24,
     borderRadius: 6,
-    border: `1px solid ${GANTT_LINE}`,
-    background: GANTT_SURFACE_PRESSED,
+    border: 'none',
+    background: 'transparent',
     color: GANTT_MUTED,
     cursor: 'pointer',
     display: 'inline-flex',
@@ -5243,26 +5287,6 @@ function categoryCollapseButtonStyle(collapsed: boolean): React.CSSProperties {
     flexShrink: 0,
     fontSize: 'var(--font-caption)',
     lineHeight: 1
-  }
-}
-
-// 行の小さいボタン（＋・保留）。文字の大きさに合わせて広げる（行の高さ 38px に収まる 32px まで。150% で 33.6px → 32px）
-function subTaskAddButtonStyle(disabled: boolean): React.CSSProperties {
-  return {
-    width: 'clamp(24px, 1.5rem, 32px)',
-    height: 'clamp(24px, 1.5rem, 32px)',
-    borderRadius: 6,
-    border: `1px solid ${disabled ? 'var(--slate-600)' : GANTT_LINE}`,
-    background: disabled ? GANTT_SURFACE_PRESSED : GANTT_SURFACE_RAISED,
-    color: disabled ? 'var(--slate-500)' : 'var(--indigo-200)',
-    cursor: disabled ? 'not-allowed' : 'pointer',
-    display: 'inline-flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-    fontSize: 'var(--font-control)',
-    fontWeight: 800,
-    boxShadow: 'none'
   }
 }
 
@@ -5305,6 +5329,14 @@ const headerActionButtonStyle: React.CSSProperties = {
   cursor: 'pointer',
   fontSize: 'var(--font-caption)',
   fontWeight: 700
+}
+
+const headerIconButtonStyle: React.CSSProperties = {
+  ...headerActionButtonStyle,
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  padding: '6px 8px'
 }
 
 const standaloneBadgeStyle: React.CSSProperties = {
@@ -5533,9 +5565,8 @@ function expandToggleButtonStyle(active: boolean, expanded: boolean): React.CSSP
     width: 'clamp(24px, 1.5rem, 32px)',
     height: 'clamp(24px, 1.5rem, 32px)',
     borderRadius: 4,
-    // サブタスクがない行は枠を出さない（空の四角がチェックボックスに見えていた）
-    border: `1px solid ${active ? 'var(--slate-700)' : 'transparent'}`,
-    background: active ? 'var(--gray-900)' : 'transparent',
+    border: 'none',
+    background: 'transparent',
     color: active ? (expanded ? 'var(--blue-200)' : 'var(--slate-400)') : 'var(--slate-700)',
     cursor: active ? 'pointer' : 'default',
     display: 'inline-flex',
