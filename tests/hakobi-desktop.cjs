@@ -48,7 +48,7 @@ function makeHarness(code, options = {}) {
   const harness = {
     userData, windows: [], sessions: new Map(), handlers: new Map(), requests: [], shortcuts: new Map(),
     external: [], trays: [], localDbCalls: 0, localStarts: 0, localReveals: 0, quits: 0, relaunches: 0,
-    dialogs: [], dialogResponses: [], deferredLoads: new Map(), timers: new Map(), nextTimer: 1,
+    dialogs: [], dialogResponses: [], deferredLoads: new Map(), timers: new Map(), nextTimer: 1, intervals: [], idleSeconds: 0,
     blockedShortcuts: new Set(), invalidShortcuts: new Set(), shortcutRegistrations: 0,
     notifications: [], notificationsSupported: true, badgeCounts: [], userTasks: [], jumpLists: [], removedJumpItems: [],
     workArea: options.workArea ?? { x: 0, y: 0, width: 1920, height: 1080 },
@@ -60,6 +60,7 @@ function makeHarness(code, options = {}) {
     send(channel, value) { this.sent.push({ channel, value }) }
     setWindowOpenHandler(handler) { this.openHandler = handler }
     isLoadingMainFrame() { return this.loading }
+    reload() { this.reloads = (this.reloads ?? 0) + 1 }
   }
   class Window extends EventEmitter {
     constructor(settings) {
@@ -94,10 +95,13 @@ function makeHarness(code, options = {}) {
     }
     loadFile(file, { hash }) { return this.loadURL(`${pathToFileURL(file)}#${hash}`) }
     isDestroyed() { return this.destroyed }
-    isMinimized() { return false }
-    restore() { this.visible = true }
-    show() { if (!this.visible) { this.visible = true; this.emit('show') } }
+    isMinimized() { return !!this.minimized }
+    minimize() { this.minimized = true; this.visible = false }
+    restore() { this.show(); this.focus() }
+    show() { this.minimized = false; if (!this.visible) { this.visible = true; this.emit('show') } }
     showInactive() { this.show() }
+    // Windows also shows a hidden window here, even one that has not painted yet.
+    moveTop() { this.raised = (this.raised ?? 0) + 1; this.visible = true }
     hide() { this.visible = false }
     focus() { this.focused = true }
     isVisible() { return this.visible }
@@ -189,6 +193,7 @@ function makeHarness(code, options = {}) {
       getDisplayNearestPoint: () => ({ workArea: harness.workArea }),
       getDisplayMatching: () => ({ workArea: harness.workArea })
     },
+    powerMonitor: { getSystemIdleTime: () => harness.idleSeconds },
     shell: { openExternal: async (url) => harness.external.push(url) },
     session: { fromPartition: (partition) => {
       if (!harness.sessions.has(partition)) harness.sessions.set(partition, {
@@ -205,13 +210,17 @@ function makeHarness(code, options = {}) {
     } }
   }
   const module = { exports: {} }
+  class HarnessDate extends Date {
+    constructor(...args) { if (args.length) super(...args); else super(options.clock()) }
+    static now() { return options.clock() }
+  }
   const context = vm.createContext({
     __hakobiHarness: harness, module, exports: module.exports, require, __dirname: path.join(root, 'out/main'),
-    Buffer, URL, AbortController, console, Date,
+    Buffer, URL, AbortController, console, Date: options.clock ? HarnessDate : Date,
     process: { env: {}, platform: options.platform, execPath: 'C:\\Program Files\\HAKOBI\\HAKOBI.exe' },
     setTimeout: (callback, ms) => { const id = harness.nextTimer++; harness.timers.set(id, { callback, ms }); return id },
     clearTimeout: (id) => harness.timers.delete(id),
-    setInterval: () => 1, clearInterval: () => {}
+    setInterval: (callback, ms) => { harness.intervals.push({ callback, ms }); return harness.intervals.length }, clearInterval: () => {}
   })
   vm.runInContext(code, context, { filename: 'hakobi-test-bundle.cjs' })
   harness.api = module.exports
@@ -220,6 +229,7 @@ function makeHarness(code, options = {}) {
   harness.event = (window) => ({ sender: window.webContents, senderFrame: window.webContents.mainFrame })
   harness.invoke = (channel, window, ...args) => harness.handlers.get(channel)(harness.event(window), ...args)
   harness.readSaved = () => JSON.parse(fs.readFileSync(path.join(userData, 'hakobi-desktop.json'), 'utf8'))
+  harness.fireInterval = (ms) => { for (const interval of harness.intervals) if (interval.ms === ms) interval.callback() }
   harness.fireTimeout = (ms) => {
     for (const [id, timeout] of [...harness.timers]) {
       if (timeout.ms === ms) { harness.timers.delete(id); timeout.callback() }
@@ -552,6 +562,253 @@ async function testNativeIntegration(code, profile) {
   console.log('PASS native integration: tray timer switching, unread badge, OS notifications, taskbar buttons, jump list and launch actions')
 }
 
+// Time without input while the timer runs: asked once the user is back, in the timer window only.
+async function testAway(code, profile) {
+  const minute = 60000
+  let now = Date.parse('2026-12-24T04:00:00.000Z')
+  const saved = (preferences) => ({ mode: 'server', profile, preferences })
+  const running = (extra) => ({ taskId: 'task-1', taskTitle: '設計', startTime: new Date(now).toISOString(), features: ['away'], ...extra })
+  const open = async (preferences, state, options) => {
+    const harness = makeHarness(code, { clock: () => now, saved: saved(preferences), ...options })
+    const mainWindow = await signIn(harness, state)
+    const publish = async (value) => { await harness.invoke('hakobi:state', mainWindow, { ...signedInState, ...value }); await flush() }
+    // The user works until now, leaves for the given minutes, and comes back.
+    const leave = async (minutes) => {
+      harness.idleSeconds = 0
+      harness.fireInterval(15000)
+      now += minutes * minute
+      harness.idleSeconds = minutes * 60
+      harness.fireInterval(15000)
+      assert.equal(harness.asked(), harness.askedBefore, 'nothing is asked while nobody is at the PC')
+      now += 20000
+      harness.idleSeconds = 5
+      harness.fireInterval(15000)
+      await flush()
+    }
+    // The app checks every 15 seconds; ten-minute steps are enough to see that the user is at the PC.
+    const work = (minutes) => { for (let done = 0; done < minutes; done += 10) { now += 10 * minute; harness.fireInterval(15000) } }
+    harness.asked = () => harness.live('#hakobi-timer') && commandsOf(harness.live('#hakobi-timer')).filter((command) => command.type === 'away').length
+    const remember = async (minutes) => { harness.askedBefore = harness.asked(); await leave(minutes) }
+    return { harness, mainWindow, publish, work, leave: remember }
+  }
+
+  const awayOf = (harness, window = harness.live('#hakobi-timer')) => plain(harness.invoke('hakobi:context', window)).away
+
+  const started = now
+  const first = await open({ showTimer: false }, running())
+  assert.equal(first.harness.live('#hakobi-timer'), undefined)
+  first.work(30)
+  await first.leave(10)
+  assert.equal(first.harness.live('#hakobi-timer'), undefined, 'a short break is not asked about')
+  const leftAt = now
+  await first.leave(40)
+  let timer = first.harness.live('#hakobi-timer')
+  assert.ok(timer?.visible, 'the question opens the timer window even when the timer is normally hidden')
+  assert.equal(timer.focused, undefined, 'the question must not take the keyboard from the window in use')
+  assert.equal(timer.raised, 1)
+  const question = plain(first.harness.invoke('hakobi:context', timer)).away
+  assert.deepEqual(question, { from: leftAt, to: leftAt + 40 * minute + 15000, more: false })
+  await first.harness.invoke('hakobi:preferences', first.mainWindow, { alwaysOnTop: false })
+  assert.equal(timer.visible, true, 'changing another preference must not hide an open question')
+  // Reloading the main window publishes no timer until it has loaded.
+  await first.publish(running({ taskId: null, startTime: null }))
+  assert.equal(plain(first.harness.invoke('hakobi:context', timer)).away, null)
+  await first.publish(running({ startTime: new Date(started).toISOString() }))
+  assert.deepEqual(plain(first.harness.invoke('hakobi:context', timer)).away, question, 'the question comes back with the same timer')
+  assert.equal(timer.visible, true)
+  assert.throws(() => first.harness.invoke('hakobi:answer-away', first.mainWindow, question.from), /不正/)
+  assert.throws(() => first.harness.invoke('hakobi:answer-away', timer, 'x'), /不正/)
+  await first.harness.invoke('hakobi:answer-away', timer, question.from)
+  assert.deepEqual(commandsOf(timer).at(-1), { type: 'away', away: null })
+  assert.equal(timer.visible, false, 'the timer window goes back to hidden after the answer')
+  assert.equal(plain(first.harness.invoke('hakobi:context', timer)).away, null)
+
+  // Two breaks without an answer are asked about one at a time.
+  timer.minimize()
+  await first.leave(20)
+  assert.equal(timer.visible, true, 'the question also brings back a minimized timer')
+  assert.equal(timer.focused, undefined, 'bringing it back must not take the keyboard either')
+  const queued = awayOf(first.harness)
+  assert.equal(queued.more, false)
+  first.harness.idleSeconds = 0
+  first.harness.fireInterval(15000)
+  now += 25 * minute
+  first.harness.idleSeconds = 5
+  assert.deepEqual(awayOf(first.harness), { ...queued, more: true }, 'a break is found when the window asks, without waiting for the next check')
+  assert.deepEqual(commandsOf(timer).at(-1), { type: 'away', away: { ...queued, more: true } }, 'the window learns that stopping has to wait')
+  await first.harness.invoke('hakobi:answer-away', timer, queued.from)
+  const second = commandsOf(timer).at(-1).away
+  assert.ok(second.from >= queued.to, 'the later break follows the answered one')
+  assert.equal(second.more, false)
+  assert.equal(timer.visible, true)
+  // Taking the first break out restarts the timer at its end, which keeps the later question valid.
+  await first.publish(running({ startTime: new Date(second.from).toISOString() }))
+  assert.equal(plain(first.harness.invoke('hakobi:context', timer)).away.from, second.from)
+  await first.publish(running({ taskId: 'task-2', startTime: new Date(now).toISOString() }))
+  assert.equal(plain(first.harness.invoke('hakobi:context', timer)).away, null, 'switching the task withdraws the question')
+  assert.equal(timer.visible, false)
+
+  // A timer started elsewhere during the break was not running when the user left.
+  await first.publish(running({ taskId: null, startTime: null }))
+  const beforeRemoteStart = commandsOf(timer).length
+  now += 60 * minute
+  await first.publish(running({ startTime: new Date(now).toISOString() }))
+  now += 10 * minute
+  first.harness.idleSeconds = 0
+  first.harness.fireInterval(15000)
+  assert.equal(commandsOf(timer).slice(beforeRemoteStart).some((command) => command.type === 'away'), false)
+
+  // Reloading the main window (after a server update) also renews a timer window left open.
+  first.mainWindow.webContents.emit('did-finish-load')
+  assert.equal(timer.webContents.reloads, 1)
+
+  // A question found while the timer window is still loading must not show an empty window.
+  const loading = await open({ showTimer: false }, running())
+  loading.harness.deferRemoteLoad = true
+  await loading.leave(30)
+  const loadingTimer = loading.harness.live('#hakobi-timer')
+  assert.equal(loadingTimer.visible, false)
+  loading.mainWindow.webContents.emit('did-finish-load')
+  assert.equal(loadingTimer.webContents.reloads, undefined, 'a timer window that is loading is already new')
+  loading.harness.deferredLoads.get(loadingTimer).finish()
+  assert.equal(loadingTimer.visible, true)
+  assert.equal(loadingTimer.raised, 1)
+
+  // A timer window that could not load is rebuilt, and still shows the question.
+  const broken = await open({ showTimer: false }, running())
+  broken.harness.failLoad = (url) => url.includes('#hakobi-timer')
+  await broken.leave(30)
+  assert.equal(broken.harness.live('#hakobi-timer').visible, false)
+  broken.harness.failLoad = false
+  await broken.leave(20)
+  await flush()
+  assert.equal(broken.harness.live('#hakobi-timer').visible, true)
+  assert.equal(awayOf(broken.harness).more, true)
+
+  // Work done while signed out is not a break. A break taken while signed out still is.
+  const resigned = await open({ showTimer: true }, running())
+  const kept = running()
+  resigned.harness.fireInterval(15000)
+  const signOut = () => resigned.publish({ userId: null, taskId: null, taskTitle: '', startTime: null, online: false, features: undefined })
+  await signOut()
+  resigned.harness.idleSeconds = 5
+  for (let i = 0; i < 6; i++) { now += 10 * minute; resigned.harness.fireInterval(15000) }
+  await resigned.publish(kept)
+  resigned.harness.fireInterval(15000)
+  const askedNow = () => plain(resigned.harness.invoke('hakobi:context', resigned.harness.live('#hakobi-timer'))).away
+  assert.equal(askedNow(), null, 'using the PC while signed out is not time without input')
+  await signOut()
+  const signedOutAt = now - 5000
+  now += 45 * minute
+  resigned.harness.fireInterval(15000)
+  await resigned.publish(kept)
+  assert.deepEqual(askedNow(), { from: signedOutAt, to: now - 5000, more: false })
+  await signOut()
+  await resigned.publish({ ...kept, userId: 'user-2' })
+  resigned.harness.fireInterval(15000)
+  assert.equal(askedNow(), null, 'the next person is not asked about a break of the previous one')
+
+  // Hiding the window counts as an answer; the clock difference to the server is taken into account.
+  const shown = await open({ showTimer: true }, running({ startTime: new Date(now + 300000).toISOString(), clockOffsetMs: 300000 }))
+  timer = shown.harness.live('#hakobi-timer')
+  await shown.publish(running({ startTime: new Date(now + 300000).toISOString(), clockOffsetMs: 300000, online: false }))
+  await shown.leave(30)
+  assert.equal(shown.harness.asked(), 0, 'the answer is saved on the server, so the question waits for the connection')
+  await shown.publish(running({ startTime: new Date(now + 300000 - 30 * minute - 20000).toISOString(), clockOffsetMs: 300000, online: true }))
+  assert.equal(shown.harness.asked(), 1)
+  await shown.harness.invoke('hakobi:hide', timer)
+  assert.equal(shown.harness.readSaved().preferences.showTimer, false)
+  assert.deepEqual(commandsOf(timer).filter((command) => command.type === 'away').at(-1), { type: 'away', away: null })
+  await shown.harness.invoke('hakobi:timer', shown.mainWindow)
+  assert.equal(plain(shown.harness.invoke('hakobi:context', timer)).away, null, 'a dismissed question does not come back')
+  // Asking for the timer raises it even without "always on top"; other settings leave the stacking order alone.
+  const raised = timer.raised
+  await shown.harness.invoke('hakobi:preferences', shown.mainWindow, { hideTaskTitle: true })
+  assert.equal(timer.raised, raised)
+  await shown.harness.invoke('hakobi:timer', shown.mainWindow)
+  assert.equal(timer.raised, raised + 1)
+  // Hiding answers only the question on screen, and nothing that has not been asked yet.
+  await shown.leave(20)
+  await shown.leave(25)
+  const hidden = awayOf(shown.harness)
+  await shown.harness.invoke('hakobi:hide', timer)
+  const following = awayOf(shown.harness)
+  assert.ok(following.from >= hidden.to)
+  assert.equal(timer.visible, true)
+  await shown.harness.invoke('hakobi:hide', timer)
+  assert.equal(awayOf(shown.harness), null)
+  assert.equal(timer.visible, false)
+  await shown.harness.invoke('hakobi:timer', shown.mainWindow)
+  const connection = (online) => shown.publish(running({ startTime: new Date(started + 300000).toISOString(), clockOffsetMs: 300000, online }))
+  await connection(false)
+  await shown.leave(30)
+  assert.equal(awayOf(shown.harness), null)
+  await shown.harness.invoke('hakobi:hide', timer)
+  await connection(true)
+  assert.ok(awayOf(shown.harness), 'a break found while offline is asked about once connected, even if the timer was hidden before that')
+  assert.equal(timer.visible, true)
+
+  // Forgotten overnight: the PC was shut down, and the next start continues from the last input saved on disk.
+  const evening = await open({ showTimer: true }, running())
+  evening.harness.fireInterval(15000)
+  const lastInput = now
+  now += 14 * 60 * minute
+  const morning = makeHarness(code, { clock: () => now, userData: evening.harness.userData })
+  await signIn(morning, running({ startTime: new Date(lastInput - minute).toISOString() }))
+  morning.fireInterval(15000)
+  await flush()
+  assert.deepEqual(plain(morning.invoke('hakobi:context', morning.live('#hakobi-timer'))).away, { from: lastInput, to: now, closed: true, more: false },
+    'the app cannot tell whether the PC was used while it was not running')
+  const activityFile = path.join(evening.harness.userData, 'hakobi-activity.json')
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(activityFile, 'utf8'))).sort(), ['lastInput', 'userId'], 'only the last input time is kept')
+  await morning.invoke('hakobi:preferences', morning.live(), { idleMinutes: 0 })
+  assert.equal(plain(morning.invoke('hakobi:context', morning.live('#hakobi-timer'))).away, null)
+  assert.equal(fs.existsSync(activityFile), false, 'turning the question off also removes the saved time')
+  now += 60 * minute
+  morning.fireInterval(15000)
+  assert.equal(fs.existsSync(activityFile), false)
+  await morning.invoke('hakobi:preferences', morning.live(), { idleMinutes: 30 })
+  morning.fireInterval(15000)
+  assert.equal(plain(morning.invoke('hakobi:context', morning.live('#hakobi-timer'))).away, null, 'time before turning it on is not asked about')
+  for (const invalid of [-1, 1.5, 241, '15', null]) assert.throws(() => morning.invoke('hakobi:preferences', morning.live(), { idleMinutes: invalid }), /不正/)
+
+  // Switching the task right before turning the PC off: the saved time must not stay before the start of the new timer.
+  const switched = await open({ showTimer: true }, running())
+  switched.harness.fireInterval(15000)
+  now += 20000
+  await switched.publish(running({ taskId: 'task-2' }))
+  now += 15000
+  switched.harness.idleSeconds = 5
+  switched.harness.fireInterval(15000)
+  const switchedActivity = path.join(switched.harness.userData, 'hakobi-activity.json')
+  const lastTouch = now - 5000
+  assert.equal(JSON.parse(fs.readFileSync(switchedActivity, 'utf8')).lastInput, lastTouch)
+
+  // The server is unreachable at the next start. The time without the app ends at that start, not when the connection comes back.
+  now += 12 * 60 * minute
+  const unplugged = makeHarness(code, { clock: () => now, userData: switched.harness.userData, health: new Error('offline') })
+  unplugged.controller.start()
+  await flush()
+  const launchedAt = now
+  for (let i = 0; i < 9; i++) { now += 10 * minute; unplugged.fireInterval(15000) }
+  unplugged.response = { ok: true, desktopProtocol: 2, webReady: true }
+  await unplugged.invoke('hakobi-launcher:retry', unplugged.live('#hakobi-launcher'))
+  await flush()
+  await unplugged.invoke('hakobi:state', unplugged.live(), { ...signedInState, ...running({ taskId: 'task-2', startTime: new Date(lastTouch - 10000).toISOString() }) })
+  await flush()
+  unplugged.fireInterval(15000)
+  await flush()
+  assert.deepEqual(awayOf(unplugged), { from: lastTouch, to: launchedAt, closed: true, more: false })
+
+  // An older Web UI cannot show the question, so nothing is asked or saved.
+  const olderWeb = await open({ showTimer: true }, running({ features: undefined, startTime: new Date(started).toISOString() }))
+  await olderWeb.leave(50)
+  assert.equal(olderWeb.harness.asked(), 0)
+  assert.equal(fs.existsSync(path.join(olderWeb.harness.userData, 'hakobi-activity.json')), false)
+  assert.throws(() => olderWeb.harness.invoke('hakobi:state', olderWeb.mainWindow, { ...signedInState, features: [1] }), /不正/)
+  console.log('PASS away: asked once back, without focus, one at a time; clock offset, offline, overnight, task switch, off switch and older Web UIs')
+}
+
 async function main() {
   const code = await buildModules()
   const config = makeHarness(code).api
@@ -578,6 +835,7 @@ async function main() {
 
   await testTimerSizing(code, profile)
   await testNativeIntegration(code, profile)
+  await testAway(code, profile)
 
   const saved = makeHarness(code, { saved: { mode: 'server', profile, preferences: { showTimer: true } } })
   saved.controller.start()

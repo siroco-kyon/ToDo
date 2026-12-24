@@ -1,7 +1,8 @@
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, net, Notification, screen, session, shell, Tray } from 'electron'
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, net, Notification, powerMonitor, screen, session, shell, Tray } from 'electron'
 import type { IpcMainInvokeEvent } from 'electron'
 import { join } from 'path'
 import { is } from '@electron-toolkit/utils'
+import { activityStore, AWAY_CHECK_MS, AwayWatch } from './away'
 import { generateDefaultIconBuffer } from './icon'
 import { makeProfile, readDesktopConfig, validatePreferences, writeDesktopConfig } from './desktop-config'
 import { applyWindowsJumpList, applyWindowsTaskbarBranding } from './windows-branding'
@@ -9,7 +10,7 @@ import type { LaunchAction, LaunchRequest } from './windows-branding'
 import { thumbarImage, unreadBadgeImage, unreadTrayImage } from './desktop-glyphs'
 import { MAX_TIMER_SIZE, normalizeTimerSize, timerGeometry } from './timer-sizing'
 import { DESKTOP_RECENT_TASK_LIMIT } from '../shared/desktop'
-import type { DesktopCommand, DesktopContext, DesktopNotification, DesktopPreferences, DesktopState, DesktopTaskShortcut, LauncherState } from '../shared/desktop'
+import type { DesktopAway, DesktopCommand, DesktopContext, DesktopNotification, DesktopPreferences, DesktopState, DesktopTaskShortcut, LauncherState } from '../shared/desktop'
 
 type WindowKind = 'main' | 'timer' | 'progress' | 'gantt' | 'report'
 type ShortcutAction = 'globalShortcutFocus' | 'globalShortcutQuickAdd' | 'globalShortcutExport' | 'globalShortcutProgress'
@@ -49,6 +50,10 @@ export class DesktopController {
   private notificationTimes: number[] = []
   private appliedBadge = 0
   private pendingLaunchAction: LaunchRequest | null = null
+  private away = new AwayWatch(activityStore)
+  private awayTick: NodeJS.Timeout | null = null
+  /** 右下のタイマーに出している質問 */
+  private askedAway: DesktopAway | null = null
 
   constructor(private readonly startLocal: () => void, private readonly revealLocal: () => void) {
     this.registerBridge()
@@ -60,6 +65,9 @@ export class DesktopController {
       applyWindowsJumpList(false)
       this.startLocal()
     } else {
+      // 動いていなかった時間の終わりが分かるように、つながる前から見ておく
+      this.checkAway()
+      this.awayTick = setInterval(() => this.checkAway(), AWAY_CHECK_MS)
       this.showConnectionSettings()
       if (this.config.mode === 'server' && this.config.profile) void this.connect(this.config.profile)
     }
@@ -142,6 +150,7 @@ export class DesktopController {
     this.shuttingDown = true
     this.connectGeneration++
     if (this.trayTick) clearInterval(this.trayTick)
+    if (this.awayTick) clearInterval(this.awayTick)
     for (const timeout of this.loadTimeouts.values()) clearTimeout(timeout)
     this.loadTimeouts.clear()
     this.tray?.destroy()
@@ -230,9 +239,13 @@ export class DesktopController {
           this.pendingProgressTargets.set(existing, todoId)
         } else existing.webContents.send('hakobi:command', { type: 'progress-target', todoId } satisfies DesktopCommand)
       }
-      if (existing.isMinimized()) existing.restore()
-      existing.show()
-      if (kind !== 'timer') existing.focus()
+      // 右下のタイマーは、いま入力している画面からフォーカスを奪わない（restore() は奪う。最小化からも showInactive() だけで戻る）
+      if (kind === 'timer') existing.showInactive()
+      else {
+        if (existing.isMinimized()) existing.restore()
+        existing.show()
+        existing.focus()
+      }
       return existing
     }
     if (existing && !existing.isDestroyed()) existing.destroy()
@@ -283,12 +296,13 @@ export class DesktopController {
       if (kind === 'main' || kind === 'timer' || kind === 'progress') {
         event.preventDefault()
         window.hide()
-        if (kind === 'timer') this.updatePreferences({ showTimer: false })
+        if (kind === 'timer') this.hideTimer()
       }
     })
     window.on('closed', () => {
       this.clearLoadTimeout(window)
       if (this.windows.get(kind) === window) this.windows.delete(kind)
+      if (kind === 'timer') this.askedAway = null
     })
     if (kind === 'timer') {
       window.on('moved', () => this.queueTimerGeometrySave(window))
@@ -307,7 +321,10 @@ export class DesktopController {
     window.once('ready-to-show', () => {
       if (window.isDestroyed() || this.shuttingDown || this.windowStatus.get(window) === 'failed') return
       if (kind === 'timer') {
-        if (this.config.preferences.showTimer) window.showInactive()
+        if (this.config.preferences.showTimer || this.askedAway) {
+          window.showInactive()
+          window.moveTop()
+        }
       }
       else window.show()
       if (kind === 'main') {
@@ -321,6 +338,9 @@ export class DesktopController {
       if (window.isDestroyed() || this.windowStatus.get(window) === 'failed') return
       this.clearLoadTimeout(window)
       this.windowStatus.set(window, 'ready')
+      // メイン画面を読み直したら（サーバーの更新のあとなど）、開いたままのタイマーも同じ版の画面にそろえる
+      const timer = this.windows.get('timer')
+      if (kind === 'main' && timer && this.windowStatus.get(timer) === 'ready') timer.webContents.reload()
       const target = this.pendingProgressTargets.get(window)
       if (target) {
         this.pendingProgressTargets.delete(window)
@@ -534,11 +554,53 @@ export class DesktopController {
     const timer = this.windows.get('timer')
     if (timer && previous.timerCompact !== next.timerCompact) this.applyTimerGeometry(timer)
     timer?.setAlwaysOnTop(this.config.preferences.alwaysOnTop)
-    if (!this.config.preferences.showTimer) timer?.hide()
-    else if (this.state.userId && this.serverVersion >= 1) this.createRemoteWindow('timer')
+    if (!this.config.preferences.showTimer) { if (!this.askedAway) timer?.hide() }
+    else if (this.state.userId && this.serverVersion >= 1) {
+      if (patch.showTimer) this.raiseTimer()
+      else this.createRemoteWindow('timer')
+    }
+    if (previous.idleMinutes > 0 && next.idleMinutes === 0) {
+      this.away.reset()
+      this.updateAway()
+    }
     for (const window of this.windows.values()) window.webContents.send('hakobi:command', { type: 'preferences', preferences: this.config.preferences })
     this.updateTray()
     return this.config.preferences
+  }
+
+  /** 答えずに隠した質問は「含める」と同じ扱いにして、あとからもう一度は聞かない */
+  private hideTimer(): void {
+    if (this.askedAway) this.away.answer(this.askedAway.from)
+    this.updateAway()
+    this.updatePreferences({ showTimer: false })
+  }
+
+  /** 右下のタイマーを、フォーカスは奪わずに、ほかの画面の前へ出す */
+  private raiseTimer(): void {
+    const timer = this.createRemoteWindow('timer')
+    // moveTop() は隠れている窓も見せるので、読み込み中なら ready-to-show に任せる
+    if (this.windowStatus.get(timer) === 'ready') timer.moveTop()
+  }
+
+  private checkAway(): void {
+    if (this.openedLocal || this.config.preferences.idleMinutes <= 0) return
+    this.away.check(Date.now(), powerMonitor.getSystemIdleTime(), this.config.preferences.idleMinutes)
+    this.updateAway()
+  }
+
+  /** 離席の質問を右下のタイマーに出し、聞くことがなくなったら元の表示に戻す */
+  private updateAway(): void {
+    const next = this.away.question
+    const asked = this.askedAway
+    // 答えはサーバーに記録するので、新しい質問はつながってから出す
+    const away = next && (this.state.online || next.from === asked?.from) ? next : null
+    if (away?.from === asked?.from && away?.more === asked?.more) return
+    const timer = this.windows.get('timer')
+    if (timer && !timer.isDestroyed()) timer.webContents.send('hakobi:command', { type: 'away', away } satisfies DesktopCommand)
+    if (away) this.raiseTimer()
+    else if (!this.config.preferences.showTimer) timer?.hide()
+    // 読み込めなかった窓を作り直すと closed で消えるので、最後に入れる
+    this.askedAway = away
   }
 
   private registerRemoteShortcuts(prefs = this.config.preferences, allowPartial = false): void {
@@ -694,9 +756,12 @@ export class DesktopController {
     const remote = (channel: string, handler: (event: IpcMainInvokeEvent, ...args: any[]) => unknown): void => {
       ipcMain.handle(channel, (event, ...args) => { this.assertRemote(event); return handler(event, ...args) })
     }
-    remote('hakobi:context', (): DesktopContext => ({ version: 1, serverVersion: this.serverVersion,
-      groupName: this.config.profile!.name, serverUrl: this.config.profile!.url, preferences: this.config.preferences,
-      appVersion: app.getVersion() }))
+    remote('hakobi:context', (): DesktopContext => {
+      this.checkAway()
+      return { version: 1, serverVersion: this.serverVersion,
+        groupName: this.config.profile!.name, serverUrl: this.config.profile!.url, preferences: this.config.preferences,
+        appVersion: app.getVersion(), away: this.askedAway }
+    })
     remote('hakobi:preferences', (_event, patch) => this.updatePreferences(patch))
     remote('hakobi:main', (_event, todoId) => { if (todoId !== undefined && !this.validId(todoId)) throw new Error('タスクが不正です。'); this.openMain(todoId) })
     remote('hakobi:timer', () => { if (this.serverVersion >= 1 && this.state.userId) this.updatePreferences({ showTimer: true }) })
@@ -710,7 +775,12 @@ export class DesktopController {
     remote('hakobi:hide', (event) => {
       const kind = this.assertRemote(event)
       this.windows.get(kind)?.hide()
-      if (kind === 'timer') this.updatePreferences({ showTimer: false })
+      if (kind === 'timer') this.hideTimer()
+    })
+    remote('hakobi:answer-away', (event, from) => {
+      if (this.assertRemote(event) !== 'timer' || typeof from !== 'number') throw new Error('操作が不正です。')
+      this.away.answer(from)
+      this.updateAway()
     })
     remote('hakobi:resize-timer', (event, compact) => {
       if (this.assertRemote(event) !== 'timer' || typeof compact !== 'boolean') throw new Error('操作が不正です。')
@@ -724,6 +794,8 @@ export class DesktopController {
           (state.startTime !== null && (typeof state.startTime !== 'string' || !Number.isFinite(Date.parse(state.startTime)))) ||
           (state.recentTasks !== undefined && (!Array.isArray(state.recentTasks) || state.recentTasks.length > 20 ||
             !state.recentTasks.every((task) => task && this.validId(task.id) && typeof task.title === 'string' && task.title.length <= 1000))) ||
+          (state.features !== undefined && (!Array.isArray(state.features) || state.features.length > 50 ||
+            !state.features.every((feature) => typeof feature === 'string' && feature.length <= 50))) ||
           (state.unreadCount !== undefined && (!Number.isSafeInteger(state.unreadCount) || state.unreadCount < 0))) throw new Error('状態が不正です。')
       // The server-hosted UI may be newer than this app, so a longer list is trimmed rather than refused.
       const recentTasks: DesktopTaskShortcut[] | undefined = state.recentTasks?.slice(0, DESKTOP_RECENT_TASK_LIMIT).map(({ id, title }) => ({ id, title }))
@@ -731,13 +803,17 @@ export class DesktopController {
       const menuChanged = this.state.userId !== state.userId || this.state.taskId !== state.taskId || this.state.taskTitle !== state.taskTitle || this.state.startTime !== state.startTime || this.state.online !== state.online ||
         this.state.unreadCount !== state.unreadCount || JSON.stringify(this.state.recentTasks) !== JSON.stringify(recentTasks)
       this.state = { userId: state.userId, taskId: state.taskId, taskTitle: state.taskTitle, startTime: state.startTime, online: state.online,
-        clockOffsetMs: state.clockOffsetMs ?? 0, recentTasks, unreadCount: state.unreadCount }
+        clockOffsetMs: state.clockOffsetMs ?? 0, recentTasks, unreadCount: state.unreadCount, features: state.features }
+      // 質問を出せない古い画面のときは、操作した時刻も残さない
+      this.away.follow(state.features?.includes('away') && state.userId && state.taskId && state.startTime
+        ? { userId: state.userId, start: Date.parse(state.startTime) - (state.clockOffsetMs ?? 0) } : null)
       if (signedOut) {
         this.flushTimerGeometry()
         for (const kind of ['timer', 'progress', 'gantt', 'report'] as const) this.windows.get(kind)?.destroy()
       } else if (state.userId && this.config.preferences.showTimer && this.serverVersion >= 1 && !this.windows.has('timer')) {
         this.createRemoteWindow('timer')
       }
+      this.updateAway()
       if (menuChanged) this.updateTray()
       else this.updateTrayTooltip()
       if (state.userId && this.pendingLaunchAction) {

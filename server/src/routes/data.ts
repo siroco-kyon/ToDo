@@ -43,7 +43,7 @@ import {
   getSubTaskCheckSummaries
 } from '../db/subtasks'
 import { startTimer, stopTimer, getRunningState } from '../db/timer'
-import { createQuickProgress, stopExpectedTimer } from '../db/desktop'
+import { createQuickProgress, cutExpectedTimer, stopExpectedTimer } from '../db/desktop'
 import { getWorkLogsByTodo, getAllWorkLogRows, getWorkLogsByDate, getWorkLogsSummary } from '../db/worklogs'
 import { getUserById, listUsers } from '../db/users'
 import { getDb } from '../db/connection'
@@ -101,7 +101,7 @@ dataRouter.use(requireAuth)
 dataRouter.all(['/todos/:todoId', '/todos/:todoId/:operation', '/todos/:todoId/:operation/:action',
   '/subtasks/:id', '/progress-notes/:id', '/progress-notes/:id/:action',
   '/progress-note-comments/:id', '/progress-note-comments/:id/:action', '/plan/:id', '/plan/:id/:action',
-  '/timer/start', '/desktop/timer/stop', '/desktop/quick-progress'], (req, res, next) => {
+  '/timer/start', '/desktop/timer/stop', '/desktop/timer/cut', '/desktop/quick-progress'], (req, res, next) => {
   const write = req.method !== 'GET' && req.method !== 'HEAD'
   const db = getDb()
   const { todoId, id } = req.params
@@ -385,6 +385,11 @@ dataRouter.get('/timer/running', (req, res) => run(res, () => getRunningState(re
 dataRouter.post('/desktop/timer/stop', (req, res) => run(res, () => {
   if (req.body.expectedUserId !== req.user!.id) throw new Error('ログイン中のユーザーが変更されました')
   return getDb().transaction(() => stopExpectedTimer(req.user!.id, req.body.todoId, req.body.expectedStartTime))()
+}, 'todo'))
+
+dataRouter.post('/desktop/timer/cut', (req, res) => run(res, () => {
+  if (req.body.expectedUserId !== req.user!.id) throw new Error('ログイン中のユーザーが変更されました')
+  return getDb().transaction(() => cutExpectedTimer(req.user!.id, req.body))()
 }, 'todo'))
 
 dataRouter.post('/desktop/quick-progress', (req, res) => run(res, () => getDb().transaction(() => {

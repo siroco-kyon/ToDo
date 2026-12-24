@@ -1,6 +1,7 @@
 // The Web entry point calibrates this clock. The individual desktop mode keeps
 // using the local clock because it never starts server synchronization.
 let anchor: { time: number; monotonic: number } | null = null
+let desktopProtocol = 0
 const listeners = new Set<() => void>()
 
 export function serverNow(): number {
@@ -9,6 +10,11 @@ export function serverNow(): number {
 
 export function serverClockOffset(): number {
   return serverNow() - Date.now()
+}
+
+/** What the running server offers to the desktop app. 0 until the first sample; the hosted UI can be newer than the server. */
+export function serverDesktopProtocol(): number {
+  return desktopProtocol
 }
 
 export function subscribeServerClock(listener: () => void): () => void {
@@ -21,11 +27,12 @@ export async function syncServerClock(signal: AbortSignal): Promise<void> {
   const sent = performance.now()
   const response = await fetch('/api/health', { credentials: 'same-origin', cache: 'no-store', signal })
   if (!response.ok) return
-  const health = await response.json() as { time?: string }
+  const health = await response.json() as { time?: string; desktopProtocol?: number }
   const received = performance.now()
   const time = Date.parse(health.time ?? '')
   if (signal.aborted || !Number.isFinite(time)) return
   anchor = { time: time + (received - sent) / 2, monotonic: received }
+  desktopProtocol = health.desktopProtocol ?? 0
   listeners.forEach((listener) => listener())
 }
 

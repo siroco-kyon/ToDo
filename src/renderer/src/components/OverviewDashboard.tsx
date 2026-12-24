@@ -633,7 +633,8 @@ export function OverviewDashboard({
     return () => {
       cancelled = true
     }
-  }, [dataRevision, runningTodoId, selectedAssigneeId, includePrivate, progressRevision])
+    // timerStartTime は、同じタスクを計測したまま、操作がなかった時間を除いたときに変わる
+  }, [dataRevision, runningTodoId, timerStartTime, selectedAssigneeId, includePrivate, progressRevision])
 
   const shownNoteIds = useMemo(() => new Set(
     (data?.memberActivity ?? []).flatMap((user) => user.notes.map((note) => note.id)).filter((id) => notesById.has(id))

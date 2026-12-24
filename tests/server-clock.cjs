@@ -22,7 +22,7 @@ function clock() {
       assert.equal(options.signal.aborted, false)
       monotonic += 200
       local += 200
-      return { ok: true, json: async () => ({ time: '2026-10-09T02:50:00.100Z' }) }
+      return { ok: true, json: async () => ({ time: '2026-10-09T02:50:00.100Z', desktopProtocol: 2 }) }
     }
   }
   vm.runInNewContext(code, sandbox)
@@ -32,10 +32,12 @@ function clock() {
 async function main() {
   const test = clock()
   assert.equal(test.api.serverNow(), test.local(), 'Individual mode retains the local clock')
+  assert.equal(test.api.serverDesktopProtocol(), 0, 'Nothing is assumed about the server before the first sample')
   let updates = 0
   const unsubscribe = test.api.subscribeServerClock(() => { updates++ })
   await test.api.syncServerClock(new AbortController().signal)
   assert.equal(updates, 1)
+  assert.equal(test.api.serverDesktopProtocol(), 2)
   assert.equal(test.api.serverClockOffset(), -600000, 'Correct a PC clock ten minutes ahead using RTT midpoint')
   assert.equal(test.api.serverNow(), Date.parse('2026-10-09T02:50:00.200Z'))
   test.advance(1500)
@@ -46,6 +48,10 @@ async function main() {
   unsubscribe()
   await test.api.syncServerClock(new AbortController().signal)
   assert.equal(updates, 1)
+
+  test.sandbox.fetch = async () => ({ ok: true, json: async () => ({ time: '2026-10-09T02:50:00.100Z' }) })
+  await test.api.syncServerClock(new AbortController().signal)
+  assert.equal(test.api.serverDesktopProtocol(), 0, 'A server without the number offers nothing')
 
   const cancelled = clock()
   const request = new AbortController()
@@ -67,6 +73,6 @@ async function main() {
   assert.ok(failure.listeners.has('focus'))
   cleanup()
   assert.equal(failure.listeners.size, 0, 'Unmount removes focus listeners and cancels the in-flight sample')
-  console.log('Server clock checks passed: local mode, skew, RTT, monotonic ticking and cancellation')
+  console.log('Server clock checks passed: local mode, skew, RTT, monotonic ticking, cancellation and desktop protocol')
 }
 main().catch((error) => { console.error(error); process.exitCode = 1 })

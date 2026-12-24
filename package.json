@@ -1,6 +1,6 @@
 {
   "name": "todo-app",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "description": "HAKOBI team workspace with Gantt charts and time tracking",
   "main": "./out/main/index.js",
   "author": "",
