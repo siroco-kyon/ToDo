@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import { useDialogFocus } from '../hooks/useDialogFocus'
 import type { Todo } from '../types'
 import { formatShortDate } from '../lib/dueDate'
+import { parseRecentTasks } from '../lib/recentTasks'
 
 /** パレットの1項目（画面の切り替え・操作）。タスクは別に並べる */
 export interface PaletteCommand {
@@ -9,33 +10,41 @@ export interface PaletteCommand {
   label: string
   /** 探すときに名前のほかに当てる言葉（例: 「gantt」「チャート」） */
   keywords?: string
-  group: '画面' | '操作'
+  group: '直前の操作' | '開いているタスク' | '画面' | '操作'
   run: () => void
 }
 
 interface Props {
   commands: PaletteCommand[]
   todos: Todo[]
+  /** 「最近開いたタスク」を覚えている localStorage のキー */
+  recentTasksKey: string
+  /** 詳細に出ているタスク。操作を先頭に出すので「最近開いたタスク」には重ねて出さない */
+  openTodoId: string | null
   onOpenTodo: (id: string) => void
   onClose: () => void
 }
 
 interface PaletteItem {
   key: string
-  group: '画面' | '操作' | 'タスク'
+  group: PaletteCommand['group'] | '最近開いたタスク' | 'タスク'
   label: string
   detail?: string
   run: () => void
 }
 
 const MAX_TASKS = 30
+const MAX_RECENT = 5
 
 // Ctrl+K で開く移動・操作のパレット。タスク名で探して開く、画面の切り替え、よく使う操作をキーボードだけでできる
-export function CommandPalette({ commands, todos, onOpenTodo, onClose }: Props): React.JSX.Element {
+export function CommandPalette({ commands, todos, recentTasksKey, openTodoId, onOpenTodo, onClose }: Props): React.JSX.Element {
   const dialogRef = useRef<HTMLDivElement>(null)
   useDialogFocus(dialogRef)
   const [query, setQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
+  const [recentIds] = useState<string[]>(() => {
+    try { return parseRecentTasks(window.localStorage.getItem(recentTasksKey)) } catch { return [] }
+  })
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
 
@@ -50,26 +59,35 @@ export function CommandPalette({ commands, todos, onOpenTodo, onClose }: Props):
     const commandItems: PaletteItem[] = commands
       .filter((command) => matches(`${command.label} ${command.keywords ?? ''}`))
       .map((command) => ({ key: command.key, group: command.group, label: command.label, run: command.run }))
-    // タスクは、何も入れていないときは最近更新した順に少しだけ、入れたら名前・カテゴリ・担当で探す
-    const taskItems: PaletteItem[] = todos
-      .filter((todo) => todo.status !== 'archived')
-      .filter((todo) => !q || matches(`${todo.title} ${todo.category_name ?? ''} ${todo.assignee_name ?? ''}`))
+    const taskItem = (todo: Todo, group: '最近開いたタスク' | 'タスク'): PaletteItem => ({
+      key: `todo:${todo.id}`,
+      group,
+      label: todo.title,
+      // 同じ名前の繰り返しの回を見分けられるよう、期限も出す
+      detail: [todo.category_name, todo.assignee_name, todo.due_date ? `期限 ${formatShortDate(todo.due_date)}` : null, todo.status === 'done' ? '完了' : todo.status === 'on_hold' ? '保留中' : null].filter(Boolean).join('・'),
+      run: () => onOpenTodo(todo.id)
+    })
+    const openTodos = todos.filter((todo) => todo.status !== 'archived')
+    const recentTodos = recentIds
+      .map((id) => openTodos.find((todo) => todo.id === id))
+      .filter((todo): todo is Todo => todo !== undefined && todo.id !== openTodoId)
+      .slice(0, MAX_RECENT)
+    const recentItems = q ? [] : recentTodos.map((todo) => taskItem(todo, '最近開いたタスク'))
+    // ほかのタスクは、何も入れていないときは最近更新した順に少しだけ、入れたら名前・カテゴリ・担当で探す
+    const taskItems = openTodos
+      .filter((todo) => q ? matches(`${todo.title} ${todo.category_name ?? ''} ${todo.assignee_name ?? ''}`) : !recentTodos.includes(todo))
       .sort((a, b) => (b.updated_at ?? '').localeCompare(a.updated_at ?? ''))
       .slice(0, q ? MAX_TASKS : 8)
-      .map((todo) => ({
-        key: `todo:${todo.id}`,
-        group: 'タスク' as const,
-        label: todo.title,
-        // 同じ名前の繰り返しの回を見分けられるよう、期限も出す
-        detail: [todo.category_name, todo.assignee_name, todo.due_date ? `期限 ${formatShortDate(todo.due_date)}` : null, todo.status === 'done' ? '完了' : todo.status === 'on_hold' ? '保留中' : null].filter(Boolean).join('・'),
-        run: () => onOpenTodo(todo.id)
-      }))
-    // 何も入れていないときは画面と操作を先に出す。入れたときは、操作の名前（「」で囲んだタスク名を除く）に
+      .map((todo) => taskItem(todo, 'タスク'))
+    // 何も入れていないときは、直前の「元に戻す」・開いているタスクの操作・最近開いたタスク・画面・操作の順に出す。入れたときは、操作の名前（「」で囲んだタスク名を除く）に
     // 入れた語があるもの（「通知」→「通知を開く」）を先に、次にタスク、名前以外の言葉で当たった操作を最後に出す
-    if (!q) return [...commandItems, ...taskItems]
+    if (!q) {
+      const leads = (item: PaletteItem): boolean => item.group === '直前の操作' || item.group === '開いているタスク'
+      return [...commandItems.filter(leads), ...recentItems, ...commandItems.filter((item) => !leads(item)), ...taskItems]
+    }
     const namedCommand = (item: PaletteItem): boolean => item.label.replace(/「[^」]*」/g, '').toLowerCase().includes(q)
     return [...commandItems.filter(namedCommand), ...taskItems, ...commandItems.filter((item) => !namedCommand(item))]
-  }, [commands, onOpenTodo, query, todos])
+  }, [commands, onOpenTodo, query, recentIds, openTodoId, todos])
 
   useEffect(() => {
     setActiveIndex(0)

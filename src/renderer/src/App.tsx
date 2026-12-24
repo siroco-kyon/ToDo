@@ -11,7 +11,7 @@ import { TodoDetail } from './components/TodoDetail'
 import { QuickAddModal } from './components/QuickAddModal'
 import { Toast } from './components/Toast'
 import type { ToastMessage } from './components/Toast'
-import { FONT_FAMILY_DEFAULT, FONT_SCALE_DEFAULT } from './lib/fontSettings'
+import { FONT_SCALE_DEFAULT, resolveFontFamily } from './lib/fontSettings'
 import './styles/theme.css'
 import { installButtonFeedback } from './lib/buttonFeedback'
 import type { ProgressTimelineFocusTarget } from './components/ProgressTimeline'
@@ -28,10 +28,12 @@ import { buildUrlSearch, parseUrlState } from './lib/urlState'
 import { recurrenceDoneMessage, recurrenceReopenMessage } from './lib/recurrence'
 import { notifyReopenedRecurrence } from './lib/recurrenceUndo'
 import { elapsedSecondsSince } from './hooks/useElapsedSeconds'
-import { formatShortDate, shiftDateKey } from './lib/dueDate'
+import { formatShortDate, parseDateOnly, shiftDateKey } from './lib/dueDate'
 import { FOCUS_PROGRESS_LOG_EVENT, GANTT_VIEW_EVENT, requestTaskDetailFocus, type GanttViewRequest } from './lib/appEvents'
 import { CommandPalette, type PaletteCommand } from './components/CommandPalette'
 import { confirmAction } from './lib/confirm'
+import { CARRY_OVER_LOOKBACK_DAYS, findPreviousPlannedDay } from './lib/planCarryOver'
+import { parseRecentTasks, pushRecentTask, recentTasksKey } from './lib/recentTasks'
 import { ConfirmHost } from './components/ConfirmDialog'
 
 interface QuickAddDefaults {
@@ -257,7 +259,7 @@ export function App(): React.JSX.Element {
     return saved === 'light' || saved === 'system' ? saved : 'dark'
   })
   const [fontFamily, setFontFamily] = useState<string>(() => (
-    window.localStorage.getItem('app-font-family') ?? FONT_FAMILY_DEFAULT
+    resolveFontFamily(window.localStorage.getItem('app-font-family'))
   ))
   const [fontScale, setFontScale] = useState<string>(() => (
     window.localStorage.getItem('app-font-scale') ?? FONT_SCALE_DEFAULT
@@ -451,7 +453,7 @@ export function App(): React.JSX.Element {
     })
     window.api.settingsGet('fontFamily').then((value) => {
       if (disposed) return
-      if (value) setFontFamily(value)
+      if (value) setFontFamily(resolveFontFamily(value))
     })
     window.api.settingsGet('fontScale').then((value) => {
       if (disposed) return
@@ -823,6 +825,15 @@ export function App(): React.JSX.Element {
     }, 1200)
     return () => window.clearTimeout(timer)
   }, [gettingStartedKey, initialDataLoaded, isFirstLaunch, isStandaloneGanttWindow, isStandaloneTaskReportWindow, showToast])
+
+  // 詳細を開いたタスクを覚え、Ctrl+K の「最近開いたタスク」に出す
+  const recentKey = recentTasksKey(currentUser?.id)
+  useEffect(() => {
+    if (!initialDataLoaded || !urlTaskId) return
+    try {
+      window.localStorage.setItem(recentKey, JSON.stringify(pushRecentTask(parseRecentTasks(window.localStorage.getItem(recentKey)), urlTaskId)))
+    } catch { /* 覚えられなくても、Ctrl+K では名前で探せる */ }
+  }, [initialDataLoaded, recentKey, urlTaskId])
 
   const handleExportClipboard = useCallback(async () => {
     const result = await window.api.markdownExport('clipboard')
@@ -1518,17 +1529,19 @@ export function App(): React.JSX.Element {
   }, [planDate, refreshSelectedPlan])
 
   const handleCarryOverPlan = useCallback(async (): Promise<void> => {
-    const previous = new Date(`${planDate}T00:00:00`)
-    previous.setDate(previous.getDate() - 1)
-    const previousKey = `${previous.getFullYear()}-${String(previous.getMonth() + 1).padStart(2, '0')}-${String(previous.getDate()).padStart(2, '0')}`
-    const previousItems = await window.api.dailyPlanGetByDate(previousKey)
-    const visiblePreviousItems = scopeLens === 'personal'
-      ? previousItems
-      : previousItems.filter((item) => !hiddenPrivateTodoIds.has(item.todo_id))
+    // 前日ではなく、直前に予定のあった日から繰り越す（月曜なら金曜。休みの日を挟んでも拾えるように）
+    const previousDay = await findPreviousPlannedDay(planDate, async (dateKey) => {
+      const items = await window.api.dailyPlanGetByDate(dateKey)
+      return scopeLens === 'personal' ? items : items.filter((item) => !hiddenPrivateTodoIds.has(item.todo_id))
+    })
+    if (!previousDay) {
+      showToast(`直近${CARRY_OVER_LOOKBACK_DAYS}日に予定がないため、繰り越すものはありません`)
+      return
+    }
     // 同じタスクの複数配置に対応するため、タスク単位ではなく「タスク×開始時刻」単位で重複を判定する
     const planKey = (item: DailyPlanItem): string => `${item.todo_id}|${item.scheduled_start ?? ''}`
     const existingKeys = new Set(lensSelectedPlanItems.map(planKey))
-    const carry = visiblePreviousItems.filter((item) => item.status !== 'done' && item.status !== 'on_hold' && !existingKeys.has(planKey(item)))
+    const carry = previousDay.items.filter((item) => item.status !== 'done' && item.status !== 'on_hold' && item.status !== 'archived' && !existingKeys.has(planKey(item)))
     for (const item of carry) {
       await window.api.dailyPlanAdd(planDate, item.todo_id, {
         allowDuplicate: true,
@@ -1538,7 +1551,8 @@ export function App(): React.JSX.Element {
       })
     }
     await refreshSelectedPlan()
-    showToast(carry.length > 0 ? `${carry.length}件を前日から繰り越しました` : '繰り越す未完了タスクはありません')
+    const from = `${formatShortDate(previousDay.dateKey)}（${'日月火水木金土'[parseDateOnly(previousDay.dateKey).getDay()]}）`
+    showToast(carry.length > 0 ? `${from}の予定から${carry.length}件を繰り越しました` : `${from}の予定に、繰り越す未完了はありません`)
   }, [hiddenPrivateTodoIds, lensSelectedPlanItems, planDate, refreshSelectedPlan, scopeLens, showToast])
 
   const standaloneSortOptions: { key: SortField; label: string }[] = [
@@ -1715,7 +1729,6 @@ export function App(): React.JSX.Element {
   const showRightPlanRail = planRailVisible && sidePanelAvailable
   // Ctrl+K のパレットの項目（画面・操作）
   const paletteViews: { view: CenterView; label: string; keywords: string }[] = [
-    { view: 'overview', label: '概要', keywords: 'overview ダッシュボード' },
     { view: 'gantt', label: 'ガント', keywords: 'gantt チャート 日程' },
     { view: 'kanban', label: 'カンバン', keywords: 'kanban ボード' },
     ...(multiUser ? [{ view: 'team' as const, label: 'チーム', keywords: 'team メンバー 計測中' }] : []),
@@ -1723,17 +1736,68 @@ export function App(): React.JSX.Element {
     { view: 'report', label: '報告', keywords: 'report 定例' },
     { view: 'plan', label: '計画', keywords: 'plan 予定 時間割' },
     { view: 'todo', label: 'ToDo', keywords: 'todo リスト チェック' },
-    { view: 'log', label: '記録', keywords: 'log 作業時間' }
+    { view: 'log', label: '記録', keywords: 'log 作業時間' },
+    { view: 'overview', label: '概要', keywords: 'overview ダッシュボード' }
   ]
   // いちばん新しい「元に戻す」などの操作つきの知らせ（キーボードで知らせまで行かなくても、Ctrl+K から押せるように）
   const latestActionToast = [...toasts].reverse().find((toast) => toast.actionLabel && toast.onAction)
+  // 詳細に出ているタスクの操作は、Ctrl+K の先頭に出す（↓を1、2回押せば完了や計測に届く）。
+  // すぐ Enter を押しても何も変わらないよう、いちばん上は「進捗ログを書く」にする。
+  // 詳細を閉じた後も最後のタスクを覚えているので、そのときは「操作」の中に出す
+  const taskDetailShown = urlTaskId !== null
+  const taskCommandGroup: PaletteCommand['group'] = taskDetailShown ? '開いているタスク' : '操作'
+  const taskCommands: PaletteCommand[] = selectedTodo && selectedTodo.status !== 'archived' ? [
+    {
+      key: 'task-log', group: taskCommandGroup, label: `「${selectedTodo.title}」の進捗ログを書く`, keywords: '進捗 ログ 報告 書く',
+      run: () => {
+        if (activeView !== 'detail' && !(activeView === 'gantt' && ganttSidePanelMode === 'detail')) setActiveView('detail')
+        window.setTimeout(() => window.dispatchEvent(new CustomEvent(FOCUS_PROGRESS_LOG_EVENT)), 0)
+      }
+    },
+    {
+      key: 'task-done', group: taskCommandGroup,
+      label: selectedTodo.status === 'done' ? `「${selectedTodo.title}」の完了を取り消す` : `「${selectedTodo.title}」を完了にする`,
+      keywords: '完了 done 終わり',
+      run: () => void handleToggleDone(selectedTodo)
+    },
+    {
+      key: 'task-timer', group: taskCommandGroup,
+      label: runningTodoId === selectedTodo.id ? `「${selectedTodo.title}」の計測を止める` : `「${selectedTodo.title}」の計測を始める`,
+      keywords: '計測 タイマー timer 開始 停止',
+      run: () => { if (runningTodoId === selectedTodo.id) stopFromToolbar(); else void start(selectedTodo.id) }
+    },
+    ...(selectedTodo.due_date && selectedTodo.status !== 'done' ? [{
+      key: 'task-due-1', group: taskCommandGroup, label: `「${selectedTodo.title}」の期限を1日延ばす（${formatShortDate(selectedTodo.due_date)} → ${formatShortDate(shiftDateKey(selectedTodo.due_date, 1))}）`,
+      keywords: '期限 延期 延ばす due',
+      run: () => {
+        const id = selectedTodo.id
+        const before = selectedTodo.due_date!.slice(0, 10)
+        const next = shiftDateKey(before, 1)
+        void handleUpdate(id, { due_date: next }).then(
+          () => showToast(`期限を${formatShortDate(next)}にしました`, 'success', {
+            label: '元に戻す',
+            run: () => void handleUpdate(id, { due_date: before }).then(() => showToast('期限を元に戻しました'), (error) => showToast(error instanceof Error ? error.message : '元に戻せませんでした', 'error'))
+          }),
+          (error) => showToast(error instanceof Error ? error.message : '期限を変えられませんでした', 'error')
+        )
+      }
+    }] : []),
+    {
+      key: 'task-focus', group: taskCommandGroup, label: `「${selectedTodo.title}」の詳細へ移る`, keywords: '詳細 移動 フォーカス',
+      run: () => {
+        if (activeView !== 'detail' && !(activeView === 'gantt' && ganttSidePanelMode === 'detail')) setActiveView('detail')
+        window.setTimeout(requestTaskDetailFocus, 30)
+      }
+    }
+  ] : []
   const paletteCommands: PaletteCommand[] = [
     ...(latestActionToast ? [{
-      key: `toast:${latestActionToast.id}`, group: '操作' as const,
+      key: `toast:${latestActionToast.id}`, group: '直前の操作' as const,
       label: `${latestActionToast.actionLabel}（${latestActionToast.message}）`,
       keywords: '元に戻す 取り消し undo',
       run: () => { latestActionToast.onAction?.(); removeToast(latestActionToast.id) }
     }] : []),
+    ...(taskDetailShown ? taskCommands : []),
     // 画面を開いたら、フォーカスもその画面（本文）へ移す（パレットを開く前の場所に戻ると、続けて Tab で新しい画面に入れない）
     ...paletteViews.map(({ view, label, keywords }) => ({
       key: `view:${view}`, group: '画面' as const, label: `${label}を開く`, keywords,
@@ -1763,51 +1827,7 @@ export function App(): React.JSX.Element {
         window.setTimeout(() => window.dispatchEvent(new CustomEvent<GanttViewRequest>(GANTT_VIEW_EVENT, { detail: item.request })), 30)
       }
     })),
-    // 開いているタスクへの操作（キーボードだけで「開く→進捗ログ→完了」まで進められるように）
-    ...(selectedTodo && selectedTodo.status !== 'archived' ? [
-      {
-        key: 'task-focus', group: '操作' as const, label: `「${selectedTodo.title}」の詳細へ移る`, keywords: '詳細 移動 フォーカス',
-        run: () => {
-          if (activeView !== 'detail' && !(activeView === 'gantt' && ganttSidePanelMode === 'detail')) setActiveView('detail')
-          window.setTimeout(requestTaskDetailFocus, 30)
-        }
-      },
-      {
-        key: 'task-log', group: '操作' as const, label: `「${selectedTodo.title}」の進捗ログを書く`, keywords: '進捗 ログ 報告 書く',
-        run: () => {
-          if (activeView !== 'detail' && !(activeView === 'gantt' && ganttSidePanelMode === 'detail')) setActiveView('detail')
-          window.setTimeout(() => window.dispatchEvent(new CustomEvent(FOCUS_PROGRESS_LOG_EVENT)), 0)
-        }
-      },
-      {
-        key: 'task-done', group: '操作' as const,
-        label: selectedTodo.status === 'done' ? `「${selectedTodo.title}」の完了を取り消す` : `「${selectedTodo.title}」を完了にする`,
-        keywords: '完了 done 終わり',
-        run: () => void handleToggleDone(selectedTodo)
-      },
-      {
-        key: 'task-timer', group: '操作' as const,
-        label: runningTodoId === selectedTodo.id ? `「${selectedTodo.title}」の計測を止める` : `「${selectedTodo.title}」の計測を始める`,
-        keywords: '計測 タイマー timer 開始 停止',
-        run: () => { if (runningTodoId === selectedTodo.id) stopFromToolbar(); else void start(selectedTodo.id) }
-      },
-      ...(selectedTodo.due_date && selectedTodo.status !== 'done' ? [{
-        key: 'task-due-1', group: '操作' as const, label: `「${selectedTodo.title}」の期限を1日延ばす（${formatShortDate(selectedTodo.due_date)} → ${formatShortDate(shiftDateKey(selectedTodo.due_date, 1))}）`,
-        keywords: '期限 延期 延ばす due',
-        run: () => {
-          const id = selectedTodo.id
-          const before = selectedTodo.due_date!.slice(0, 10)
-          const next = shiftDateKey(before, 1)
-          void handleUpdate(id, { due_date: next }).then(
-            () => showToast(`期限を${formatShortDate(next)}にしました`, 'success', {
-              label: '元に戻す',
-              run: () => void handleUpdate(id, { due_date: before }).then(() => showToast('期限を元に戻しました'), (error) => showToast(error instanceof Error ? error.message : '元に戻せませんでした', 'error'))
-            }),
-            (error) => showToast(error instanceof Error ? error.message : '期限を変えられませんでした', 'error')
-          )
-        }
-      }] : [])
-    ] : []),
+    ...(taskDetailShown ? [] : taskCommands),
     ...(currentUser ? [{ key: 'mine', group: '操作' as const, label: '自分の担当だけを表示', keywords: '担当 絞り込み 自分', run: () => setSelectedAssigneeId(currentUser.id) }] : []),
     { key: 'clear-filters', group: '操作', label: '一覧の絞り込みを解除', keywords: '絞り込み 解除 全員', run: clearListFilters },
     { key: 'pane-category', group: '操作', label: categoryPaneVisible ? 'カテゴリ一覧を隠す' : 'カテゴリ一覧を表示', keywords: 'パネル 表示', run: () => togglePane('category') },
@@ -2361,6 +2381,8 @@ export function App(): React.JSX.Element {
         <CommandPalette
           commands={paletteCommands}
           todos={lensTodos}
+          recentTasksKey={recentKey}
+          openTodoId={urlTaskId}
           onOpenTodo={(id) => {
             openTodoDetail(id)
             // パレットを閉じてフォーカスが元の場所に戻ったあとで、詳細の題名へ移す

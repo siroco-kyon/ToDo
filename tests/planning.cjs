@@ -56,4 +56,35 @@ assert.equal(next.sections[2].lines.length, 0)
 assert.equal(meetingChanges(snapshot, []).sections.flatMap(section => section.lines).length, 0)
 assert.notEqual(meetingKey('one', ['A']), meetingKey('two', ['A']))
 assert.notEqual(meetingKey('one', ['A']), meetingKey('one', ['B']))
-console.log('Plan suggestions and meeting change checks passed')
+
+// Ctrl+K の「最近開いたタスク」: 新しい順、重複なし、10件まで。壊れた値は空にする
+const { parseRecentTasks, pushRecentTask, recentTasksKey } = load('recentTasks')
+assert.deepEqual(Array.from(pushRecentTask(['a', 'b', 'c'], 'c')), ['c', 'a', 'b'])
+assert.equal(pushRecentTask(Array.from({ length: 10 }, (_, i) => String(i)), 'new').length, 10)
+assert.deepEqual(Array.from(parseRecentTasks('{')), [])
+assert.deepEqual(Array.from(parseRecentTasks('["a",1,"b"]')), ['a', 'b'])
+assert.notEqual(recentTasksKey('one'), recentTasksKey(null))
+
+// 以前の既定のフォントは今の既定に読み替え、自分で選んだフォントは変えない。最初の描画で使う index.html も同じ値
+const { FONT_FAMILY_DEFAULT, FONT_PRESETS, resolveFontFamily } = load('fontSettings')
+assert.equal(resolveFontFamily("-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"), FONT_FAMILY_DEFAULT)
+assert.equal(resolveFontFamily(null), FONT_FAMILY_DEFAULT)
+for (const preset of FONT_PRESETS) assert.equal(resolveFontFamily(preset.value), preset.value)
+for (const file of ['../src/renderer/index.html', '../web/index.html']) {
+  assert.ok(require('node:fs').readFileSync(path.join(__dirname, file), 'utf8').includes(`--font-family: ${FONT_FAMILY_DEFAULT};`), file)
+}
+
+// 計画の繰り越しは、直前に予定のあった日から。月曜なら金曜、14日より前は見ない
+const { findPreviousPlannedDay } = load('planCarryOver')
+const previousDayOf = async (from, planned) => {
+  const asked = []
+  const found = await findPreviousPlannedDay(from, async (key) => { asked.push(key); return planned.includes(key) ? [key] : [] })
+  return { day: found && found.dateKey, asked: asked.length }
+}
+void (async () => {
+  assert.deepEqual(await previousDayOf('2026-12-21', ['2026-12-18', '2026-12-17']), { day: '2026-12-18', asked: 3 })
+  assert.deepEqual(await previousDayOf('2026-12-22', ['2026-12-21', '2026-12-18']), { day: '2026-12-21', asked: 1 })
+  assert.deepEqual(await previousDayOf('2027-01-08', ['2026-12-25']), { day: '2026-12-25', asked: 14 })
+  assert.deepEqual(await previousDayOf('2027-01-09', ['2026-12-25']), { day: null, asked: 14 })
+  console.log('Plan suggestions, meeting changes, recent tasks, font default and carry-over checks passed')
+})().catch((error) => { console.error(error); process.exit(1) })

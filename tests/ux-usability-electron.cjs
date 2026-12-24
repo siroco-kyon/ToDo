@@ -247,6 +247,29 @@ async function runElectron() {
     await js('document.querySelector("[role=dialog] button[type=submit]").click();void 0')
     await until('document.getElementById("quick-add-input").getAttribute("aria-invalid")==="true"&&Boolean(document.getElementById("quick-add-title-error"))','Empty title explained')
     await js('document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));void 0')
+    // Ctrl+K: 開いているタスクの操作が先頭。詳細を閉じた後は、最近開いたタスクが先頭
+    const openPalette = async () => {
+      await js('document.dispatchEvent(new KeyboardEvent("keydown",{key:"k",ctrlKey:true,bubbles:true}));void 0')
+      await until('document.querySelectorAll("#hakobi-command-palette-list [role=option]").length>5','Command palette')
+      return js('Array.from(document.querySelectorAll("#hakobi-command-palette-list [role=option]")).map(e=>e.firstElementChild.textContent)')
+    }
+    await main.loadURL(fixture.origin+'/?view=detail&task='+task.id)
+    await until('Array.from(document.querySelectorAll("h2")).some(e=>e.textContent==="UX保存済み")','Detail for palette')
+    const taskPalette = await openPalette()
+    assert.deepEqual(taskPalette.slice(0,3),['「UX保存済み」の進捗ログを書く','「UX保存済み」を完了にする','「UX保存済み」の計測を始める'],'Open task actions come first')
+    assert.ok(taskPalette.indexOf('概要を開く')>taskPalette.indexOf('記録を開く'),'Overview is the last screen')
+    await main.loadURL(fixture.origin+'/?view=kanban')
+    await until('Boolean(document.querySelector("button[aria-label=未着手にタスクを追加]"))','Kanban for palette')
+    assert.equal((await openPalette())[0],'UX保存済み','Recently opened task comes first elsewhere')
+    // 計画の繰り越しは、前日ではなく直前に予定のあった日から（月曜→金曜）。アーカイブしたタスクは持ってこない
+    await js('(async()=>{const me=(await window.api.authGetCurrentUser()).id;for(const title of ["UX金曜の残り","UX片づけた仕事"]){const t=await window.api.todoCreate({title,assignee_id:me});await window.api.dailyPlanAdd("2030-03-01",t.id);if(title==="UX片づけた仕事")await window.api.todoArchive(t.id)}})()')
+    await main.loadURL(fixture.origin+'/?view=plan')
+    await until('Boolean(document.querySelector("input[aria-label=計画の日付]"))','Plan date')
+    await js('(()=>{const i=document.querySelector("input[aria-label=計画の日付]");Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(i,"2030-03-04");i.dispatchEvent(new Event("input",{bubbles:true}));i.dispatchEvent(new Event("change",{bubbles:true}))})()')
+    await until('document.querySelector("input[aria-label=計画の日付]")?.value==="2030-03-04"&&!document.querySelector("main [aria-busy=true]")','Monday plan')
+    await click('前回の未完了を繰り越す')
+    await until('Array.from(document.querySelectorAll("[data-toast]")).some(t=>t.textContent.includes("2030/3/1（金）の予定から1件を繰り越しました"))','Carry over from Friday')
+    assert.deepEqual(await js('window.api.dailyPlanGetByDate("2030-03-04").then(items=>items.map(i=>i.title))'),['UX金曜の残り'])
     // 月・年表示でも時間軸がガントの幅いっぱいに並ぶ／Ctrl+K から表示を切り替えられる／表示設定は Esc で閉じる
     await main.loadURL(fixture.origin+'/?view=gantt')
     await until('Array.from(document.querySelectorAll("button")).some(b=>b.textContent==="表示設定")','Gantt ready for scale')
