@@ -172,7 +172,9 @@ async function run() {
   assert.equal(timer.isResizable(), true, 'native timer window must be manually resizable')
   assert.deepEqual(timer.getSize(), [360, 250])
   assert.deepEqual(timer.getMinimumSize(), [320, 240])
-  await assert.rejects(() => main.webContents.executeJavaScript('window.desktop.resizeTimer(true)'), /不正/)
+  const reason = await main.webContents.executeJavaScript('window.desktop.resizeTimer(true).catch((error) => error.message)')
+  assert.match(reason, /不正/)
+  assert.doesNotMatch(reason, /remote method|Error:/, 'the page shows this text as it is')
   await assert.rejects(() => timer.webContents.executeJavaScript('window.desktop.resizeTimer("true")'), /不正/)
   const savedConfig = () => JSON.parse(fs.readFileSync(path.join(temporary, 'user-data', 'hakobi-desktop.json'), 'utf8'))
   const savedSize = (mode, width, height) => {

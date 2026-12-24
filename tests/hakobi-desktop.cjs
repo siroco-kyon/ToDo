@@ -51,6 +51,7 @@ function makeHarness(code, options = {}) {
     dialogs: [], dialogResponses: [], deferredLoads: new Map(), timers: new Map(), nextTimer: 1, intervals: [], idleSeconds: 0,
     blockedShortcuts: new Set(), invalidShortcuts: new Set(), shortcutRegistrations: 0,
     notifications: [], notificationsSupported: true, badgeCounts: [], userTasks: [], jumpLists: [], removedJumpItems: [],
+    loginItem: false, loginItemCalls: [], loginItemBlocked: false,
     workArea: options.workArea ?? { x: 0, y: 0, width: 1920, height: 1080 },
     response: options.health ?? { ok: true, desktopProtocol: 1, webReady: true }
   }
@@ -161,11 +162,16 @@ function makeHarness(code, options = {}) {
   harness.electron = {
     app: {
       getPath: () => userData, isQuitting: false, isPackaged: true, getAppPath: () => root, getVersion: () => '1.0.5',
-      quit: () => harness.quits++, relaunch: () => harness.relaunches++,
+      quit: () => harness.quits++, relaunch: (options) => { harness.relaunches++; harness.relaunchArgs = options?.args },
       setBadgeCount: (count) => { harness.badgeCounts.push(count); return true },
       setUserTasks: (tasks) => { harness.userTasks.push(tasks); return true },
       setJumpList: (categories) => { harness.jumpLists.push(categories); return 'ok' },
-      getJumpListSettings: () => ({ minItems: 10, removedItems: harness.removedJumpItems })
+      getJumpListSettings: () => ({ minItems: 10, removedItems: harness.removedJumpItems }),
+      setLoginItemSettings: (settings) => {
+        harness.loginItemCalls.push(settings)
+        if (!harness.loginItemBlocked) harness.loginItem = settings.openAtLogin
+      },
+      getLoginItemSettings: (query) => { harness.loginItemQuery = query; return { executableWillLaunchAtLogin: harness.loginItem } }
     },
     BrowserWindow: Window, Tray: MockTray, Notification: MockNotification,
     ipcMain: { handle: (channel, handler) => harness.handlers.set(channel, handler) },
@@ -206,7 +212,7 @@ function makeHarness(code, options = {}) {
       harness.requests.push({ url, init })
       const health = typeof harness.response === 'function' ? await harness.response() : harness.response
       if (health instanceof Error) throw health
-      return { ok: true, status: 200, json: async () => health }
+      return { ok: true, status: 200, json: typeof health === 'function' ? health : async () => health }
     } }
   }
   const module = { exports: {} }
@@ -216,8 +222,8 @@ function makeHarness(code, options = {}) {
   }
   const context = vm.createContext({
     __hakobiHarness: harness, module, exports: module.exports, require, __dirname: path.join(root, 'out/main'),
-    Buffer, URL, AbortController, console, Date: options.clock ? HarnessDate : Date,
-    process: { env: {}, platform: options.platform, execPath: 'C:\\Program Files\\HAKOBI\\HAKOBI.exe' },
+    Buffer, URL, URLSearchParams, AbortController, console, Date: options.clock ? HarnessDate : Date,
+    process: { env: {}, platform: options.platform, execPath: 'C:\\Program Files\\HAKOBI\\HAKOBI.exe', argv: options.argv ?? ['HAKOBI.exe'] },
     setTimeout: (callback, ms) => { const id = harness.nextTimer++; harness.timers.set(id, { callback, ms }); return id },
     clearTimeout: (id) => harness.timers.delete(id),
     setInterval: (callback, ms) => { harness.intervals.push({ callback, ms }); return harness.intervals.length }, clearInterval: () => {}
@@ -377,7 +383,7 @@ async function testNativeIntegration(code, profile) {
   assert.deepEqual(mac.badgeCounts, [2, 0])
   assert.doesNotMatch(tray.tooltip, /未読/)
 
-  for (const invalid of [{ recentTasks: 'task-a' }, { recentTasks: [{ id: '', title: 'x' }] }, { recentTasks: [{ id: 'a\nb', title: 'x' }] },
+  for (const invalid of [{ popupsPausedUntil: '15:30' }, { popupsPausedUntil: Infinity }, { recentTasks: 'task-a' }, { recentTasks: [{ id: '', title: 'x' }] }, { recentTasks: [{ id: 'a\nb', title: 'x' }] },
     { recentTasks: [{ id: 'a', title: 1 }] }, { recentTasks: [null] }, { recentTasks: Array.from({ length: 21 }, (_, index) => ({ id: `t${index}`, title: 'x' })) },
     { unreadCount: -1 }, { unreadCount: 1.5 }, { unreadCount: '3' }]) {
     assert.throws(() => mac.invoke('hakobi:state', macMain, { ...signedInState, ...invalid }), /不正/)
@@ -398,6 +404,7 @@ async function testNativeIntegration(code, profile) {
   assert.equal(toast.shown, true)
   assert.equal(toast.options.title, valid.title)
   assert.equal(toast.options.body, valid.body)
+  assert.equal(toast.options.silent, false)
   assert.equal(notifierMain.flashing, true, 'a visible but unfocused main window draws attention')
   notifierMain.emit('focus')
   assert.equal(notifierMain.flashing, false)
@@ -433,6 +440,10 @@ async function testNativeIntegration(code, profile) {
   await notifier.invoke('hakobi:notify', notifierMain, { ...valid, notificationId: 'note-4' })
   assert.equal(notifier.notifications.length, 1)
   notifier.notificationsSupported = true
+  await notifier.invoke('hakobi:preferences', notifierMain, { notificationSound: false })
+  await notifier.invoke('hakobi:notify', notifierMain, { ...valid, notificationId: 'note-5' })
+  assert.equal(notifier.notifications.at(-1).options.silent, true, 'the PC setting mutes OS notifications')
+  assert.equal(notifier.notifications.length, 2)
   notifier.controller.showConnectionSettings()
   await notifier.invoke('hakobi-launcher:connect', notifier.live('#hakobi-launcher'), { name: '営業チーム', url: 'http://team.local:4578' })
   await flush()
@@ -441,7 +452,7 @@ async function testNativeIntegration(code, profile) {
   await flush()
   assert.ok(!commandsOf(nextGroupMain).some((command) => command.type === 'open-notification'), 'a previous group notification must not open an ID on the new server')
   await notifier.invoke('hakobi:notify', nextGroupMain, valid)
-  assert.equal(notifier.notifications.length, 1, 'notifications wait for the new group sign-in')
+  assert.equal(notifier.notifications.length, 2, 'notifications wait for the new group sign-in')
 
   const burst = makeHarness(code, { saved })
   const burstMain = await signIn(burst, { unreadCount: 0 })
@@ -474,7 +485,7 @@ async function testNativeIntegration(code, profile) {
   assert.deepEqual(commandsOf(winMain).at(-1), { type: 'quick-add' })
   winMain.thumbar[1].click()
   await flush()
-  const winProgress = win.live('#hakobi-progress')
+  const winProgress = win.live('#hakobi-progress?write=progress')
   assert.ok(winProgress)
   assert.equal(winProgress.overlay.description, '未読の通知 3件', 'a newly shown window gets the current badge')
   await win.invoke('hakobi:state', winMain, { ...signedInState, taskId: 'task-c', taskTitle: '実装', startTime: new Date().toISOString(), recentTasks, unreadCount: 12 })
@@ -520,13 +531,14 @@ async function testNativeIntegration(code, profile) {
   launching.controller.runLaunchAction('progress')
   await flush()
   const launchMain = launching.live()
-  assert.equal(launching.live('#hakobi-progress'), undefined, 'the action waits for sign-in')
+  const launchedProgress = () => launching.windows.find((window) => !window.destroyed && window.webContents.mainFrame.url.includes('#hakobi-progress'))
+  assert.equal(launchedProgress(), undefined, 'the action waits for sign-in')
   await launching.invoke('hakobi:state', launchMain, signedInState)
   await flush()
-  assert.ok(launching.live('#hakobi-progress'), 'a jump list action that started the app runs after sign-in')
-  launching.live('#hakobi-progress').destroy()
+  assert.ok(launchedProgress(), 'a jump list action that started the app runs after sign-in')
+  launchedProgress().destroy()
   await launching.invoke('hakobi:state', launchMain, { ...signedInState, online: false })
-  assert.equal(launching.live('#hakobi-progress'), undefined, 'a launch action runs once')
+  assert.equal(launchedProgress(), undefined, 'a launch action runs once')
   launching.controller.runLaunchAction('quick-add')
   await flush()
   assert.deepEqual(commandsOf(launchMain).at(-1), { type: 'quick-add' })
@@ -560,6 +572,182 @@ async function testNativeIntegration(code, profile) {
   for (const glyph of ['start', 'stop', 'progress', 'add']) assert.equal(pixel(glyphPixels(glyph), 0, 0)[3], 0, `${glyph} needs transparent corners`)
   assert.deepEqual(pixel(glyphPixels('stop'), 16, 16), [255, 255, 255, 255])
   console.log('PASS native integration: tray timer switching, unread badge, OS notifications, taskbar buttons, jump list and launch actions')
+}
+
+// The tray and the jump list open either side of the quick-write window, and the tray pauses OS notifications.
+async function testQuickWrites(code, profile) {
+  const harness = makeHarness(code, { platform: 'win32', saved: { mode: 'server', profile, preferences: { showTimer: false } } })
+  const state = { taskId: 'task-1', taskTitle: '設計', startTime: new Date().toISOString(), recentTasks: [], unreadCount: 0, features: ['away', 'pause-popups', 'tweet'] }
+  const mainWindow = await signIn(harness, state)
+  const tray = harness.trays[0]
+  const quick = () => harness.windows.find((window) => !window.destroyed && window.webContents.mainFrame.url.includes('#hakobi-progress'))
+  const target = () => { const { type, ...rest } = commandsOf(quick()).filter((command) => command.type === 'progress-target').at(-1); return rest }
+  menuItem(tray, 'つぶやく').click()
+  await flush()
+  assert.equal(new URL(quick().webContents.mainFrame.url).hash, '#hakobi-progress?write=tweet')
+  harness.shortcuts.get('CommandOrControl+Alt+P')()
+  assert.deepEqual(target(), { todoId: 'task-1' }, 'the shortcut leaves the choice of side to the window')
+  menuItem(tray, '進捗をすぐ書く').click()
+  assert.deepEqual(target(), { todoId: 'task-1', write: 'progress' })
+  harness.controller.runLaunchAction('tweet')
+  assert.deepEqual(target(), { write: 'tweet' })
+  await harness.invoke('hakobi:progress', mainWindow, 'task-9')
+  assert.deepEqual(target(), { todoId: 'task-9', write: 'progress' }, 'the timer opens the progress side of its task')
+  const jumpArgs = () => plain(harness.jumpLists.at(-1)).find((category) => category.type === 'tasks').items.map((item) => item.args)
+  assert.ok(jumpArgs().includes('--hakobi-action=tweet'))
+  assert.deepEqual(plain(harness.api.parseLaunchRequest(['--hakobi-action=tweet'])), { action: 'tweet' })
+
+  const before = Date.now()
+  menuItem(tray, 'ポップアップを1時間止める').click()
+  const pause = commandsOf(mainWindow).at(-1)
+  assert.equal(pause.type, 'pause-popups')
+  assert.ok(pause.until >= before + 3600000 && pause.until <= Date.now() + 3600000)
+  await harness.invoke('hakobi:state', mainWindow, { ...signedInState, ...state, popupsPausedUntil: new Date(2026, 11, 25, 15, 5).getTime() })
+  menuItem(tray, 'ポップアップを再開する（15:05まで停止中）').click()
+  assert.deepEqual(commandsOf(mainWindow).at(-1), { type: 'pause-popups', until: null })
+  await harness.invoke('hakobi:state', mainWindow, { ...signedInState, ...state, popupsPausedUntil: null })
+  assert.ok(labels(tray).includes('ポップアップを1時間止める'), 'the menu follows the end of the pause')
+  await harness.invoke('hakobi:preferences', mainWindow, { showNotifications: false })
+  assert.ok(!labels(tray).some((label) => label?.startsWith('ポップアップ')), 'there is nothing to pause while OS notifications are off')
+  await harness.invoke('hakobi:preferences', mainWindow, { showNotifications: true })
+  await harness.invoke('hakobi:state', mainWindow, { ...signedInState, ...state, features: ['away'] })
+  assert.ok(!labels(tray).some((label) => label === 'つぶやく' || label?.startsWith('ポップアップ')), 'an older Web UI cannot do either')
+  assert.ok(!jumpArgs().includes('--hakobi-action=tweet'))
+  console.log('PASS quick writes: both sides from the tray, the jump list, the timer and the shortcut; pause and resume of OS notifications')
+}
+
+// Starting with Windows: no window appears until the user opens one, and the connection is retried from the tray.
+async function testLoginStart(code, profile) {
+  const saved = { mode: 'server', profile, preferences: { showTimer: true } }
+  const start = async (options) => {
+    const harness = makeHarness(code, { platform: 'win32', saved, ...options })
+    harness.controller.start(true)
+    await flush()
+    return harness
+  }
+  const ready = { ok: true, desktopProtocol: 1, webReady: true }
+  const signedOut = { userId: null, taskId: null, taskTitle: '', startTime: null, online: false }
+
+  const quiet = await start()
+  assert.deepEqual(quiet.windows.map((window) => window.visible), [false], 'only the main window is loaded, without appearing')
+  await quiet.invoke('hakobi:state', quiet.live(), { ...signedInState, unreadCount: 0, recentTasks: [] })
+  await flush()
+  assert.equal(quiet.live().visible, false)
+  assert.equal(quiet.live('#hakobi-timer').visible, true, 'the timer window has its own setting')
+  assert.ok(labels(quiet.trays[0]).includes('タイマー停止中'))
+  quiet.trays[0].emit('click')
+  assert.equal(quiet.live().visible, true)
+  quiet.live().webContents.emit('render-process-gone')
+  await flush()
+  assert.equal(quiet.live('#hakobi-launcher').visible, true, 'after the user has opened HAKOBI, a failure is shown as usual')
+
+  // The usual morning after turning the PC off with the timer running: only the question appears.
+  const now = Date.now()
+  const lastInput = now - 14 * 3600000
+  const morning = makeHarness(code, { platform: 'win32', clock: () => now, saved: { ...saved, preferences: { showTimer: false } } })
+  fs.writeFileSync(path.join(morning.userData, 'hakobi-activity.json'), JSON.stringify({ userId: 'user-1', lastInput }))
+  morning.controller.start(true)
+  await flush()
+  await morning.invoke('hakobi:state', morning.live(), { ...signedInState, taskId: 'task-1', taskTitle: '設計',
+    startTime: new Date(lastInput - 3600000).toISOString(), features: ['away'] })
+  morning.fireInterval(15000)
+  await flush()
+  assert.equal(morning.live().visible, false)
+  assert.equal(morning.live('#hakobi-timer').visible, true)
+  assert.equal(plain(morning.invoke('hakobi:context', morning.live('#hakobi-timer'))).away.from, lastInput)
+
+  const waiting = await start({ health: new Error('net::ERR_INTERNET_DISCONNECTED') })
+  assert.equal(waiting.windows.length, 0)
+  assert.match(waiting.trays[0].tooltip, /サーバーにつながるのを待っています$/)
+  assert.ok(!labels(waiting.trays[0]).includes('追加機能にはサーバーの更新が必要です'))
+  waiting.fireTimeout(60000)
+  await flush()
+  assert.equal(waiting.requests.length, 2)
+  waiting.response = ready
+  waiting.failLoad = true
+  waiting.fireTimeout(60000)
+  await flush()
+  assert.equal(waiting.windows.filter((window) => !window.destroyed).length, 0, 'a page that cannot be loaded is retried, too')
+  waiting.failLoad = false
+  waiting.fireTimeout(60000)
+  await flush()
+  assert.equal(waiting.live().visible, false)
+  assert.equal(waiting.trays.length, 1)
+  await waiting.invoke('hakobi:state', waiting.live(), signedOut)
+  assert.equal(waiting.live().visible, true, 'an expired sign-in shows the login page, because nothing arrives without it')
+
+  const opened = await start({ health: new Error('net::ERR_CONNECTION_REFUSED') })
+  opened.trays[0].emit('click')
+  await flush()
+  const launcher = opened.live('#hakobi-launcher')
+  assert.equal(launcher.visible, true)
+  assert.equal(opened.requests.length, 2, 'opening the tray tries again at once')
+  assert.match(opened.invoke('hakobi-launcher:state', launcher).message, /サーバーに接続できません/)
+  opened.fireTimeout(60000)
+  await flush()
+  assert.equal(opened.requests.length, 2, 'the open connection screen leaves retrying to the user')
+  launcher.close()
+  await flush()
+  assert.equal(opened.quits, 0, 'closing the connection screen goes back to waiting')
+  opened.response = ready
+  opened.fireTimeout(60000)
+  await flush()
+  assert.equal(opened.live().visible, false)
+  opened.controller.reveal()
+  assert.equal(opened.live().visible, true)
+
+  const manual = makeHarness(code, { platform: 'win32', saved, health: new Error('offline') })
+  manual.controller.start()
+  await flush()
+  manual.live('#hakobi-launcher').close()
+  assert.equal(manual.quits, 1, 'a normal start still ends with its connection screen')
+  assert.equal(manual.trays.length, 0)
+  const personal = makeHarness(code, { platform: 'win32', legacy: true })
+  personal.controller.start(true)
+  assert.equal(personal.localStarts, 1)
+
+  // Choosing the personal mode while waiting: no team tray stays behind, and the setting it cannot show is turned off.
+  const switched = await start({ health: new Error('offline'), argv: ['HAKOBI.exe', '--hakobi-login', '--hakobi-action=timer-stop', '--other'] })
+  switched.loginItem = true
+  switched.trays[0].emit('click')
+  await flush()
+  switched.invoke('hakobi-launcher:local', switched.live('#hakobi-launcher'))
+  assert.equal(switched.loginItem, false)
+  assert.equal(switched.relaunches, 1)
+  assert.equal(switched.localStarts, 0)
+  assert.deepEqual(plain(switched.relaunchArgs), ['--other'], 'the next start shows its window and repeats no jump list action')
+  const blocked = await start({ health: new Error('offline') })
+  Object.assign(blocked, { loginItem: true, loginItemBlocked: true })
+  blocked.trays[0].emit('click')
+  await flush()
+  blocked.invoke('hakobi-launcher:local', blocked.live('#hakobi-launcher'))
+  assert.equal(blocked.relaunches, 1, 'a setting that cannot be changed does not stop the switch')
+
+  // Windows keeps the setting, and Task Manager can change it too.
+  const settings = makeHarness(code, { platform: 'win32', saved })
+  const mainWindow = await signIn(settings)
+  const current = () => plain(settings.invoke('hakobi:context', mainWindow)).preferences.launchAtLogin
+  assert.equal(current(), false)
+  assert.equal(plain(await settings.invoke('hakobi:preferences', mainWindow, { launchAtLogin: true })).launchAtLogin, true)
+  // Without the quotes, Electron reads "C:\\Program" and takes any other app in that folder for HAKOBI.
+  const entry = { path: '"C:\\Program Files\\HAKOBI\\HAKOBI.exe"', args: ['--hakobi-login'] }
+  assert.deepEqual(plain(settings.loginItemCalls), [{ openAtLogin: true, ...entry }])
+  assert.deepEqual(plain(settings.loginItemQuery), entry)
+  assert.equal(commandsOf(mainWindow).at(-1).preferences.launchAtLogin, true)
+  await settings.invoke('hakobi:preferences', mainWindow, { alwaysOnTop: false })
+  assert.equal(settings.loginItemCalls.length, 1)
+  assert.equal('launchAtLogin' in settings.readSaved().preferences, false)
+  settings.loginItem = false
+  assert.equal(current(), false)
+  settings.loginItemBlocked = true
+  assert.throws(() => settings.invoke('hakobi:preferences', mainWindow, { launchAtLogin: true }), /スタートアップ/)
+  assert.throws(() => settings.invoke('hakobi:preferences', mainWindow, { launchAtLogin: 'yes' }), /不正/)
+  const mac = makeHarness(code, { platform: 'darwin', saved })
+  const macMain = await signIn(mac)
+  assert.equal(plain(mac.invoke('hakobi:context', macMain)).preferences.launchAtLogin, undefined)
+  assert.throws(() => mac.invoke('hakobi:preferences', macMain, { launchAtLogin: true }), /変えられません/)
+  assert.deepEqual(mac.loginItemCalls, [])
+  console.log('PASS login start: hidden windows, retries from the tray, expired sign-in, connection screen, and the Windows setting')
 }
 
 // Time without input while the timer runs: asked once the user is back, in the timer window only.
@@ -836,6 +1024,8 @@ async function main() {
   await testTimerSizing(code, profile)
   await testNativeIntegration(code, profile)
   await testAway(code, profile)
+  await testQuickWrites(code, profile)
+  await testLoginStart(code, profile)
 
   const saved = makeHarness(code, { saved: { mode: 'server', profile, preferences: { showTimer: true } } })
   saved.controller.start()
@@ -886,7 +1076,7 @@ async function main() {
   saved.sessions.get(timer.settings.webPreferences.partition).permissionRequest(null, 'camera', (value) => { permissionGranted = value })
   assert.equal(permissionGranted, false)
   await saved.invoke('hakobi:progress', mainWindow, 'task-1')
-  const progressWindow = saved.live('#hakobi-progress?todo=task-1')
+  const progressWindow = saved.live('#hakobi-progress?todo=task-1&write=progress')
   assert.ok(progressWindow)
   await saved.invoke('hakobi:progress', mainWindow, 'task-2')
   assert.equal(progressWindow.loads.length, 1, 'reopening progress must preserve the document and its in-flight submission')
@@ -983,7 +1173,20 @@ async function main() {
   assert.equal(await connect(unavailable), undefined)
   const failedState = unavailable.invoke('hakobi-launcher:state', unavailable.live('#hakobi-launcher'))
   assert.equal(failedState.connecting, false)
-  assert.match(failedState.message, /LAN|接続できません/)
+  assert.match(failedState.message, /サーバーに接続できません。LAN接続/, 'the reason must say what to check instead of an error code')
+  for (const body of [async () => { throw new SyntaxError("Unexpected token '<'") }, async () => null]) {
+    const another = makeHarness(code, { health: () => body })
+    assert.equal(await connect(another), undefined)
+    assert.match(another.invoke('hakobi-launcher:state', another.live('#hakobi-launcher')).message, /HAKOBIのサーバーではありません/)
+  }
+  let breakOff
+  const stalled = makeHarness(code, { health: () => () => new Promise((_resolve, reject) => { breakOff = reject }) })
+  const connecting = connect(stalled)
+  await flush()
+  stalled.fireTimeout(12000)
+  breakOff(new Error('The operation was aborted'))
+  assert.equal(await connecting, undefined)
+  assert.match(stalled.invoke('hakobi-launcher:state', stalled.live('#hakobi-launcher')).message, /サーバーに接続できません。LAN接続/)
   assert.equal(unavailable.localStarts, 0)
 
   const missingPage = makeHarness(code)
@@ -996,7 +1199,7 @@ async function main() {
   await loadingProgress.invoke('hakobi:state', loadingProgressMain, { userId: 'user-1', taskId: null, taskTitle: '', startTime: null, online: true })
   loadingProgress.deferRemoteLoad = true
   await loadingProgress.invoke('hakobi:progress', loadingProgressMain, 'task-a')
-  const pendingProgress = loadingProgress.live('#hakobi-progress?todo=task-a')
+  const pendingProgress = loadingProgress.live('#hakobi-progress?todo=task-a&write=progress')
   await loadingProgress.invoke('hakobi:progress', loadingProgressMain, 'task-b')
   await loadingProgress.invoke('hakobi:progress', loadingProgressMain, 'task-c')
   assert.equal(pendingProgress.webContents.sent.length, 0, 'a target must wait until the bridge listener can exist')
@@ -1013,14 +1216,14 @@ async function main() {
     auxiliary.failLoad = (url) => new URL(url).hash.split('?')[0] === hash
     await auxiliary.invoke(channel, auxiliaryMain, ...(todoId ? [todoId] : []))
     await flush()
-    const failed = auxiliary.live(hash + (todoId ? `?todo=${todoId}` : ''))
+    const failed = auxiliary.live(hash + (todoId ? `?todo=${todoId}&write=progress` : ''))
     assert.ok(failed)
     assert.equal(failed.visible, false, 'a failed auxiliary page must not remain visible as a blank window')
     assert.match(auxiliary.dialogs.at(-1).message, /開けません/)
     auxiliary.failLoad = false
     await auxiliary.invoke(channel, auxiliaryMain, ...(todoId ? [todoId] : []))
     await flush()
-    const recovered = auxiliary.live(hash + (todoId ? `?todo=${todoId}` : ''))
+    const recovered = auxiliary.live(hash + (todoId ? `?todo=${todoId}&write=progress` : ''))
     assert.ok(failed.destroyed)
     assert.notEqual(recovered, failed)
     assert.equal(recovered.visible, true, 'reopening an auxiliary page must perform a new successful load')

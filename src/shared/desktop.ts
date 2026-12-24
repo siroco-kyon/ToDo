@@ -9,8 +9,12 @@ export interface DesktopPreferences {
   globalShortcutProgress: string
   /** Show team notifications as OS notifications. */
   showNotifications: boolean
+  /** OS notifications make their sound. */
+  notificationSound: boolean
   /** Ask about time without input this long (minutes) while the timer runs. 0 never asks. */
   idleMinutes: number
+  /** Start with Windows and wait in the tray. Windows keeps the value, so it is missing where it cannot be set. */
+  launchAtLogin?: boolean
 }
 
 export interface ConnectionProfile {
@@ -53,8 +57,10 @@ export interface DesktopState {
   recentTasks?: DesktopTaskShortcut[]
   /** Unread team notifications for the tray and taskbar badge. Older Web UIs omit it. */
   unreadCount?: number
-  /** What the hosted UI and its server can handle ('away'). Older Web UIs omit it, so the app does not ask what they cannot show or save. */
+  /** What the hosted UI and its server can handle ('away', 'pause-popups', 'tweet'). Older Web UIs omit it, so the app does not offer it. */
   features?: string[]
+  /** OS notifications are paused until this time on this PC's clock, in milliseconds. */
+  popupsPausedUntil?: number | null
 }
 
 export const DESKTOP_RECENT_TASK_LIMIT = 5
@@ -71,16 +77,21 @@ export interface DesktopNotification {
   body: string
 }
 
+/** The two sides of the quick-write window. */
+export type QuickWriteMode = 'progress' | 'tweet'
+
 export type DesktopCommand =
   | { type: 'quick-add' }
   | { type: 'export' }
   | { type: 'navigate'; todoId: string }
-  | { type: 'progress-target'; todoId: string }
+  /** Without write, the window was opened by its shortcut and keeps the side being written. */
+  | { type: 'progress-target'; todoId?: string; write?: QuickWriteMode }
   | { type: 'preferences'; preferences: DesktopPreferences }
   | { type: 'open-notification'; notificationId?: string }
   | { type: 'timer-start'; todoId: string }
   | { type: 'timer-stop' }
   | { type: 'away'; away: DesktopAway | null }
+  | { type: 'pause-popups'; until: number | null }
 
 /** Only this narrow bridge is exposed to the server-hosted UI. */
 export interface DesktopBridge {

@@ -36,7 +36,7 @@ export function applyWindowsTaskbarBranding(window: BrowserWindow): void {
  * 項目を選ぶと2つ目の HAKOBI が引数つきで起動し、動いている HAKOBI に操作を渡して終わる。
  */
 export type LaunchAction =
-  | 'quick-add' | 'progress' | 'timer'
+  | 'quick-add' | 'progress' | 'tweet' | 'timer'
   | 'main' | 'notifications' | 'timer-stop' | 'timer-start' | 'connection' | 'quit'
 
 export interface LaunchRequest {
@@ -52,6 +52,7 @@ const LAUNCH_ACTIONS: Record<LaunchAction, { title: string; description: string 
   notifications: { title: '通知を見る', description: '届いている通知を開きます' },
   'quick-add': { title: 'タスクを追加', description: 'HAKOBIにタスクを追加します' },
   progress: { title: '進捗をすぐ書く', description: '計測中のタスクの進捗を書きます' },
+  tweet: { title: 'つぶやく', description: 'タスクを選ばずにつぶやきます' },
   timer: { title: '右下タイマーを表示', description: '作業時間のタイマーを表示します' },
   'timer-stop': { title: '計測を停止', description: '計測中のタスクの作業時間を記録して止めます' },
   'timer-start': { title: '計測を開始', description: 'このタスクで作業時間の計測を始めます' },
@@ -99,6 +100,8 @@ export interface JumpListState {
   unread: number | null
   /** 進捗入力・右下タイマーを開けるか */
   ready: boolean
+  /** すぐ書く小さな画面で、つぶやけるか */
+  tweet: boolean
 }
 
 const JUMP_LIST_RECENT_LIMIT = 5
@@ -162,6 +165,7 @@ export function applyWindowsJumpList(state: JumpListState | false): void {
       item('quick-add', label('quick-add').title, label('quick-add').description),
       ...(state.ready ? [
         item('progress', label('progress').title, label('progress').description),
+        ...(state.tweet ? [item('tweet', label('tweet').title, label('tweet').description)] : []),
         item('timer', label('timer').title, label('timer').description)
       ] : []),
       item('connection', label('connection').title, label('connection').description),

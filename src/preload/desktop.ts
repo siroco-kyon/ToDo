@@ -1,21 +1,27 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { DesktopBridge, DesktopCommand } from '../shared/desktop'
 
+/** 失敗の文は、Electron が頭に付ける「Error invoking remote method '…': Error: 」を外して画面に渡す */
+const invoke = (channel: string, ...args: unknown[]): Promise<any> => ipcRenderer.invoke(channel, ...args).catch((error: unknown) => {
+  const message = error instanceof Error ? error.message : String(error)
+  throw new Error(message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, ''))
+})
+
 const bridge: DesktopBridge = {
-  getContext: () => ipcRenderer.invoke('hakobi:context'),
-  setPreferences: (patch) => ipcRenderer.invoke('hakobi:preferences', patch),
-  openMain: (todoId) => ipcRenderer.invoke('hakobi:main', todoId),
-  openTimer: () => ipcRenderer.invoke('hakobi:timer'),
-  openQuickProgress: (todoId) => ipcRenderer.invoke('hakobi:progress', todoId),
-  openGantt: () => ipcRenderer.invoke('hakobi:gantt'),
-  openReport: () => ipcRenderer.invoke('hakobi:report'),
-  openConnectionSettings: () => ipcRenderer.invoke('hakobi:connection'),
-  hideWindow: () => ipcRenderer.invoke('hakobi:hide'),
-  resizeTimer: (compact) => ipcRenderer.invoke('hakobi:resize-timer', compact),
-  publishState: (state) => ipcRenderer.invoke('hakobi:state', state),
-  notify: (notification) => ipcRenderer.invoke('hakobi:notify', notification),
-  showError: (message) => ipcRenderer.invoke('hakobi:error', message),
-  answerAway: (from) => ipcRenderer.invoke('hakobi:answer-away', from),
+  getContext: () => invoke('hakobi:context'),
+  setPreferences: (patch) => invoke('hakobi:preferences', patch),
+  openMain: (todoId) => invoke('hakobi:main', todoId),
+  openTimer: () => invoke('hakobi:timer'),
+  openQuickProgress: (todoId) => invoke('hakobi:progress', todoId),
+  openGantt: () => invoke('hakobi:gantt'),
+  openReport: () => invoke('hakobi:report'),
+  openConnectionSettings: () => invoke('hakobi:connection'),
+  hideWindow: () => invoke('hakobi:hide'),
+  resizeTimer: (compact) => invoke('hakobi:resize-timer', compact),
+  publishState: (state) => invoke('hakobi:state', state),
+  notify: (notification) => invoke('hakobi:notify', notification),
+  showError: (message) => invoke('hakobi:error', message),
+  answerAway: (from) => invoke('hakobi:answer-away', from),
   onCommand: (listener) => {
     const handler = (_event: Electron.IpcRendererEvent, command: DesktopCommand): void => listener(command)
     ipcRenderer.on('hakobi:command', handler)

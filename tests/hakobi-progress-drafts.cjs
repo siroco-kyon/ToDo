@@ -57,13 +57,20 @@ new Function('window', 'location', 'module', 'exports', bundled('web/desktop/pro
 onCommand({ type: 'progress-target', todoId: 'before-auth-A' })
 onCommand({ type: 'progress-target', todoId: 'before-auth-B' })
 const received = []
-const unsubscribe = targetModule.exports.subscribeProgressTarget((id) => received.push(id))
+const unsubscribe = targetModule.exports.subscribeProgressTarget(({ todoId, write }) => received.push(write ? `${todoId}/${write}` : todoId))
 assert.deepEqual(received, ['before-auth-B'], 'Only the latest target arriving before AuthGate mounts is replayed')
 location.hash = '#hakobi-progress?todo=after-hash'
 onHash()
 assert.deepEqual(received, ['before-auth-B', 'after-hash'])
+location.hash = '#hakobi-progress?write=tweet'
+onHash()
+onCommand({ type: 'progress-target', todoId: 'task', write: 'progress' })
+onCommand({ type: 'progress-target' })
+location.hash = '#hakobi-progress?write=delete'
+onHash()
+assert.deepEqual(received.slice(2), ['/tweet', 'task/progress'], 'a chosen side arrives with or without a task')
 unsubscribe()
 onCommand({ type: 'progress-target', todoId: 'while-unmounted' })
-targetModule.exports.subscribeProgressTarget((id) => received.push(id))()
+targetModule.exports.subscribeProgressTarget(({ todoId }) => received.push(todoId))()
 assert.equal(received.at(-1), 'while-unmounted')
 console.log('HAKOBI progress draft checks passed: account isolation, deleted drafts, frozen requests, safe transfers, size/storage failures and pre-auth target queue')

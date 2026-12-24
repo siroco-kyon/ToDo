@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import type { DesktopContext } from '../../../shared/desktop'
+import type { DesktopContext, DesktopPreferences } from '../../../shared/desktop'
 import type { NotificationLevel, NotificationType } from '../types'
 import { desktopDownloadPageUrl } from '../lib/desktopRelease'
 import { DEFAULT_POPUP_HOURS, POPUP_RULES_SETTING, canShowPopups, parsePopupRules, type PopupRules } from '../lib/popupRules'
@@ -80,9 +80,9 @@ export function NotificationSettings({ onShowToast }: Props): React.JSX.Element 
     save(() => window.api.settingsSet(POPUP_RULES_SETTING, JSON.stringify(next)), () => { saved.current.rules = next })
   }
 
-  const changeThisPc = async (showNotifications: boolean): Promise<void> => {
+  const changeThisPc = async (patch: Partial<DesktopPreferences>): Promise<void> => {
     try {
-      const preferences = await window.desktop!.setPreferences({ showNotifications })
+      const preferences = await window.desktop!.setPreferences(patch)
       setDesktop((current) => current && { ...current, preferences })
     } catch (error) {
       saveFailed(error)
@@ -120,9 +120,16 @@ export function NotificationSettings({ onShowToast }: Props): React.JSX.Element 
         <section aria-label="ポップアップ" style={{ display: 'grid', gap: 8 }}>
           <h3 style={headStyle}>ポップアップ</h3>
           <label style={checkStyle}>
-            <input type="checkbox" checked={popupsOnThisPc} disabled={!desktop} onChange={(event) => void changeThisPc(event.target.checked)} />
+            <input type="checkbox" checked={popupsOnThisPc} disabled={!desktop} onChange={(event) => void changeThisPc({ showNotifications: event.target.checked })} />
             このPCで出す
           </label>
+          {/* 1.0.5 以前のデスクトップ版は、音を選べない */}
+          {typeof desktop?.preferences.notificationSound === 'boolean' && (
+            <label style={{ ...checkStyle, marginLeft: 22 }}>
+              <input type="checkbox" checked={desktop.preferences.notificationSound} disabled={!popupsOnThisPc} onChange={(event) => void changeThisPc({ notificationSound: event.target.checked })} />
+              音を鳴らす
+            </label>
+          )}
           <label style={checkStyle}>
             <input type="checkbox" checked={rules?.quietWhileTiming ?? false} disabled={rulesDisabled} onChange={(event) => { if (rules) changeRules({ ...rules, quietWhileTiming: event.target.checked }) }} />
             タイマーで計測しているあいだは出さない

@@ -11,6 +11,7 @@ import { loadAppIcon } from './icon'
 import { isFirstLaunch } from './config'
 import { checkDueNotifications } from './notifications'
 import { DesktopController } from './desktop-controller'
+import { LOGIN_ARGUMENT } from './login-item'
 import { parseLaunchRequest, WINDOWS_APP_ID } from './windows-branding'
 
 let mainWindow: BrowserWindow | null = null
@@ -307,6 +308,8 @@ if (!gotSingleInstanceLock) {
 } else {
   app.on('second-instance', (_event, argv) => {
     debugLog('second-instance')
+    // もう動いているところへ PC の起動時の分が重なっても、画面を前に出さない
+    if (argv.includes(LOGIN_ARGUMENT)) return
     if (desktopController) {
       // Taskbar jump list entries start a second instance carrying their action.
       const action = parseLaunchRequest(argv)
@@ -364,7 +367,7 @@ if (!gotSingleInstanceLock) {
       mainWindow?.show()
       mainWindow?.focus()
     })
-    desktopController.start()
+    desktopController.start(process.argv.includes(LOGIN_ARGUMENT))
     const launchAction = parseLaunchRequest(process.argv)
     if (launchAction) desktopController.runLaunchAction(launchAction)
 

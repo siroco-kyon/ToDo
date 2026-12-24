@@ -66,6 +66,7 @@ src/main/shortcuts.ts      グローバルショートカット
 src/main/desktop-controller.ts チーム接続のウィンドウ・タイマー・トレイ・OS 通知・タスクバー
 src/main/desktop-config.ts 接続先・デスクトップ設定
 src/main/away.ts           計測したまま操作がなかった時間の検出（チーム接続だけ。質問の画面は web/desktop/AwayQuestion.tsx）
+src/main/login-item.ts     PC の起動時に始める設定（Windows のスタートアップへの登録）
 src/main/desktop-glyphs.ts 未読バッジ・トレイの赤丸・タスクバーのボタン画像を生成（DB に依存しない icon-pixels.ts を使う）
 
 src/preload/index.ts       renderer に公開する API（Api 契約の定義元）
