@@ -233,8 +233,9 @@ input[type="date"], input[type="time"], input[type="datetime-local"] { color-sch
   --gantt-sub-done-from: #166534;
   --gantt-sub-done-to: #15803d;
   --gantt-track-mix: 40%;
-  --gantt-sub-fill-from: #22c55e;
-  --gantt-sub-fill-to: #10b981;
+  /* 依存関係の線。ふだんは細い灰色、マウスを乗せた行・選んだ行につながる線だけ水色 */
+  --gantt-dependency: #64748b;
+  --gantt-dependency-related: #7dd3fc;
   --on-fill-green-50: #f0fdf4;
   --on-fill-slate-200: #e2e8f0;
   --c-0b1829: #0b1829;
@@ -419,8 +420,8 @@ input[type="date"], input[type="time"], input[type="datetime-local"] { color-sch
   --gantt-sub-done-from: #bbf7d0;
   --gantt-sub-done-to: #86efac;
   --gantt-track-mix: 18%;
-  --gantt-sub-fill-from: #86efac;
-  --gantt-sub-fill-to: #6ee7b7;
+  --gantt-dependency: #94a3b8;
+  --gantt-dependency-related: #0369a1;
   --on-fill-green-50: #f0fdf4;
   --on-fill-slate-200: #e2e8f0;
   --c-0b1829: #f0f5fb;
