@@ -12,8 +12,6 @@ import { QuickAddModal } from './components/QuickAddModal'
 import { Toast } from './components/Toast'
 import type { ToastMessage } from './components/Toast'
 import { FONT_SCALE_DEFAULT, resolveFontFamily } from './lib/fontSettings'
-import { CARRY_OVER_LOOKBACK_DAYS, findPreviousPlannedDay } from './lib/planCarryOver'
-import { parseRecentTasks, pushRecentTask, recentTasksKey } from './lib/recentTasks'
 import './styles/theme.css'
 import { installButtonFeedback } from './lib/buttonFeedback'
 import type { ProgressTimelineFocusTarget } from './components/ProgressTimeline'
@@ -33,6 +31,8 @@ import { formatShortDate, parseDateOnly, shiftDateKey } from './lib/dueDate'
 import { FOCUS_PROGRESS_LOG_EVENT, GANTT_VIEW_EVENT, requestTaskDetailFocus, type GanttViewRequest } from './lib/appEvents'
 import { CommandPalette, type PaletteCommand } from './components/CommandPalette'
 import { confirmAction } from './lib/confirm'
+import { CARRY_OVER_LOOKBACK_DAYS, findPreviousPlannedDay } from './lib/planCarryOver'
+import { parseRecentTasks, pushRecentTask, recentTasksKey } from './lib/recentTasks'
 import { ConfirmHost } from './components/ConfirmDialog'
 
 interface QuickAddDefaults {
@@ -858,15 +858,6 @@ export function App(): React.JSX.Element {
     })
   }, [isFirstLaunch, loadInitialData, syncTimer])
 
-  // 詳細を開いたタスクを覚え、Ctrl+K の「最近開いたタスク」に出す
-  const recentKey = recentTasksKey(currentUser?.id)
-  useEffect(() => {
-    if (!initialDataLoaded || !urlTaskId) return
-    try {
-      window.localStorage.setItem(recentKey, JSON.stringify(pushRecentTask(parseRecentTasks(window.localStorage.getItem(recentKey)), urlTaskId)))
-    } catch { /* 覚えられなくても、Ctrl+K では名前で探せる */ }
-  }, [initialDataLoaded, recentKey, urlTaskId])
-
   const gettingStartedKey = `hakobi-getting-started:${currentUser?.id ?? 'local'}`
   useEffect(() => {
     if (!initialDataLoaded || isFirstLaunch !== false || isStandaloneGanttWindow || isStandaloneTaskReportWindow) return
@@ -879,6 +870,15 @@ export function App(): React.JSX.Element {
     }, 1200)
     return () => window.clearTimeout(timer)
   }, [gettingStartedKey, initialDataLoaded, isFirstLaunch, isStandaloneGanttWindow, isStandaloneTaskReportWindow, showToast])
+
+  // 詳細を開いたタスクを覚え、Ctrl+K の「最近開いたタスク」に出す
+  const recentKey = recentTasksKey(currentUser?.id)
+  useEffect(() => {
+    if (!initialDataLoaded || !urlTaskId) return
+    try {
+      window.localStorage.setItem(recentKey, JSON.stringify(pushRecentTask(parseRecentTasks(window.localStorage.getItem(recentKey)), urlTaskId)))
+    } catch { /* 覚えられなくても、Ctrl+K では名前で探せる */ }
+  }, [initialDataLoaded, recentKey, urlTaskId])
 
   const handleExportClipboard = useCallback(async () => {
     const result = await window.api.markdownExport('clipboard')
