@@ -1219,7 +1219,7 @@ export function PlanView({
           <input type="date" aria-label="計画の日付" disabled={actionPending} value={date} onChange={(event) => { if (event.target.value) onDateChange(event.target.value) }} style={{ padding: '7px 9px', borderRadius: 7, border: '1px solid var(--slate-700)', background: 'var(--slate-900)', color: 'var(--slate-200)' }} />
           <button onClick={() => onDateChange(shiftDateKey(date, 1))} style={miniActionBtn('var(--slate-800)', 'var(--slate-300)')}>翌日 →</button>
           <button onClick={() => onDateChange(getTodayKey())} style={miniActionBtn('var(--blue-950)', 'var(--blue-100)')}>今日</button>
-          {onCarryOver && <button onClick={() => void runAction(onCarryOver)} style={miniActionBtn('var(--green-900)', 'var(--green-100)')}>前日の未完了を繰り越す</button>}
+          {onCarryOver && <button title="直前に予定のあった日（14日前まで）から、終わっていない予定を入れます" onClick={() => void runAction(onCarryOver)} style={miniActionBtn('var(--green-900)', 'var(--green-100)')}>前回の未完了を繰り越す</button>}
           {listFilters && <span style={{ marginLeft: 'auto' }}>{listFilters}</span>}
         </div>
       )}
