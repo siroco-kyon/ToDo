@@ -65,6 +65,41 @@ test('HAKOBI の投稿と停止は一括保存され、通信後の再試行で�
     assert.throws(() => desktop.createQuickProgress('u1', { ...input, requestId: 'bad' }), /送信ID/)
     assert.throws(() => desktop.createQuickProgress('u1', { ...input, requestId: 'test-000000000005', todoId: 'missing', stopTimer: false }), /見つかりません/)
 
+    // 操作がなかった時間を除く。from までが作業ログになり、続けるときは to から数え直す。止めるときは to からの作業も残す
+    const setStart = (minutesAgo: number): string => {
+      const start = new Date(Date.now() - minutesAgo * 60000).toISOString()
+      connection.getDb().prepare('UPDATE RunningState SET start_time = ? WHERE user_id = ?').run(start, 'u1')
+      return start
+    }
+    const ago = (minutes: number): string => new Date(Date.now() - minutes * 60000).toISOString()
+    const cutStart = setStart(60)
+    const cut = { todoId: other.id, expectedStartTime: cutStart, from: ago(50), to: ago(10), resume: true }
+    for (const invalid of [{ from: 'x' }, { to: undefined }, { resume: 'true' }, { from: ago(5), to: ago(20) }]) {
+      assert.throws(() => desktop.cutExpectedTimer('u1', { ...cut, ...invalid } as typeof cut), /除く時間/)
+    }
+    assert.throws(() => desktop.cutExpectedTimer('u1', { ...cut, expectedStartTime: ago(61) }), /計測が変更/)
+    assert.equal(worklogs.getWorkLogsByTodo(other.id).length, 0)
+    const kept = desktop.cutExpectedTimer('u1', cut)
+    assert.deepEqual(kept.workLogs.map((log) => [log.start_time, log.end_time, log.duration_seconds]), [[cutStart, cut.from, 600]])
+    assert.deepEqual(kept.running, { user_id: 'u1', todo_id: other.id, start_time: cut.to })
+    assert.throws(() => desktop.cutExpectedTimer('u1', cut), /計測が変更/, '応答が届かずに押し直しても、二重には除かない')
+    // 始めてすぐ離れたときは、0秒の作業ログを作らない。時計の差で少し外れた時刻は計測の範囲に収める
+    const early = desktop.cutExpectedTimer('u1', { ...cut, expectedStartTime: cut.to, from: ago(11), to: new Date(Date.now() + 60000).toISOString() })
+    assert.deepEqual(early.workLogs, [])
+    assert.ok(Date.parse(early.running!.start_time) <= Date.now())
+    const stopStart = setStart(30)
+    const stopped = desktop.cutExpectedTimer('u1', { ...cut, expectedStartTime: stopStart, from: ago(20), to: ago(0.5), resume: false })
+    assert.deepEqual(stopped.workLogs.map((log) => log.duration_seconds), [600], '答えるまでの数十秒は作業ログにしない')
+    assert.equal(stopped.running, null)
+    assert.equal(timer.getRunningState('u1'), undefined)
+    timer.startTimer('u1', other.id)
+    const returned = ago(260)
+    const late = desktop.cutExpectedTimer('u1', { ...cut, expectedStartTime: setStart(540), from: ago(295), to: returned, resume: false })
+    assert.deepEqual(late.workLogs.map((log) => Math.round(log.duration_seconds / 60)), [245, 260], '戻ってからしばらく作業して止めたら、その分も残す')
+    assert.equal(late.workLogs[1].start_time, returned)
+    assert.equal(late.running, null)
+    assert.equal(worklogs.getWorkLogsByTodo(other.id).length, 4)
+
     const { dataRouter } = await import('../src/routes/data')
     const { getUserById, toPublicUser } = await import('../src/db/users')
     const app = express()
@@ -92,6 +127,20 @@ test('HAKOBI の投稿と停止は一括保存され、通信後の再試行で�
       assert.equal(repeated.status, 200)
       assert.equal((await repeated.json() as { note: { id: string } }).note.id, response.note.id)
       assert.equal(progress.getProgressNotesByTodo(other.id, 'u1').length, 1)
+
+      const cutEndpoint = endpoint.replace('quick-progress', 'timer/cut')
+      const sendCut = (body: unknown, authenticated = true): Promise<Response> => fetch(cutEndpoint, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', ...(authenticated ? { 'x-test-user': 'u1' } : {}) }, body: JSON.stringify(body)
+      })
+      timer.startTimer('u1', other.id)
+      const httpCut = { expectedUserId: 'u1', todoId: other.id, expectedStartTime: setStart(40), from: ago(30), to: ago(5), resume: true }
+      assert.equal((await sendCut(httpCut, false)).status, 401)
+      assert.equal((await sendCut({ ...httpCut, expectedUserId: 'u2' })).status, 400)
+      const secret = todos.createTodo({ title: '本人だけのタスク', status: 'active', is_personal: true } as never, 'u2')
+      assert.notEqual((await sendCut({ ...httpCut, todoId: secret.id })).status, 200, '見えないタスクは指定できない')
+      const cutResponse = await sendCut(httpCut)
+      assert.equal(cutResponse.status, 200)
+      assert.equal((await cutResponse.json() as { running: { start_time: string } }).running.start_time, httpCut.to)
     } finally {
       await new Promise<void>((resolve, reject) => httpServer.close((error) => error ? reject(error) : resolve()))
     }

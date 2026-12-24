@@ -26,7 +26,8 @@ app.use(cookieParser())
 app.use(attachUser)
 
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, time: new Date().toISOString(), desktopProtocol: 1,
+  // desktopProtocol: デスクトップ版が使える機能の版。1 = タイマー・進捗入力、2 = 操作がなかった時間を除く（/desktop/timer/cut）
+  res.json({ ok: true, time: new Date().toISOString(), desktopProtocol: 2,
     webReady: fs.existsSync(path.join(WEB_DIST_DIR, 'index.html')) })
 })
 

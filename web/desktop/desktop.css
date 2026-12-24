@@ -20,6 +20,11 @@
 .hakobi-desktop .connection { font-size: 11px; color: var(--c-f0ba70); }
 .hakobi-desktop .connection.online { color: var(--c-5bddc4); }
 .hakobi-desktop .primary-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.hakobi-desktop .away-question { margin-top: 10px; }
+.hakobi-desktop .away-question p { margin: 0 0 10px; line-height: 1.5; }
+.hakobi-desktop .away-question .primary-actions button { padding: 6px 9px; font-size: 12px; }
+.hakobi-desktop.compact .away-question { margin-top: 2px; }
+.hakobi-desktop.compact .away-question p { margin-bottom: 6px; font-size: 12px; }
 .hakobi-desktop .message { color: var(--c-9ab1c5); margin-top: 10px; line-height: 1.5; font-size: 11px; overflow-wrap: anywhere; }
 .hakobi-desktop .message.error { color: var(--c-ffb7aa); }
 .hakobi-desktop .message.success { color: var(--c-91dbc8); }

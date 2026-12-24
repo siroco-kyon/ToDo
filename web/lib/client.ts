@@ -292,6 +292,10 @@ export const postQuickProgress = (input: QuickProgressRequest): Promise<{ note: 
 export const stopDesktopTimer = (userId: string, running: RunningState): Promise<WorkLog> =>
   request('POST', '/desktop/timer/stop', { body: { expectedUserId: userId, todoId: running.todo_id, expectedStartTime: running.start_time }, timeoutMs: 15000 })
 
+/** Takes from..to out of the running timer. It keeps running from to when resume is set, and stops now otherwise. */
+export const cutDesktopTimer = (userId: string, running: RunningState, cut: { from: string; to: string; resume: boolean }): Promise<{ workLogs: WorkLog[]; running: RunningState | null }> =>
+  request('POST', '/desktop/timer/cut', { body: { expectedUserId: userId, todoId: running.todo_id, expectedStartTime: running.start_time, ...cut }, timeoutMs: 15000 })
+
 const NATIVE_SHORTCUT_KEYS = new Set<keyof DesktopPreferences>([
   'globalShortcutFocus', 'globalShortcutQuickAdd', 'globalShortcutExport', 'globalShortcutProgress'
 ])

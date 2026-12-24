@@ -520,6 +520,15 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
             ] as const).filter(([key]) => typeof desktopContext.preferences[key] === 'boolean').map(([key, label]) => <label key={key} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <input type="checkbox" checked={desktopContext.preferences[key]} onChange={(event) => void saveDesktopPreference({ [key]: event.target.checked })} />{label}
             </label>)}
+            {/* 1.0.5 以前のデスクトップ版は、操作がない時間を見ていない */}
+            {typeof desktopContext.preferences.idleMinutes === 'number' && <label style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              計測中に操作がなかった時間を除くか聞く
+              <select value={desktopContext.preferences.idleMinutes} onChange={(event) => void saveDesktopPreference({ idleMinutes: Number(event.target.value) })} style={{ padding: '5px 8px', borderRadius: 6, border: '1px solid var(--slate-700)', background: 'var(--slate-900)', color: 'var(--slate-200)' }}>
+                {[...new Set([10, 15, 30, 60, desktopContext.preferences.idleMinutes])].filter((minutes) => minutes > 0).sort((a, b) => a - b)
+                  .map((minutes) => <option key={minutes} value={minutes}>{minutes}分以上のとき</option>)}
+                <option value={0}>聞かない</option>
+              </select>
+            </label>}
           </div>
           <p style={{ fontSize: '0.72rem', color: 'var(--slate-400)', marginTop: 12 }}>接続先・タイマー・通知・グローバルショートカットの設定は、このPCだけに保存されます。</p>
         </section>}

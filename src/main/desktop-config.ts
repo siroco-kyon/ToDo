@@ -15,7 +15,8 @@ export const DEFAULT_PREFERENCES: DesktopPreferences = {
   globalShortcutQuickAdd: 'CommandOrControl+Alt+N',
   globalShortcutExport: 'CommandOrControl+Alt+E',
   globalShortcutProgress: 'CommandOrControl+Alt+P',
-  showNotifications: true
+  showNotifications: true,
+  idleMinutes: 15
 }
 
 export interface DesktopConfig {
@@ -51,6 +52,11 @@ export function validatePreferences(patch: Partial<DesktopPreferences>): Partial
       if (typeof patch[key] !== 'boolean') throw new Error('設定が不正です。')
       result[key] = patch[key]
     }
+  }
+  if ('idleMinutes' in patch) {
+    const value = patch.idleMinutes
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 240) throw new Error('設定が不正です。')
+    result.idleMinutes = value
   }
   for (const key of ['globalShortcutFocus', 'globalShortcutQuickAdd', 'globalShortcutExport', 'globalShortcutProgress'] as const) {
     if (key in patch) {

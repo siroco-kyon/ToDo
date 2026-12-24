@@ -8,9 +8,11 @@ const root = path.resolve(__dirname, '..')
 const bundle = buildSync({ entryPoints: [path.join(root, 'web/desktop/desktopFeed.ts')], bundle: true, platform: 'node', format: 'cjs', write: false,
   alias: { '@renderer': path.join(root, 'src/renderer/src') } }).outputFiles[0].text
 
-function load(storage) {
+const awayBundle = buildSync({ entryPoints: [path.join(root, 'web/desktop/awayTime.ts')], bundle: true, platform: 'node', format: 'cjs', write: false }).outputFiles[0].text
+
+function load(storage, code = bundle) {
   const module = { exports: {} }
-  vm.runInContext(bundle, vm.createContext({ module, exports: module.exports, console, window: { localStorage: storage } }))
+  vm.runInContext(code, vm.createContext({ module, exports: module.exports, console, window: { localStorage: storage } }))
   return module.exports
 }
 // Values built inside the VM carry another realm's prototypes.
@@ -148,7 +150,28 @@ function testRecentTasks() {
   assert.deepEqual(plain(feed.pickRecentTasks({ userId: 'me', todos: [], logs, runningTodoId: null })), [])
 }
 
+function testAwayLabels() {
+  const { awayForTimer, awayRangeLabel, clockLabel } = load(null, awayBundle)
+  const at = (day, hour, minute, second = 0) => new Date(2026, 11, day, hour, minute, second).getTime()
+  const now = at(25, 13, 41)
+  const range = (from, to) => awayRangeLabel({ from, to }, now)
+  assert.equal(range(at(25, 13, 5, 50), at(25, 13, 40, 10)), '13:05〜13:40（35分）', 'the length matches the minutes on screen')
+  assert.equal(range(at(25, 9, 0), at(25, 12, 0)), '9:00〜12:00（3時間）')
+  assert.equal(range(at(24, 18, 0), at(25, 9, 5)), '昨日 18:00〜今日 9:05（15時間5分）')
+  assert.equal(range(at(24, 13, 5), at(24, 13, 40)), '昨日 13:05〜13:40（35分）')
+  assert.equal(range(at(22, 18, 0), at(25, 9, 0)), '12/22 18:00〜今日 9:00（63時間）')
+  assert.equal(clockLabel(at(24, 18, 0), now), '昨日 18:00')
+  const away = { from: at(25, 13, 5), to: now }
+  const running = (extra) => ({ user_id: 'me', todo_id: 't', start_time: new Date(at(25, 13, 0)).toISOString(), ...extra })
+  assert.equal(awayForTimer(away, running(), 0), away)
+  assert.equal(awayForTimer(away, null, 0), null)
+  assert.equal(awayForTimer(null, running(), 0), null)
+  assert.equal(awayForTimer(away, running({ start_time: new Date(now).toISOString() }), 0), null, 'a timer restarted after the break has nothing to take out')
+  assert.equal(awayForTimer(away, running({ start_time: new Date(at(25, 13, 10)).toISOString() }), 10 * 60000), away, 'start times are compared on this PC\'s clock')
+}
+
 testNotifications()
 testPopupRules()
 testRecentTasks()
-console.log('Desktop feed checks passed: new-notification detection, burst summary, per-account marks, and tray task selection')
+testAwayLabels()
+console.log('Desktop feed checks passed: new-notification detection, burst summary, per-account marks, tray task selection, and away labels')

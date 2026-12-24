@@ -106,7 +106,8 @@ let preferences = { showTimer: true, alwaysOnTop: true, hideTaskTitle: false,
   timerCompact: false,
   globalShortcutFocus: 'CommandOrControl+Alt+T', globalShortcutQuickAdd: 'CommandOrControl+Alt+N',
   globalShortcutExport: 'CommandOrControl+Alt+E', globalShortcutProgress: 'CommandOrControl+Alt+P', showNotifications: true }
-const context = () => ({ version: 1, serverVersion: 1, groupName: fixture.groupName, serverUrl: fixture.origin, preferences })
+let foundAway = null
+const context = () => ({ version: 1, serverVersion: 1, groupName: fixture.groupName, serverUrl: fixture.origin, preferences, away: foundAway })
 ipcMain.handle('hakobi:context', context)
 ipcMain.handle('hakobi:preferences', (_event, patch) => {
   preferences = { ...preferences, ...patch }
@@ -118,6 +119,10 @@ const osNotifications = []
 const nativeErrors = []
 ipcMain.handle('hakobi:notify', (_event, notification) => { osNotifications.push(notification) })
 ipcMain.handle('hakobi:error', (_event, message) => { nativeErrors.push(message) })
+ipcMain.handle('hakobi:answer-away', (event, from) => {
+  commands.push({ action: 'answer-away', value: from })
+  event.sender.send('hakobi:command', { type: 'away', away: null })
+})
 for (const action of ['main', 'timer', 'progress', 'gantt', 'report', 'connection', 'hide']) {
   ipcMain.handle('hakobi:' + action, (_event, value) => { commands.push({ action, value }) })
 }
@@ -340,10 +345,55 @@ async function run() {
   assert.equal((await main.webContents.executeJavaScript('window.api.timerGetRunning()')).todo_id, trayTodo.id)
   await until(timer, "document.querySelector('.task-title')?.textContent === " + JSON.stringify('トレイから計測するタスク'), 'Tray timer start did not reach the timer window')
   assert.ok(!states.at(-1).recentTasks.some((task) => task.id === trayTodo.id), 'The running task must not be offered as a switch target')
+
+  // 計測中に操作がなかった時間は、タイマーの中で聞かれ、除くと from までが作業ログになる
+  assert.ok(states.at(-1).features.includes('away'), 'The app must know that this Web UI can ask about time without input')
+  await delay(2500)
+  const beforeCut = await main.webContents.executeJavaScript('window.api.timerGetRunning()')
+  const away = { from: Date.parse(beforeCut.start_time) + 1500, to: Date.now() }
+  const pressAway = (label) => timer.webContents.executeJavaScript("Array.from(document.querySelectorAll('.away-question button')).find((button) => button.textContent.includes(" + JSON.stringify(label) + ")).click()")
+  timer.webContents.send('hakobi:command', { type: 'away', away })
+  await until(timer, "document.body.innerText.includes('は操作がありませんでした') && Array.from(document.querySelectorAll('.away-question button')).every((button) => !button.disabled && button.getBoundingClientRect().bottom <= innerHeight)", 'The question or its buttons did not fit the timer')
+  await capture(timer, 'timer-away')
+  await pressAway('この時間を除く')
+  await waitFor(() => Math.abs(Date.parse(states.at(-1).startTime) - away.to) < 1000 && commands.some((command) => command.action === 'answer-away' && command.value === away.from), 'Taking the time out did not restart the timer at its end')
+  await until(timer, "!document.querySelector('.away-question') && document.body.innerText.includes('から計測を続けています')", 'The timer did not return after the answer')
+  assert.deepEqual((await main.webContents.executeJavaScript('window.api.worklogGetByTodo(' + JSON.stringify(trayTodo.id) + ')')).map((log) => log.duration_seconds), [1])
+  await timer.webContents.executeJavaScript("window.desktop.resizeTimer(true)")
+  resizeTimerViewport(timer, 300, 150)
+  const kept = { from: Date.now(), to: Date.now() + 1000, closed: true }
+  timer.webContents.send('hakobi:command', { type: 'away', away: kept })
+  await until(timer, "document.querySelector('.compact .away-question')?.textContent.includes('HAKOBI 未起動') && Array.from(document.querySelectorAll('.away-question button')).every((button) => { const rect = button.getBoundingClientRect(); return rect.bottom <= innerHeight && rect.right <= innerWidth })", 'The question does not fit the smallest timer')
+  await capture(timer, 'timer-away-compact')
+  await pressAway('含める')
+  await until(timer, "!document.querySelector('.away-question') && Boolean(document.querySelector('.compact-row'))", 'Keeping the time did not close the question')
+  assert.equal(Date.parse(states.at(-1).startTime), Date.parse((await main.webContents.executeJavaScript('window.api.timerGetRunning()')).start_time), 'Keeping the time must not touch the timer')
+  await timer.webContents.executeJavaScript("window.desktop.resizeTimer(false)")
+  await until(timer, "Boolean(document.querySelector('.timer-window:not(.compact)'))", 'The timer did not return to its normal size')
   main.webContents.send('hakobi:command', { type: 'timer-stop' })
   await waitFor(() => states.at(-1).taskId === null, 'Tray timer stop did not reach the server')
   assert.equal(await main.webContents.executeJavaScript('window.api.timerGetRunning()'), null)
   await waitFor(() => states.at(-1).recentTasks[0]?.id === trayTodo.id, 'The task just timed did not become the first recent task')
+
+  // 「除いて止める」は最後の質問にだけ出る。押したときにほかの空きが見つかったら、止めずに先に聞く
+  main.webContents.send('hakobi:command', { type: 'timer-start', todoId: trayTodo.id })
+  await waitFor(() => states.at(-1).taskId === trayTodo.id, 'The timer did not start again')
+  const stopButton = "Array.from(document.querySelectorAll('.away-question button')).some((button) => button.textContent.includes('除いて止める') && !button.disabled)"
+  const lastAway = { from: Date.now(), to: Date.now() + 1, more: false }
+  timer.webContents.send('hakobi:command', { type: 'away', away: lastAway })
+  await until(timer, stopButton, 'The last question did not offer to stop')
+  foundAway = { ...lastAway, more: true }
+  await pressAway('除いて止める')
+  await until(timer, "document.querySelector('.away-question .error')?.textContent.includes('ほかにも操作がなかった時間があります')", 'Stopping did not wait for the other break')
+  timer.webContents.send('hakobi:command', { type: 'away', away: foundAway })
+  await until(timer, '!(' + stopButton + ')', 'Stopping was offered before the last question')
+  assert.equal((await main.webContents.executeJavaScript('window.api.timerGetRunning()'))?.todo_id, trayTodo.id)
+  foundAway = null
+  timer.webContents.send('hakobi:command', { type: 'away', away: lastAway })
+  await until(timer, stopButton, 'The last question did not offer to stop again')
+  await pressAway('除いて止める')
+  await until(timer, "document.body.innerText.includes('を除いて記録し、計測を止めました')", 'Stopping did not report the result')
+  await waitFor(() => states.at(-1).taskId === null, 'Stopping from the question did not reach the server')
   const heldTodo = await main.webContents.executeJavaScript('window.api.todoCreate(' + JSON.stringify({ title: '保留中のタスク', assignee_id: user.id, status: 'on_hold' }) + ')')
   main.webContents.send('hakobi:command', { type: 'timer-start', todoId: heldTodo.id })
   await waitFor(() => nativeErrors.length > 0, 'A rejected tray timer start was not reported natively')

@@ -1,8 +1,8 @@
 import crypto from 'crypto'
 import { getDb } from './connection'
 import { createProgressNote } from './progress'
-import { getRunningState, stopTimer } from './timer'
-import type { ProgressNote, WorkLog } from './types'
+import { cutTimer, getRunningState, stopTimer } from './timer'
+import type { ProgressNote, RunningState, WorkLog } from './types'
 
 export interface QuickProgressInput {
   requestId: string
@@ -17,12 +17,32 @@ export interface QuickProgressResult {
   workLog: WorkLog | null
 }
 
-export function stopExpectedTimer(userId: string, todoId: string, startTime: string): WorkLog {
+function expectTimer(userId: string, todoId: string, startTime: string): void {
   const running = getRunningState(userId)
   if (!running || running.todo_id !== todoId || running.start_time !== startTime) {
     throw new Error('別の画面で計測が変更されました。現在のタスクを確認してから操作してください')
   }
+}
+
+export function stopExpectedTimer(userId: string, todoId: string, startTime: string): WorkLog {
+  expectTimer(userId, todoId, startTime)
   return stopTimer(userId)
+}
+
+export interface TimerCutInput {
+  todoId: string
+  expectedStartTime: string
+  from: string
+  to: string
+  resume: boolean
+}
+
+export function cutExpectedTimer(userId: string, input: TimerCutInput): { workLogs: WorkLog[]; running: RunningState | null } {
+  const from = typeof input.from === 'string' ? Date.parse(input.from) : NaN
+  const to = typeof input.to === 'string' ? Date.parse(input.to) : NaN
+  if (!Number.isFinite(from) || !Number.isFinite(to) || typeof input.resume !== 'boolean') throw new Error('除く時間の指定が不正です')
+  expectTimer(userId, input.todoId, input.expectedStartTime)
+  return cutTimer(userId, from, to, input.resume)
 }
 
 /** The note, timer stop, and replay receipt are committed together. */

@@ -15,6 +15,8 @@ export function useDesktopContext(): DesktopContext | null {
     const unsubscribe = bridge.onCommand((command) => {
       if (command.type === 'preferences') {
         setContext((value) => value ? { ...value, preferences: command.preferences } : value)
+      } else if (command.type === 'away') {
+        setContext((value) => value ? { ...value, away: command.away } : value)
       }
     })
     return () => { disposed = true; unsubscribe() }

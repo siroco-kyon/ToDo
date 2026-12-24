@@ -5,10 +5,12 @@ import { useDesktopTask } from './useDesktopTask'
 import { pickRecentTasks, readNotifiedMark, selectNewNotifications, toDesktopNotifications, writeNotifiedMark } from './desktopFeed'
 import { api, stopDesktopTimer, subscribeConnection } from '../lib/client'
 import { POPUP_RULES_SETTING, isPopupQuiet, parsePopupRules, readPopupPause, subscribePopupPause } from '@renderer/lib/popupRules'
-import { serverClockOffset } from '@renderer/lib/serverClock'
+import { serverClockOffset, serverDesktopProtocol } from '@renderer/lib/serverClock'
 import type { DesktopTaskShortcut } from '../../src/shared/desktop'
 
 const RECENT_LOG_DAYS = 14
+// The timer window can ask about time without input (AwayQuestion). Taking it out needs the server's /desktop/timer/cut.
+const AWAY_PROTOCOL = 2
 // Due-date notifications are created when the list is read, so check again even without realtime events.
 const NOTIFICATION_POLL_MS = 5 * 60 * 1000
 
@@ -119,7 +121,8 @@ export function DesktopCompanion(): null {
       online: connected,
       clockOffsetMs: serverClockOffset(),
       recentTasks,
-      unreadCount
+      unreadCount,
+      features: serverDesktopProtocol() >= AWAY_PROTOCOL ? ['away'] : []
     })
   }, [user.id, running?.todo_id, running?.start_time, taskTitle, connected, now, recentTasks, unreadCount])
 
