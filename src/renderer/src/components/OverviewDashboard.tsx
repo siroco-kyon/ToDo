@@ -362,6 +362,7 @@ function MemberActivityCard({
               <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap', fontSize: '0.72rem' }}>
                 <span style={{ color: 'var(--text-subtle)' }}>{formatShortDateTime(comment.created_at)}</span>
                 <button
+                  data-open-task={comment.todo_id}
                   onClick={() => onSelectTodo(comment.todo_id)}
                   style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: 'var(--blue-300)', fontSize: '0.72rem', fontWeight: 700 }}
                 >
@@ -403,6 +404,7 @@ function TaskRow({
 
   return (
     <button
+      data-open-task={item.todoId}
       onClick={() => onSelect(item.todoId)}
       style={{
         width: '100%',
@@ -514,6 +516,7 @@ function CompletedSubTaskRow({
 }): React.JSX.Element {
   return (
     <button
+      data-open-task={item.todo_id}
       onClick={() => onSelect(item.todo_id)}
       style={{
         width: '100%',
@@ -803,6 +806,7 @@ export function OverviewDashboard({
               <Section title="いま取り組み中" subtitle={runningTodo ? 'タイマー計測中' : '計測中のタスクはありません'}>
                 {runningTodo ? (
                   <button
+                    data-open-task={runningTodo.id}
                     onClick={() => onSelectTodo(runningTodo.id)}
                     style={{
                       width: '100%',

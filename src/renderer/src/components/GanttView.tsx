@@ -4272,6 +4272,7 @@ function GanttViewContent({
                           </button>
                             <button
                               data-gantt-row-title=""
+                              data-open-task={group.todo.id}
                               tabIndex={rowTabbable ? 0 : -1}
                               onFocus={() => setActiveGanttRowId(group.todo.id)}
                               onClick={() => handleChartItemSelect(group.todo.id)}

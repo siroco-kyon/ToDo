@@ -7,6 +7,7 @@ import { useProgressUnseenCount } from './hooks/useProgressUnseenCount'
 import { Toolbar } from './components/Toolbar'
 import { CategoryList } from './components/CategoryList'
 import { TodoList } from './components/TodoList'
+import { TaskSidePanel } from './components/TaskSidePanel'
 import { TodoDetail } from './components/TodoDetail'
 import { QuickAddModal } from './components/QuickAddModal'
 import { Toast } from './components/Toast'
@@ -22,13 +23,15 @@ import { loadPaneLayouts, paneScreenFor, PANE_LAYOUTS_STORAGE_KEY, type PaneLayo
 import { ListFilterChips, type AssigneeFilterOption, type ListFilterChip } from './components/ListFilterChips'
 import { buildChecklistSummaries, buildTodayGroups, countRemaining, groupListItems, isActiveList, isMyList } from './lib/todoList'
 import { mergeSubsetOrder } from './lib/reorder'
+import { clearReportReturn, markReportReturn } from './lib/reportReturn'
+import { findTaskOpener, holdMain, openTaskMark, readTaskOrder, revealTask, rowInView, type TaskOrder } from './lib/taskOpener'
+import { taskPosition, type TaskPosition } from './lib/taskSequence'
 import { buildUrlSearch, parseUrlState } from './lib/urlState'
 import { recurrenceDoneMessage, recurrenceReopenMessage } from './lib/recurrence'
 import { notifyReopenedRecurrence } from './lib/recurrenceUndo'
 import { elapsedSecondsSince } from './hooks/useElapsedSeconds'
 import { formatShortDate, parseDateOnly, shiftDateKey } from './lib/dueDate'
-import { plainButtonStyle } from './lib/buttonStyles'
-import { FOCUS_PROGRESS_LOG_EVENT, GANTT_VIEW_EVENT, requestTaskDetailFocus, type GanttViewRequest } from './lib/appEvents'
+import { GANTT_VIEW_EVENT, requestTaskDetailFocus, type GanttViewRequest, type TaskDetailFocusTarget } from './lib/appEvents'
 import { CommandPalette, type PaletteCommand } from './components/CommandPalette'
 import { confirmAction } from './lib/confirm'
 import { CARRY_OVER_LOOKBACK_DAYS, findPreviousPlannedDay } from './lib/planCarryOver'
@@ -154,6 +157,8 @@ const KANBAN_MIN_BOARD_WIDTH = 4 * 200 + 3 * 10 + 24 + 6
 const SCHEDULE_TOAST_KEY = 'schedule-change'
 /** 詳細から離れる前の保存を待っている知らせ */
 const LEAVE_TOAST_KEY = 'leave-detail'
+/** 詳細を右に並べたとき、本文に残す幅。これより狭くなる窓では、今の画面と並べずに全画面の詳細を開く */
+const MIN_WIDTH_BESIDE_DETAIL = 560
 /** これより狭いと、ガントの日付が数日分しか見えない（左の表の幅を含む） */
 const GANTT_COMFORT_WIDTH = 640
 // 中央の区分けの読み上げ名（上部のタブの名前と同じ）
@@ -269,8 +274,8 @@ export function App(): React.JSX.Element {
   const [scopeLens, setScopeLens] = useState<ScopeLens>(() => {
     return window.localStorage.getItem('app-scope-lens') === 'team' ? 'team' : 'personal'
   })
-  // ガントの右に、選んだタスクの詳細を開いているか
-  const [detailPanelOpen, setDetailPanelOpen] = useState(initialUrlState.view === 'gantt' && Boolean(initialUrlState.taskId))
+  // 今の画面の右に、選んだタスクの詳細を開いているか
+  const [detailPanelOpen, setDetailPanelOpen] = useState(initialUrlState.view !== null && initialUrlState.view !== 'detail' && Boolean(initialUrlState.taskId))
   const [showCommandPalette, setShowCommandPalette] = useState(false)
   // 左の一覧は閉じて始め、開閉は「ガント／ほかの画面」と画面の幅ごとに覚える（lib/paneVisibility.ts）
   const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth)
@@ -281,6 +286,7 @@ export function App(): React.JSX.Element {
   const previousPaneLayoutsRef = useRef(initialPanes.previous)
   const hadTodayRailRef = useRef(initialPanes.hadTodayRail)
   const toggleCenterViewRef = useRef<(view: CenterView) => void>(() => undefined)
+  const openTodoDetailRef = useRef<(id: string, focus?: TaskDetailFocusTarget) => Promise<void>>(async () => undefined)
   const paneScreen = paneScreenFor(viewportWidth)
   const { category: showCategoryPane, task: showTaskPane } = paneLayouts[paneScreen].other
   const ganttPanes = paneLayouts[paneScreen].gantt
@@ -330,15 +336,15 @@ export function App(): React.JSX.Element {
 
   const leaveRequestRef = useRef(0)
   /** 詳細から離れてよければ true。保存していない編集が残っているときは、小窓で確かめる */
-  const confirmLeaveDetail = useCallback(async (question: string, confirmLabel = '移動する'): Promise<boolean> => {
+  const confirmLeaveDetail = useCallback(async (question: string, confirmLabel = '移動する', latestOnly = true): Promise<boolean> => {
     const request = ++leaveRequestRef.current
     // サーバーの応答が遅いと、押しても何も起きないように見える。少し待っても終わらなければ、待っている理由を知らせる
     const notice = window.setTimeout(() => showToast('書いた内容を保存しています。終わったら続けます', 'info', { key: LEAVE_TOAST_KEY }), 700)
     const unsaved = await detailLeaveGuardRef.current?.()
     window.clearTimeout(notice)
     setToasts((prev) => prev.some((toast) => toast.key === LEAVE_TOAST_KEY) ? prev.filter((toast) => toast.key !== LEAVE_TOAST_KEY) : prev)
-    // 待っているあいだに別の所を押したら、あとの操作だけに従う
-    if (request !== leaveRequestRef.current) return false
+    // 待っているあいだに別の所を押したら、あとの移動だけに従う（アーカイブなど、移動でない操作は取り消さない）
+    if (latestOnly && request !== leaveRequestRef.current) return false
     return !unsaved || confirmAction(`未保存の変更があります。${question}\n${confirmLabel}と、詳細で入力中の変更は消えます。`, { confirmLabel, cancelLabel: '詳細に戻る', danger: true })
   }, [showToast])
 
@@ -436,9 +442,7 @@ export function App(): React.JSX.Element {
 
   const start = useCallback(async (todoId: string) => {
     if (todos.find((todo) => todo.id === todoId)?.status === 'on_hold') {
-      if ((todoId !== selectedTodoId || activeView !== 'detail') && !(await confirmLeaveDetail('タスクの詳細へ移動しますか？'))) return
-      setSelectedTodoId(todoId)
-      setActiveView('detail')
+      void openTodoDetailRef.current(todoId)
       showToast('保留中のタスクは、進行中に戻してから計測を開始してください')
       return
     }
@@ -450,7 +454,7 @@ export function App(): React.JSX.Element {
     } catch (error) {
       showToast(error instanceof Error ? error.message : '計測を開始できませんでした', 'error')
     }
-  }, [activeView, confirmLeaveDetail, runningTodoId, selectedTodoId, showToast, startTimer, todos])
+  }, [runningTodoId, showToast, startTimer, todos])
 
   useEffect(() => {
     window.api.appIsFirstLaunch().then(setIsFirstLaunch)
@@ -477,8 +481,8 @@ export function App(): React.JSX.Element {
     }
   }, [isFirstLaunch])
 
-  const navigationStateRef = useRef({ selectedTodoId, activeView })
-  navigationStateRef.current = { selectedTodoId, activeView }
+  const navigationStateRef = useRef({ selectedTodoId, activeView, detailPanelOpen })
+  navigationStateRef.current = { selectedTodoId, activeView, detailPanelOpen }
   useEffect(() => {
     const open = async (todoId: string): Promise<void> => {
       const state = navigationStateRef.current
@@ -490,17 +494,22 @@ export function App(): React.JSX.Element {
     return () => unsubscribe()
   }, [confirmLeaveDetail])
 
+  // 右のパネルで詳細を開くのに押したボタンやカード（閉じたときにフォーカスを戻す）
+  const detailOpenerRef = useRef<HTMLElement | null>(null)
+
   // 画面と開いているタスクを URL に書く。画面を変えるたびに履歴を積み、ブラウザの「戻る」「進む」で戻れるようにする。
   // 最初の1回と「戻る」で変わったときは履歴を積まない。個人用のデスクトップ版（file://）など履歴を変えられないときは何もしない
-  const urlTaskId = activeView === 'detail' || (activeView === 'gantt' && detailPanelOpen) ? selectedTodoId : null
-  const replaceNextUrlRef = useRef(true)
+  const urlTaskId = activeView === 'detail' || detailPanelOpen ? selectedTodoId : null
+  const urlKey = (view: CenterView, taskId: string | null): string => `${view}/${taskId ?? ''}`
+  // 履歴を積まずに URL を書き換える移り先。移り先が今と同じで何も変わらなかったときに、次の移動まで書き換えにしない
+  const replaceUrlForRef = useRef<string | null>(urlKey(activeView, urlTaskId))
   const lastUrlRef = useRef<string | null>(null)
   useEffect(() => {
     if (isStandaloneGanttWindow || isStandaloneTaskReportWindow) return
     const search = buildUrlSearch(window.location.search, { view: activeView, taskId: urlTaskId })
     const url = `${window.location.pathname}${search}${window.location.hash}`
-    const replace = replaceNextUrlRef.current
-    replaceNextUrlRef.current = false
+    const replace = replaceUrlForRef.current === urlKey(activeView, urlTaskId)
+    replaceUrlForRef.current = null
     if (search !== window.location.search) {
       try {
         if (replace) window.history.replaceState(null, '', url)
@@ -528,11 +537,15 @@ export function App(): React.JSX.Element {
         }
         return
       }
-      replaceNextUrlRef.current = true
+      detailOpenerRef.current = null
       const view = state.view ?? (state.taskId ? 'detail' : 'gantt')
+      const panelOpen = view !== 'detail' && Boolean(state.taskId)
+      const shown = navigationStateRef.current
+      if (view === shown.activeView && panelOpen !== shown.detailPanelOpen) holdMain()
+      replaceUrlForRef.current = urlKey(view, state.taskId ?? null)
       // 詳細の履歴にタスクがない（消したタスクを見ていたなど）ときは、別のタスクを出さずにタスクなしで戻す
       if (state.taskId || view === 'detail') setSelectedTodoId(state.taskId ?? null)
-      setDetailPanelOpen(view === 'gantt' && Boolean(state.taskId))
+      setDetailPanelOpen(panelOpen)
       setActiveView(view)
     }
     window.addEventListener('popstate', handlePopState)
@@ -1077,7 +1090,7 @@ export function App(): React.JSX.Element {
 
   const selectedTodo = lensTodos.find((todo) => todo.id === selectedTodoId) ?? null
 
-  // ほかの画面（チーム・報告など）からタスクを開いたときは、詳細にその画面へ戻るボタンを出す。タブで画面を変えたら消す
+  // ほかの画面から全画面の詳細に移ったときは、詳細にその画面へ戻るボタンを出す。タブで画面を変えたら消す
   const [detailReturnView, setDetailReturnView] = useState<CenterView | null>(null)
   // チームの数（超過・遅れ・報告なし）から開いたときに、開いた画面へ一度だけ渡す絞り込み（画面は開いたときにだけ読む）
   const [ganttInitialHealthFilter, setGanttInitialHealthFilter] = useState<'overdue' | 'behind' | null>(null)
@@ -1103,6 +1116,8 @@ export function App(): React.JSX.Element {
     if (activeView !== 'report' && reportBatchRequest != null) setReportBatchRequest(null)
     // 通知から開いた投稿の場所も、離れたら忘れる（進捗タブに戻るたびに、同じ投稿を開き直さないように）
     if (activeView !== 'progress' && progressTimelineFocus) setProgressTimelineFocus(null)
+    // 報告から全画面の詳細を開いたあと、報告へ戻らずにほかの画面へ移ったら、報告は先頭から始める
+    if (activeView !== 'detail' && activeView !== 'report') clearReportReturn()
   }, [activeView, ganttInitialHealthFilter, progressTimelineFocus, reportBatchRequest, reportFocusAssigneeId])
 
   // 上部のタブで画面を切り替える。表示中のタブをもう一度押しても、ほかの画面には移らない
@@ -1111,20 +1126,89 @@ export function App(): React.JSX.Element {
     if (!(await confirmLeaveDetail('別の画面へ移動しますか？'))) return
     setDetailReturnView(null)
     setActiveView(view)
-    if (view === 'gantt') setDetailPanelOpen(false)
+    setDetailPanelOpen(false)
   }, [activeView, confirmLeaveDetail])
   toggleCenterViewRef.current = toggleCenterView
 
-  const openTodoDetail = useCallback(async (id: string) => {
-    if (id !== selectedTodoId && !(await confirmLeaveDetail('別のタスクへ移動しますか？'))) return
+  // 画面を移って、全画面の詳細を開く（パネルの「全画面で開く」・画面全体を覆う定例モード・狭い窓から）
+  const openTodoFull = useCallback(async (id: string, focus: TaskDetailFocusTarget = 'title', pressed: HTMLElement | null = null) => {
+    if (!(await confirmLeaveDetail('詳細を全画面で開きますか？', '開く'))) return
+    if (activeView === 'report') markReportReturn(id, currentUser?.id ?? null, pressed)
     setSelectedTodoId(id)
-    if (activeView === 'gantt') {
-      setDetailPanelOpen(true)
-      return
-    }
-    if (activeView !== 'detail') setDetailReturnView(activeView)
+    setDetailReturnView(activeView)
     setActiveView('detail')
-  }, [activeView, confirmLeaveDetail, selectedTodoId])
+    window.setTimeout(() => requestTaskDetailFocus(focus), 30)
+  }, [activeView, confirmLeaveDetail, currentUser?.id])
+
+  // タスクを押したら、今の画面を見たまま右のパネルで詳細を開く（全画面の詳細を見ているときは、そこで中身を替える）。
+  // Ctrl+K や知らせから開くときは focus を渡し、押した小窓が閉じたあとで詳細の中へフォーカスを移す
+  // 詳細を開いたときに並んでいた順（パネルの「前のタスク」「次のタスク」で移る順）と、読んだ画面
+  const [taskOrder, setTaskOrder] = useState<(TaskOrder & { view: CenterView }) | null>(null)
+  const meetingOpenRef = useRef(false)
+  const openTodoDetail = useCallback(async (id: string, focus?: TaskDetailFocusTarget) => {
+    const main = document.getElementById('hakobi-main')
+    const tooNarrow = main && !detailPanelOpen && activeView !== 'gantt'
+      && main.clientWidth - paneWidths.side < MIN_WIDTH_BESIDE_DETAIL * fontScaleFactor
+    // 定例モードは画面全体を覆うので、通知や Ctrl+K から開いたタスクも、その裏のパネルには出さない
+    const focused = document.activeElement
+    // ガントのバーのようにフォーカスが移らない所を押すと、本文全体（data-focus-region）にフォーカスがある
+    const opener = focused instanceof HTMLElement && focused.closest('#hakobi-main, #hakobi-task-list') && !focused.hasAttribute('data-focus-region') ? focused : null
+    if (activeView !== 'detail' && (tooNarrow || meetingOpenRef.current)) return openTodoFull(id, focus, opener)
+    if (id !== selectedTodoId && !(await confirmLeaveDetail('別のタスクへ移動しますか？'))) return
+    detailOpenerRef.current = opener
+    if (activeView !== 'detail') {
+      const order = readTaskOrder(id, opener)
+      setTaskOrder({ view: activeView, ...order })
+      if (!detailPanelOpen) holdMain(opener ?? findTaskOpener(id, order.region))
+    }
+    setSelectedTodoId(id)
+    setDetailPanelOpen(activeView !== 'detail')
+    if (focus) window.setTimeout(() => requestTaskDetailFocus(focus), 30)
+  }, [activeView, confirmLeaveDetail, detailPanelOpen, fontScaleFactor, openTodoFull, paneWidths.side, selectedTodoId])
+  openTodoDetailRef.current = openTodoDetail
+
+  // 「戻る」や再読み込みで開いたパネルは、その画面の並びをまだ読んでいない。画面が描かれるのを待って読む
+  const taskOrderView = taskOrder?.view
+  useEffect(() => {
+    if (activeView === 'detail' || !detailPanelOpen || !selectedTodoId || taskOrderView === activeView) return
+    let tries = 0
+    const timer = window.setInterval(() => {
+      const order = readTaskOrder(selectedTodoId, null)
+      tries += 1
+      if (tries < 20 && !order.ids.includes(selectedTodoId)) return
+      window.clearInterval(timer)
+      setTaskOrder({ view: activeView, ...order })
+    }, 100)
+    return () => window.clearInterval(timer)
+  }, [activeView, detailPanelOpen, selectedTodoId, taskOrderView])
+
+  const lensTodoIds = useMemo(() => new Set(lensTodos.filter((todo) => showArchived || todo.status !== 'archived').map((todo) => todo.id)), [lensTodos, showArchived])
+  const positionInOrder = (id: string): TaskPosition | null => taskOrder && taskOrder.view === activeView
+    ? taskPosition(taskOrder.ids, id, (todoId) => lensTodoIds.has(todoId))
+    : null
+  const openTaskPosition = detailPanelOpen && selectedTodoId ? positionInOrder(selectedTodoId) : null
+  const openTaskPositionRef = useRef(openTaskPosition)
+  openTaskPositionRef.current = openTaskPosition
+  const taskOrderRegion = taskOrder?.region ?? 'hakobi-main'
+  // パネルを開いたまま、並びの前後のタスクに替える。何件見ても、ブラウザの「戻る」1回でパネルが閉じるように履歴は積まない
+  const showInPanel = useCallback((id: string) => {
+    detailOpenerRef.current = null
+    replaceUrlForRef.current = urlKey(activeView, id)
+    setSelectedTodoId(id)
+    revealTask(id, taskOrderRegion)
+  }, [activeView, taskOrderRegion])
+  // 書いた内容の保存を待っているあいだに続けて押したら、待っている移り先から数える
+  const movingToRef = useRef<string | null>(null)
+  const moveInPanel = async (step: 'previous' | 'next'): Promise<void> => {
+    const from = movingToRef.current ?? selectedTodoId
+    const id = from && positionInOrder(from)?.[step]
+    if (!id) return
+    movingToRef.current = id
+    const leaving = await confirmLeaveDetail('別のタスクへ移動しますか？')
+    if (movingToRef.current !== id) return
+    movingToRef.current = null
+    if (leaving) showInPanel(id)
+  }
 
   const openNotifications = useCallback((page: 'list' | 'settings' = 'list') => {
     setShowNotifications(page)
@@ -1151,13 +1235,15 @@ export function App(): React.JSX.Element {
           nonce: Date.now()
         })
         setActiveView('progress')
+        setDetailPanelOpen(false)
       } else if (notification.type === 'report_reminder') {
         // 報告のリマインドは、自分の未報告を並べた「まとめて報告」を開く
         if (!(await confirmLeaveDetail('報告タブへ移動しますか？'))) return
         setReportBatchRequest(Date.now())
         setActiveView('report')
+        setDetailPanelOpen(false)
       } else if (notification.todo_id) {
-        openTodoDetail(notification.todo_id)
+        void openTodoDetail(notification.todo_id, 'title')
       }
       setShowNotifications(false)
     } catch (error) {
@@ -1201,8 +1287,14 @@ export function App(): React.JSX.Element {
 
   const closeDetailPanel = useCallback(async () => {
     if (!(await confirmLeaveDetail('詳細を閉じますか？', '閉じる'))) return
+    // 押した所（描き直されて無くなっていれば、そのタスクの行やカード）
+    const opener = detailOpenerRef.current?.isConnected ? detailOpenerRef.current : selectedTodoId ? findTaskOpener(selectedTodoId, taskOrderRegion) : null
+    // フォーカスは押した所へ戻す。そこが画面の外なら、画面を動かさずに、いま見ている行へ移す
+    const target = rowInView(taskOrderRegion, opener) ?? opener ?? document.getElementById('hakobi-main')
+    holdMain(opener)
     setDetailPanelOpen(false)
-  }, [confirmLeaveDetail])
+    window.requestAnimationFrame(() => target?.focus({ preventScroll: true }))
+  }, [confirmLeaveDetail, selectedTodoId, taskOrderRegion])
 
   const handleAdd = useCallback(async (data: CreateTodoInput) => {
     const created = await window.api.todoCreate(data)
@@ -1211,8 +1303,6 @@ export function App(): React.JSX.Element {
   }, [loadTodos])
 
   // 追加したタスクが今の絞り込みで一覧に出ないと「消えた」と思われるので、そのときは理由と解除ボタンを出す
-  const openTodoDetailRef = useRef(openTodoDetail)
-  openTodoDetailRef.current = openTodoDetail
   // ガントに渡す「タスクを開く」。選択が変わっても同じ関数のままにして、ガントを描き直さない
   const selectTodoStable = useCallback((id: string) => openTodoDetailRef.current(id), [])
   const handleAdded = (created: Todo[]): void => {
@@ -1222,7 +1312,7 @@ export function App(): React.JSX.Element {
     const hidden = hiddenByLens || !matchesListFilters(first)
     const label = hiddenByLens ? '自分だけのタスクを追加しました' : created.length === 1 ? `「${first.title}」を追加しました` : `${created.length}件のタスクを追加しました`
     if (!hidden) {
-      showToast(label, 'success', { label: '開く', run: () => { openTodoDetailRef.current(first.id); window.setTimeout(requestTaskDetailFocus, 30) } })
+      showToast(label, 'success', { label: '開く', run: () => void openTodoDetailRef.current(first.id, 'title') })
       return
     }
     showToast(`${label}。今の絞り込みでは一覧に表示されません`, 'success', {
@@ -1233,8 +1323,7 @@ export function App(): React.JSX.Element {
         setSelectedCategoryId((previous) => previous && previous !== first.category_id ? null : previous)
         setSelectedAssigneeId(null)
         if (hiddenByLens) setScopeLens('personal')
-        openTodoDetailRef.current(first.id)
-        window.setTimeout(requestTaskDetailFocus, 30)
+        void openTodoDetailRef.current(first.id, 'title')
       }
     })
   }
@@ -1355,12 +1444,25 @@ export function App(): React.JSX.Element {
   const handleArchive = useCallback(async (id: string) => {
     const archived = todos.find((todo) => todo.id === id)
     const previousStatus = archived?.status
+    const shown = navigationStateRef.current
+    if (shown.selectedTodoId === id && (shown.activeView === 'detail' || shown.detailPanelOpen)
+      && !(await confirmLeaveDetail('アーカイブしますか？', 'アーカイブする', false))) return
     await window.api.todoArchive(id)
     await loadTodos()
-    if (selectedTodoId === id) {
+    // 待っているあいだに別のタスクを開いていたら、そのまま見せておく。
+    // パネルで見ていたタスクを片付けたら、続けて見られるように隣のタスクへ移る
+    const stillShown = navigationStateRef.current.selectedTodoId === id
+    const neighbor = stillShown ? openTaskPositionRef.current?.next ?? openTaskPositionRef.current?.previous : null
+    if (neighbor) {
+      showInPanel(neighbor)
+    } else if (stillShown) {
       setSelectedTodoId(null)
+      setDetailPanelOpen(false)
       // ほかの画面（報告・チームなど）から開いた詳細でアーカイブしたら、その画面へ戻る（「タスクを選択してください」だけの画面で行き止まりにしない）
-      if (activeView === 'detail' && detailReturnView) void toggleCenterView(detailReturnView)
+      if (navigationStateRef.current.activeView === 'detail' && detailReturnView) {
+        setDetailReturnView(null)
+        setActiveView(detailReturnView)
+      }
       // 詳細が消えるので、フォーカスを一覧の行（なければ本文）へ移す（「⋯」から操作するとページの先頭へ落ちていた）
       window.requestAnimationFrame(() => {
         const active = document.activeElement
@@ -1369,7 +1471,7 @@ export function App(): React.JSX.Element {
       })
     }
     showToast(archived ? `「${archived.title}」をアーカイブしました` : 'アーカイブしました', 'success', { label: '元に戻す', run: () => { void window.api.todoUnarchive(id, previousStatus === 'archived' ? 'active' : previousStatus).then(loadTodos).then(() => showToast('元の状態に戻しました')) } })
-  }, [activeView, detailReturnView, loadTodos, selectedTodoId, showToast, todos, toggleCenterView])
+  }, [confirmLeaveDetail, detailReturnView, loadTodos, showInPanel, showToast, todos])
 
   const handleUnarchive = useCallback(async (id: string) => {
     await window.api.todoUnarchive(id)
@@ -1380,7 +1482,10 @@ export function App(): React.JSX.Element {
   const handleDelete = useCallback(async (id: string) => {
     await window.api.todoDelete(id)
     await loadTodos()
-    if (selectedTodoId === id) setSelectedTodoId(null)
+    if (selectedTodoId === id) {
+      setSelectedTodoId(null)
+      setDetailPanelOpen(false)
+    }
     showToast('削除しました')
   }, [loadTodos, selectedTodoId, showToast])
 
@@ -1732,7 +1837,7 @@ export function App(): React.JSX.Element {
   const ganttTaskAutoHidden = isGanttView && autoHideTaskPane && !openedWhileNarrow.task
   const categoryPaneVisible = isGanttView ? ganttPanes.category && !ganttCategoryAutoHidden : showCategoryPane && (!autoHideCategoryPane || openedWhileNarrow.category)
   const taskPaneVisible = isGanttView ? ganttPanes.task && !ganttTaskAutoHidden : showTaskPane && (!autoHideTaskPane || openedWhileNarrow.task)
-  const showDetailPanel = isGanttView && detailPanelOpen
+  const showDetailPanel = activeView !== 'detail' && detailPanelOpen
   const togglePane = (key: keyof PaneVisibility): void => {
     const group = isGanttView ? 'gantt' : 'other'
     const visible = key === 'category' ? categoryPaneVisible : taskPaneVisible
@@ -1782,8 +1887,8 @@ export function App(): React.JSX.Element {
     {
       key: 'task-log', group: taskCommandGroup, label: `「${selectedTodo.title}」の進捗ログを書く`, keywords: '進捗 ログ 報告 書く',
       run: () => {
-        if (activeView !== 'detail' && !showDetailPanel) setActiveView('detail')
-        window.setTimeout(() => window.dispatchEvent(new CustomEvent(FOCUS_PROGRESS_LOG_EVENT)), 0)
+        if (!taskDetailShown || meetingOpenRef.current) void openTodoDetail(selectedTodo.id, 'progressLog')
+        else window.setTimeout(() => requestTaskDetailFocus('progressLog'), 30)
       }
     },
     {
@@ -1817,8 +1922,8 @@ export function App(): React.JSX.Element {
     {
       key: 'task-focus', group: taskCommandGroup, label: `「${selectedTodo.title}」の詳細へ移る`, keywords: '詳細 移動 フォーカス',
       run: () => {
-        if (activeView !== 'detail' && !showDetailPanel) setActiveView('detail')
-        window.setTimeout(requestTaskDetailFocus, 30)
+        if (!taskDetailShown || meetingOpenRef.current) void openTodoDetail(selectedTodo.id, 'title')
+        else window.setTimeout(requestTaskDetailFocus, 30)
       }
     }
   ] : []
@@ -1880,6 +1985,29 @@ export function App(): React.JSX.Element {
     { key: 'due_date', label: '期限' },
     { key: 'title', label: 'タイトル' }
   ]
+
+  // 全画面の詳細と、右のパネルの詳細で共通
+  const detailKey = `${currentUser?.id ?? 'local'}:${selectedTodo?.id ?? 'none'}`
+  const detailProps: React.ComponentProps<typeof TodoDetail> = {
+    textScale: fontScaleFactor,
+    todo: selectedTodo,
+    allTodos: lensTodos,
+    categories,
+    users,
+    currentUser,
+    todayPlanItems: lensPlanItems,
+    runningTodoId,
+    timerStartTime,
+    onUpdate: handleUpdate,
+    onStartTimer: start,
+    onStopTimer: stop,
+    onAddToTodayPlan: handleAddToTodayPlan,
+    onShowToast: showToast,
+    leaveGuardRef: detailLeaveGuardRef,
+    onArchive: handleArchive,
+    onDelete: handleDelete,
+    onUnarchive: handleUnarchive
+  }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', overflow: 'hidden' }}>
@@ -2186,6 +2314,8 @@ export function App(): React.JSX.Element {
               users={users}
               currentUser={currentUser}
               onSelectTodo={openTodoDetail}
+              onOpenTodoFull={openTodoFull}
+              meetingOpenRef={meetingOpenRef}
               onUpdateTodo={handleUpdate}
               onUpdateSubTask={handleUpdateSubTask}
               onCreateSubTask={handleCreateSubTask}
@@ -2234,25 +2364,8 @@ export function App(): React.JSX.Element {
             />
           ) : (
             <TodoDetail
-              textScale={fontScaleFactor}
-              key={`${currentUser?.id ?? 'local'}:${selectedTodo?.id ?? 'none'}`}
-              todo={selectedTodo}
-              allTodos={lensTodos}
-              categories={categories}
-              users={users}
-              currentUser={currentUser}
-              todayPlanItems={lensPlanItems}
-              runningTodoId={runningTodoId}
-              timerStartTime={timerStartTime}
-              onUpdate={handleUpdate}
-              onStartTimer={start}
-              onStopTimer={stop}
-              onAddToTodayPlan={handleAddToTodayPlan}
-              onShowToast={showToast}
-              leaveGuardRef={detailLeaveGuardRef}
-              onArchive={handleArchive}
-              onDelete={handleDelete}
-              onUnarchive={handleUnarchive}
+              key={detailKey}
+              {...detailProps}
               onShowTaskList={taskPaneVisible ? undefined : () => togglePane('task')}
               returnTo={detailReturnView ? { label: CENTER_VIEW_LABELS[detailReturnView], onReturn: () => toggleCenterView(detailReturnView) } : null}
             />
@@ -2262,54 +2375,11 @@ export function App(): React.JSX.Element {
 
         {showDetailPanel && (
           <>
-            <div
-              onPointerDown={(event) => beginResize('side', paneWidths.side, event)}
-              style={resizeHandleStyle}
-            />
-
-            <aside
-              onKeyDown={(event) => {
-                // ガントの右に開いた詳細は Esc で閉じ、そのタスクの行へフォーカスを戻す（入力欄の Esc・編集中の Esc はそちらが先に使う）
-                if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return
-                const target = event.target as HTMLElement
-                if (target.closest('input, textarea, select, [role="menu"], [role="dialog"], [role="alertdialog"]')) return
-                event.preventDefault()
-                const todoId = selectedTodoId
-                void Promise.resolve(closeDetailPanel()).then(() => {
-                  window.requestAnimationFrame(() => {
-                    if (!todoId) return
-                    document.querySelector<HTMLElement>(`[data-gantt-todo-id="${CSS.escape(todoId)}"] [data-gantt-row-title]`)?.focus()
-                  })
-                })
-              }}
-              id="hakobi-side-panel" data-focus-region tabIndex={-1} aria-label="タスクの詳細" style={{ width: paneWidths.side, flexShrink: 0, borderLeft: '1px solid var(--slate-800)', background: 'var(--c-0b1220)', overflow: 'hidden', display: 'flex', flexDirection: 'column', outline: 'none' }}>
-              <div style={{ padding: '8px 12px', borderBottom: '1px solid var(--slate-800)', display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8 }}>
-                <button type="button" onClick={closeDetailPanel} title="詳細を閉じる（Esc）" style={plainButtonStyle}>閉じる</button>
-              </div>
-              <div style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
-                      <TodoDetail
-                        textScale={fontScaleFactor}
-                        key={`${currentUser?.id ?? 'local'}:${selectedTodo?.id ?? 'none'}`}
-                        todo={selectedTodo}
-                        allTodos={lensTodos}
-                        categories={categories}
-                        users={users}
-                        currentUser={currentUser}
-                        todayPlanItems={lensPlanItems}
-                        runningTodoId={runningTodoId}
-                        timerStartTime={timerStartTime}
-                        onUpdate={handleUpdate}
-                        onStartTimer={start}
-                        onStopTimer={stop}
-                        onAddToTodayPlan={handleAddToTodayPlan}
-                        onShowToast={showToast}
-                        leaveGuardRef={detailLeaveGuardRef}
-                        onArchive={handleArchive}
-                        onDelete={handleDelete}
-                        onUnarchive={handleUnarchive}
-                      />
-              </div>
-            </aside>
+            <div onPointerDown={(event) => beginResize('side', paneWidths.side, event)} style={resizeHandleStyle} />
+            <TaskSidePanel width={paneWidths.side} position={openTaskPosition} onMove={(step) => void moveInPanel(step)} onOpenFull={() => { if (selectedTodoId) void openTodoFull(selectedTodoId, 'title', detailOpenerRef.current) }} onClose={() => void closeDetailPanel()}>
+              <TodoDetail key={detailKey} {...detailProps} />
+            </TaskSidePanel>
+            {selectedTodoId && <style>{openTaskMark(selectedTodoId)}</style>}
           </>
         )}
       </div>
@@ -2327,10 +2397,7 @@ export function App(): React.JSX.Element {
           )}
           onListAdded={(list, count) => showToast(`「${list.title}」に${count}件追加しました`, 'success', {
             label: '開く',
-            run: () => {
-              void openTodoDetailRef.current(list.id)
-              window.setTimeout(requestTaskDetailFocus, 30)
-            }
+            run: () => void openTodoDetailRef.current(list.id, 'title')
           })}
           categories={categories}
           users={users}
@@ -2353,11 +2420,7 @@ export function App(): React.JSX.Element {
           todos={lensTodos}
           recentTasksKey={recentKey}
           openTodoId={urlTaskId}
-          onOpenTodo={(id) => {
-            openTodoDetail(id)
-            // パレットを閉じてフォーカスが元の場所に戻ったあとで、詳細の題名へ移す
-            window.setTimeout(requestTaskDetailFocus, 30)
-          }}
+          onOpenTodo={(id) => void openTodoDetail(id, 'title')}
           onClose={() => setShowCommandPalette(false)}
         />
       )}

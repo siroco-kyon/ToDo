@@ -58,6 +58,9 @@ import { dataInk } from '../lib/theme'
 import { confirmAction } from '../lib/confirm'
 import { useTextDraft } from '../hooks/useTextDraft'
 import { mainButtonStyle, segmentButtonStyle } from '../lib/buttonStyles'
+import { latestOwnNote } from '../lib/batchReport'
+import { clearReportReturn, findReportRow, readReportReturn, type ReportReturn } from '../lib/reportReturn'
+import { keepInPlace } from '../lib/taskOpener'
 import { attentionSectionOf, attentionSummary, groupByAttention, type AttentionSection } from '../lib/reportAttention'
 import { ReportAttentionRow, type AttentionRowView } from './ReportAttentionRow'
 import { BatchReport, type BatchReportRow } from './BatchReport'
@@ -75,7 +78,10 @@ interface Props {
   categories: Category[]
   users: PublicUser[]
   currentUser: PublicUser | null
+  /** 右のパネルで詳細を開く */
   onSelectTodo: (id: string) => void
+  /** 全画面の詳細へ移る（定例モードは画面全体を覆うので、右のパネルが見えない） */
+  onOpenTodoFull: (id: string) => void
   onUpdateTodo: (id: string, data: UpdateTodoInput) => Promise<void>
   onUpdateSubTask: (id: string, data: UpdateSubTaskInput) => Promise<void>
   onCreateSubTask: (todoId: string, data: CreateSubTaskInput) => Promise<void>
@@ -90,6 +96,8 @@ interface Props {
   batchTodos?: Todo[]
   /** 定例の前日の通知から開いたとき。値が変わるたびに、直近7日の「まとめて報告」を開く */
   openBatchRequest?: number | null
+  /** 定例モードを出しているあいだ true にする（通知などから開いたタスクを、その裏のパネルに出さないため） */
+  meetingOpenRef?: React.MutableRefObject<boolean>
 }
 
 type ShowToast = (message: string, type?: 'success' | 'error', action?: { label: string; run: () => void; key?: string }) => void
@@ -221,7 +229,7 @@ function loadPreset(): Exclude<PeriodPreset, 'custom'> {
 }
 
 // タブを開いているあいだだけ覚えるもの（ほかの画面へ行って戻ったときに続きから見られるように）
-const SESSION_KEYS = { quickFilter: 'report.quickFilter', scrollTop: 'report.scrollTop', returnPending: 'report.returnPending', openRows: 'report.openRows' }
+const SESSION_KEYS = { quickFilter: 'report.quickFilter', view: 'report.view' }
 const QUICK_FILTERS: readonly QuickFilter[] = ['all', 'needsReport', 'discussion', 'onHold', 'overdue', 'behind', 'postponed', 'myNeedsReport']
 
 function loadSessionQuickFilter(): QuickFilter {
@@ -233,25 +241,29 @@ function loadSessionQuickFilter(): QuickFilter {
   }
 }
 
-// 詳細から戻ったときに、開いていた行も開き直す（位置を戻す印より先に読む）
-function loadSessionOpenRows(): Map<string, AttentionSection> {
-  try {
-    if (window.sessionStorage.getItem(SESSION_KEYS.returnPending) !== '1') return new Map()
-    return new Map(JSON.parse(window.sessionStorage.getItem(SESSION_KEYS.openRows) ?? '[]') as Array<[string, AttentionSection]>)
-  } catch {
-    return new Map()
-  }
+/** 全画面の詳細から戻ったときに、同じ所から続けるための様子 */
+interface SessionView {
+  scrollTop: number
+  preset: PeriodPreset
+  range: DateRange
+  openRows: Array<[string, AttentionSection]>
+  toggledSections: AttentionSection[]
+  collapsedGroups: string[]
+  batchOpen: boolean
 }
 
-// 位置を戻すのは、報告タブからタスクを開いて戻ってきたときだけ（タブで開き直したときは先頭から。
+// 続きから出すのは、報告タブから全画面の詳細へ移って戻ってきたときだけ（タブで開き直したときは先頭から。
 // 以前は前回の位置で開き、題名や期間の選択が画面の外に隠れていた）
-function loadSessionScrollTop(): number | null {
+function loadReturningView(userId: string | null): (SessionView & { returning: ReportReturn }) | null {
+  const returning = readReportReturn(userId)
+  if (!returning) return null
   try {
-    const returning = window.sessionStorage.getItem(SESSION_KEYS.returnPending) === '1'
-    window.sessionStorage.removeItem(SESSION_KEYS.returnPending)
-    if (!returning) return null
-    const stored = Number(window.sessionStorage.getItem(SESSION_KEYS.scrollTop))
-    return Number.isFinite(stored) && stored > 0 ? stored : null
+    const view = JSON.parse(window.sessionStorage.getItem(SESSION_KEYS.view) ?? 'null') as SessionView | null
+    // 前の版が覚えた形の違う値で、報告タブが開けなくなるのを防ぐ
+    const readable = view != null
+      && [view.openRows, view.toggledSections, view.collapsedGroups].every(Array.isArray) && view.openRows.every(Array.isArray)
+      && (view.preset === 'custom' ? typeof view.range?.from === 'string' && typeof view.range.to === 'string' : PRESETS.some(({ value }) => value === view.preset))
+    return readable ? { ...view, returning } : null
   } catch {
     return null
   }
@@ -929,19 +941,22 @@ function reportToCsv(groups: ReportGroup[], subTaskMode: ReportSubTaskMode, peri
 
 // ─── 画面 ─────────────────────────────────────────────────────
 
-export function ReportView({ meetingScope, todos, subTasks, categories, users, currentUser, onSelectTodo, onUpdateTodo, onUpdateSubTask, onCreateSubTask, onShowToast, listFilters, onCreateTodo, initialUnreportedAssigneeId = null, batchTodos, openBatchRequest = null }: Props): React.JSX.Element {
+export function ReportView({ meetingScope, todos, subTasks, categories, users, currentUser, onSelectTodo, onOpenTodoFull, onUpdateTodo, onUpdateSubTask, onCreateSubTask, onShowToast, listFilters, onCreateTodo, initialUnreportedAssigneeId = null, batchTodos, openBatchRequest = null, meetingOpenRef }: Props): React.JSX.Element {
   const multiUser = users.length > 0
   const settingsUserId = currentUser?.id ?? null
-  const [preset, setPreset] = useState<PeriodPreset>(loadPreset)
-  const [range, setRange] = useState<DateRange>(() => presetRange(loadPreset()))
+  // リマインドの通知から「まとめて報告」を開くときは、続きではなく先頭から出す
+  const [returningView] = useState(() => openBatchRequest != null ? null : loadReturningView(settingsUserId))
+  useEffect(() => clearReportReturn(), [])
+  const [preset, setPreset] = useState<PeriodPreset>(() => returningView?.preset ?? loadPreset())
+  const [range, setRange] = useState<DateRange>(() => returningView?.preset === 'custom' ? returningView.range : presetRange(returningView?.preset ?? loadPreset()))
   // 並びを選んだことがない人は「気になる順」で始める。選んだ人は、その並びのまま
   const [order, setOrder] = useState<ReportOrder>(() => {
     const stored = readStorage(STORAGE_KEYS.groupMode)
     return stored === 'category' || stored === 'assignee' ? stored : 'attention'
   })
   // 1行表示で開いている行と、開いたときの区分（書いている途中に行が別の見出しへ動かないように留める）
-  const [openRows, setOpenRows] = useState<ReadonlyMap<string, AttentionSection>>(loadSessionOpenRows)
-  const [toggledSections, setToggledSections] = useState<ReadonlySet<AttentionSection>>(() => new Set())
+  const [openRows, setOpenRows] = useState<ReadonlyMap<string, AttentionSection>>(() => new Map(returningView?.openRows))
+  const [toggledSections, setToggledSections] = useState<ReadonlySet<AttentionSection>>(() => new Set(returningView?.toggledSections))
   const [assigneeFilter, setAssigneeFilter] = useState<AssigneeFilter>(() => initialUnreportedAssigneeId ? `user:${initialUnreportedAssigneeId}` : loadAssigneeFilter())
   const [excludeCoAssigned, setExcludeCoAssigned] = useState(() => readStorage(STORAGE_KEYS.excludeCoAssigned) === '1')
   const [quickFilter, setQuickFilter] = useState<QuickFilter>(() => initialUnreportedAssigneeId ? 'needsReport' : loadSessionQuickFilter())
@@ -956,10 +971,8 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
     }
     try { window.sessionStorage.setItem(SESSION_KEYS.quickFilter, quickFilter) } catch { /* 覚えられなくても絞り込みはできる */ }
   }, [quickFilter])
-  // 読み込み直したときに、前に見ていた位置へ戻す（タスクを開いて報告タブへ戻ったとき）
   const scrollContainerRef = useRef<HTMLDivElement>(null)
   const lastScrollTopRef = useRef(0)
-  const scrollRestoreRef = useRef<number | null>(loadSessionScrollTop())
   // 本文の幅が狭いとき（1024px・大きい文字）は、見出しの操作を畳む
   const [compactHeader, setCompactHeader] = useState(false)
   const [headerExpanded, setHeaderExpanded] = useState(false)
@@ -977,28 +990,22 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
     observer.observe(element)
     return () => observer.disconnect()
   }, [])
-  // タスクを開くときは、戻ってきたら今の位置へ戻せるよう印を付ける
-  const openTodoFromReport = useCallback((id: string): void => {
-    try {
-      window.sessionStorage.setItem(SESSION_KEYS.returnPending, '1')
-      window.sessionStorage.setItem(SESSION_KEYS.openRows, JSON.stringify([...openRows]))
-    } catch { /* 位置は戻せなくてもよい */ }
-    onSelectTodo(id)
-  }, [onSelectTodo, openRows])
-  // 画面を離れるとき（DOM が消える前）に位置を覚える
-  useLayoutEffect(() => () => {
-    const top = scrollContainerRef.current?.scrollTop ?? lastScrollTopRef.current
-    try { window.sessionStorage.setItem(SESSION_KEYS.scrollTop, String(top)) } catch { /* 位置は覚えなくてもよい */ }
-  }, [])
   // 表示設定（カテゴリ・状態・対象・サブタスク・個別に隠したタスク・小見出し）。見ている人ごとに保存する
   const [settingsState, setSettingsState] = useState(() => ({ userId: settingsUserId, settings: loadReportViewSettings(settingsUserId) }))
   const settings = settingsState.userId === settingsUserId ? settingsState.settings : loadReportViewSettings(settingsUserId)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [customDatesOpen, setCustomDatesOpen] = useState(false)
-  const [batchOpen, setBatchOpen] = useState(openBatchRequest != null)
+  const [batchOpen, setBatchOpen] = useState(openBatchRequest != null || returningView?.batchOpen === true)
   const batchSendingRef = useRef(false)
+  const batchStartRef = useRef(returningView?.batchOpen ? returningView.returning.todoId : undefined)
   // 定例モード（担当者を1人ずつ大きく表示する）。閉じても、この画面を開いている間は進み具合を残す
   const [meetingOpen, setMeetingOpen] = useState(false)
+  useLayoutEffect(() => {
+    if (!meetingOpenRef) return
+    // 「まとめて報告」を出しているあいだは、定例モードは隠れている
+    meetingOpenRef.current = meetingOpen && !batchOpen
+    return () => { meetingOpenRef.current = false }
+  }, [batchOpen, meetingOpen, meetingOpenRef])
   // 定例の進み具合（メモ・決まったこと・持ち時間）は、ほかの画面を見に行っても消えないよう端末に覚える（見ている人ごと）
   // 読み込み直した直後はログイン中の人がまだ分からず、保存先が変わる。保存先が変わったら、その人の進み具合を読み直す
   // （以前は空の状態のまま新しい保存先に書いてしまい、再読み込みで定例の途中経過が消えていた）
@@ -1024,7 +1031,14 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
     try { window.localStorage.setItem(meetingStorageKey, JSON.stringify({ ...state, pausedAt: Date.now() })) } catch { /* 覚えられなくてもよい */ }
   }, [meetingStorageKey])
   // 折りたたんだ担当者（カテゴリ）の見出しキー。定例で話し終えた人を畳んでおける
-  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set())
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set(returningView?.collapsedGroups))
+  // 画面を離れるとき（DOM が消える前）に、位置と見ていた様子を覚える
+  const sessionViewRef = useRef<Omit<SessionView, 'scrollTop'> | null>(null)
+  sessionViewRef.current = { preset, range, openRows: [...openRows], toggledSections: [...toggledSections], collapsedGroups: [...collapsedGroups], batchOpen }
+  useLayoutEffect(() => () => {
+    const scrollTop = scrollContainerRef.current?.scrollTop ?? lastScrollTopRef.current
+    try { window.sessionStorage.setItem(SESSION_KEYS.view, JSON.stringify({ ...sessionViewRef.current, scrollTop })) } catch { /* 位置は覚えなくてもよい */ }
+  }, [])
   const [notes, setNotes] = useState<ProgressNote[]>([])
   const [activity, setActivity] = useState<Map<string, TodoReportActivity>>(() => new Map())
   const [changes, setChanges] = useState<TodoChangeEntry[]>([])
@@ -1079,14 +1093,19 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
     void load()
   }, [load])
 
+  // 読み込んだ内容はこの時点で描かれているので、見ていた位置へ戻す。離れたときと本文の幅が違うことがある
+  // （右のパネルを開いていたなど）ので、開いたタスクの行が元の高さに来るように合わせる
+  const restoredRef = useRef(false)
   useEffect(() => {
-    if (!loaded || scrollRestoreRef.current == null) return
-    const top = scrollRestoreRef.current
-    scrollRestoreRef.current = null
-    lastScrollTopRef.current = top
-    // 読み込んだ内容はこの時点で描かれているので、そのまま位置を戻す
-    if (scrollContainerRef.current) scrollContainerRef.current.scrollTop = top
-  }, [loaded])
+    const scroller = scrollContainerRef.current
+    if (!loaded || !returningView || !scroller || restoredRef.current) return
+    restoredRef.current = true
+    scroller.scrollTop = returningView.scrollTop
+    lastScrollTopRef.current = scroller.scrollTop
+    const { offset } = returningView.returning
+    const row = findReportRow(scroller, returningView.returning)
+    if (row && offset != null) keepInPlace(row, scroller.getBoundingClientRect().top + offset)
+  }, [loaded, returningView])
 
   useEffect(() => {
     const unsubscribe = window.api.onDataChanged((scope) => {
@@ -1367,7 +1386,8 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
           dueText: todo.due_date ? `期限 ${formatShortDate(todo.due_date)}` : '期限なし',
           dueColor: todo.status === 'done' ? undefined : getDueDateColor(todo.due_date) || undefined,
           isCoAssignee: todo.assignee_id !== currentUserId,
-          othersReport: others ? `${getAuthorName(others.author_name)}さんが ${formatDateTime(others.created_at)} に報告しました` : null
+          othersReport: others ? `${getAuthorName(others.author_name)}さんが ${formatDateTime(others.created_at)} に報告しました` : null,
+          ownReportAt: latestOwnNote(row.notes, currentUserId)?.created_at ?? null
         }
       })
       .sort((a, b) => rank(a) - rank(b))
@@ -1577,13 +1597,15 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
     onUpdateTask: updateTask,
     onUpdateSubTask: updateSubTask,
     onCreateSubTask: createSubTask,
-    onSelectTodo: openTodoFromReport,
+    onSelectTodo,
     onHideTodo: (todo) => setTodoHidden(todo, true),
     onShowToast,
     users,
     // 「@」の候補（自分を呼んでも通知は届かないので外す）
     mentionUsers: users.filter((user) => user.id !== currentUser?.id)
-  }), [canModifyNote, createNote, createSubTask, currentUser, deleteNote, openTodoFromReport, onShowToast, replyNote, setTodoHidden, toggleDiscussion, toggleReaction, updateNote, updateSubTask, updateTask, users])
+  }), [canModifyNote, createNote, createSubTask, currentUser, deleteNote, onSelectTodo, onShowToast, replyNote, setTodoHidden, toggleDiscussion, toggleReaction, updateNote, updateSubTask, updateTask, users])
+
+  const meetingActions = useMemo<ReportCardActions>(() => ({ ...actions, onSelectTodo: onOpenTodoFull }), [actions, onOpenTodoFull])
 
   const handleCopyMarkdown = async (): Promise<void> => {
     try {
@@ -1615,8 +1637,8 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
       multiUser={multiUser}
       isMine={currentUser != null && isMyTask(row.todo, row.subTasks, currentUser.id)}
       showOnTrackHelper={!inMeeting}
-      onSelectTodo={openTodoFromReport}
-      actions={actions}
+      onSelectTodo={inMeeting ? onOpenTodoFull : onSelectTodo}
+      actions={inMeeting ? meetingActions : actions}
     />
   )
 
@@ -1648,11 +1670,12 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
   const renderRow = (row: ReportRow, withAssignee: boolean): React.JSX.Element => (
     <ReportAttentionRow
       key={row.todo.id}
+      todoId={row.todo.id}
       view={rowView(row, withAssignee)}
       open={openRows.has(row.todo.id)}
       narrow={compactHeader}
       onToggle={() => toggleRow(row)}
-      onSelect={() => openTodoFromReport(row.todo.id)}
+      onSelect={() => onSelectTodo(row.todo.id)}
     >
       {renderCard(row)}
     </ReportAttentionRow>
@@ -1687,7 +1710,7 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
         {discussions.length > 0 && (
           <div style={discussionBoxStyle}>
             <div style={{ fontSize: 'var(--font-control)', color: 'var(--slate-300)', fontWeight: 700 }}>要相談（{discussions.length}件）</div>
-            {discussions.map((note) => <InteractiveNote key={`meeting-discussion-${note.id}`} note={note} actions={actions} showTask />)}
+            {discussions.map((note) => <InteractiveNote key={`meeting-discussion-${note.id}`} note={note} actions={meetingActions} showTask />)}
           </div>
         )}
         {group.rows.map((row) => renderCard(row, true))}
@@ -1753,6 +1776,7 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
   }
 
   const closeBatch = (): void => {
+    batchStartRef.current = undefined
     setBatchOpen(false)
     window.requestAnimationFrame(() => {
       scrollContainerRef.current?.scrollTo({ top: 0 })
@@ -1762,7 +1786,7 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
 
   if (batchOpen && currentUserId && canBatch) {
     return (
-      <div ref={scrollContainerRef} style={{ height: '100%', overflowY: 'auto', background: 'var(--slate-900)' }}>
+      <div ref={scrollContainerRef} data-report-scroll="" style={{ height: '100%', overflowY: 'auto', background: 'var(--slate-900)' }}>
         <div style={{ padding: '18px 20px 0' }}>
           {!loaded && !loadError && <div style={emptyStyle}>読み込み中…</div>}
           {!loaded && loadError && (
@@ -1775,11 +1799,12 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
           {loaded && (
             <BatchReport
               rows={batchRows}
+              startAt={batchStartRef.current}
               userId={currentUserId}
               mentionUsers={actions.mentionUsers}
               periodText={`${formatShortDate(range.from)}（${weekdayLabel(range.from)}）～ ${formatShortDate(range.to)}（${weekdayLabel(range.to)}）`}
               onUpdateTask={updateTask}
-              onSelectTodo={openTodoFromReport}
+              onSelectTodo={onSelectTodo}
               onSendingChange={(sending) => { batchSendingRef.current = sending }}
               onSent={(todoIds, failed) => {
                 setReportedNowIds((previous) => new Set([...previous, ...todoIds]))
@@ -1796,7 +1821,7 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
   }
 
   return (
-    <div ref={scrollContainerRef} onScroll={(event) => { lastScrollTopRef.current = event.currentTarget.scrollTop }} style={{ height: '100%', overflowY: 'auto', background: 'var(--slate-900)' }}>
+    <div ref={scrollContainerRef} data-report-scroll="" onScroll={(event) => { lastScrollTopRef.current = event.currentTarget.scrollTop }} style={{ height: '100%', overflowY: 'auto', background: 'var(--slate-900)' }}>
       <div style={{ padding: '18px 20px 40px', display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 1400, margin: '0 auto' }}>
         {/* ─── 見出し・操作 ─── */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -2753,7 +2778,7 @@ function ReportTaskCard({
       <div style={{ flex: '1 1 300px', maxWidth: 440, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
         <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
           <h3 style={{ margin: 0, fontSize: 'inherit', fontWeight: 'inherit', minWidth: 0 }}>
-            <button onClick={() => onSelectTodo(todo.id)} title="タスク詳細を開く" style={taskTitleButtonStyle}>
+            <button data-open-task={todo.id} onClick={() => onSelectTodo(todo.id)} title="タスク詳細を開く" style={taskTitleButtonStyle}>
               {todo.title}
             </button>
           </h3>

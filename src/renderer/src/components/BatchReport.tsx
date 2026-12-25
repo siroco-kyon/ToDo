@@ -1,8 +1,12 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { changesSince, latestOwnNote, nextActionOf, sendReports, type ChangesSince, type SendState } from '../lib/batchReport'
 import { formatShortDate, isoToDateKey, toDateKey } from '../lib/dueDate'
+import { restAfterSent } from '../lib/draftText'
 import { announceProgressDraftChanges, subscribeProgressDraftChanges } from '../lib/legacyProgressDrafts'
+import { isProgressDraftSending, lockProgressDrafts } from '../lib/progressDraftLock'
 import { mainButtonStyle, plainButtonStyle } from '../lib/buttonStyles'
+import { serverNow } from '../lib/serverClock'
+import { keepInPlace, rowInView } from '../lib/taskOpener'
 import type { ProgressNote, PublicUser, SubTask, Todo, TodoChangeEntry, UpdateTodoInput } from '../types'
 import { MentionTextarea } from './MentionTextarea'
 import { ON_TRACK_NOTE, cleanProgressNote } from './ProgressNoteHelpers'
@@ -22,6 +26,8 @@ export interface BatchReportRow {
   isCoAssignee: boolean
   /** 同じタスクの別の担当が、この期間に書いた報告 */
   othersReport: string | null
+  /** この期間に自分が書いた、いちばん新しい進捗ログの日時 */
+  ownReportAt: string | null
 }
 
 interface PreviousInfo {
@@ -44,8 +50,10 @@ function writeDraft(userId: string, todoId: string, value: string): void {
 }
 
 /** 自分の担当で、まだ報告していないタスクを1枚に並べ、書いた分だけをまとめて投稿する */
-export function BatchReport({ rows, userId, mentionUsers, periodText, onUpdateTask, onSelectTodo, onSendingChange, onSent, onClose }: {
+export function BatchReport({ rows, startAt, userId, mentionUsers, periodText, onUpdateTask, onSelectTodo, onSendingChange, onSent, onClose }: {
   rows: BatchReportRow[]
+  /** 全画面の詳細から戻ったときに、続きを書けるようにするタスク */
+  startAt?: string
   userId: string
   mentionUsers: PublicUser[]
   periodText: string
@@ -73,7 +81,13 @@ export function BatchReport({ rows, userId, mentionUsers, periodText, onUpdateTa
   const shown = showReported ? [...pinned, ...reported] : pinned
   const shownKey = shown.map((row) => row.todo.id).join('|')
 
-  // 下書きを読む。別の窓で書き足されたときも読み直す
+  // 開いたあとに、右のパネルなどから自分で投稿したタスク
+  const firstOwnReportRef = useRef(new Map<string, string | null>())
+  for (const { todo, ownReportAt } of rows) if (!firstOwnReportRef.current.has(todo.id)) firstOwnReportRef.current.set(todo.id, ownReportAt)
+  const postedElsewhere = ({ todo, ownReportAt }: BatchReportRow): boolean =>
+    ownReportAt != null && ownReportAt > (firstOwnReportRef.current.get(todo.id) ?? '')
+
+  // 下書きを読む。別の窓や右のパネルで書き足されたときも読み直す
   useEffect(() => {
     const ids = shownKey ? shownKey.split('|') : []
     const read = (id: string): void => setDrafts((current) => ({ ...current, [id]: readDraft(userId, id) }))
@@ -85,6 +99,12 @@ export function BatchReport({ rows, userId, mentionUsers, periodText, onUpdateTa
   // 前回の自分の報告と、そこからの変化
   const subTasksRef = useRef(byId)
   subTasksRef.current = byId
+  const heldRowRef = useRef<{ row: HTMLElement; top: number } | null>(null)
+  useLayoutEffect(() => {
+    const held = heldRowRef.current
+    heldRowRef.current = null
+    if (held?.row.isConnected) keepInPlace(held.row, held.top)
+  }, [previous])
   const requestedRef = useRef(new Set<string>())
   const loadPrevious = useCallback(async (ids: string[]): Promise<void> => {
     if (ids.length === 0) return
@@ -97,6 +117,10 @@ export function BatchReport({ rows, userId, mentionUsers, periodText, onUpdateTa
     if (oldest) {
       try { changes = await window.api.todoChangeGetByRange(isoToDateKey(oldest), toDateKey(new Date())) } catch { changes = null }
     }
+    // 上の行に前回の報告が入って伸びても、書いている行（画面の外なら、見えている行）の高さを変えない
+    const focused = document.activeElement?.closest('[data-batch-row]')?.querySelector<HTMLElement>('[data-open-task]') ?? null
+    const row = rowInView('hakobi-main', focused)
+    heldRowRef.current = row && { row, top: row.getBoundingClientRect().top }
     setPrevious((current) => ({
       ...current,
       ...Object.fromEntries(found.map(({ id, notes, note }) => [id, notes == null ? 'error' as const : {
@@ -112,9 +136,12 @@ export function BatchReport({ rows, userId, mentionUsers, periodText, onUpdateTa
     void loadPrevious(ids)
   }, [loadPrevious, shownKey])
 
-  // 開いたら、最初の入力欄から書き始められるようにする
+  // 開いたら、最初の（戻ったときは見ていたタスクの）入力欄から書き始められるようにする
+  const startAtRef = useRef(startAt)
   useEffect(() => {
-    const first = rootRef.current?.querySelector<HTMLElement>('textarea') ?? rootRef.current?.querySelector<HTMLElement>('h1')
+    const root = rootRef.current
+    const row = startAtRef.current && root?.querySelector(`[data-batch-row="${CSS.escape(startAtRef.current)}"]`)
+    const first = (row || root)?.querySelector<HTMLElement>('textarea') ?? root?.querySelector<HTMLElement>('h1')
     first?.focus({ preventScroll: true })
   }, [])
 
@@ -125,13 +152,16 @@ export function BatchReport({ rows, userId, mentionUsers, periodText, onUpdateTa
   }
   const toSend = shown.filter((row) => {
     const { status } = stateOf(row.todo.id)
+    if (!sending && isProgressDraftSending(draftKey(userId, row.todo.id))) return false
     return status === 'flagFailed' || (status !== 'sent' && cleanProgressNote(drafts[row.todo.id] ?? '') !== '')
   })
-  const failedCount = shown.filter((row) => ['failed', 'flagFailed'].includes(stateOf(row.todo.id).status)).length
+  const failedCount = toSend.filter((row) => ['failed', 'flagFailed'].includes(stateOf(row.todo.id).status)).length
   const sentCount = shown.filter((row) => stateOf(row.todo.id).status === 'sent').length
 
   const submit = async (): Promise<void> => {
     if (sending || toSend.length === 0) return
+    const sentDrafts = new Map(toSend.map(({ todo }) => [todo.id, drafts[todo.id] ?? '']))
+    const unlock = lockProgressDrafts([...sentDrafts.keys()].map((id) => draftKey(userId, id)))
     setSending(true)
     onSendingChange(true)
     let result = { sent: [] as string[], failed: 0 }
@@ -153,13 +183,25 @@ export function BatchReport({ rows, userId, mentionUsers, periodText, onUpdateTa
       }, (id, state) => {
         setStates((current) => ({ ...current, [id]: state }))
         // 投稿できた文だけ下書きから消す（要相談の印だけ失敗したときも、文は載っている）
-        if (state.status === 'sent' || state.status === 'flagFailed') writeDraft(userId, id, '')
+        if (state.status === 'sent' || state.status === 'flagFailed') writeDraft(userId, id, restAfterSent(readDraft(userId, id), sentDrafts.get(id) ?? ''))
       })
     } finally {
+      unlock()
       setSending(false)
       onSendingChange(false)
       onSent(result.sent, result.failed)
     }
+  }
+
+  /** 投稿したタスクに、もう1件書く */
+  const writeMore = (row: BatchReportRow): void => {
+    const { id } = row.todo
+    // 投稿したあとの読み直しが遅れて届いても、「投稿済み」に戻さない
+    firstOwnReportRef.current.set(id, new Date(serverNow()).toISOString())
+    setDiscussionIds((current) => new Set([...current].filter((item) => item !== id)))
+    setStates((current) => ({ ...current, [id]: { status: 'idle' } }))
+    void loadPrevious([id])
+    window.requestAnimationFrame(() => rootRef.current?.querySelector<HTMLElement>(`[data-batch-row="${CSS.escape(id)}"] textarea`)?.focus())
   }
 
   const commitProgress = async (row: BatchReportRow, value: number): Promise<void> => {
@@ -196,13 +238,15 @@ export function BatchReport({ rows, userId, mentionUsers, periodText, onUpdateTa
           const id = todo.id
           const state = stateOf(id)
           const draft = drafts[id] ?? ''
-          const posted = state.status === 'sent' || state.status === 'flagFailed'
-          const locked = sending || posted
+          const postedInPanel = ['idle', 'failed'].includes(state.status) && draft.trim() === '' && postedElsewhere(row)
+          const posted = state.status === 'sent' || state.status === 'flagFailed' || postedInPanel
+          const sendingInPanel = !sending && isProgressDraftSending(draftKey(userId, id))
+          const locked = sending || sendingInPanel
           const undo = todo.status === 'done' ? completedFrom[id] : undefined
           return (
             <article key={id} aria-label={todo.title} data-batch-row={id} style={rowStyle}>
               <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <button type="button" onClick={() => onSelectTodo(id)} disabled={sending} title={`${todo.title}（詳細を開く）`} style={titleStyle}>{todo.title}</button>
+                <button type="button" data-open-task={id} onClick={() => onSelectTodo(id)} disabled={sending} title={`${todo.title}（詳細を開く）`} style={titleStyle}>{todo.title}</button>
                 <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', fontSize: 'var(--font-note)', color: 'var(--slate-400)' }}>
                   <span style={{ color: row.dueColor }}>{row.dueText}</span>
                   {row.lateReasons.length > 0 && <span style={{ color: 'var(--amber-200)' }}>{row.lateReasons.join('・')}</span>}
@@ -221,7 +265,10 @@ export function BatchReport({ rows, userId, mentionUsers, periodText, onUpdateTa
                 <PreviousReport info={previous[id]} />
                 {row.othersReport && !posted && <div style={{ fontSize: 'var(--font-note)', color: 'var(--slate-300)' }}>{row.othersReport}</div>}
                 {posted ? (
-                  <div role="status" style={{ fontSize: 'var(--font-control)', color: 'var(--green-200)' }}>✓ 投稿済み</div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 12, fontSize: 'var(--font-control)' }}>
+                    <span role="status" style={{ color: 'var(--green-200)' }}>✓ 投稿済み</span>
+                    {state.status !== 'flagFailed' && <button type="button" onClick={() => writeMore(row)} disabled={sending} style={linkStyle}>続けて書く</button>}
+                  </div>
                 ) : (
                   <>
                     <MentionTextarea
@@ -257,11 +304,11 @@ export function BatchReport({ rows, userId, mentionUsers, periodText, onUpdateTa
                         />
                         要相談（定例で話したい）
                       </label>
-                      {state.status === 'sending' && <span role="status" style={{ fontSize: 'var(--font-note)', color: 'var(--slate-300)' }}>投稿中…</span>}
+                      {(state.status === 'sending' || sendingInPanel) && <span role="status" style={{ fontSize: 'var(--font-note)', color: 'var(--slate-300)' }}>投稿中…</span>}
                     </div>
                   </>
                 )}
-                {state.status === 'failed' && <div role="alert" style={errorStyle}>送れませんでした。{state.message}</div>}
+                {state.status === 'failed' && draft.trim() !== '' && <div role="alert" style={errorStyle}>送れませんでした。{state.message}</div>}
                 {state.status === 'flagFailed' && <div role="alert" style={errorStyle}>「要相談」を付けられませんでした。{state.message}</div>}
               </div>
             </article>

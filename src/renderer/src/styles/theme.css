@@ -471,3 +471,10 @@ button:enabled:not([aria-disabled="true"], [draggable="true"]):active {
   }
 }
 .hakobi-report-row:hover { background: color-mix(in srgb, var(--slate-700) 32%, transparent); }
+/* 右のパネルで開いているタスクの目印（どのボタンやカードかは lib/taskOpener.ts の openTaskMark が指す） */
+:root {
+  --open-task-background: color-mix(in srgb, var(--indigo-500) 8%, var(--slate-900));
+  --open-task-line: var(--indigo-500);
+}
+/* ライトで slate-900 に重ねると文字が 4.5:1 を下回るので、白に重ねる */
+:root[data-theme="light"] { --open-task-background: color-mix(in srgb, var(--indigo-500) 4%, var(--gray-900)); }

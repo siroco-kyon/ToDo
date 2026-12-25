@@ -586,6 +586,7 @@ function UnscheduledCard({
     >
       <div style={{ flex: 1, minWidth: 0 }}>
         <button
+          data-open-task={item.todo_id}
           onClick={() => onSelect(item.todo_id)}
           style={{ background: 'transparent', border: 'none', padding: 0, color: 'var(--slate-200)', cursor: 'pointer', fontSize: 'var(--font-control)', fontWeight: 600, textAlign: 'left', lineHeight: 1.4 }}
         >
@@ -660,7 +661,7 @@ function HoldReviewList({ todos, currentUserId, date, onSelectTodo, onShowToast 
       <div style={{ display: 'grid', gap: 10 }}>
         {reviews.map(({ todo, date: reviewDate }) => (
           <div key={todo.id} style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
-            <button type="button" onClick={() => onSelectTodo(todo.id)}
+            <button type="button" data-open-task={todo.id} onClick={() => onSelectTodo(todo.id)}
               style={{ flex: '1 1 140px', minWidth: 0, textAlign: 'left', overflowWrap: 'anywhere', cursor: 'pointer', background: 'none', border: 0, padding: 0, color: 'var(--blue-300)', fontSize: 'var(--font-control)', fontWeight: 700 }}>
               {todo.title}
             </button>
@@ -1742,6 +1743,7 @@ export function PlanView({
                           <button
                             onPointerDown={(event) => event.stopPropagation()}
                             data-plan-block-title=""
+                            data-open-task={item.todo_id}
                             onClick={() => onSelectTodo(item.todo_id)}
                             title={item.title}
                             style={{
@@ -1839,10 +1841,10 @@ export function PlanView({
                 <summary style={{ cursor: 'pointer' }}>待ち・先行を確認（{waiting.length}件）{waiting.some(item => item.overdue) && '・期限超過あり'}</summary>
                 {waiting.map(({ todo, reason, predecessor, overdue }) => (
                   <div key={todo.id} style={{ marginTop: 10, fontSize: 'var(--font-control)', overflowWrap: 'anywhere' }}>
-                    <button onClick={() => onSelectTodo(todo.id)} style={miniActionBtn('var(--slate-800)', 'var(--slate-200)')}>{todo.title}</button>
+                    <button data-open-task={todo.id} onClick={() => onSelectTodo(todo.id)} style={miniActionBtn('var(--slate-800)', 'var(--slate-200)')}>{todo.title}</button>
                     <div style={{ color: overdue ? 'var(--amber-300)' : 'var(--text-subtle)' }}>
                       {overdue && '期限超過 ・ '}{reason}
-                      {predecessor && <button onClick={() => onSelectTodo(predecessor.id)} style={miniActionBtn('var(--blue-950)', 'var(--blue-200)')}>先行を開く　{predecessor.title}</button>}
+                      {predecessor && <button data-open-task={predecessor.id} onClick={() => onSelectTodo(predecessor.id)} style={miniActionBtn('var(--blue-950)', 'var(--blue-200)')}>先行を開く　{predecessor.title}</button>}
                     </div>
                   </div>
                 ))}

@@ -12,6 +12,7 @@ import { AssigneeChip, AssigneePicker } from './AssigneePicker'
 import { diffDaysFromToday, formatShortDate, getDueDateColor, toDateKey } from '../lib/dueDate'
 import { announceProgressDraftChanges, subscribeProgressDraftChanges } from '../lib/legacyProgressDrafts'
 import { restAfterSent } from '../lib/draftText'
+import { isProgressDraftSending, lockProgressDrafts } from '../lib/progressDraftLock'
 import { readTodoTemplates, taskEditorStorageKey } from '../lib/taskEditorStorage'
 import { buildEditPatch } from '../lib/editChanges'
 import { ProgressSlider } from './ProgressSlider'
@@ -26,7 +27,7 @@ import { copyTextToClipboard } from '../lib/clipboard'
 import { taskLinkFor } from '../lib/urlState'
 import { dataInk, textOnFill } from '../lib/theme'
 import { changeFieldLabel } from '../lib/changeFields'
-import { FOCUS_PROGRESS_LOG_EVENT, FOCUS_TASK_DETAIL_EVENT, consumeTaskDetailFocus } from '../lib/appEvents'
+import { FOCUS_TASK_DETAIL_EVENT, consumeTaskDetailFocus } from '../lib/appEvents'
 import { taskOptionLabel } from '../lib/taskLabel'
 import { TODO_RECURRENCE_OPTIONS, nextRecurrenceDue, recurrenceDoneMessage, recurrenceKindLabel, recurrenceReopenMessage, todoRecurrenceLabel } from '../lib/recurrence'
 import { notifyReopenedRecurrence } from '../lib/recurrenceUndo'
@@ -123,6 +124,8 @@ const LEAVE_SAVE_LIMIT_MS = 5000
 
 /** 詳細の欄がこの幅以上あれば2列にする（左: 説明・メモ・サブタスク・進捗ログ、右: 状態などの欄・計測・進捗・依存関係・記録） */
 const TWO_COLUMN_MIN_WIDTH = 880
+/** 上のボタンがすべて1段に並ぶ幅（100% の文字のとき） */
+const NARROW_HEADER_WIDTH = 600
 
 // 欄の見出し（h3。読み上げで欄ごとに飛べるように見出しにし、見た目は小さい灰色の文字のまま）
 const sectionTitleStyle: React.CSSProperties = {
@@ -321,26 +324,23 @@ export function TodoDetail({
     input.scrollIntoView({ block: 'center', behavior: 'smooth' })
     input.focus({ preventScroll: true })
   }
-  // Ctrl+K の「進捗ログを書く」からも入力欄へ移る
-  const focusProgressLogRef = useRef(focusProgressLogInput)
-  focusProgressLogRef.current = focusProgressLogInput
-  useEffect(() => {
-    const handle = (): void => focusProgressLogRef.current()
-    window.addEventListener(FOCUS_PROGRESS_LOG_EVENT, handle)
-    return () => window.removeEventListener(FOCUS_PROGRESS_LOG_EVENT, handle)
-  }, [])
-  // Ctrl+K でタスクを開いたときは、題名へフォーカスを移す（続けて Tab で詳細の中を進める）
+  // Ctrl+K でタスクを開いたときは題名へ（続けて Tab で詳細の中を進める）、「進捗ログを書く」では入力欄へフォーカスを移す
   const titleHeadingRef = useRef<HTMLHeadingElement>(null)
+  const takeFocusRef = useRef<() => void>(() => undefined)
+  takeFocusRef.current = () => {
+    if (!titleHeadingRef.current) return
+    const target = consumeTaskDetailFocus()
+    if (target === 'progressLog') focusProgressLogInput()
+    else if (target === 'title') titleHeadingRef.current.focus()
+  }
   useEffect(() => {
-    const handle = (): void => { if (titleHeadingRef.current && consumeTaskDetailFocus()) titleHeadingRef.current.focus() }
+    const handle = (): void => takeFocusRef.current()
     window.addEventListener(FOCUS_TASK_DETAIL_EVENT, handle)
     return () => window.removeEventListener(FOCUS_TASK_DETAIL_EVENT, handle)
   }, [])
   // 合図を受けたときにまだ描かれていなかった（開いたばかりのタスク）ときは、題名が出たときに移す
   const headingShown = Boolean(todo)
-  useEffect(() => {
-    if (headingShown && titleHeadingRef.current && consumeTaskDetailFocus()) titleHeadingRef.current.focus()
-  }, [headingShown])
+  useEffect(() => { if (headingShown) takeFocusRef.current() }, [headingShown])
   const liveTodoIdRef = useRef(todoId)
   liveTodoIdRef.current = todoId
   const mountedRef = useRef(true)
@@ -354,8 +354,14 @@ export function TodoDetail({
   }, [])
   const progressDraftKey = currentUser?.id ? `progress-note-draft:${currentUser.id}:${todoId}` : `progress-note-draft:${todoId}`
 
+  // 隣の「まとめて報告」が、この下書きを送っているところ
+  const [noteSentElsewhere, setNoteSentElsewhere] = useState(false)
+  const notePostingRef = useRef(false)
   useEffect(() => {
-    const read = (): void => { setNoteDraft(todoId ? window.localStorage.getItem(progressDraftKey) ?? '' : '') }
+    const read = (): void => {
+      setNoteDraft(todoId ? window.localStorage.getItem(progressDraftKey) ?? '' : '')
+      setNoteSentElsewhere(isProgressDraftSending(progressDraftKey) && !notePostingRef.current)
+    }
     read()
     return subscribeProgressDraftChanges(progressDraftKey, read)
   }, [progressDraftKey, todoId])
@@ -944,9 +950,8 @@ export function TodoDetail({
 
   // bodyOverride を渡すと（「予定どおり」）、入力中の文には触らずにその文を投稿する。
   // 知らせの「再試行」は、失敗したあとに書き直した文を送れるように、いま残っている下書きを読む
-  const notePostingRef = useRef(false)
   const handleAddProgressNote = async (bodyOverride?: string): Promise<void> => {
-    if (!todoId || notePostingRef.current) return
+    if (!todoId || isProgressDraftSending(progressDraftKey)) return
     const readDraft = (): string => window.localStorage.getItem(progressDraftKey) ?? ''
     const written = readDraft()
     const body = cleanProgressNote(bodyOverride ?? written)
@@ -955,6 +960,7 @@ export function TodoDetail({
       return
     }
     notePostingRef.current = true
+    const unlock = lockProgressDrafts([progressDraftKey])
     setNoteSaving(true)
     try {
       const created = await window.api.progressNoteCreate(todoId, body)
@@ -965,6 +971,7 @@ export function TodoDetail({
     } catch (error) {
       onShowToast(error instanceof Error ? error.message : '進捗ログを追加できませんでした', 'error', { label: '再試行', run: () => void handleAddProgressNote(bodyOverride) })
     } finally {
+      unlock()
       notePostingRef.current = false
       setNoteSaving(false)
     }
@@ -1255,7 +1262,7 @@ export function TodoDetail({
                 {currentUser ? '自分だけ（自分と管理者に表示。報告・集計の対象外）' : '自分だけ（報告・集計の対象外）'}
               </label>
               <div><label style={labelStyle}>説明</label><textarea aria-label="説明" value={editData.description ?? ''} onChange={(event) => setEditData((previous) => ({ ...previous, description: event.target.value }))} rows={4} style={{ ...inputStyle, resize: 'vertical' }} /></div>
-              <div style={{ display: 'flex', gap: 10 }}><div style={{ flex: 1 }}><label style={labelStyle}>開始日</label><input ref={editStartDateInputRef} type="date" aria-label="開始日" aria-invalid={fieldError?.field === 'dates' || undefined} aria-describedby={fieldError?.field === 'dates' ? 'detail-dates-error' : undefined} value={editData.start_date?.slice(0, 10) ?? ''} onChange={(event) => { setEditData((previous) => ({ ...previous, start_date: event.target.value || null })); if (fieldError?.field === 'dates') setFieldError(null) }} style={fieldError?.field === 'dates' ? { ...inputStyle, borderColor: 'var(--red-500)' } : inputStyle} /></div><div style={{ flex: 1 }}><label style={labelStyle}>{editingListMode ? '期限（空にすると期限なし）' : '期限'}</label><input type="date" aria-label="期限" aria-invalid={fieldError?.field === 'dates' || undefined} aria-describedby={fieldError?.field === 'dates' ? 'detail-dates-error' : undefined} value={editData.due_date?.slice(0, 10) ?? ''} onChange={(event) => { setEditData((previous) => ({ ...previous, due_date: event.target.value || null })); if (fieldError?.field === 'dates') setFieldError(null) }} style={fieldError?.field === 'dates' ? { ...inputStyle, borderColor: 'var(--red-500)' } : inputStyle} /></div></div>
+              <div style={{ ...dateRowStyle, gap: 10 }}><div><label style={labelStyle}>開始日</label><input ref={editStartDateInputRef} type="date" aria-label="開始日" aria-invalid={fieldError?.field === 'dates' || undefined} aria-describedby={fieldError?.field === 'dates' ? 'detail-dates-error' : undefined} value={editData.start_date?.slice(0, 10) ?? ''} onChange={(event) => { setEditData((previous) => ({ ...previous, start_date: event.target.value || null })); if (fieldError?.field === 'dates') setFieldError(null) }} style={fieldError?.field === 'dates' ? { ...inputStyle, borderColor: 'var(--red-500)' } : inputStyle} /></div><div><label style={labelStyle}>{editingListMode ? '期限（空にすると期限なし）' : '期限'}</label><input type="date" aria-label="期限" aria-invalid={fieldError?.field === 'dates' || undefined} aria-describedby={fieldError?.field === 'dates' ? 'detail-dates-error' : undefined} value={editData.due_date?.slice(0, 10) ?? ''} onChange={(event) => { setEditData((previous) => ({ ...previous, due_date: event.target.value || null })); if (fieldError?.field === 'dates') setFieldError(null) }} style={fieldError?.field === 'dates' ? { ...inputStyle, borderColor: 'var(--red-500)' } : inputStyle} /></div></div>
               {fieldError?.field === 'dates' && <div id="detail-dates-error" role="alert" style={fieldErrorStyle}>{fieldError?.message}</div>}
               <div style={{ display: 'flex', gap: 10 }}><div style={{ flex: 1 }}><label style={labelStyle}>カテゴリ</label><select aria-label="カテゴリ" value={editData.category_id ?? ''} onChange={(event) => setEditData((previous) => ({ ...previous, category_id: event.target.value || null }))} style={inputStyle}><option value="">なし</option>{categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></div><div style={{ flex: 1 }}><label style={labelStyle}>優先度</label><select aria-label="優先度" value={editData.priority ?? 3} onChange={(event) => setEditData((previous) => ({ ...previous, priority: Number(event.target.value) }))} style={inputStyle}><option value={1}>最低</option><option value={2}>低</option><option value={3}>中</option><option value={4}>高</option><option value={5}>最高</option></select></div></div>
               {!editingListMode && (
@@ -1443,6 +1450,7 @@ export function TodoDetail({
     </>
   )
 
+  const canPostNote = noteDraft.trim() !== '' && !noteSaving && !noteSentElsewhere
   const progressLogSection = (
     <>
           {!editing && (
@@ -1464,6 +1472,7 @@ export function TodoDetail({
                     }
                   }}
                   id={progressLogInputId}
+                  disabled={noteSentElsewhere}
                   aria-label="進捗ログを書く"
                   placeholder="例: 〇〇まで終わった。次は△△。□□で困っている（Ctrl+Enterで投稿）"
                   rows={3}
@@ -1473,17 +1482,17 @@ export function TodoDetail({
                   <div style={{ marginRight: 'auto' }}>
                     <ProgressNoteHelpers
                       draft={noteDraft}
-                      disabled={noteSaving}
+                      disabled={noteSaving || noteSentElsewhere}
                       onInsertTemplate={() => changeNoteDraft(withProgressNoteTemplate(noteDraft))}
                       onInsertOnTrack={() => changeNoteDraft(ON_TRACK_NOTE)}
                     />
                   </div>
-                  <div style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>{noteDraft.length}文字</div>
+                  <div role={noteSentElsewhere ? 'status' : undefined} style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>{noteSentElsewhere ? '「まとめて報告」から投稿しています…' : `${noteDraft.length}文字`}</div>
                   <button
                     onClick={() => void handleAddProgressNote()}
                     data-ripple="" aria-busy={noteSaving}
-                    disabled={!noteDraft.trim() || noteSaving}
-                    style={buttonStyle(!noteDraft.trim() || noteSaving ? 'var(--slate-800)' : 'var(--indigo-500)', !noteDraft.trim() || noteSaving ? 'var(--slate-500)' : 'var(--on-fill-white)')}
+                    disabled={!canPostNote}
+                    style={buttonStyle(canPostNote ? 'var(--indigo-500)' : 'var(--slate-800)', canPostNote ? 'var(--on-fill-white)' : 'var(--slate-500)')}
                   >
                     {noteSaving ? '投稿中...' : '投稿'}
                   </button>
@@ -1691,6 +1700,8 @@ export function TodoDetail({
     </>
   )
   const twoColumns = !editing && detailBodyWidth / Math.max(1, textScale) >= TWO_COLUMN_MIN_WIDTH
+  // 右のパネルのように狭いときは、上のボタンが3段になるので、たまに使うものを「⋯」に入れる
+  const narrowHeader = detailBodyWidth > 0 && detailBodyWidth / Math.max(1, textScale) < NARROW_HEADER_WIDTH
 
   return (
     <DraftGuardContext.Provider value={reportDraft}>
@@ -1770,7 +1781,7 @@ export function TodoDetail({
               {todo.status === 'on_hold' ? '進行中に戻す' : '保留する'}
             </button>
           )}
-          {!editing && !isDone && !isArchived && (
+          {!editing && !isDone && !isArchived && !narrowHeader && (
             <button onClick={() => void onAddToTodayPlan(todo.id)} disabled={isInTodayPlan} title="「計画」タブの今日の予定に入れます" style={isInTodayPlan ? { ...plainButtonStyle, color: 'var(--slate-500)' } : plainButtonStyle}>
               {isInTodayPlan ? '今日の計画に追加済み' : '今日の計画に追加'}
             </button>
@@ -1780,7 +1791,7 @@ export function TodoDetail({
             {editing ? '編集をやめる' : '編集'}
           </button>
           {editing && <span style={{ fontSize: 'var(--font-control)', color: 'var(--text-subtle)' }}>編集中・Ctrl+Enter で保存</span>}
-          {!editing && currentUser && (
+          {!editing && currentUser && !narrowHeader && (
             <button
               disabled={subscriptionPending}
               onClick={() => void toggleSubscription()}
@@ -1794,6 +1805,8 @@ export function TodoDetail({
           {!editing && (
             <NoteMenu
               items={[
+                ...(narrowHeader && !isDone && !isArchived && !isInTodayPlan ? [{ label: '今日の計画に追加', onSelect: () => void onAddToTodayPlan(todo.id) }] : []),
+                ...(narrowHeader && currentUser ? [{ label: subscribed ? '🔔 更新通知をオフにする' : '🔕 更新通知をオンにする', onSelect: () => void toggleSubscription() }] : []),
                 // サーバー版だけ。チャットなどに貼ると、このタスクの詳細を開ける（個人用のデスクトップ版はファイルの URL なので出さない）
                 ...(users.length > 0 ? [{ label: 'リンクをコピー', onSelect: () => void copyTaskLink() }] : []),
                 { label: '複製する（サブタスクも一緒に）', onSelect: () => void duplicateTodo() },
@@ -1865,6 +1878,9 @@ export function TodoDetail({
     </DraftGuardContext.Provider>
   )
 }
+
+/** 開始日と期限。日付の欄は縮められないので、狭いパネルや大きい文字では縦に並べる */
+const dateRowStyle: React.CSSProperties = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr))', gap: 6 }
 
 const detailColumnStyle: React.CSSProperties = { display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }
 
@@ -2155,7 +2171,7 @@ function EditableSubTaskItem({ subTask, users, onChange, onDelete }: { subTask: 
         <input value={subTask.title} onChange={(event) => onChange({ title: event.target.value })} placeholder="サブタスク名" style={{ ...inputStyle, fontSize: 'var(--font-note)', padding: '6px 8px' }} />
         <textarea value={subTask.description} onChange={(event) => onChange({ description: event.target.value })} placeholder="メモ..." rows={2} style={{ ...inputStyle, fontSize: 'var(--font-control)', padding: '6px 8px', resize: 'vertical', minHeight: 56 }} />
         {users.length > 0 && <SubTaskAssigneeSelect users={users} value={subTask.assignee_id} onChange={(assigneeId) => onChange({ assignee_id: assigneeId })} />}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+        <div style={dateRowStyle}>
           <input type="date" aria-label="開始日" title="開始日" value={subTask.start_date ?? ''} onChange={(event) => onChange({ start_date: event.target.value || null })} style={{ ...inputStyle, fontSize: 'var(--font-control)', padding: '6px 8px' }} />
           <input type="date" aria-label="期限" title="期限" value={subTask.due_date ?? ''} onChange={(event) => onChange({ due_date: event.target.value || null })} style={{ ...inputStyle, fontSize: 'var(--font-control)', padding: '6px 8px' }} />
         </div>
@@ -2281,7 +2297,7 @@ function ReadonlySubTaskItem({ subTask, users, onToggle, onSave, onDelete, onSho
         />
         <textarea value={draft.description} onChange={(event) => setDraft((previous) => ({ ...previous, description: event.target.value }))} placeholder="メモ..." rows={2} style={{ ...inputStyle, fontSize: 'var(--font-control)', padding: '6px 8px', resize: 'vertical', minHeight: 56 }} />
         {users.length > 0 && <SubTaskAssigneeSelect users={users} value={draft.assignee_id} onChange={(assigneeId) => setDraft((previous) => ({ ...previous, assignee_id: assigneeId }))} />}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+        <div style={dateRowStyle}>
           <label style={{ ...labelStyle, marginBottom: 0 }}>開始日<input type="date" value={draft.start_date ?? ''} onChange={(event) => setDraft((previous) => ({ ...previous, start_date: event.target.value || null }))} style={{ ...inputStyle, fontSize: 'var(--font-control)', padding: '6px 8px' }} /></label>
           <label style={{ ...labelStyle, marginBottom: 0 }}>期限<input type="date" value={draft.due_date ?? ''} onChange={(event) => setDraft((previous) => ({ ...previous, due_date: event.target.value || null }))} style={{ ...inputStyle, fontSize: 'var(--font-control)', padding: '6px 8px' }} /></label>
         </div>

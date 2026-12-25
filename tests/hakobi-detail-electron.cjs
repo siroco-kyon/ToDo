@@ -481,6 +481,306 @@ async function runElectron() {
     assert.equal(await js('window.confirmCount'), 1, 'Same-ID Gantt navigation skipped dirty confirmation')
     assert.equal(await js('Array.from(document.querySelectorAll("input")).some(e=>e.value==="ガントの未保存下書き")'), true)
 
+    // どの画面でも、画面を移らずに右のパネルで詳細を開く
+    const opener = (id) => 'document.querySelector("#hakobi-main [data-open-task=\\"' + id + '\\"]")'
+    const panelTitle = 'document.querySelector("#hakobi-side-panel h2")?.textContent'
+    const panelShows = (title) => panelTitle + '===' + JSON.stringify(title)
+    const noPanel = '!document.getElementById("hakobi-side-panel")'
+    const place = () => js('(()=>{const p=new URLSearchParams(location.search);return [p.get("view"),p.get("task")].join("/")})()')
+    const press = (key) => js('document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:' + JSON.stringify(key) + ',bubbles:true,cancelable:true}));void 0')
+    const panelButton = (label) => js('document.querySelector("#hakobi-side-panel button[aria-label=' + label + ']").click();void 0')
+    await answerConfirm(true)
+    navigate(tasks.a.id)
+    await until('Array.from(document.querySelectorAll("#hakobi-main h2")).some(e=>e.textContent===' + JSON.stringify(titleA) + ')', 'Could not leave the Gantt editor')
+
+    await click('カンバン')
+    // 試験のタスクには担当がないので、全員分を表示する
+    const assigneeSelect = 'Array.from(document.querySelectorAll("select")).find(e=>Array.from(e.options).some(o=>o.textContent==="担当: 全員"))'
+    await until('Boolean(' + assigneeSelect + ')', 'Kanban did not render')
+    await js('(()=>{const select=' + assigneeSelect + ';select.value=Array.from(select.options).find(o=>o.textContent==="担当: 全員").value;select.dispatchEvent(new Event("change",{bubbles:true}))})()')
+    await until('Boolean(' + opener(tasks.a.id) + ')', 'Kanban card did not render')
+    await js(opener(tasks.a.id) + '.focus();void 0')
+    await press('Enter')
+    await until(panelShows(titleA), 'Kanban card did not open the side panel')
+    assert.equal(await place(), 'kanban/' + tasks.a.id)
+    const cardColor = (id) => js('getComputedStyle(' + opener(id) + ').backgroundColor')
+    assert.notEqual(await cardColor(tasks.a.id), await cardColor(tasks.b.id), 'The open card is not marked')
+    await js(opener(tasks.b.id) + '.focus();' + opener(tasks.b.id) + '.click();void 0')
+    await until(panelShows(titleB), 'Another card did not replace the open task')
+    // カードにフォーカスがあるままでも Esc で閉じ、フォーカスはそのカードに残る
+    await press('Escape')
+    await until(noPanel, 'Escape on the card did not close the panel')
+    await until('document.activeElement===' + opener(tasks.b.id), 'Focus did not stay on the card')
+    // パネルの中にいるときも Esc で閉じ、フォーカスは開いたカードへ戻る（× で閉じたときも同じ）
+    for (const [how, close] of [['Escape', () => press('Escape')], ['close button', () => panelButton('詳細を閉じる')]]) {
+      await js(opener(tasks.b.id) + '.click();void 0')
+      await until(panelShows(titleB), 'Panel did not reopen')
+      await js('document.querySelector("#hakobi-side-panel button[aria-label=全画面で開く]").focus();void 0')
+      await close()
+      await until(noPanel, how + ' inside the panel did not close it')
+      await until('document.activeElement===' + opener(tasks.b.id), how + ' did not return the focus to the card')
+    }
+    await press('Enter')
+    await until(panelShows(titleB), 'Panel did not reopen')
+    // 開いたときの並びの前後へ移る。何件見ても履歴は増えず、戻る1回で閉じる
+    const position = () => js('document.querySelector("#hakobi-side-panel [aria-live=polite]").textContent.trim()')
+    const cards = await js('Array.from(document.querySelectorAll("#hakobi-main [data-open-task]")).map(e=>e.dataset.openTask)')
+    const at = cards.indexOf(tasks.b.id)
+    const forward = at + 1 < cards.length
+    assert.equal(await position(), (at + 1) + ' / ' + cards.length)
+    const entries = await js('history.length')
+    await panelButton(forward ? '次のタスク' : '前のタスク')
+    await until('new URLSearchParams(location.search).get("task")===' + JSON.stringify(cards[at + (forward ? 1 : -1)]), 'Neighbor did not open')
+    assert.equal(await position(), (at + (forward ? 2 : 0)) + ' / ' + cards.length)
+    assert.equal(await js('history.length'), entries, 'Moving between tasks must not add history entries')
+    await panelButton(forward ? '前のタスク' : '次のタスク')
+    await until(panelShows(titleB), 'Could not move back')
+    await panelButton('全画面で開く')
+    await until(noPanel + '&&Array.from(document.querySelectorAll("#hakobi-main h2")).some(e=>e.textContent===' + JSON.stringify(titleB) + ')', 'Full detail did not open')
+    await click('← カンバンへ戻る')
+    await until('Boolean(' + opener(tasks.b.id) + ')&&' + noPanel, 'Did not return to the board')
+    // ブラウザの「戻る」では、パネルを開いた状態に戻る
+    await js('history.go(-2);void 0')
+    await until(panelShows(titleB) + '&&Boolean(' + opener(tasks.b.id) + ')', 'History did not restore the panel')
+    // 途中で並びが変わっても、開いたときの順で移る
+    const extras = await js('Promise.all(["並びA","並びB","並びC"].map(title=>window.api.todoCreate({title}))).then(rows=>rows.map(row=>row.id))')
+    const listed = () => js('Array.from(document.querySelectorAll("#hakobi-main [data-open-task]")).map(e=>e.dataset.openTask)')
+    await until(extras.map((id) => 'Boolean(' + opener(id) + ')').join('&&'), 'New cards did not render')
+    const order = await listed()
+    const openCard = async (id) => {
+      await js(opener(id) + '.focus();' + opener(id) + '.click();void 0')
+      await until('new URLSearchParams(location.search).get("task")===' + JSON.stringify(id) + '&&Boolean(' + panelTitle + ')', 'Card did not open')
+    }
+    await openCard(order[0])
+    // 2つ先のカードを、列のいちばん上へ動かす
+    await js('window.api.todoUpdate(' + JSON.stringify(order[2]) + ',{priority:5})')
+    await until('document.querySelector("#hakobi-main [data-open-task]").dataset.openTask===' + JSON.stringify(order[2]), 'The board did not reorder')
+    for (const index of [1, 2]) {
+      await panelButton('次のタスク')
+      await until('new URLSearchParams(location.search).get("task")===' + JSON.stringify(order[index]), 'Moving did not follow the order the panel was opened with')
+      assert.equal(await position(), (index + 1) + ' / ' + order.length)
+    }
+    // 前後へ移って元のタスクに戻ると、「戻る」1回では何も変わらない。そのあとの移動も履歴に積む
+    await openCard(order[1])
+    await openCard(order[0])
+    await panelButton('次のタスク')
+    await until('new URLSearchParams(location.search).get("task")===' + JSON.stringify(order[1]), 'Could not move to the next task')
+    await js('history.back();void 0')
+    await delay(300)
+    await click('計画')
+    await until(noPanel, 'The plan did not open')
+    await js('history.back();void 0')
+    await until('Boolean(' + panelTitle + ')', 'Going back skipped the open task')
+    assert.equal(await place(), 'kanban/' + order[1])
+    // どの操作で離れても、書いたばかりの文を保存してから移る
+    const leaves = [
+      ['別のカード', () => js(opener(tasks.b.id) + '.click();void 0'), panelShows(titleB)],
+      ['前後のタスク', () => js('Array.from(document.querySelectorAll("#hakobi-side-panel button")).find(e=>/^(次|前)のタスク$/.test(e.getAttribute("aria-label"))&&!e.hasAttribute("aria-disabled")).click();void 0'), 'Boolean(' + panelTitle + ')&&' + panelTitle + '!==' + JSON.stringify(titleA)],
+      ['タブ', () => click('計画'), 'new URLSearchParams(location.search).get("view")==="plan"'],
+      ['閉じる', () => panelButton('詳細を閉じる'), noPanel],
+      ['全画面', () => panelButton('全画面で開く'), noPanel],
+      ['戻る', () => js('history.back();void 0'), noPanel]
+    ]
+    const backToBoard = async () => {
+      if (!await js(noPanel)) await panelButton('詳細を閉じる')
+      await until(noPanel, 'The panel did not close')
+      await click('カンバン')
+      await until('Boolean(' + opener(tasks.a.id) + ')', 'Did not return to the board')
+    }
+    for (const [name, leave, left] of leaves) {
+      await backToBoard()
+      await openCard(tasks.a.id)
+      await write('メモ', '離れる直前に書いた（' + name + '）')
+      await leave()
+      await until(left, 'Did not leave by: ' + name)
+      assert.equal((await stored(tasks.a.id)).memo, '離れる直前に書いた（' + name + '）', 'Text was lost when leaving by: ' + name)
+    }
+    await backToBoard()
+    // 片付けると、隣のタスクへ移る（端なら1つ前）
+    const throwaway = await js('window.api.todoCreate({title:"片付けるタスク"})')
+    await until('Boolean(' + opener(throwaway.id) + ')', 'New card did not render')
+    const around = await listed()
+    const place0 = around.indexOf(throwaway.id)
+    const neighbor = around[place0 + 1] ?? around[place0 - 1]
+    assert.notEqual(neighbor, around[0], 'The archive check needs a neighbor other than the first card')
+    await openCard(throwaway.id)
+    await js('document.querySelector("#hakobi-side-panel button[aria-label=その他の操作]").click();void 0')
+    await until('Boolean(document.querySelector("[role=menu]"))', 'Detail menu did not open')
+    // 狭いパネルでは、たまに使う操作を「⋯」に入れる
+    assert.equal(await js('Array.from(document.querySelectorAll("[role=menuitem]")).filter(e=>/今日の計画に追加|更新通知をオンにする/.test(e.textContent)).length'), 2)
+    await js('Array.from(document.querySelectorAll("[role=menuitem]")).find(e=>e.textContent.startsWith("アーカイブする")).click();void 0')
+    await until('!!document.getElementById("hakobi-side-panel")&&new URLSearchParams(location.search).get("task")===' + JSON.stringify(neighbor), 'Archiving did not move to the neighbor')
+    await js('Promise.all(' + JSON.stringify([throwaway.id, ...extras]) + '.map(id=>window.api.todoDelete(id))).then(()=>undefined)')
+    await panelButton('詳細を閉じる')
+    await until(noPanel, 'Close button did not close the panel')
+
+    // 報告: 押した行は画面の同じ高さに残る。全画面で開いて戻ると、前の位置から続けられる
+    await click('報告')
+    await until('Boolean(' + opener(tasks.a.id) + ')', 'Report row did not render')
+    // 送れる長さの報告にする
+    await js('Promise.all(Array.from({length:14},(_,i)=>window.api.todoCreate({title:"並びを長くするタスク"+(i+1),start_date:"2026-10-09",due_date:"2026-10-20"}))).then(rows=>{window.extraTodos=rows.map(row=>row.id)})')
+    main.setContentSize(1400, 420)
+    await until('window.innerHeight===420&&document.querySelectorAll("#hakobi-main [data-open-task]").length>14', 'Report did not grow')
+    await js(opener(tasks.a.id) + '.scrollIntoView({block:"center"});void 0')
+    await delay(100)
+    const rowTop = () => js('Math.round(' + opener(tasks.a.id) + '.getBoundingClientRect().top)')
+    const before = await rowTop()
+    await js(opener(tasks.a.id) + '.focus({preventScroll:true});' + opener(tasks.a.id) + '.click();void 0')
+    await until(panelShows(titleA), 'Report row did not open the side panel')
+    await delay(300)
+    const moved = await rowTop() - before
+    assert.ok(Math.abs(moved) <= 2, 'The report row moved by ' + moved + 'px when the panel opened: ' + await js('(()=>{let e=' + opener(tasks.a.id) + ';while(e&&!/auto|scroll/.test(getComputedStyle(e).overflowY))e=e.parentElement;return JSON.stringify([e.scrollTop,e.clientHeight,e.scrollHeight])})()'))
+    assert.equal(await place(), 'report/' + tasks.a.id)
+    assert.equal(await js('sessionStorage.getItem("report.return")'), null, 'Opening the panel must not schedule a scroll restore')
+    const rowToggle = (state) => 'document.querySelector("#hakobi-main button[aria-label=\\"' + titleA + 'の報告を' + state + '\\"]")'
+    await js(rowToggle('開く') + '.click();void 0')
+    await until('Boolean(' + rowToggle('閉じる') + ')', 'Report row did not expand')
+    await js(opener(tasks.a.id) + '.scrollIntoView({block:"center"});void 0')
+    await delay(150)
+    const leftAt = await rowTop()
+    await panelButton('全画面で開く')
+    const backToReport = 'Array.from(document.querySelectorAll("button")).some(e=>e.textContent==="← 報告へ戻る")'
+    await until(backToReport, 'Full detail did not offer a way back to the report')
+    await click('← 報告へ戻る')
+    await until('Boolean(' + opener(tasks.a.id) + ')&&' + noPanel, 'Did not return to the report')
+    await until('Boolean(' + rowToggle('閉じる') + ')', 'The expanded row was closed on the way back')
+    await delay(300)
+    const returned = await rowTop() - leftAt
+    assert.ok(Math.abs(returned) <= 2, 'The report row came back ' + returned + 'px away')
+    // 画面の外にあるタスクを Ctrl+K で開いても、見ている所は動かない
+    const inView = 'Array.from(document.querySelectorAll("#hakobi-main [data-open-task]")).map(e=>[e,e.getBoundingClientRect()]).map(([e,r])=>[e,Math.abs(r.top+r.bottom-innerHeight)]).sort((a,b)=>a[1]-b[1])[0][0]'
+    const watchRow = () => js('window.watched=' + inView + ';window.watchedTop=Math.round(window.watched.getBoundingClientRect().top);void 0')
+    const watchedMove = () => js('Math.round(window.watched.getBoundingClientRect().top)-window.watchedTop')
+    const fromPalette = async (text, choice) => {
+      await js('document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"k",ctrlKey:true,bubbles:true,cancelable:true}));void 0')
+      await until('Boolean(document.querySelector("[role=dialog] input[role=combobox]"))', 'The palette did not open')
+      await js('(()=>{const i=document.querySelector("[role=dialog] input[role=combobox]");Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(i,' + JSON.stringify(text) + ');i.dispatchEvent(new Event("input",{bubbles:true}))})()')
+      const option = 'Array.from(document.querySelectorAll("[role=dialog] [role=option]")).find(e=>e.textContent.includes(' + JSON.stringify(choice) + '))'
+      await until('Boolean(' + option + ')', 'The palette did not offer: ' + choice)
+      await js(option + '.dispatchEvent(new MouseEvent("mousedown",{bubbles:true,cancelable:true}));void 0')
+    }
+    const scroller = 'document.querySelector("[data-report-scroll]")'
+    await js(scroller + '.scrollTop=180;void 0')
+    await delay(100)
+    const farRow = await js('Array.from(document.querySelectorAll("#hakobi-main [data-open-task]")).at(-1).textContent.trim()')
+    await watchRow()
+    await fromPalette(farRow, farRow)
+    await until(panelShows(farRow), 'The palette did not open the task beside the report')
+    await delay(300)
+    assert.ok(Math.abs(await watchedMove()) <= 2, 'Opening a task that is off screen moved the report by ' + await watchedMove() + 'px')
+    // 本文を送ってから閉じても、見ている所は動かず、フォーカスは見えている行に移る
+    for (const [how, close] of [['close button', () => panelButton('詳細を閉じる')], ['Escape', () => press('Escape')]]) {
+      await js(scroller + '.scrollTop=' + scroller + '.scrollHeight;void 0')
+      await delay(100)
+      if (await js(noPanel)) {
+        const last = 'Array.from(document.querySelectorAll("#hakobi-main [data-open-task]")).at(-1)'
+        await js(last + '.focus({preventScroll:true});' + last + '.click();void 0')
+        await until('Boolean(' + panelTitle + ')', 'The last row did not open')
+        await delay(300)
+      }
+      await js(scroller + '.scrollTop=180;void 0')
+      await delay(100)
+      await watchRow()
+      await close()
+      await until(noPanel, how + ' did not close the panel after scrolling')
+      await delay(300)
+      assert.ok(Math.abs(await watchedMove()) <= 2, how + ' moved the report by ' + await watchedMove() + 'px')
+      const focusTop = await js('document.activeElement.matches("[data-open-task]")?document.activeElement.getBoundingClientRect().top:-1')
+      assert.ok(focusTop > 0 && focusTop < 420, how + ' left the focus off screen (' + focusTop + ')')
+    }
+
+    // カテゴリ順では、要相談のタスクが上の枠とカードの2か所に出る。全画面から戻ると、押したほうが元の高さに来る
+    const cards2 = 'document.querySelectorAll("#hakobi-main [data-open-task=\\"' + tasks.a.id + '\\"]")'
+    await js('(async()=>{const text="一行目の報告です。二行目に続く、折り返しが起きるくらいに長い文を書いておきます。幅が変わると行の数も変わります。";for(const id of window.extraTodos)await window.api.progressNoteCreate(id,text+text);const note=await window.api.progressNoteCreate(window.tasks.a.id,"相談したいことがあります");await window.api.progressNoteSetNeedsDiscussion(note.id,true)})()')
+    const chooseOrder = async (label) => {
+      const folded = 'Array.from(document.querySelectorAll("button[aria-expanded=false]")).find(b=>b.textContent.includes("変える ▾"))'
+      if (await js('Boolean(' + folded + ')')) await js(folded + '.click();void 0')
+      await until('Array.from(document.querySelectorAll("[aria-label=並び] button")).some(b=>b.textContent===' + JSON.stringify(label) + ')', 'Report orders are not visible')
+      await click(label)
+    }
+    await chooseOrder('カテゴリ順')
+    await until(cards2 + '.length>=2', 'The discussion and the card did not both render')
+    await js(scroller + '.scrollTop=0;' + cards2 + '[1].scrollIntoView({block:"center"});void 0')
+    await delay(150)
+    const cardTop = () => js('Math.round(' + cards2 + '[1].getBoundingClientRect().top)')
+    const cardAt = await cardTop()
+    await js(cards2 + '[1].focus({preventScroll:true});' + cards2 + '[1].click();void 0')
+    await until(panelShows(titleA), 'The card did not open the side panel')
+    await panelButton('全画面で開く')
+    await until(backToReport, 'Full detail did not open from the card')
+    await click('← 報告へ戻る')
+    await until(cards2 + '.length>=2', 'Did not return to the cards')
+    await delay(400)
+    assert.ok(Math.abs(await cardTop() - cardAt) <= 2, 'The card came back ' + (await cardTop() - cardAt) + 'px away')
+
+    // パネルを開いたまま定例モードに入ったら、Ctrl+K の「進捗ログを書く」は、裏のパネルではなく全画面の詳細に書く
+    await js(cards2 + '[1].click();void 0')
+    await until(panelShows(titleA), 'The card did not open again')
+    await js('Array.from(document.querySelectorAll("[data-meeting-open]")).find(b=>!b.disabled).click();void 0')
+    await until('Boolean(document.querySelector("[role=dialog][aria-label=定例モード]"))', 'Meeting mode did not open')
+    await fromPalette('進捗ログ', '進捗ログを書く')
+    await until('new URLSearchParams(location.search).get("view")==="detail"&&document.activeElement?.getAttribute("aria-label")==="進捗ログを書く"', 'The palette wrote behind the meeting')
+    await click('← 報告へ戻る')
+    await until('Boolean(' + scroller + ')', 'Did not return from the meeting')
+    if (await js('Boolean(document.querySelector("[role=dialog][aria-label=定例モード]"))')) await js('Array.from(document.querySelectorAll("[role=dialog][aria-label=定例モード] button")).find(b=>b.textContent==="閉じる").click();void 0')
+    await chooseOrder('気になる順')
+    await until('Boolean(' + rowToggle('開く') + ')||Boolean(' + rowToggle('閉じる') + ')', 'The attention order did not come back')
+    await js(opener(tasks.a.id) + '.scrollIntoView({block:"center"});void 0')
+    await delay(100)
+
+    // 全画面の詳細から別の画面へ寄ったら、次に開く報告は先頭から
+    const reportScroll = () => js('document.querySelector("[data-report-scroll]").scrollTop')
+    assert.ok(await reportScroll() > 0, 'The report must be scrolled for this check')
+    await js(opener(tasks.a.id) + '.click();void 0')
+    await until(panelShows(titleA), 'Report row did not open again')
+    await panelButton('全画面で開く')
+    await until(backToReport, 'Full detail did not open again')
+    await click('カンバン')
+    await until('Boolean(' + opener(tasks.a.id) + ')', 'Kanban did not open from the full detail')
+    await click('報告')
+    await until('Boolean(document.querySelector("[data-report-scroll]"))&&Boolean(' + opener(tasks.a.id) + ')', 'Report did not open')
+    await delay(300)
+    assert.equal(await reportScroll(), 0, 'A fresh visit to the report must start at the top')
+    main.setContentSize(1400, 900)
+    await js('Promise.all(window.extraTodos.map(id=>window.api.todoDelete(id))).then(()=>undefined)')
+
+    // ほかの画面でも同じ。別の画面へ移ると閉じる
+    await js('(async()=>{const d=new Date(),p=n=>String(n).padStart(2,"0");await window.api.dailyPlanAdd(d.getFullYear()+"-"+p(d.getMonth()+1)+"-"+p(d.getDate()),window.tasks.a.id);await window.api.progressNoteCreate(window.tasks.a.id,"右のパネルの確認")})()')
+    for (const [tab, view] of [['進捗', 'progress'], ['チーム', 'team'], ['計画', 'plan']]) {
+      await click(tab)
+      await until('Boolean(' + opener(tasks.a.id) + ')&&' + noPanel, tab + ' did not list the task')
+      await js(opener(tasks.a.id) + '.focus();' + opener(tasks.a.id) + '.click();void 0')
+      await until(panelShows(titleA), tab + ' did not open the side panel')
+      assert.equal(await place(), view + '/' + tasks.a.id)
+    }
+    // 窓が狭くて本文が細くなるときは、並べずに全画面で開く
+    main.setContentSize(1000, 900)
+    await click('カンバン')
+    await until('window.innerWidth===1000&&Boolean(' + opener(tasks.a.id) + ')', 'Narrow board did not render')
+    await js('window.resizedSide=localStorage.getItem("app-pane-widths");void 0')
+    await js(opener(tasks.a.id) + '.click();void 0')
+    await until(panelShows(titleA), 'The board is still wide enough for the panel')
+    main.setContentSize(900, 900)
+    await panelButton('詳細を閉じる')
+    await until('window.innerWidth===900&&' + noPanel, 'Panel did not close in the narrow window')
+    await js(opener(tasks.a.id) + '.click();void 0')
+    await until(noPanel + '&&Array.from(document.querySelectorAll("button")).some(e=>e.textContent==="← カンバンへ戻る")', 'A narrow window must open the full detail')
+    // Ctrl+K の「進捗ログを書く」は、全画面で開いたときも入力欄にフォーカスを移す
+    await click('← カンバンへ戻る')
+    await until('Boolean(' + opener(tasks.a.id) + ')', 'Did not return to the narrow board')
+    await js('document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"k",ctrlKey:true,bubbles:true,cancelable:true}));void 0')
+    const writeLog = 'Array.from(document.querySelectorAll("[role=dialog] [role=option]")).find(e=>e.textContent.includes("進捗ログを書く"))'
+    await until('Boolean(' + writeLog + ')', 'The palette did not offer to write a progress log')
+    await js(writeLog + '.dispatchEvent(new MouseEvent("mousedown",{bubbles:true,cancelable:true}));void 0')
+    await until('document.activeElement?.getAttribute("aria-label")==="進捗ログを書く"', 'The progress log field did not receive the focus')
+    await delay(200)
+    assert.equal(await js('document.activeElement?.getAttribute("aria-label")'), '進捗ログを書く', 'The focus left the progress log field')
+    main.setContentSize(1400, 900)
+    await until('window.innerWidth===1400', 'Window did not grow back')
+    await click('ガント')
+    await js('history.pushState(null,"","?view=gantt&task="+window.tasks.a.id);window.dispatchEvent(new PopStateEvent("popstate"));void 0')
+    await until(panelShows(titleA), 'Gantt side panel did not reopen')
+
     // Inline description/memo keep their edit-start expected value across realtime updates.
     await js('window.confirmCount=0;if(window.__autoConfirm)window.__autoConfirm.disconnect();window.__autoConfirm=new MutationObserver(()=>{const d=document.querySelector("[role=alertdialog]");if(!d||d.dataset.answered)return;d.dataset.answered="1";window.confirmCount++;const b=d.querySelectorAll("button");(true?b[b.length-1]:b[0]).click()});window.__autoConfirm.observe(document.body,{childList:true,subtree:true});window.confirm=()=>{window.confirmCount++;return true};void 0;')
     navigate(tasks.a.id)
