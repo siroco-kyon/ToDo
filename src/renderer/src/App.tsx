@@ -152,6 +152,8 @@ const NARROW_CATEGORY_PANE_WIDTH = 1100
 const KANBAN_MIN_BOARD_WIDTH = 4 * 200 + 3 * 10 + 24 + 6
 /** 日程の変更と、依存関係で後続が動いた知らせの key（元に戻したら「元に戻しました」で置き換える） */
 const SCHEDULE_TOAST_KEY = 'schedule-change'
+/** 詳細から離れる前の保存を待っている知らせ */
+const LEAVE_TOAST_KEY = 'leave-detail'
 /** これより狭いと、ガントの日付が数日分しか見えない（左の表の幅を含む） */
 const GANTT_COMFORT_WIDTH = 640
 // 中央の区分けの読み上げ名（上部のタブの名前と同じ）
@@ -229,7 +231,8 @@ export function App(): React.JSX.Element {
   const selectedAssigneeIdRef = useRef(selectedAssigneeId)
   selectedAssigneeIdRef.current = selectedAssigneeId
   const [selectedTodoId, setSelectedTodoId] = useState<string | null>(initialUrlState.taskId)
-  const [detailDirty, setDetailDirty] = useState(false)
+  // 詳細から離れる前に呼ぶ。説明・メモの書きかけは保存し終え、まだ保存していない編集が残っていれば true を返す
+  const detailLeaveGuardRef = useRef<(() => Promise<boolean>) | null>(null)
   const [showArchived, setShowArchived] = useState(false)
   const [initialListSort] = useState(loadListSort)
   const [sortField, setSortField] = useState<SortField>(initialListSort.field)
@@ -325,6 +328,20 @@ export function App(): React.JSX.Element {
     setToasts((prev) => prev.filter((toast) => toast.id !== id))
   }, [])
 
+  const leaveRequestRef = useRef(0)
+  /** 詳細から離れてよければ true。保存していない編集が残っているときは、小窓で確かめる */
+  const confirmLeaveDetail = useCallback(async (question: string, confirmLabel = '移動する'): Promise<boolean> => {
+    const request = ++leaveRequestRef.current
+    // サーバーの応答が遅いと、押しても何も起きないように見える。少し待っても終わらなければ、待っている理由を知らせる
+    const notice = window.setTimeout(() => showToast('書いた内容を保存しています。終わったら続けます', 'info', { key: LEAVE_TOAST_KEY }), 700)
+    const unsaved = await detailLeaveGuardRef.current?.()
+    window.clearTimeout(notice)
+    setToasts((prev) => prev.some((toast) => toast.key === LEAVE_TOAST_KEY) ? prev.filter((toast) => toast.key !== LEAVE_TOAST_KEY) : prev)
+    // 待っているあいだに別の所を押したら、あとの操作だけに従う
+    if (request !== leaveRequestRef.current) return false
+    return !unsaved || confirmAction(`未保存の変更があります。${question}\n${confirmLabel}と、詳細で入力中の変更は消えます。`, { confirmLabel, cancelLabel: '詳細に戻る', danger: true })
+  }, [showToast])
+
   const loadResource = useCallback(async <T,>(resource: string, get: () => Promise<T>, apply: (value: T) => void): Promise<void> => {
     const request = (resourceRequestsRef.current[resource] ?? 0) + 1
     resourceRequestsRef.current[resource] = request
@@ -419,7 +436,7 @@ export function App(): React.JSX.Element {
 
   const start = useCallback(async (todoId: string) => {
     if (todos.find((todo) => todo.id === todoId)?.status === 'on_hold') {
-      if ((todoId !== selectedTodoId || activeView !== 'detail') && detailDirty && !window.confirm('未保存の変更があります。タスク詳細へ移動しますか？')) return
+      if ((todoId !== selectedTodoId || activeView !== 'detail') && !(await confirmLeaveDetail('タスクの詳細へ移動しますか？'))) return
       setSelectedTodoId(todoId)
       setActiveView('detail')
       showToast('保留中のタスクは、進行中に戻してから計測を開始してください')
@@ -433,7 +450,7 @@ export function App(): React.JSX.Element {
     } catch (error) {
       showToast(error instanceof Error ? error.message : '計測を開始できませんでした', 'error')
     }
-  }, [activeView, detailDirty, runningTodoId, selectedTodoId, showToast, startTimer, todos])
+  }, [activeView, confirmLeaveDetail, runningTodoId, selectedTodoId, showToast, startTimer, todos])
 
   useEffect(() => {
     window.api.appIsFirstLaunch().then(setIsFirstLaunch)
@@ -460,17 +477,18 @@ export function App(): React.JSX.Element {
     }
   }, [isFirstLaunch])
 
-  const navigationStateRef = useRef({ detailDirty, selectedTodoId, activeView })
-  navigationStateRef.current = { detailDirty, selectedTodoId, activeView }
+  const navigationStateRef = useRef({ selectedTodoId, activeView })
+  navigationStateRef.current = { selectedTodoId, activeView }
   useEffect(() => {
-    const unsubscribe = window.api.onNavigateTodo((todoId) => {
+    const open = async (todoId: string): Promise<void> => {
       const state = navigationStateRef.current
-      if ((todoId !== state.selectedTodoId || state.activeView !== 'detail') && state.detailDirty && !window.confirm('未保存の変更があります。タスク詳細へ移動しますか？')) return
+      if ((todoId !== state.selectedTodoId || state.activeView !== 'detail') && !(await confirmLeaveDetail('タスクの詳細へ移動しますか？'))) return
       setSelectedTodoId(todoId)
       setActiveView('detail')
-    })
+    }
+    const unsubscribe = window.api.onNavigateTodo((todoId) => { void open(todoId) })
     return () => unsubscribe()
-  }, [])
+  }, [confirmLeaveDetail])
 
   // 画面と開いているタスクを URL に書く。画面を変えるたびに履歴を積み、ブラウザの「戻る」「進む」で戻れるようにする。
   // 最初の1回と「戻る」で変わったときは履歴を積まない。個人用のデスクトップ版（file://）など履歴を変えられないときは何もしない
@@ -496,9 +514,14 @@ export function App(): React.JSX.Element {
 
   useEffect(() => {
     if (isStandaloneGanttWindow || isStandaloneTaskReportWindow) return
-    const handlePopState = (): void => {
+    let latest = 0
+    const handlePopState = async (): Promise<void> => {
+      const request = ++latest
       const state = parseUrlState(window.location.search)
-      if (navigationStateRef.current.detailDirty && !window.confirm('未保存の変更があります。移動しますか？')) {
+      const leaving = await confirmLeaveDetail('前の画面へ移動しますか？')
+      // 保存を待つあいだにさらに「戻る」「進む」を押したら、あとの操作だけに従う
+      if (request !== latest) return
+      if (!leaving) {
         // 移動をやめたら URL を元に戻す
         if (lastUrlRef.current) {
           try { window.history.pushState(null, '', lastUrlRef.current) } catch { /* 何もしない */ }
@@ -514,7 +537,7 @@ export function App(): React.JSX.Element {
     }
     window.addEventListener('popstate', handlePopState)
     return () => window.removeEventListener('popstate', handlePopState)
-  }, [isStandaloneGanttWindow, isStandaloneTaskReportWindow])
+  }, [confirmLeaveDetail, isStandaloneGanttWindow, isStandaloneTaskReportWindow])
 
   // フォーカスしていた部品が消えた（小窓を閉じた・画面を切り替えた・返信を送ったなど）ときは、
   // ページの先頭（body）に落とさず、いた区分け（一覧・本文・右のパネル・小窓）へ戻す。次の Tab がそこから続く
@@ -1085,15 +1108,15 @@ export function App(): React.JSX.Element {
   // 上部のタブで画面を切り替える。表示中のタブをもう一度押しても、ほかの画面には移らない
   const toggleCenterView = useCallback(async (view: CenterView) => {
     if (view === activeView) return
-    if (detailDirty && !(await confirmAction('未保存の変更があります。別の画面へ移動しますか？\n移動すると、詳細で入力中の変更は消えます。', { confirmLabel: '移動する', cancelLabel: '詳細に戻る', danger: true }))) return
+    if (!(await confirmLeaveDetail('別の画面へ移動しますか？'))) return
     setDetailReturnView(null)
     setActiveView(view)
     if (view === 'gantt') setDetailPanelOpen(false)
-  }, [activeView, detailDirty])
+  }, [activeView, confirmLeaveDetail])
   toggleCenterViewRef.current = toggleCenterView
 
   const openTodoDetail = useCallback(async (id: string) => {
-    if (id !== selectedTodoId && detailDirty && !(await confirmAction('未保存の変更があります。別のタスクへ移動しますか？\n移動すると、詳細で入力中の変更は消えます。', { confirmLabel: '移動する', cancelLabel: '詳細に戻る', danger: true }))) return
+    if (id !== selectedTodoId && !(await confirmLeaveDetail('別のタスクへ移動しますか？'))) return
     setSelectedTodoId(id)
     if (activeView === 'gantt') {
       setDetailPanelOpen(true)
@@ -1101,7 +1124,7 @@ export function App(): React.JSX.Element {
     }
     if (activeView !== 'detail') setDetailReturnView(activeView)
     setActiveView('detail')
-  }, [activeView, detailDirty, selectedTodoId])
+  }, [activeView, confirmLeaveDetail, selectedTodoId])
 
   const openNotifications = useCallback((page: 'list' | 'settings' = 'list') => {
     setShowNotifications(page)
@@ -1118,7 +1141,7 @@ export function App(): React.JSX.Element {
       }
       await loadNotifications()
       if (notification.tweet_id || ((notification.type === 'progress_reply' || notification.type === 'progress_reaction' || notification.type === 'mention') && notification.progress_note_id)) {
-        if (navigationStateRef.current.detailDirty && !(await confirmAction('未保存の変更があります。進捗画面へ移動しますか？\n移動すると、詳細で入力中の変更は消えます。', { confirmLabel: '移動する', cancelLabel: '詳細に戻る', danger: true }))) return
+        if (!(await confirmLeaveDetail('進捗画面へ移動しますか？'))) return
         setProgressTimelineFocus({
           date: getDateKeyFromIso(notification.created_at),
           todoId: notification.todo_id,
@@ -1130,7 +1153,7 @@ export function App(): React.JSX.Element {
         setActiveView('progress')
       } else if (notification.type === 'report_reminder') {
         // 報告のリマインドは、自分の未報告を並べた「まとめて報告」を開く
-        if (navigationStateRef.current.detailDirty && !(await confirmAction('未保存の変更があります。報告タブへ移動しますか？\n移動すると、詳細で入力中の変更は消えます。', { confirmLabel: '移動する', cancelLabel: '詳細に戻る', danger: true }))) return
+        if (!(await confirmLeaveDetail('報告タブへ移動しますか？'))) return
         setReportBatchRequest(Date.now())
         setActiveView('report')
       } else if (notification.todo_id) {
@@ -1140,7 +1163,7 @@ export function App(): React.JSX.Element {
     } catch (error) {
       showToast(error instanceof Error ? error.message : '通知を更新できませんでした', 'error')
     }
-  }, [loadNotifications, openTodoDetail, showToast])
+  }, [confirmLeaveDetail, loadNotifications, openTodoDetail, showToast])
 
   const handleMarkAllNotificationsRead = useCallback(async (): Promise<void> => {
     try {
@@ -1177,9 +1200,9 @@ export function App(): React.JSX.Element {
   }, [])
 
   const closeDetailPanel = useCallback(async () => {
-    if (detailDirty && !(await confirmAction('未保存の変更があります。詳細を閉じますか？\n閉じると、入力中の変更は消えます。', { confirmLabel: '閉じる', cancelLabel: '詳細に戻る', danger: true }))) return
+    if (!(await confirmLeaveDetail('詳細を閉じますか？', '閉じる'))) return
     setDetailPanelOpen(false)
-  }, [detailDirty])
+  }, [confirmLeaveDetail])
 
   const handleAdd = useCallback(async (data: CreateTodoInput) => {
     const created = await window.api.todoCreate(data)
@@ -2226,7 +2249,7 @@ export function App(): React.JSX.Element {
               onStopTimer={stop}
               onAddToTodayPlan={handleAddToTodayPlan}
               onShowToast={showToast}
-              onDirtyChange={setDetailDirty}
+              leaveGuardRef={detailLeaveGuardRef}
               onArchive={handleArchive}
               onDelete={handleDelete}
               onUnarchive={handleUnarchive}
@@ -2280,7 +2303,7 @@ export function App(): React.JSX.Element {
                         onStopTimer={stop}
                         onAddToTodayPlan={handleAddToTodayPlan}
                         onShowToast={showToast}
-                        onDirtyChange={setDetailDirty}
+                        leaveGuardRef={detailLeaveGuardRef}
                         onArchive={handleArchive}
                         onDelete={handleDelete}
                         onUnarchive={handleUnarchive}

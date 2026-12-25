@@ -5,10 +5,13 @@ import { LinkedText, TextLinks } from './LinkedText'
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { Category, CreateSubTaskInput, DailyPlanItem, ProgressNote, PublicUser, SubTask, Todo, TodoDependency, TodoHistoryEntry, UpdateSubTaskInput, UpdateTodoInput, WorkLog } from '../types'
 import { RunningTimerDisplay, TimerDisplay } from './TimerDisplay'
+import { useAutosaveText, type AutosaveText } from '../hooks/useAutosaveText'
+import { DraftGuardContext, useDraftGuard } from '../hooks/useDraftGuard'
 import { useElapsedSeconds } from '../hooks/useElapsedSeconds'
 import { AssigneeChip, AssigneePicker } from './AssigneePicker'
 import { diffDaysFromToday, formatShortDate, getDueDateColor, toDateKey } from '../lib/dueDate'
-import { subscribeProgressDraftChanges } from '../lib/legacyProgressDrafts'
+import { announceProgressDraftChanges, subscribeProgressDraftChanges } from '../lib/legacyProgressDrafts'
+import { restAfterSent } from '../lib/draftText'
 import { readTodoTemplates, taskEditorStorageKey } from '../lib/taskEditorStorage'
 import { buildEditPatch } from '../lib/editChanges'
 import { ProgressSlider } from './ProgressSlider'
@@ -46,7 +49,8 @@ interface Props {
   onStopTimer: (note?: string) => Promise<void>
   onAddToTodayPlan: (todoId: string) => Promise<DailyPlanItem>
   onShowToast: (message: string, type?: 'success' | 'error', action?: { label?: string; run?: () => void; key?: string }) => void
-  onDirtyChange?: (dirty: boolean) => void
+  /** この詳細から離れる前に呼ぶ関数を入れる。説明・メモの書きかけを保存し終え、まだ保存していない編集が残っていれば true を返す */
+  leaveGuardRef?: React.MutableRefObject<(() => Promise<boolean>) | null>
   /** 「⋯」から片付ける（一覧から外す。あとで戻せる。完全な削除はアーカイブの中から） */
   onArchive?: (id: string) => Promise<void>
   /** アーカイブしたタスクを完全に消す（「⋯」から。確かめてから） */
@@ -114,8 +118,9 @@ const fieldErrorStyle: React.CSSProperties = {
   fontWeight: 600
 }
 
-/** 説明・メモを自動で保存するまでの、入力が止まってからの時間 */
-const AUTOSAVE_DELAY_MS = 1500
+/** 離れる前の保存を待つ時間の上限。これを過ぎたら、保存できていないものとして確かめる */
+const LEAVE_SAVE_LIMIT_MS = 5000
+
 /** 詳細の欄がこの幅以上あれば2列にする（左: 説明・メモ・サブタスク・進捗ログ、右: 状態などの欄・計測・進捗・依存関係・記録） */
 const TWO_COLUMN_MIN_WIDTH = 880
 
@@ -195,7 +200,7 @@ export function TodoDetail({
   onStopTimer,
   onAddToTodayPlan,
   onShowToast,
-  onDirtyChange,
+  leaveGuardRef,
   onArchive,
   onDelete,
   onUnarchive,
@@ -232,28 +237,35 @@ export function TodoDetail({
   const [subscribed, setSubscribed] = useState(false)
   const [subscriptionPending, setSubscriptionPending] = useState(false)
   const subscriptionPendingRef = useRef(false)
-  const [childDraftIds, setChildDraftIds] = useState<Set<string>>(() => new Set())
-  const handleChildDirty = useCallback((id: string, dirty: boolean): void => {
-    setChildDraftIds((previous) => {
-      if (previous.has(id) === dirty) return previous
-      const next = new Set(previous)
-      if (dirty) next.add(id)
-      else next.delete(id)
-      return next
-    })
+  // 中の入力欄（返信・サブタスク・日程など）のうち、書きかけがあるもの
+  const openDraftsRef = useRef(new Set<string>())
+  const reportDraft = useCallback((id: string, dirty: boolean): void => {
+    if (dirty) openDraftsRef.current.add(id)
+    else openDraftsRef.current.delete(id)
   }, [])
   const [sectionLoadError, setSectionLoadError] = useState<string | null>(null)
-  const [descriptionDraft, setDescriptionDraft] = useState('')
-  const [descriptionBase, setDescriptionBase] = useState('')
-  const [descriptionSaving, setDescriptionSaving] = useState(false)
-  const descriptionSavingRef = useRef(false)
-  const [memoDraft, setMemoDraft] = useState('')
-  const [memoBase, setMemoBase] = useState('')
-  const [memoSaving, setMemoSaving] = useState(false)
-  const memoSavingRef = useRef(false)
-  // 自動保存に失敗した内容。同じ内容は自動では送り直さない（書き直すか「再試行」で保存する）
-  const [descriptionFailedDraft, setDescriptionFailedDraft] = useState<string | null>(null)
-  const [memoFailedDraft, setMemoFailedDraft] = useState<string | null>(null)
+  // 説明・メモは自動で保存する（入力が止まって1.5秒後・欄から離れたとき・Ctrl+Enter・この詳細から離れる前）
+  const saveText = async (field: 'description' | 'memo', draft: string, base: string): Promise<void> => {
+    try {
+      await onUpdate(todoId!, { [field]: draft, expected_values: { [field]: base } })
+    } catch (error) {
+      onShowToast(error instanceof Error ? error.message : `${field === 'memo' ? 'メモ' : '説明'}を保存できませんでした`, 'error')
+      throw error
+    }
+  }
+  const description = useAutosaveText(Boolean(todo) && !editing, async (draft, base) => {
+    await saveText('description', draft, base)
+    if (editingRef.current) {
+      // 保存の途中で全体の編集を始めていたら、編集中の内容は上書きしない。
+      // 変更前の値（基準）だけを保存した値に合わせ、あとで全体を保存したときにぶつからないようにする
+      if (editBaseRef.current.description === base) editBaseRef.current = { ...editBaseRef.current, description: draft }
+    } else {
+      setEditData((previous) => ({ ...previous, description: draft }))
+    }
+  })
+  const memo = useAutosaveText(Boolean(todo) && !editing, (draft, base) => saveText('memo', draft, base))
+  const { load: loadDescription, sync: syncDescription } = description
+  const { load: loadMemo, sync: syncMemo } = memo
   // 詳細の欄の幅。広いときは2列にする
   const [detailBodyWidth, setDetailBodyWidth] = useState(0)
   const bodyObserverRef = useRef<ResizeObserver | null>(null)
@@ -347,6 +359,14 @@ export function TodoDetail({
     read()
     return subscribeProgressDraftChanges(progressDraftKey, read)
   }, [progressDraftKey, todoId])
+  // 書きかけは端末に残す。同じ下書きを使う「まとめて報告」が隣に見えていることがあるので、変わったことも知らせる
+  const changeNoteDraft = (value: string): void => {
+    setNoteDraft(value)
+    if (!todoId) return
+    if (value) window.localStorage.setItem(progressDraftKey, value)
+    else window.localStorage.removeItem(progressDraftKey)
+    announceProgressDraftChanges([progressDraftKey])
+  }
 
   const createEditData = useCallback((source: Todo): UpdateTodoInput => ({
     title: source.title,
@@ -380,20 +400,34 @@ export function TodoDetail({
     }))
   ), [])
 
+  const editFormChanged = (): boolean => Object.keys(buildEditPatch(editBaseRef.current, editData)).length > 0
+    || editableSubTasks.some((draft) => {
+      const base = subTaskBasesRef.current.get(draft.id)
+      return base ? Object.keys(buildEditPatch(base, draft)).length > 0 : false
+    })
+  const hasUnsavedEdits = (): boolean => Boolean(todo) && ((editing && editFormChanged()) || openDraftsRef.current.size > 0
+    || description.hasUnsaved() || memo.hasUnsaved() || Boolean(newSubTask.title || newSubTask.description)
+    // 停止メモは、計測中だけ欄が出る
+    || (runningTodoId === todoId && Boolean(stopNote.trim())))
+  const hasUnsavedEditsRef = useRef(hasUnsavedEdits)
+  hasUnsavedEditsRef.current = hasUnsavedEdits
+  const { settle: settleDescription } = description
+  const { settle: settleMemo } = memo
   useEffect(() => {
-    if (!todo) {
-      onDirtyChange?.(false)
-      return
+    if (!leaveGuardRef) return undefined
+    const guard = async (): Promise<boolean> => {
+      // 全体の編集中は自動保存を止めている。編集をまとめて捨てるかを聞くので、先に保存しない
+      if (!editingRef.current) {
+        await Promise.race([
+          Promise.all([settleDescription(), settleMemo()]),
+          new Promise((resolve) => { window.setTimeout(resolve, LEAVE_SAVE_LIMIT_MS) })
+        ])
+      }
+      return hasUnsavedEditsRef.current()
     }
-    const structuredChanged = editing && (
-      Object.keys(buildEditPatch(editBaseRef.current, editData)).length > 0
-      || editableSubTasks.some((draft) => {
-        const base = subTaskBasesRef.current.get(draft.id)
-        return base ? Object.keys(buildEditPatch(base, draft)).length > 0 : false
-      })
-    )
-    onDirtyChange?.(structuredChanged || childDraftIds.size > 0 || descriptionDraft !== descriptionBase || memoDraft !== memoBase || Boolean(newSubTask.title || newSubTask.description))
-  }, [childDraftIds, descriptionBase, descriptionDraft, editData, editableSubTasks, editing, memoBase, memoDraft, newSubTask.description, newSubTask.title, onDirtyChange, todo])
+    leaveGuardRef.current = guard
+    return () => { if (leaveGuardRef.current === guard) leaveGuardRef.current = null }
+  }, [leaveGuardRef, settleDescription, settleMemo])
 
   const loadSection = useCallback(async <T,>(section: string, id: string, get: () => Promise<T>, apply: (value: T) => void, failure: string): Promise<void> => {
     const request = (sectionRequestsRef.current[section] ?? 0) + 1
@@ -418,10 +452,8 @@ export function TodoDetail({
       setDependencies([])
       setProgressNotes([])
       setNoteDraft('')
-      setDescriptionDraft('')
-      setDescriptionBase('')
-      setMemoDraft('')
-      setMemoBase('')
+      loadDescription('')
+      loadMemo('')
       return
     }
 
@@ -430,17 +462,15 @@ export function TodoDetail({
     void loadSubTasks(todoId)
     void loadDependencies(todoId)
     void loadProgressNotes(todoId)
-  }, [loadDependencies, loadProgressNotes, loadSubTasks, loadWorkLogs, todoId])
+  }, [loadDependencies, loadDescription, loadMemo, loadProgressNotes, loadSubTasks, loadWorkLogs, todoId])
 
   useEffect(() => {
     if (!todoId || !todo) {
       initializedTodoIdRef.current = undefined
       setEditing(false)
       setEditData({})
-      setDescriptionDraft('')
-      setDescriptionBase('')
-      setMemoDraft('')
-      setMemoBase('')
+      loadDescription('')
+      loadMemo('')
       return
     }
 
@@ -451,23 +481,21 @@ export function TodoDetail({
       setEditing(false)
       setSaveError('')
       setEditData(createEditData(todo))
-      setDescriptionDraft(todo.description ?? '')
-      setDescriptionBase(todo.description ?? '')
-      setMemoDraft(todo.memo ?? '')
-      setMemoBase(todo.memo ?? '')
+      loadDescription(todo.description ?? '')
+      loadMemo(todo.memo ?? '')
       setNoteDraft(window.localStorage.getItem(progressDraftKey) ?? '')
       return
     }
 
-    if (editing) return
+    // 「編集」を押した直後（描き直す前）に届いた読み直しで、編集中の内容を戻さない
+    if (!editingRef.current) setEditData(createEditData(todo))
+  }, [createEditData, editing, loadDescription, loadMemo, progressDraftKey, todo, todoId])
 
-    const nextDescription = todo.description ?? ''
-    const nextMemo = todo.memo ?? ''
-
-    setEditData(createEditData(todo))
-    if (descriptionDraft === descriptionBase) { setDescriptionDraft(nextDescription); setDescriptionBase(nextDescription) }
-    if (memoDraft === memoBase) { setMemoDraft(nextMemo); setMemoBase(nextMemo) }
-  }, [createEditData, descriptionBase, descriptionDraft, editing, memoBase, memoDraft, todo, todoId])
+  // 読み直した説明・メモを欄に入れる。書きかけが無くなったとき（元の文に戻したときなど）にも、もう一度確かめる
+  const savedDescription = todo?.description ?? ''
+  const savedMemo = todo?.memo ?? ''
+  useEffect(() => { if (!editingRef.current) syncDescription(savedDescription) }, [description.base, description.draft, editing, savedDescription, syncDescription])
+  useEffect(() => { if (!editingRef.current) syncMemo(savedMemo) }, [editing, memo.base, memo.draft, savedMemo, syncMemo])
 
   useEffect(() => {
     if (!editing) setEditableSubTasks(createEditableSubTasks(subTasks))
@@ -799,6 +827,10 @@ export function TodoDetail({
       if (Object.keys(taskPatch).length) {
         await onUpdate(todo.id, taskPatch)
         savedTask = true
+        if (taskPatch.description !== undefined) {
+          description.setDraft(taskPatch.description)
+          description.commit(taskPatch.description)
+        }
         editBaseRef.current = { ...editBaseRef.current, ...nextEditData }
       }
       // Remember successful parts so a retry only saves the remaining drafts.
@@ -812,8 +844,7 @@ export function TodoDetail({
       const latest = await window.api.todoGetAll()
       if (!mountedRef.current) return
       const saved = latest.find((item) => item.id === todo.id)
-      setDescriptionDraft(saved?.description ?? nextEditData.description ?? '')
-      setDescriptionBase(saved?.description ?? nextEditData.description ?? '')
+      if (saved) syncDescription(saved.description ?? '')
       await loadSubTasks(todo.id)
       if (!mountedRef.current) return
       setEditing(false)
@@ -832,68 +863,6 @@ export function TodoDetail({
       if (mountedRef.current) setSaving(false)
     }
   }
-
-  // 説明・メモは自動で保存する（入力が止まって1.5秒後・欄から離れたとき・Ctrl+Enter）。
-  // 保存中も入力は止めない。保存中に書き足した分は、保存が終わったあとに続けて保存する
-  const handleDescriptionSave = async (): Promise<void> => {
-    if (!todoId || descriptionSavingRef.current || descriptionDraft === descriptionBase) return
-
-    const draft = descriptionDraft
-    const previousBase = descriptionBase
-    descriptionSavingRef.current = true
-    try {
-      setDescriptionSaving(true)
-      await onUpdate(todoId, { description: draft, expected_values: { description: previousBase } })
-      setDescriptionBase(draft)
-      setDescriptionFailedDraft(null)
-      if (editingRef.current) {
-        // 保存の途中で全体の編集を始めていたら、編集中の内容は上書きしない。
-        // 変更前の値（基準）だけを保存した値に合わせ、あとで全体を保存したときにぶつからないようにする
-        if (editBaseRef.current.description === previousBase) editBaseRef.current = { ...editBaseRef.current, description: draft }
-      } else {
-        setEditData((previous) => ({ ...previous, description: draft }))
-      }
-    } catch (error) {
-      setDescriptionFailedDraft(draft)
-      onShowToast(error instanceof Error ? error.message : '説明を保存できませんでした', 'error')
-    } finally {
-      descriptionSavingRef.current = false
-      setDescriptionSaving(false)
-    }
-  }
-
-  const handleMemoSave = async (): Promise<void> => {
-    if (!todoId || memoSavingRef.current || memoDraft === memoBase) return
-    const draft = memoDraft
-    memoSavingRef.current = true
-    try {
-      setMemoSaving(true)
-      await onUpdate(todoId, { memo: draft, expected_values: { memo: memoBase } })
-      setMemoBase(draft)
-      setMemoFailedDraft(null)
-    } catch (error) {
-      setMemoFailedDraft(draft)
-      onShowToast(error instanceof Error ? error.message : 'メモを保存できませんでした', 'error')
-    } finally {
-      memoSavingRef.current = false
-      setMemoSaving(false)
-    }
-  }
-
-  // 入力が止まって1.5秒たったら保存する。失敗した内容のままなら送り直さない
-  useEffect(() => {
-    if (!todoId || editing || descriptionSaving || descriptionDraft === descriptionBase || descriptionDraft === descriptionFailedDraft) return
-    const timer = window.setTimeout(() => { void handleDescriptionSave() }, AUTOSAVE_DELAY_MS)
-    return () => window.clearTimeout(timer)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [descriptionBase, descriptionDraft, descriptionFailedDraft, descriptionSaving, editing, todoId])
-
-  useEffect(() => {
-    if (!todoId || editing || memoSaving || memoDraft === memoBase || memoDraft === memoFailedDraft) return
-    const timer = window.setTimeout(() => { void handleMemoSave() }, AUTOSAVE_DELAY_MS)
-    return () => window.clearTimeout(timer)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editing, memoBase, memoDraft, memoFailedDraft, memoSaving, todoId])
 
   // Enter のすぐ後に次の名前を打っても前の名前とつながらないよう、送る前に入力欄を空にし、
   // 保存中に押された分は順番待ちにして1件ずつ追加する
@@ -973,28 +942,30 @@ export function TodoDetail({
     setDependencyDraft((previous) => ({ ...previous, relatedTodoId: '', lagDays: String(lagDays) }))
   }
 
-  // bodyOverride を渡すと（「予定どおり」）、入力中の文には触らずにその文を投稿する
+  // bodyOverride を渡すと（「予定どおり」）、入力中の文には触らずにその文を投稿する。
+  // 知らせの「再試行」は、失敗したあとに書き直した文を送れるように、いま残っている下書きを読む
+  const notePostingRef = useRef(false)
   const handleAddProgressNote = async (bodyOverride?: string): Promise<void> => {
-    if (!todoId || noteSaving) return
-    const body = cleanProgressNote(bodyOverride ?? noteDraft)
+    if (!todoId || notePostingRef.current) return
+    const readDraft = (): string => window.localStorage.getItem(progressDraftKey) ?? ''
+    const written = readDraft()
+    const body = cleanProgressNote(bodyOverride ?? written)
     if (!body) {
-      if (noteDraft.trim()) onShowToast('ひな形の見出しだけでは投稿できません。やったことなどを書いてください', 'error')
+      if (written.trim()) onShowToast('ひな形の見出しだけでは投稿できません。やったことなどを書いてください', 'error')
       return
     }
+    notePostingRef.current = true
+    setNoteSaving(true)
     try {
-      setNoteSaving(true)
       const created = await window.api.progressNoteCreate(todoId, body)
       setProgressNotes((previous) => [created, ...previous])
-      if (bodyOverride === undefined) {
-        setNoteDraft('')
-        window.localStorage.removeItem(progressDraftKey)
-      }
+      if (bodyOverride === undefined) changeNoteDraft(restAfterSent(readDraft(), written))
       // 報告タブ・進捗タブと同じく、投稿したことを知らせる
       onShowToast('進捗ログを投稿しました')
     } catch (error) {
-      // 入力は残っているので、知らせからそのまま送り直せるようにする
       onShowToast(error instanceof Error ? error.message : '進捗ログを追加できませんでした', 'error', { label: '再試行', run: () => void handleAddProgressNote(bodyOverride) })
     } finally {
+      notePostingRef.current = false
       setNoteSaving(false)
     }
   }
@@ -1112,12 +1083,12 @@ export function TodoDetail({
   const dependencyCandidates = allTodos.filter((candidate) => candidate.id !== todo.id && candidate.status !== 'archived' && !blockedCandidateIds.has(candidate.id))
 
   const startEditing = async (): Promise<void> => {
-    if (childDraftIds.size > 0 && !(await confirmAction('未保存のサブタスクの変更があります。全体編集に切り替えますか？\nサブタスクで書きかけの変更は消えます。', { confirmLabel: '切り替える' }))) return
+    if (openDraftsRef.current.size > 0 && !(await confirmAction('書きかけの入力があります。「編集」に切り替えますか？\n切り替えると、サブタスクや返信などの書きかけは消えます。', { confirmLabel: '切り替える', cancelLabel: '書きかけに戻る', danger: true }))) return
     const base = createEditData(todo)
     const childBases = createEditableSubTasks(subTasks)
-    editBaseRef.current = descriptionDraft !== descriptionBase ? { ...base, description: descriptionBase } : base
+    editBaseRef.current = description.draft !== description.base ? { ...base, description: description.base } : base
     subTaskBasesRef.current = new Map(childBases.map((item) => [item.id, item]))
-    setEditData({ ...base, description: descriptionDraft })
+    setEditData({ ...base, description: description.draft })
     setEditableSubTasks(childBases)
     setSaveError('')
     setEditing(true)
@@ -1125,12 +1096,7 @@ export function TodoDetail({
 
   const cancelEditing = async (): Promise<void> => {
     if (savingRef.current) return
-    const changed = Object.keys(buildEditPatch(editBaseRef.current, editData)).length > 0
-      || editableSubTasks.some((draft) => {
-        const base = subTaskBasesRef.current.get(draft.id)
-        return base ? Object.keys(buildEditPatch(base, draft)).length > 0 : false
-      })
-    if (changed && !(await confirmAction('未保存の変更があります。編集をやめますか？\n入力した変更は消えます。', { confirmLabel: '変更を捨てる', cancelLabel: '編集を続ける', danger: true }))) return
+    if (editFormChanged() && !(await confirmAction('未保存の変更があります。編集をやめますか？\n入力した変更は消えます。', { confirmLabel: '変更を捨てる', cancelLabel: '編集を続ける', danger: true }))) return
     setEditData(createEditData(todo))
     setEditableSubTasks(createEditableSubTasks(subTasks))
     setEditing(false)
@@ -1431,28 +1397,22 @@ export function TodoDetail({
               <SectionHeading title="説明" summary="目的・やること（あまり変わらない内容）" />
               <div style={{ background: 'var(--slate-800)', borderRadius: 10, padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <textarea
-                  value={descriptionDraft}
-                  onChange={(event) => setDescriptionDraft(event.target.value)}
-                  onBlur={() => { if (descriptionDraft !== descriptionFailedDraft) void handleDescriptionSave() }}
+                  value={description.draft}
+                  onChange={(event) => description.setDraft(event.target.value)}
+                  onBlur={() => { if (!description.failed) void description.save() }}
                   onKeyDown={(event) => {
                     if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
                       event.preventDefault()
-                      void handleDescriptionSave()
+                      void description.save()
                     }
                   }}
                   aria-label="説明"
                   placeholder="例: 〇〇の見積もりを作って、△△さんに確認してもらう"
-                  rows={descriptionDraft ? 4 : 2}
-                  style={{ ...inputStyle, lineHeight: 1.6, resize: 'vertical', minHeight: descriptionDraft ? 100 : 56 }}
+                  rows={description.draft ? 4 : 2}
+                  style={{ ...inputStyle, lineHeight: 1.6, resize: 'vertical', minHeight: description.draft ? 100 : 56 }}
                 />
-                <TextLinks text={descriptionDraft} />
-                <AutosaveStatus
-                  saving={descriptionSaving}
-                  dirty={descriptionDraft !== descriptionBase}
-                  failed={descriptionFailedDraft !== null && descriptionDraft === descriptionFailedDraft}
-                  length={descriptionDraft.length}
-                  onRetry={() => { setDescriptionFailedDraft(null); void handleDescriptionSave() }}
-                />
+                <TextLinks text={description.draft} />
+                <AutosaveStatus field={description} />
               </div>
             </section>
           )}
@@ -1466,23 +1426,17 @@ export function TodoDetail({
               <SectionHeading title="メモ" summary="今の状況・次にやること（上書き。履歴は残りません）" detail="引き継ぎにも使えます。日付つきで残したい報告は、下の進捗ログに書きます。" />
               <div style={{ background: 'var(--slate-800)', borderRadius: 10, padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <textarea
-                  value={memoDraft}
-                  onChange={(event) => setMemoDraft(event.target.value)}
-                  onBlur={() => { if (memoDraft !== memoFailedDraft) void handleMemoSave() }}
-                  onKeyDown={(event) => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); void handleMemoSave() } }}
+                  value={memo.draft}
+                  onChange={(event) => memo.setDraft(event.target.value)}
+                  onBlur={() => { if (!memo.failed) void memo.save() }}
+                  onKeyDown={(event) => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); void memo.save() } }}
                   aria-label="メモ"
                   placeholder="例: 〇〇待ち。返事が来たら△△に進む"
-                  rows={memoDraft ? 5 : 2}
-                  style={{ ...inputStyle, lineHeight: 1.6, resize: 'vertical', minHeight: memoDraft ? 120 : 56 }}
+                  rows={memo.draft ? 5 : 2}
+                  style={{ ...inputStyle, lineHeight: 1.6, resize: 'vertical', minHeight: memo.draft ? 120 : 56 }}
                 />
-                <TextLinks text={memoDraft} />
-                <AutosaveStatus
-                  saving={memoSaving}
-                  dirty={memoDraft !== memoBase}
-                  failed={memoFailedDraft !== null && memoDraft === memoFailedDraft}
-                  length={memoDraft.length}
-                  onRetry={() => { setMemoFailedDraft(null); void handleMemoSave() }}
-                />
+                <TextLinks text={memo.draft} />
+                <AutosaveStatus field={memo} />
               </div>
             </section>
           )}
@@ -1502,13 +1456,7 @@ export function TodoDetail({
                 <MentionTextarea
                   value={noteDraft}
                   users={mentionUsers}
-                  onValueChange={(value) => {
-                    setNoteDraft(value)
-                    if (todoId) {
-                      if (value) window.localStorage.setItem(progressDraftKey, value)
-                      else window.localStorage.removeItem(progressDraftKey)
-                    }
-                  }}
+                  onValueChange={changeNoteDraft}
                   onKeyDown={(event) => {
                     if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
                       event.preventDefault()
@@ -1526,15 +1474,8 @@ export function TodoDetail({
                     <ProgressNoteHelpers
                       draft={noteDraft}
                       disabled={noteSaving}
-                      onInsertTemplate={() => {
-                        const next = withProgressNoteTemplate(noteDraft)
-                        setNoteDraft(next)
-                        if (todoId) window.localStorage.setItem(progressDraftKey, next)
-                      }}
-                      onInsertOnTrack={() => {
-                        setNoteDraft(ON_TRACK_NOTE)
-                        if (todoId) window.localStorage.setItem(progressDraftKey, ON_TRACK_NOTE)
-                      }}
+                      onInsertTemplate={() => changeNoteDraft(withProgressNoteTemplate(noteDraft))}
+                      onInsertOnTrack={() => changeNoteDraft(ON_TRACK_NOTE)}
                     />
                   </div>
                   <div style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>{noteDraft.length}文字</div>
@@ -1620,7 +1561,6 @@ export function TodoDetail({
                         }}
                         onDelete={() => void handleDeleteSubTask(subTask.id)}
                         onShowToast={onShowToast}
-                        onDirtyChange={(dirty) => handleChildDirty(subTask.id, dirty)}
                       />
                 )))}
             </div>
@@ -1753,6 +1693,7 @@ export function TodoDetail({
   const twoColumns = !editing && detailBodyWidth / Math.max(1, textScale) >= TWO_COLUMN_MIN_WIDTH
 
   return (
+    <DraftGuardContext.Provider value={reportDraft}>
     <div onKeyDown={(event) => {
       if (editing && (event.ctrlKey || event.metaKey) && event.key === 'Enter' && !event.nativeEvent.isComposing) {
         event.preventDefault()
@@ -1921,22 +1862,25 @@ export function TodoDetail({
       )}
     </div>
     </div>
+    </DraftGuardContext.Provider>
   )
 }
 
 const detailColumnStyle: React.CSSProperties = { display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }
 
 // 説明・メモの下に出す保存の状態
-function AutosaveStatus({ saving, dirty, failed, length, onRetry }: { saving: boolean; dirty: boolean; failed: boolean; length: number; onRetry: () => void }): React.JSX.Element {
+function AutosaveStatus({ field }: { field: AutosaveText }): React.JSX.Element {
+  const { draft, saving, failed } = field
+  const dirty = draft !== field.base
   return (
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
       <div role="status" style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--font-control)', color: failed ? 'var(--red-300)' : dirty || saving ? 'var(--blue-300)' : 'var(--slate-400)' }}>
         {saving ? '保存中…' : failed ? '保存できませんでした' : dirty ? '入力が止まると保存します' : '保存済み'}
         {failed && !saving && (
-          <button type="button" onClick={onRetry} style={{ padding: '2px 8px', borderRadius: 6, border: '1px solid var(--red-500)', background: 'var(--red-950)', color: 'var(--red-200)', cursor: 'pointer', fontSize: 'var(--font-control)' }}>再試行</button>
+          <button type="button" onClick={() => void field.save()} style={{ padding: '2px 8px', borderRadius: 6, border: '1px solid var(--red-500)', background: 'var(--red-950)', color: 'var(--red-200)', cursor: 'pointer', fontSize: 'var(--font-control)' }}>再試行</button>
         )}
       </div>
-      <div style={{ fontSize: 'var(--font-control)', color: 'var(--text-subtle)' }}>入力後に自動保存 · {length}文字</div>
+      <div style={{ fontSize: 'var(--font-control)', color: 'var(--text-subtle)' }}>入力後に自動保存 · {draft.length}文字</div>
     </div>
   )
 }
@@ -2247,14 +2191,13 @@ interface SubTaskDraft {
 
 // 閲覧モードでもサブタスク単体をその場で編集できる項目。
 // ✎ でフォームに切り替わり、保存するとそのサブタスクだけ即時更新される。
-function ReadonlySubTaskItem({ subTask, users, onToggle, onSave, onDelete, onShowToast, onDirtyChange }: {
+function ReadonlySubTaskItem({ subTask, users, onToggle, onSave, onDelete, onShowToast }: {
   subTask: SubTask
   users: PublicUser[]
   onToggle: () => void
   onSave: (data: UpdateSubTaskInput) => Promise<void>
   onDelete: () => void
   onShowToast: (message: string, type?: 'success' | 'error') => void
-  onDirtyChange: (dirty: boolean) => void
 }): React.JSX.Element {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState<SubTaskDraft>({ title: '', description: '', assignee_id: null, start_date: null, due_date: null, progress: 0 })
@@ -2262,10 +2205,7 @@ function ReadonlySubTaskItem({ subTask, users, onToggle, onSave, onDelete, onSho
   const savingRef = useRef(false)
   const baseRef = useRef<SubTaskDraft>({ title: '', description: '', assignee_id: null, start_date: null, due_date: null, progress: 0 })
   const [saveError, setSaveError] = useState('')
-  const dirtyCallbackRef = useRef(onDirtyChange)
-  dirtyCallbackRef.current = onDirtyChange
-  useEffect(() => { dirtyCallbackRef.current(editing && Object.keys(buildEditPatch(baseRef.current, draft)).length > 0) }, [draft, editing])
-  useEffect(() => () => dirtyCallbackRef.current(false), [])
+  useDraftGuard(editing && Object.keys(buildEditPatch(baseRef.current, draft)).length > 0)
   const progress = clampProgress(Boolean(subTask.done) ? 100 : subTask.progress ?? 0)
 
   const startEditing = (): void => {
@@ -2442,6 +2382,8 @@ function QuickProperties({ todo, categories, users, onUpdate, onShowToast }: {
   const [startDraft, setStartDraft] = useState('')
   const [dueDraft, setDueDraft] = useState('')
   const [recurrenceDraft, setRecurrenceDraft] = useState<Todo['recurrence']>(null)
+  useDraftGuard(editingSchedule && (startDraft !== (todo.start_date?.slice(0, 10) ?? '') || dueDraft !== (todo.due_date?.slice(0, 10) ?? '')
+    || (recurrenceDraft ?? null) !== (todo.recurrence ?? null)))
   const isArchived = todo.status === 'archived'
   const listMode = isListTodo(todo)
   const scheduleErrorId = useId()
