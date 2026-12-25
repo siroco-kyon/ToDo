@@ -1,23 +1,33 @@
-const listeners = new Set<(todoId: string) => void>()
-let queuedTarget: string | null = null
+import type { QuickWriteMode } from '../../src/shared/desktop'
 
-function deliver(todoId: string): void {
-  if (!todoId) return
-  if (!listeners.size) queuedTarget = todoId
-  else for (const listener of [...listeners]) listener(todoId)
+/** すぐ書く小さな画面の開き方。write は「進捗を書く」「つぶやく」を選んで開いたときだけ付く */
+export interface QuickTarget { todoId: string; write?: QuickWriteMode }
+
+const listeners = new Set<(target: QuickTarget) => void>()
+let queuedTarget: QuickTarget | null = null
+
+export function readQuickTarget(hash: string): QuickTarget {
+  const query = new URLSearchParams(hash.split('?')[1] ?? '')
+  const write = query.get('write')
+  return { todoId: query.get('todo') ?? '', write: write === 'tweet' || write === 'progress' ? write : undefined }
+}
+
+function deliver(target: QuickTarget): void {
+  if (!target.todoId && !target.write) return
+  if (!listeners.size) queuedTarget = target
+  else for (const listener of [...listeners]) listener(target)
 }
 
 // Installed before AuthGate resolves. Reopening a loading window must not lose its target.
 window.desktop?.onCommand((command) => {
-  if (command.type === 'progress-target') deliver(command.todoId)
+  if (command.type === 'progress-target') deliver({ todoId: command.todoId ?? '', write: command.write })
 })
 window.addEventListener('hashchange', () => {
   if (location.hash.split('?')[0] !== '#hakobi-progress') return
-  const todoId = new URLSearchParams(location.hash.split('?')[1] ?? '').get('todo')
-  if (todoId) deliver(todoId)
+  deliver(readQuickTarget(location.hash))
 })
 
-export function subscribeProgressTarget(listener: (todoId: string) => void): () => void {
+export function subscribeProgressTarget(listener: (target: QuickTarget) => void): () => void {
   listeners.add(listener)
   if (queuedTarget) { const target = queuedTarget; queuedTarget = null; listener(target) }
   return () => { listeners.delete(listener) }

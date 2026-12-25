@@ -4,13 +4,16 @@ import { useCurrentUser } from '../auth/UserContext'
 import { useDesktopTask } from './useDesktopTask'
 import { pickRecentTasks, readNotifiedMark, selectNewNotifications, toDesktopNotifications, writeNotifiedMark } from './desktopFeed'
 import { api, stopDesktopTimer, subscribeConnection } from '../lib/client'
-import { POPUP_RULES_SETTING, isPopupQuiet, parsePopupRules, readPopupPause, subscribePopupPause } from '@renderer/lib/popupRules'
+import { POPUP_RULES_SETTING, isPopupQuiet, parsePopupRules, readPopupPause, subscribePopupPause, writePopupPause } from '@renderer/lib/popupRules'
 import { serverClockOffset, serverDesktopProtocol } from '@renderer/lib/serverClock'
 import type { DesktopTaskShortcut } from '../../src/shared/desktop'
 
 const RECENT_LOG_DAYS = 14
-// The timer window can ask about time without input (AwayQuestion). Taking it out needs the server's /desktop/timer/cut.
-const AWAY_PROTOCOL = 2
+// What the app can ask this Web UI to do. The tray's pause stays on this PC, but an older server
+// can neither store a tweet (/tweets) nor take out time without input (/desktop/timer/cut).
+const FEATURES = ['pause-popups']
+const SERVER_FEATURES = ['tweet', 'away']
+const SERVER_FEATURES_PROTOCOL = 2
 // Due-date notifications are created when the list is read, so check again even without realtime events.
 const NOTIFICATION_POLL_MS = 5 * 60 * 1000
 
@@ -109,6 +112,13 @@ export function DesktopCompanion(): null {
   const taskTitle = todos.find((todo) => todo.id === running?.todo_id)?.title ?? ''
   const unreadCount = useDesktopNotifications(user.id, loading ? null : running != null)
   const recentTasks = useRecentTasks(user.id, todos, running)
+  // Kept in state so that a pause reaches the tray at once. The ticking clock below reports its end.
+  const [pausedUntil, setPausedUntil] = useState<number | null>(null)
+  useEffect(() => {
+    const read = (): void => setPausedUntil(readPopupPause(user.id))
+    read()
+    return subscribePopupPause(read)
+  }, [user.id])
   const latest = useRef({ running, refresh })
   latest.current = { running, refresh }
 
@@ -122,9 +132,10 @@ export function DesktopCompanion(): null {
       clockOffsetMs: serverClockOffset(),
       recentTasks,
       unreadCount,
-      features: serverDesktopProtocol() >= AWAY_PROTOCOL ? ['away'] : []
+      features: serverDesktopProtocol() >= SERVER_FEATURES_PROTOCOL ? [...FEATURES, ...SERVER_FEATURES] : FEATURES,
+      popupsPausedUntil: pausedUntil !== null && pausedUntil > Date.now() ? pausedUntil : null
     })
-  }, [user.id, running?.todo_id, running?.start_time, taskTitle, connected, now, recentTasks, unreadCount])
+  }, [user.id, running?.todo_id, running?.start_time, taskTitle, connected, now, recentTasks, unreadCount, pausedUntil])
 
   useEffect(() => {
     const bridge = window.desktop
@@ -143,6 +154,8 @@ export function DesktopCompanion(): null {
         const current = latest.current.running
         if (current) run(() => stopDesktopTimer(user.id, current), '計測を停止できませんでした')
         else void latest.current.refresh()
+      } else if (command.type === 'pause-popups') {
+        writePopupPause(user.id, command.until)
       }
     })
   }, [user.id])

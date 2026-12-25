@@ -64,6 +64,13 @@ export function AuthGate({ children }: { children: React.ReactNode }): React.JSX
     }
   }, [phase.kind])
 
+  // PC の起動時に始めたデスクトップ版は、画面を出さずに待っていて「再試行」を押せないので、間をおいて確かめ直す
+  useEffect(() => {
+    if (phase.kind !== 'error' || !window.desktop) return undefined
+    const retry = setTimeout(() => void check(), 60000)
+    return () => clearTimeout(retry)
+  }, [check, phase.kind])
+
   // Open the realtime connection only while authenticated.
   useEffect(() => {
     if (phase.kind === 'authed') {

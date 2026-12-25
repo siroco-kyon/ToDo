@@ -4,7 +4,7 @@ import { copyTextToClipboard } from '@renderer/lib/clipboard'
 import { HttpError, postQuickProgress, type QuickProgressRequest } from '../lib/client'
 import { elapsedTime, useDesktopContext, useDesktopTask } from './useDesktopTask'
 import { listProgressDrafts, progressDraftKey, readProgressDraft, transferProgressDraft, writeProgressDraft, type ProgressDraft } from './progressDrafts'
-import { subscribeProgressTarget } from './progressTarget'
+import { readQuickTarget, subscribeProgressTarget } from './progressTarget'
 import { TweetPanel, useTweet } from './TweetPanel'
 import './desktop.css'
 
@@ -19,10 +19,10 @@ export function ProgressWindow(): React.JSX.Element {
   const context = useDesktopContext()
   const { todos, running, connected, loading, error, now, refresh } = useDesktopTask()
   // 「進捗」と「つぶやき」の切り替え。切り替えても、それぞれの書きかけは残る
-  const [mode, setMode] = useState<'progress' | 'tweet'>('progress')
+  const [mode, setMode] = useState(() => readQuickTarget(location.hash).write ?? 'progress')
   const tweet = useTweet(user.id, connected)
   const writingTweet = mode === 'tweet' && Boolean(tweet.body.trim())
-  const [selectedId, setSelectedId] = useState(() => new URLSearchParams(location.hash.split('?')[1] ?? '').get('todo') ?? '')
+  const [selectedId, setSelectedId] = useState(() => readQuickTarget(location.hash).todoId)
   const selectedRef = useRef(selectedId)
   const draftRef = useRef<ProgressDraft>(readProgressDraft(localStorage, user.id, selectedId))
   const [body, setBody] = useState(draftRef.current.body)
@@ -61,10 +61,13 @@ export function ProgressWindow(): React.JSX.Element {
     }
     applyTarget(todoId)
   }, [applyTarget])
-  // タスクを指定して開かれたら「進捗」に戻す。計測中は Ctrl+Alt+P でも作業中のタスクが指定されるので、書きかけのつぶやきがあれば切り替えない
-  useEffect(() => subscribeProgressTarget((todoId) => { if (!writingTweet) setMode('progress'); selectTarget(todoId) }), [selectTarget, writingTweet])
   // 投稿の結果を見ないまま切り替えたり閉じたりしないように、送信中は止める
   const busy = pending || tweet.sending
+  // 「進捗を書く」「つぶやく」を選んで開いたら、その側を出す。Ctrl+Alt+P は計測中だと作業中のタスクだけを指定してくるので、書きかけのつぶやきがあれば切り替えない
+  useEffect(() => subscribeProgressTarget(({ todoId, write }) => {
+    if (!busy && (write || !writingTweet)) setMode(write ?? 'progress')
+    if (todoId) selectTarget(todoId)
+  }), [selectTarget, writingTweet, busy])
   const bodyField = (): HTMLTextAreaElement | null => document.querySelector(mode === 'tweet' ? '#quick-tweet-body' : '#quick-progress-body')
   // 切り替えると入力欄が作り直されてカーソルが先頭に戻るので、書きかけの末尾に置く
   useEffect(() => { const field = bodyField(); field?.setSelectionRange(field.value.length, field.value.length) }, [mode])

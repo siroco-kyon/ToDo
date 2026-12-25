@@ -32,10 +32,53 @@ function run(executable, args) {
 // NSIS directives quote dollars and quotes independently of shell escaping.
 const nsisPath = (value) => value.replaceAll('$', '$$').replaceAll('"', '$\\"')
 
+// The uninstall macro runs against its own registry key, never against the real startup list.
+function testUninstall(compiler, pluginDirectory) {
+  // electron-builder passes --updated to the old uninstaller during an upgrade, and defines ${isUpdated} like this.
+  const upgradeFlag = new (require('app-builder-lib/out/targets/nsis/nsisScriptGenerator').NsisScriptGenerator)()
+  upgradeFlag.flags(['updated'])
+  const key = `Software\\HAKOBI installer test ${process.pid}`
+  const executable = path.join(temporary, 'uninstall-fixture.exe')
+  const script = path.join(temporary, 'uninstall.nsi')
+  fs.writeFileSync(script, `
+Unicode true
+RequestExecutionLevel user
+SilentInstall silent
+Name "HAKOBI owned uninstall fixture"
+OutFile "${nsisPath(executable)}"
+!include "LogicLib.nsh"
+!addplugindir /x86-unicode "${nsisPath(pluginDirectory)}"
+!include "${nsisPath(path.join(path.dirname(require.resolve('app-builder-lib/package.json')), 'templates/nsis/include/StdUtils.nsh'))}"
+${upgradeFlag.build()}
+!define APP_ID "com.hakobi.app"
+!define HAKOBI_RUN_KEY "${key}\\Run"
+!define HAKOBI_RUN_APPROVED_KEY "${key}\\Approved"
+!include "${nsisPath(macro)}"
+Section
+  !insertmacro customUnInstall
+SectionEnd
+`)
+  run(compiler, ['/V2', script])
+  const reg = (...args) => spawnSync('reg.exe', args, { windowsHide: true, encoding: 'utf8', timeout: 20000 })
+  const values = () => ['Run', 'Approved'].flatMap((name) => [...reg('query', `HKCU\\${key}\\${name}`).stdout.matchAll(/^\s+(\S+)\s+REG_SZ/gm)].map((match) => `${name}:${match[1]}`))
+  try {
+    for (const name of ['Run', 'Approved']) for (const value of ['com.hakobi.app', 'another-app']) {
+      assert.equal(reg('add', `HKCU\\${key}\\${name}`, '/v', value, '/d', 'x', '/f').status, 0)
+    }
+    run(executable, ['--updated'])
+    assert.deepEqual(values().sort(), ['Approved:another-app', 'Approved:com.hakobi.app', 'Run:another-app', 'Run:com.hakobi.app'], 'an upgrade must keep starting with Windows')
+    run(executable, [])
+    assert.deepEqual(values().sort(), ['Approved:another-app', 'Run:another-app'], 'uninstalling removes only the entry of HAKOBI')
+  } finally {
+    reg('delete', `HKCU\\${key}`, '/f')
+  }
+}
+
 function main() {
   const source = fs.readFileSync(macro, 'utf8')
   assert.ok(source.includes('WinShell::SetLnkAUMI "$newStartMenuLink" "${APP_ID}"'))
   assert.ok(source.includes('WinShell::SetLnkAUMI "$newDesktopLink" "${APP_ID}"'))
+  assert.ok(source.includes('CurrentVersion\\Run"') && source.includes('StartupApproved\\Run"'))
   if (process.platform !== 'win32') {
     console.log('HAKOBI installer macro source checked; real NSIS shortcut test requires Windows')
     return
@@ -45,6 +88,7 @@ function main() {
   const plugin = findFile(cache, 'WinShell.dll', (file) => path.basename(path.dirname(file)) === 'x86-unicode')
   assert.ok(compiler && plugin, 'Build an installer first to populate the cached NSIS compiler and WinShell plugin')
   temporary = fs.mkdtempSync(path.join(ownedParent, '.hakobi-installer-test-'))
+  testUninstall(compiler, path.dirname(plugin))
   const executable = path.join(temporary, 'shortcut-fixture.exe')
   const script = path.join(temporary, 'fixture.nsi')
   fs.writeFileSync(script, `
@@ -121,7 +165,7 @@ $values | ConvertTo-Json -Compress
   fs.unlinkSync(shortcutPaths[1])
   run(executable, [])
   assert.ok(shortcutPaths.every(file => !fs.existsSync(file)), 'deleted shortcuts must remain absent')
-  console.log('HAKOBI installer real NSIS macro passed: same-name shortcut IDs refreshed, target/icon/arguments preserved, deleted links remain absent')
+  console.log('HAKOBI installer real NSIS macro passed: same-name shortcut IDs refreshed, target/icon/arguments preserved, deleted links remain absent; startup entry kept on upgrade and removed on uninstall')
 }
 
 try { main() } catch (error) { console.error(error.stack || error); process.exitCode = 1 } finally {

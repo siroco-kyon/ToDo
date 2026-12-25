@@ -5,21 +5,31 @@ import { is } from '@electron-toolkit/utils'
 import { activityStore, AWAY_CHECK_MS, AwayWatch } from './away'
 import { generateDefaultIconBuffer } from './icon'
 import { makeProfile, readDesktopConfig, validatePreferences, writeDesktopConfig } from './desktop-config'
+import { launchesAtLogin, setLaunchAtLogin } from './login-item'
 import { applyWindowsJumpList, applyWindowsTaskbarBranding } from './windows-branding'
 import type { LaunchAction, LaunchRequest } from './windows-branding'
 import { thumbarImage, unreadBadgeImage, unreadTrayImage } from './desktop-glyphs'
 import { MAX_TIMER_SIZE, normalizeTimerSize, timerGeometry } from './timer-sizing'
 import { DESKTOP_RECENT_TASK_LIMIT } from '../shared/desktop'
-import type { DesktopAway, DesktopCommand, DesktopContext, DesktopNotification, DesktopPreferences, DesktopState, DesktopTaskShortcut, LauncherState } from '../shared/desktop'
+import type { DesktopAway, DesktopCommand, DesktopContext, DesktopNotification, DesktopPreferences, DesktopState, DesktopTaskShortcut, LauncherState, QuickWriteMode } from '../shared/desktop'
 
 type WindowKind = 'main' | 'timer' | 'progress' | 'gantt' | 'report'
 type ShortcutAction = 'globalShortcutFocus' | 'globalShortcutQuickAdd' | 'globalShortcutExport' | 'globalShortcutProgress'
+/** すぐ書く小さな画面を開くときの行き先。write がなければ、いま書いている側のまま開く */
+interface QuickWrite { todoId?: string; write?: QuickWriteMode }
 interface RemoteShortcut { action: ShortcutAction; key: string; label: string; callback: () => void }
 const REMOTE_LOAD_TIMEOUT_MS = 30000
+const LOGIN_RETRY_MS = 60000
+const POPUP_PAUSE_MS = 60 * 60 * 1000
+const UNREACHABLE = 'サーバーに接続できません。LAN接続、URL、サーバーの起動状態を確認してください。'
 const WINDOW_LABELS: Record<WindowKind, string> = { main: 'メイン画面', timer: 'タイマー', progress: '進捗入力画面', gantt: 'ガントチャート', report: 'タスク別レポート' }
 const EMPTY_STATE: DesktopState = { userId: null, taskId: null, taskTitle: '', startTime: null, online: false }
 const NOTIFICATION_BURST = { limit: 5, windowMs: 10000 }
 const defaultIcon = (): Electron.NativeImage => nativeImage.createFromBuffer(generateDefaultIconBuffer())
+const clockTime = (time: number): string => {
+  const date = new Date(time)
+  return `${date.getHours()}:${String(date.getMinutes()).padStart(2, '0')}`
+}
 // Windows menus treat a single & as a keyboard mnemonic, which would hide it in task titles.
 const menuLabel = (value: string, max = 60): string => {
   const label = value.length > max ? `${value.slice(0, max - 1)}…` : value
@@ -39,10 +49,14 @@ export class DesktopController {
   private openedLocal = false
   private shuttingDown = false
   private connectGeneration = 0
+  private startedAtLogin = false
+  /** PC の起動時に始まり、利用者がまだ画面を開いていない。このあいだはメイン画面も接続画面も出さず、トレイで待つ */
+  private quiet = false
+  private retryTimeout: NodeJS.Timeout | null = null
   private trayTick: NodeJS.Timeout | null = null
   private windowStatus = new WeakMap<BrowserWindow, 'loading' | 'ready' | 'failed'>()
   private loadTimeouts = new Map<BrowserWindow, NodeJS.Timeout>()
-  private pendingProgressTargets = new WeakMap<BrowserWindow, string>()
+  private pendingQuickWrites = new WeakMap<BrowserWindow, QuickWrite>()
   private activeShortcuts: RemoteShortcut[] = []
   private timerGeometrySaveTimeout: NodeJS.Timeout | null = null
   // Electron drops click handlers of notifications that are garbage collected.
@@ -59,24 +73,55 @@ export class DesktopController {
     this.registerBridge()
   }
 
-  start(): void {
+  /** atLogin: PC の起動時に Windows が始めたとき */
+  start(atLogin = false): void {
     if (this.config.mode === 'local') {
       this.openedLocal = true
       applyWindowsJumpList(false)
       this.startLocal()
-    } else {
-      // 動いていなかった時間の終わりが分かるように、つながる前から見ておく
-      this.checkAway()
-      this.awayTick = setInterval(() => this.checkAway(), AWAY_CHECK_MS)
-      this.showConnectionSettings()
-      if (this.config.mode === 'server' && this.config.profile) void this.connect(this.config.profile)
+      return
     }
+    // 動いていなかった時間の終わりが分かるように、つながる前から見ておく
+    this.checkAway()
+    this.awayTick = setInterval(() => this.checkAway(), AWAY_CHECK_MS)
+    if (atLogin && this.config.mode === 'server' && this.config.profile) {
+      this.startedAtLogin = true
+      this.waitInTray()
+      return
+    }
+    this.showConnectionSettings()
+    if (this.config.mode === 'server' && this.config.profile) void this.connect(this.config.profile)
+  }
+
+  /** 画面を出さずに、つながるまで1分ごとに試す（PC を起動した直後は、LAN がまだ使えないことが多い） */
+  private waitInTray(): void {
+    this.quiet = true
+    this.createRemoteTray()
+    if (this.config.profile) void this.connect(this.config.profile)
+  }
+
+  private retryInTray(): void {
+    if (!this.quiet || this.shuttingDown) return
+    this.updateTray()
+    this.retryTimeout = setTimeout(() => this.waitInTray(), LOGIN_RETRY_MS)
+  }
+
+  /** 利用者が画面を開いたので、ここからは普段どおりに出す */
+  private stopWaiting(): void {
+    this.quiet = false
+    if (this.retryTimeout) clearTimeout(this.retryTimeout)
+    this.retryTimeout = null
   }
 
   reveal(): void {
     if (this.openedLocal) this.revealLocal()
     else if (this.windows.has('main')) this.openMain()
-    else this.showConnectionSettings()
+    else {
+      const waiting = this.quiet
+      this.showConnectionSettings()
+      // 次に試すのを待たずに、つなぎ直す
+      if (waiting && this.config.profile) void this.connect(this.config.profile)
+    }
   }
 
   /** Runs a taskbar jump list action, waiting for sign-in when the app was started by it. */
@@ -107,11 +152,12 @@ export class DesktopController {
     else if (action === 'timer-stop') { if (this.timerControls() && this.state.taskId) this.sendCommand({ type: 'timer-stop' }) }
     else if (action === 'timer-start') { if (this.timerControls() && todoId && this.validId(todoId)) this.sendCommand({ type: 'timer-start', todoId }) }
     else if (this.serverVersion < 1) this.openMain()
-    else if (action === 'progress') this.createRemoteWindow('progress', this.state.taskId ?? undefined)
+    else if (action === 'progress' || action === 'tweet') this.openQuickWrite(action)
     else this.updatePreferences({ showTimer: true })
   }
 
   showConnectionSettings(): void {
+    this.stopWaiting()
     if (this.launcher && !this.launcher.isDestroyed()) {
       this.launcher.show()
       this.launcher.focus()
@@ -131,7 +177,10 @@ export class DesktopController {
     target.once('ready-to-show', () => target.show())
     target.on('closed', () => {
       if (this.launcher === target) this.launcher = null
-      if (!this.openedLocal && !this.windows.has('main') && !this.shuttingDown) app.quit()
+      if (this.openedLocal || this.windows.has('main') || this.shuttingDown) return
+      // PC の起動時に始めたときは、接続画面を閉じてもトレイで待ち続ける
+      if (this.startedAtLogin) this.waitInTray()
+      else app.quit()
     })
     target.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     target.webContents.on('will-navigate', (event) => event.preventDefault())
@@ -149,6 +198,7 @@ export class DesktopController {
     this.flushTimerGeometry()
     this.shuttingDown = true
     this.connectGeneration++
+    if (this.retryTimeout) clearTimeout(this.retryTimeout)
     if (this.trayTick) clearInterval(this.trayTick)
     if (this.awayTick) clearInterval(this.awayTick)
     for (const timeout of this.loadTimeouts.values()) clearTimeout(timeout)
@@ -181,10 +231,12 @@ export class DesktopController {
       const timeout = setTimeout(() => abort.abort(), 12000)
       let health: { ok?: boolean; desktopProtocol?: number; webReady?: boolean }
       try {
+        // つながらないときの理由は英語（net::ERR_… や JSON の読み取りの失敗）なので、確かめることを書いた文に替える
         const response = await net.fetch(`${profile.url}/api/health`, { signal: abort.signal, redirect: 'error', cache: 'no-store' })
+          .catch(() => { throw new Error(UNREACHABLE) })
         if (!response.ok) throw new Error(`サーバーからエラーが返されました（${response.status}）。`)
-        health = await response.json() as typeof health
-        if (health.ok !== true) throw new Error('HAKOBIのサーバーではありません。URLとポートを確認してください。')
+        health = await response.json().catch(() => { if (abort.signal.aborted) throw new Error(UNREACHABLE) }) as typeof health
+        if (health?.ok !== true) throw new Error('HAKOBIのサーバーではありません。URLとポートを確認してください。')
         if (health.webReady === false) throw new Error('サーバーの画面が準備されていません。管理者に npm run build:web の実行を依頼してください。')
       } finally { clearTimeout(timeout) }
       if (generation !== this.connectGeneration || this.shuttingDown) return
@@ -206,18 +258,21 @@ export class DesktopController {
       try { this.registerRemoteShortcuts(this.config.preferences, true) } catch { /* The native dialog explains the unavailable shortcut. */ }
       this.message = '画面を読み込んでいます…'
     } catch (error) {
-      this.message = error instanceof Error && error.name !== 'AbortError'
-        ? error.message : 'サーバーに接続できません。LAN接続、URL、サーバーの起動状態を確認してください。'
+      this.message = error instanceof Error ? error.message : 'サーバーに接続できません。'
     } finally {
       if (generation === this.connectGeneration) {
-        if (!loadingRemote) this.connecting = false
+        if (!loadingRemote) {
+          this.connecting = false
+          this.retryInTray()
+        }
         this.pushLauncherState()
       }
     }
   }
 
   private restart(): void {
-    app.relaunch()
+    // PC の起動時の印を引き継ぐとメイン画面が出ず、ジャンプリストの指示を引き継ぐともう一度行ってしまう
+    app.relaunch({ args: process.argv.slice(1).filter((argument) => !argument.startsWith('--hakobi-')) })
     app.quit()
   }
 
@@ -231,13 +286,13 @@ export class DesktopController {
     this.windows.clear()
   }
 
-  private createRemoteWindow(kind: WindowKind, todoId?: string): BrowserWindow {
+  private createRemoteWindow(kind: WindowKind, target: QuickWrite = {}): BrowserWindow {
     const existing = this.windows.get(kind)
     if (existing && !existing.isDestroyed() && this.windowStatus.get(existing) !== 'failed') {
-      if (kind === 'progress' && todoId) {
+      if (kind === 'progress' && (target.todoId || target.write)) {
         if (this.windowStatus.get(existing) === 'loading' || existing.webContents.isLoadingMainFrame()) {
-          this.pendingProgressTargets.set(existing, todoId)
-        } else existing.webContents.send('hakobi:command', { type: 'progress-target', todoId } satisfies DesktopCommand)
+          this.pendingQuickWrites.set(existing, target)
+        } else existing.webContents.send('hakobi:command', { type: 'progress-target', ...target } satisfies DesktopCommand)
       }
       // 右下のタイマーは、いま入力している画面からフォーカスを奪わない（restore() は奪う。最小化からも showInactive() だけで戻る）
       if (kind === 'timer') existing.showInactive()
@@ -326,7 +381,7 @@ export class DesktopController {
           window.moveTop()
         }
       }
-      else window.show()
+      else if (kind !== 'main' || !this.quiet) window.show()
       if (kind === 'main') {
         this.connecting = false
         this.message = ''
@@ -341,20 +396,20 @@ export class DesktopController {
       // メイン画面を読み直したら（サーバーの更新のあとなど）、開いたままのタイマーも同じ版の画面にそろえる
       const timer = this.windows.get('timer')
       if (kind === 'main' && timer && this.windowStatus.get(timer) === 'ready') timer.webContents.reload()
-      const target = this.pendingProgressTargets.get(window)
-      if (target) {
-        this.pendingProgressTargets.delete(window)
-        window.webContents.send('hakobi:command', { type: 'progress-target', todoId: target } satisfies DesktopCommand)
+      const pending = this.pendingQuickWrites.get(window)
+      if (pending) {
+        this.pendingQuickWrites.delete(window)
+        window.webContents.send('hakobi:command', { type: 'progress-target', ...pending } satisfies DesktopCommand)
       }
     })
     window.webContents.on('render-process-gone', () => {
-      this.failRemoteWindow(kind, window, todoId, '画面の動作が停止しました。再接続してください。')
+      this.failRemoteWindow(kind, window, target, '画面の動作が停止しました。再接続してください。')
     })
     this.loadTimeouts.set(window, setTimeout(() => {
-      this.failRemoteWindow(kind, window, todoId, '画面の読み込みに時間がかかっています。接続先とサーバーの状態を確認して再接続してください。')
+      this.failRemoteWindow(kind, window, target, '画面の読み込みに時間がかかっています。接続先とサーバーの状態を確認して再接続してください。')
     }, REMOTE_LOAD_TIMEOUT_MS))
-    void window.loadURL(this.remoteUrl(kind, todoId)).catch(() => {
-      this.failRemoteWindow(kind, window, todoId, 'サーバーの画面を読み込めません。Web版をビルド済みか確認して再接続してください。')
+    void window.loadURL(this.remoteUrl(kind, target)).catch(() => {
+      this.failRemoteWindow(kind, window, target, 'サーバーの画面を読み込めません。Web版をビルド済みか確認して再接続してください。')
     })
     return window
   }
@@ -365,7 +420,7 @@ export class DesktopController {
     this.loadTimeouts.delete(window)
   }
 
-  private failRemoteWindow(kind: WindowKind, window: BrowserWindow, todoId: string | undefined, message: string): void {
+  private failRemoteWindow(kind: WindowKind, window: BrowserWindow, target: QuickWrite, message: string): void {
     if (this.shuttingDown || window.isDestroyed() || this.windows.get(kind) !== window || this.windowStatus.get(window) === 'failed') return
     this.clearLoadTimeout(window)
     this.windowStatus.set(window, 'failed')
@@ -374,6 +429,11 @@ export class DesktopController {
       this.connecting = false
       this.state = { ...EMPTY_STATE }
       this.message = message
+      if (this.quiet) {
+        this.closeRemoteWindows()
+        this.retryInTray()
+        return
+      }
       // Keep a recovery screen open before destroying the last remote window.
       this.showConnectionSettings()
       this.closeRemoteWindows()
@@ -391,15 +451,18 @@ export class DesktopController {
     const result = main && !main.isDestroyed() ? dialog.showMessageBox(main, options) : dialog.showMessageBox(options)
     void result.then(({ response }) => {
       if (response === 0 && !this.shuttingDown && generation === this.connectGeneration && this.windows.get(kind) === window && this.windowStatus.get(window) === 'failed') {
-        this.createRemoteWindow(kind, this.pendingProgressTargets.get(window) ?? todoId)
+        this.createRemoteWindow(kind, this.pendingQuickWrites.get(window) ?? target)
       }
     }).catch((error) => console.error('[HAKOBI] 読み込みエラーの案内を表示できませんでした', error))
   }
 
-  private remoteUrl(kind: WindowKind, todoId?: string): string {
+  private remoteUrl(kind: WindowKind, target: QuickWrite): string {
     const url = new URL(this.config.profile!.url)
     const hashes: Record<WindowKind, string> = { main: '', timer: 'hakobi-timer', progress: 'hakobi-progress', gantt: 'gantt-only', report: 'task-report-only' }
-    url.hash = hashes[kind] + (kind === 'progress' && todoId ? `?todo=${encodeURIComponent(todoId)}` : '')
+    const query = new URLSearchParams()
+    if (kind === 'progress' && target.todoId) query.set('todo', target.todoId)
+    if (kind === 'progress' && target.write) query.set('write', target.write)
+    url.hash = hashes[kind] + (query.toString() ? `?${query}` : '')
     return url.toString()
   }
 
@@ -458,12 +521,18 @@ export class DesktopController {
 
   /** Opens the main window and delivers the command once its page can receive it. */
   private openMainWith(command: DesktopCommand | null): void {
+    this.stopWaiting()
     const window = this.createRemoteWindow('main')
     if (command) {
       const deliver = (): void => this.sendCommand(command)
       if (window.webContents.isLoadingMainFrame()) window.webContents.once('did-finish-load', deliver)
       else deliver()
     }
+  }
+
+  /** Without write (the shortcut), the window keeps the side being written. */
+  private openQuickWrite(write?: QuickWriteMode): void {
+    this.createRemoteWindow('progress', { ...(write !== 'tweet' && this.state.taskId ? { todoId: this.state.taskId } : {}), ...(write ? { write } : {}) })
   }
 
   private sendCommand(command: DesktopCommand): void {
@@ -473,6 +542,11 @@ export class DesktopController {
 
   private unreadCount(): number {
     return this.state.userId ? this.state.unreadCount ?? 0 : 0
+  }
+
+  /** The Web UI is served by the team server, so it may be older than this app. */
+  private supports(feature: string): boolean {
+    return this.state.features?.includes(feature) ?? false
   }
 
   /** Only Web UIs that publish their task list can handle the native timer commands. */
@@ -490,7 +564,8 @@ export class DesktopController {
     if (this.notificationTimes.length >= NOTIFICATION_BURST.limit) return
     this.notificationTimes.push(now)
     const generation = this.connectGeneration
-    const toast = new Notification({ title: notification.title.slice(0, 120), body: notification.body.slice(0, 300), icon: defaultIcon() })
+    const toast = new Notification({ title: notification.title.slice(0, 120), body: notification.body.slice(0, 300), icon: defaultIcon(),
+      silent: !this.config.preferences.notificationSound })
     const release = (): void => { this.shownNotifications.delete(toast) }
     toast.on('click', () => {
       release()
@@ -533,15 +608,22 @@ export class DesktopController {
         ? { tooltip: '計測を停止', icon: thumbarImage('stop'), click: () => this.sendCommand({ type: 'timer-stop' }) }
         : { tooltip: next ? nextLabel : '計測できるタスクがありません', icon: thumbarImage('start'), flags: next ? ['enabled'] : ['disabled'],
           click: () => { if (next) this.sendCommand({ type: 'timer-start', todoId: next.id }) } },
-      { tooltip: '進捗をすぐ書く', icon: thumbarImage('progress'), click: () => this.createRemoteWindow('progress', this.state.taskId ?? undefined) },
+      { tooltip: '進捗をすぐ書く', icon: thumbarImage('progress'), click: () => this.openQuickWrite('progress') },
       { tooltip: 'タスクを追加', icon: thumbarImage('add'), click: () => this.openMainWith({ type: 'quick-add' }) }
     ]
     try { main.setThumbarButtons(buttons) } catch (error) { console.error('[HAKOBI] タスクバーのボタンを更新できませんでした', error) }
   }
 
+  /** 画面に渡す設定。PC の起動時に始めるかは Windows が覚えている */
+  private preferences(): DesktopPreferences {
+    return { ...this.config.preferences, launchAtLogin: launchesAtLogin() }
+  }
+
   private updatePreferences(patch: Partial<DesktopPreferences>): DesktopPreferences {
+    const { launchAtLogin, ...changes } = validatePreferences(patch)
+    if (launchAtLogin !== undefined) setLaunchAtLogin(launchAtLogin)
     const previous = this.config.preferences
-    const next = { ...previous, ...validatePreferences(patch) }
+    const next = { ...previous, ...changes }
     this.flushTimerGeometry(false)
     const shortcutsChanged = (['globalShortcutFocus', 'globalShortcutQuickAdd', 'globalShortcutExport', 'globalShortcutProgress'] as const).some((key) => previous[key] !== next[key])
     if (shortcutsChanged) this.registerRemoteShortcuts(next)
@@ -563,9 +645,10 @@ export class DesktopController {
       this.away.reset()
       this.updateAway()
     }
-    for (const window of this.windows.values()) window.webContents.send('hakobi:command', { type: 'preferences', preferences: this.config.preferences })
+    const preferences = this.preferences()
+    for (const window of this.windows.values()) window.webContents.send('hakobi:command', { type: 'preferences', preferences })
     this.updateTray()
-    return this.config.preferences
+    return preferences
   }
 
   /** 答えずに隠した質問は「含める」と同じ扱いにして、あとからもう一度は聞かない */
@@ -609,7 +692,7 @@ export class DesktopController {
       { action: 'globalShortcutFocus', key: prefs.globalShortcutFocus, label: 'メイン画面を開く', callback: () => this.openMain() },
       { action: 'globalShortcutQuickAdd', key: prefs.globalShortcutQuickAdd, label: 'タスクを追加', callback: () => { this.openMain(); this.sendCommand({ type: 'quick-add' }) } },
       { action: 'globalShortcutExport', key: prefs.globalShortcutExport, label: 'Markdownを書き出す', callback: () => { this.openMain(); this.sendCommand({ type: 'export' }) } },
-      { action: 'globalShortcutProgress', key: prefs.globalShortcutProgress, label: '進捗をすぐ書く', callback: () => { if (this.state.userId && this.serverVersion >= 1) this.createRemoteWindow('progress', this.state.taskId ?? undefined) } }
+      { action: 'globalShortcutProgress', key: prefs.globalShortcutProgress, label: '進捗をすぐ書く', callback: () => { if (this.state.userId && this.serverVersion >= 1) this.openQuickWrite() } }
     ]
     const entries = candidates.filter((entry) => entry.key)
     if (entries.length === this.activeShortcuts.length && entries.every((entry, index) => entry.action === this.activeShortcuts[index].action && entry.key === this.activeShortcuts[index].key)) return
@@ -658,13 +741,14 @@ export class DesktopController {
   private createRemoteTray(): void {
     if (!this.tray) {
       this.tray = new Tray(defaultIcon())
-      this.tray.on('click', () => this.openMain())
+      this.tray.on('click', () => this.reveal())
       this.trayTick = setInterval(() => this.updateTrayTooltip(), 1000)
     }
     this.updateTray()
   }
 
   private taskLabel(): string {
+    if (!this.windows.has('main')) return 'サーバーにつながるのを待っています'
     return this.state.taskId ? this.config.preferences.hideTaskTitle ? '作業中' : this.state.taskTitle || '作業中' : 'タイマー停止中'
   }
 
@@ -675,7 +759,7 @@ export class DesktopController {
     const unread = this.unreadCount()
     // Windows truncates tray tooltips, so a long task title must not push out the clock or unread count.
     this.tray.setToolTip([`HAKOBI | ${this.config.profile?.name}`,
-      `${this.taskLabel().slice(0, 40)}${this.state.taskId ? ` ${clock}` : ''}${this.state.online ? '' : '（接続確認中）'}`,
+      `${this.taskLabel().slice(0, 40)}${this.state.taskId ? ` ${clock}` : ''}${this.state.online || !this.windows.has('main') ? '' : '（接続確認中）'}`,
       ...(unread ? [`未読の通知 ${unread}件`] : [])].join('\n').slice(0, 120))
   }
 
@@ -701,19 +785,24 @@ export class DesktopController {
     // Older Web UIs publish no unread count and cannot open notifications on request.
     const notifications = !!this.state.userId && this.state.unreadCount !== undefined
     const unread = this.unreadCount()
+    const pausedUntil = this.state.popupsPausedUntil
     this.tray.setContextMenu(Menu.buildFromTemplate([
       { label: menuLabel(`HAKOBI — ${this.config.profile?.name}`), enabled: false },
       { label: menuLabel(this.taskLabel()), enabled: false },
       ...this.timerMenu(),
       { type: 'separator' },
       ...(notifications ? [{ label: unread ? `通知を見る（未読 ${unread}件）` : '通知を見る', click: () => this.openMainWith({ type: 'open-notification' }) }] : []),
-      { label: 'メイン画面を開く', click: () => this.openMain() },
+      { label: 'メイン画面を開く', click: () => this.reveal() },
       { label: '右下タイマーを表示', enabled: ready, click: () => this.updatePreferences({ showTimer: true }) },
-      { label: '進捗をすぐ書く', enabled: ready, click: () => this.createRemoteWindow('progress', this.state.taskId ?? undefined) },
+      { label: '進捗をすぐ書く', enabled: ready, click: () => this.openQuickWrite('progress') },
+      ...(ready && this.supports('tweet') ? [{ label: 'つぶやく', click: () => this.openQuickWrite('tweet') }] : []),
       ...(notifications ? [{ label: 'デスクトップに通知を表示', type: 'checkbox' as const, checked: this.config.preferences.showNotifications,
         click: () => this.updatePreferences({ showNotifications: !this.config.preferences.showNotifications }) }] : []),
+      ...(notifications && this.config.preferences.showNotifications && this.supports('pause-popups') ? [pausedUntil
+        ? { label: `ポップアップを再開する（${clockTime(pausedUntil)}まで停止中）`, click: () => this.sendCommand({ type: 'pause-popups', until: null }) }
+        : { label: 'ポップアップを1時間止める', click: () => this.sendCommand({ type: 'pause-popups', until: Date.now() + POPUP_PAUSE_MS }) }] : []),
       { label: '接続先を変更', click: () => this.showConnectionSettings() },
-      ...(this.serverVersion < 1 ? [{ label: '追加機能にはサーバーの更新が必要です', enabled: false }] : []),
+      ...(this.serverVersion < 1 && this.windows.has('main') ? [{ label: '追加機能にはサーバーの更新が必要です', enabled: false }] : []),
       { type: 'separator' },
       { label: 'HAKOBIを終了', click: () => app.quit() }
     ]))
@@ -731,7 +820,8 @@ export class DesktopController {
       // トレイのメニューと同じく、選ぶときに見るものなのでタスク名は出す
       recentTasks: (this.state.recentTasks ?? []).map((task) => ({ id: task.id, title: task.title })),
       unread: this.state.userId && this.state.unreadCount !== undefined ? this.unreadCount() : null,
-      ready
+      ready,
+      tweet: this.supports('tweet')
     })
   }
 
@@ -759,7 +849,7 @@ export class DesktopController {
     remote('hakobi:context', (): DesktopContext => {
       this.checkAway()
       return { version: 1, serverVersion: this.serverVersion,
-        groupName: this.config.profile!.name, serverUrl: this.config.profile!.url, preferences: this.config.preferences,
+        groupName: this.config.profile!.name, serverUrl: this.config.profile!.url, preferences: this.preferences(),
         appVersion: app.getVersion(), away: this.askedAway }
     })
     remote('hakobi:preferences', (_event, patch) => this.updatePreferences(patch))
@@ -767,7 +857,10 @@ export class DesktopController {
     remote('hakobi:timer', () => { if (this.serverVersion >= 1 && this.state.userId) this.updatePreferences({ showTimer: true }) })
     remote('hakobi:progress', (_event, todoId) => {
       if (todoId !== undefined && !this.validId(todoId)) throw new Error('タスクが不正です。')
-      if (this.serverVersion >= 1 && this.state.userId) this.createRemoteWindow('progress', todoId ?? this.state.taskId ?? undefined)
+      if (this.serverVersion < 1 || !this.state.userId) return
+      // タスクを指定するのは、タイマーの「進捗を書く」だけ
+      if (todoId) this.createRemoteWindow('progress', { todoId, write: 'progress' })
+      else this.openQuickWrite()
     })
     remote('hakobi:gantt', () => { this.createRemoteWindow('gantt') })
     remote('hakobi:report', () => { this.createRemoteWindow('report') })
@@ -796,16 +889,21 @@ export class DesktopController {
             !state.recentTasks.every((task) => task && this.validId(task.id) && typeof task.title === 'string' && task.title.length <= 1000))) ||
           (state.features !== undefined && (!Array.isArray(state.features) || state.features.length > 50 ||
             !state.features.every((feature) => typeof feature === 'string' && feature.length <= 50))) ||
+          (state.popupsPausedUntil != null && !Number.isFinite(state.popupsPausedUntil)) ||
           (state.unreadCount !== undefined && (!Number.isSafeInteger(state.unreadCount) || state.unreadCount < 0))) throw new Error('状態が不正です。')
       // The server-hosted UI may be newer than this app, so a longer list is trimmed rather than refused.
       const recentTasks: DesktopTaskShortcut[] | undefined = state.recentTasks?.slice(0, DESKTOP_RECENT_TASK_LIMIT).map(({ id, title }) => ({ id, title }))
       const signedOut = this.state.userId && !state.userId
       const menuChanged = this.state.userId !== state.userId || this.state.taskId !== state.taskId || this.state.taskTitle !== state.taskTitle || this.state.startTime !== state.startTime || this.state.online !== state.online ||
-        this.state.unreadCount !== state.unreadCount || JSON.stringify(this.state.recentTasks) !== JSON.stringify(recentTasks)
+        this.state.unreadCount !== state.unreadCount || this.state.popupsPausedUntil !== state.popupsPausedUntil ||
+        JSON.stringify([this.state.recentTasks, this.state.features]) !== JSON.stringify([recentTasks, state.features])
       this.state = { userId: state.userId, taskId: state.taskId, taskTitle: state.taskTitle, startTime: state.startTime, online: state.online,
-        clockOffsetMs: state.clockOffsetMs ?? 0, recentTasks, unreadCount: state.unreadCount, features: state.features }
+        clockOffsetMs: state.clockOffsetMs ?? 0, recentTasks, unreadCount: state.unreadCount, features: state.features,
+        popupsPausedUntil: state.popupsPausedUntil }
+      // ログインが切れていたら、待っていても通知は届かないので、ログイン画面を出す
+      if (this.quiet && !state.userId) this.openMain()
       // 質問を出せない古い画面のときは、操作した時刻も残さない
-      this.away.follow(state.features?.includes('away') && state.userId && state.taskId && state.startTime
+      this.away.follow(this.supports('away') && state.userId && state.taskId && state.startTime
         ? { userId: state.userId, start: Date.parse(state.startTime) - (state.clockOffsetMs ?? 0) } : null)
       if (signedOut) {
         this.flushTimerGeometry()
@@ -848,7 +946,10 @@ export class DesktopController {
       if (this.connecting) return
       this.config.mode = 'local'
       writeDesktopConfig(this.config)
-      if (this.windows.size || this.openedLocal) this.restart()
+      // 個人用の設定には「PCの起動時に始める」がなく、残すと外せなくなる
+      try { if (launchesAtLogin()) setLaunchAtLogin(false) } catch (error) { console.error('[HAKOBI] PCの起動時に始める設定を外せませんでした', error) }
+      // つながる前にトレイで待っていたときも始め直して、チーム用のトレイを残さない
+      if (this.windows.size || this.tray || this.openedLocal) this.restart()
       else {
         this.openedLocal = true
         applyWindowsJumpList(false)

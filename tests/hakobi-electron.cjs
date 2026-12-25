@@ -319,6 +319,11 @@ async function run() {
   progress.webContents.send('hakobi:command', { type: 'progress-target', todoId: todo.id })
   await delay(150)
   assert.equal(await progress.webContents.executeJavaScript("document.querySelector('#quick-tweet-body')?.value"), '小さな画面からつぶやく', 'Opening the running task hid an unfinished casual post')
+  // トレイやタイマーで「進捗を書く」「つぶやく」を選んだときは、書きかけがあってもその側を出す
+  progress.webContents.send('hakobi:command', { type: 'progress-target', write: 'progress' })
+  await until(progress, "document.activeElement?.id === 'quick-progress-body' && document.activeElement.value === 'あとで送る進捗'", 'Choosing progress did not leave an unfinished casual post')
+  progress.webContents.send('hakobi:command', { type: 'progress-target', write: 'tweet' })
+  await until(progress, "document.activeElement?.id === 'quick-tweet-body' && document.activeElement.value === '小さな画面からつぶやく'", 'Choosing a casual post did not open its draft')
   await pressMode('進捗')
   await until(progress, "document.activeElement?.id === 'quick-progress-body' && document.activeElement.selectionStart === 'あとで送る進捗'.length", 'The progress draft did not continue from its end')
   await pressMode('つぶやき')
@@ -345,6 +350,14 @@ async function run() {
   assert.equal((await main.webContents.executeJavaScript('window.api.timerGetRunning()')).todo_id, trayTodo.id)
   await until(timer, "document.querySelector('.task-title')?.textContent === " + JSON.stringify('トレイから計測するタスク'), 'Tray timer start did not reach the timer window')
   assert.ok(!states.at(-1).recentTasks.some((task) => task.id === trayTodo.id), 'The running task must not be offered as a switch target')
+
+  // トレイの「1時間止める」は、通知一覧の「止める」と同じ記録を使い、止めたことをすぐトレイに返す
+  const pauseUntil = Date.now() + 3600000
+  main.webContents.send('hakobi:command', { type: 'pause-popups', until: pauseUntil })
+  await waitFor(() => states.at(-1).popupsPausedUntil === pauseUntil, 'Pausing pop-ups from the tray was not reported back')
+  assert.equal(await main.webContents.executeJavaScript('localStorage.getItem(' + JSON.stringify('hakobi-popup-pause:' + user.id) + ')'), String(pauseUntil))
+  main.webContents.send('hakobi:command', { type: 'pause-popups', until: null })
+  await waitFor(() => states.at(-1).popupsPausedUntil === null, 'Resuming pop-ups from the tray was not reported back')
 
   // 計測中に操作がなかった時間は、タイマーの中で聞かれ、除くと from までが作業ログになる
   assert.ok(states.at(-1).features.includes('away'), 'The app must know that this Web UI can ask about time without input')

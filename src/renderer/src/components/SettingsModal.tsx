@@ -513,6 +513,7 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
           {desktopContext.serverVersion < 1 && <p style={{ fontSize: '0.75rem', color: 'var(--amber-400)', marginTop: 8 }}>タイマーとクイック投稿を使うにはサーバー版を更新してください。</p>}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 14, fontSize: '0.8rem', color: 'var(--slate-300)' }}>
             {([
+              ['launchAtLogin', 'PCの起動時に始める（メイン画面は出さず、トレイで待ちます）'],
               ['showTimer', '起動時に右下タイマーを表示'],
               ['alwaysOnTop', 'タイマーを最前面に固定'],
               ['hideTaskTitle', 'タイマーにタスク名を表示しない'],
