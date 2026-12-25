@@ -75,6 +75,7 @@ src/preload/desktop.ts     チーム画面に公開するデスクトップ機�
 src/renderer/src/App.tsx                       レイアウトと画面切り替え
 src/renderer/src/components/GanttView.tsx     ガント本体
 src/renderer/src/components/TodoDetail.tsx    タスク詳細
+src/renderer/src/hooks/useAutosaveText.ts     詳細の説明・メモの自動保存（離れる前に保存を終える）
 src/renderer/src/components/PlanView.tsx      今日の計画
 src/renderer/src/components/WorkLogSummary.tsx 作業ログ
 src/renderer/src/components/ReportView.tsx    報告タブ（定例用。担当者別に進捗ログを返信まで全文表示・鮮度判定）

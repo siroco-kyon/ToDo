@@ -10,7 +10,7 @@ import { isAddressedToUser, isUnseen, noteHasUnseen, readProgressSeenAt, writePr
 import { serverNow } from '../lib/serverClock'
 import { NoteMenu, discussionBadgeStyle } from './ProgressNoteThread'
 import { fromTweet, isTweet, loadTimeline, readShowTweets, timelineApi, writeShowTweets, type TimelineItem } from '../lib/timelineItems'
-import { tweetDraftKey, useStoredDrafts } from '../hooks/useStoredDrafts'
+import { readStoredDrafts, tweetDraftKey, useStoredDrafts } from '../hooks/useStoredDrafts'
 import { dataInk } from '../lib/theme'
 import { taskOptionLabel } from '../lib/taskLabel'
 
@@ -239,7 +239,8 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
     return markSeen
   }, [userId])
   const draftSuffix = currentUser?.id ? `:${currentUser.id}` : ''
-  const [noteDrafts, setNoteDrafts] = useStoredDrafts(`progress-timeline-note-drafts${draftSuffix}`)
+  const noteDraftsKey = `progress-timeline-note-drafts${draftSuffix}`
+  const [noteDrafts, setNoteDrafts] = useStoredDrafts(noteDraftsKey)
   const [composerOpen, setComposerOpen] = useState<boolean | null>(null)
   const [savingNote, setSavingNote] = useState(false)
   const savingNoteRef = useRef(false)
@@ -253,12 +254,12 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
   const [editingCommentId, setEditingCommentId] = useState<string | null>(null)
   const [editingCommentDraft, setEditingCommentDraft] = useState('')
   const noteDraft = selectedTodoId ? noteDrafts[selectedTodoId] ?? '' : ''
-  const setNoteDraft = (value: string): void => {
-    if (!selectedTodoId) return
+  const setNoteDraft = (value: string, todoId = selectedTodoId): void => {
+    if (!todoId) return
     setNoteDrafts((previous) => {
       const next = { ...previous }
-      if (value) next[selectedTodoId] = value
-      else delete next[selectedTodoId]
+      if (value) next[todoId] = value
+      else delete next[todoId]
       return next
     })
   }
@@ -398,28 +399,29 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
   const canModifyComment = (comment: ProgressNoteComment): boolean =>
     currentUser == null || comment.user_id === currentUser.id
 
-  // bodyOverride を渡すと（「予定どおり」）、入力中の文には触らずにその文を投稿する
-  const handleCreateNote = async (bodyOverride?: string): Promise<void> => {
-    const body = cleanProgressNote(bodyOverride ?? noteDraft)
-    if (!selectedTodoId || savingNoteRef.current) return
+  // bodyOverride を渡すと（「予定どおり」）、入力中の文には触らずにその文を投稿する。
+  // 知らせの「再試行」は、失敗したあとに書き直した文を送れるように、いま残っている書きかけを読む
+  const handleCreateNote = async (bodyOverride?: string, todoId = selectedTodoId): Promise<void> => {
+    if (!todoId || savingNoteRef.current) return
+    const written = readStoredDrafts(noteDraftsKey)[todoId] ?? ''
+    const body = cleanProgressNote(bodyOverride ?? written)
     if (!body) {
-      if (noteDraft.trim()) onShowToast('ひな形の見出しだけでは投稿できません。やったことなどを書いてください', 'error')
+      if (written.trim()) onShowToast('ひな形の見出しだけでは投稿できません。やったことなどを書いてください', 'error')
       return
     }
 
     try {
       savingNoteRef.current = true
       setSavingNote(true)
-      const created = await window.api.progressNoteCreate(selectedTodoId, body)
-      if (bodyOverride === undefined) setNoteDraft('')
-      try { window.localStorage.setItem(lastTodoKey, selectedTodoId) } catch { /* 記憶できなくても投稿は済んでいる */ }
+      const created = await window.api.progressNoteCreate(todoId, body)
+      if (bodyOverride === undefined) setNoteDraft('', todoId)
+      try { window.localStorage.setItem(lastTodoKey, todoId) } catch { /* 記憶できなくても投稿は済んでいる */ }
       if (isInRange(getDateKeyFromIso(created.created_at), range)) {
         setNotes((previous) => [normalizeNote(created), ...previous])
       }
       onShowToast('進捗ログを投稿しました')
     } catch (error) {
-      // 入力は残っているので、知らせからそのまま送り直せるようにする
-      onShowToast(error instanceof Error ? error.message : '進捗ログを追加できませんでした', 'error', { label: '再試行', run: () => void handleCreateNote(bodyOverride) })
+      onShowToast(error instanceof Error ? error.message : '進捗ログを追加できませんでした', 'error', { label: '再試行', run: () => void handleCreateNote(bodyOverride, todoId) })
     } finally {
       savingNoteRef.current = false
       setSavingNote(false)

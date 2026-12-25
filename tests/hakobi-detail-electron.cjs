@@ -430,6 +430,43 @@ async function runElectron() {
     assert.equal((await js('window.api.subtaskGetByTodo(window.tasks.a.id)')).find(child => child.id === tasks.ca.id).title, 'Aの保存途中の子')
     await js('void(window.fetch=window.originalFetch)')
 
+    // 説明・メモを書いてすぐほかのタスクへ移っても、確認を出さずに保存し終えてから移る
+    const answerConfirm = (ok) => js('window.confirmCount=0;if(window.__autoConfirm)window.__autoConfirm.disconnect();window.__autoConfirm=new MutationObserver(()=>{const d=document.querySelector("[role=alertdialog]");if(!d||d.dataset.answered)return;d.dataset.answered="1";window.confirmCount++;const b=d.querySelectorAll("button");(' + ok + '?b[b.length-1]:b[0]).click()});window.__autoConfirm.observe(document.body,{childList:true,subtree:true});void 0;')
+    const write = (label, text) => js('(function(){const field=document.querySelector("textarea[aria-label=' + label + ']");Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(field,' + JSON.stringify(text) + ');field.dispatchEvent(new Event("input",{bubbles:true}));})()')
+    const stored = async (id) => (await js('window.api.todoGetAll()')).find(todo => todo.id === id)
+    const titleA = '失敗しても残すA'
+    const titleB = '別メンバーの変更'
+    await answerConfirm(false)
+    await write('説明', '移る直前に書いた説明')
+    await write('メモ', '移る直前に書いたメモ')
+    await currentTask(tasks.b.id, titleB)
+    assert.equal(await js('window.confirmCount'), 0, 'Leaving asked about text that can simply be saved')
+    const left = await stored(tasks.a.id)
+    assert.deepEqual([left.description, left.memo], ['移る直前に書いた説明', '移る直前に書いたメモ'])
+    // 保存を待つあいだに書き足した分も保存してから移る
+    await currentTask(tasks.a.id, titleA)
+    await js('window.releasePut=null;window.fetch=async(...args)=>{if(!window.releasePut&&String(args[0]).endsWith("/todos/"+window.tasks.a.id)&&args[1]?.method==="PUT")await new Promise(resolve=>window.releasePut=resolve);return window.originalFetch(...args)};void 0;')
+    await write('メモ', '書きかけ')
+    navigate(tasks.b.id)
+    await until('Boolean(window.releasePut)', 'Leaving did not start the save')
+    assert.equal(await js('Array.from(document.querySelectorAll("h2")).some(e=>e.textContent===' + JSON.stringify(titleA) + ')'), true, 'Left before the save finished')
+    await write('メモ', '書きかけに書き足した')
+    await js('window.releasePut();void 0')
+    await until('Array.from(document.querySelectorAll("h2")).some(e=>e.textContent===' + JSON.stringify(titleB) + ')', 'Did not leave after the save')
+    assert.equal((await stored(tasks.a.id)).memo, '書きかけに書き足した')
+    // 保存できないときは移る前に聞き、やめれば書いた内容が残る。つながったら「再試行」で保存できる
+    await js('void(window.fetch=window.originalFetch)')
+    await currentTask(tasks.a.id, titleA)
+    await js('window.fetch=(...args)=>String(args[0]).endsWith("/todos/"+window.tasks.a.id)&&args[1]?.method==="PUT"?Promise.resolve(new Response(JSON.stringify({error:"テスト:保存できません"}),{status:500,headers:{"Content-Type":"application/json"}})):window.originalFetch(...args);void 0;')
+    await write('メモ', '保存できないメモ')
+    navigate(tasks.b.id)
+    await until('window.confirmCount===1', 'A failed save did not ask before leaving')
+    await delay(100)
+    assert.equal(await js('document.querySelector("textarea[aria-label=メモ]").value'), '保存できないメモ')
+    await js('void(window.fetch=window.originalFetch)')
+    await js('document.querySelector("textarea[aria-label=メモ]").closest("div").querySelector("button").click();void 0')
+    await until('window.api.todoGetAll().then(rows=>rows.find(row=>row.id===window.tasks.a.id).memo==="保存できないメモ")', 'Retry did not save the memo')
+
     // Same-ID navigation from a Gantt side editor changes the mounted detail too.
     await click('ガント')
     // ガントとタスクの URL（ブラウザの「戻る」と同じ通り道）で、右に詳細が開く

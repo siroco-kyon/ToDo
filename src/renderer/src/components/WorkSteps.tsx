@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import type { Step, StepAction } from '../../../../server/src/shared/steps'
 import type { SubTask, Todo } from '../types'
 import { toDateKey } from '../lib/dueDate'
+import { useDraftGuard } from '../hooks/useDraftGuard'
 import { FlowPanel } from './FlowPanel'
 
 export function useSteps(todo?: string) {
@@ -109,6 +110,7 @@ function StepPanel({ todo, sub, childrenList, store, close }: Display & { close:
   const today = toDateKey(new Date())
   const [remove, setRemove] = useState('')
   const completed = items.filter((s) => s.done).length
+  useDraftGuard(Boolean(draft.trim()) || (editing !== null && editing.title !== items.find((s) => s.id === editing.id)?.title))
   useEffect(() => {
     window.api
       .settingsGet(templateKey)

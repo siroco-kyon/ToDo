@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react'
 import { announceProgressDraftChanges, subscribeProgressDraftChanges } from '../lib/legacyProgressDrafts'
 
-function readDrafts(key: string): Record<string, string> {
+/** いま端末に残っている書きかけ */
+export function readStoredDrafts(key: string): Record<string, string> {
   try {
     const parsed = JSON.parse(window.localStorage.getItem(key) ?? '{}') as unknown
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, string> : {}
@@ -17,11 +18,11 @@ export const tweetDraftKey = (userId?: string | null): string => `progress-timel
  * 2つの窓で開いていても、相手が書いた文を古い文で上書きしない
  */
 export function useStoredDrafts(key: string): [Record<string, string>, React.Dispatch<React.SetStateAction<Record<string, string>>>] {
-  const [state, setState] = useState(() => ({ key, values: readDrafts(key) }))
-  useEffect(() => { setState((value) => value.key === key ? value : { key, values: readDrafts(key) }) }, [key])
-  useEffect(() => subscribeProgressDraftChanges(key, () => setState({ key, values: readDrafts(key) })), [key])
+  const [state, setState] = useState(() => ({ key, values: readStoredDrafts(key) }))
+  useEffect(() => { setState((value) => value.key === key ? value : { key, values: readStoredDrafts(key) }) }, [key])
+  useEffect(() => subscribeProgressDraftChanges(key, () => setState({ key, values: readStoredDrafts(key) })), [key])
   const update: React.Dispatch<React.SetStateAction<Record<string, string>>> = (value) => {
-    const values = typeof value === 'function' ? value(readDrafts(key)) : value
+    const values = typeof value === 'function' ? value(readStoredDrafts(key)) : value
     setState({ key, values })
     try {
       window.localStorage.setItem(key, JSON.stringify(values))

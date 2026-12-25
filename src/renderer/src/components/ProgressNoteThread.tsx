@@ -5,6 +5,7 @@ import { ReactionBar, countReactions } from './LikeButton'
 import { MentionTextarea } from './MentionTextarea'
 import type { ProgressNote, ProgressNoteComment, PublicUser } from '../types'
 import { dataInk } from '../lib/theme'
+import { useDraftGuard } from '../hooks/useDraftGuard'
 
 // 進捗ログ1件を、返信スレッドまで省略せずに表示するカード（報告タブ・概要で共通）。
 // 操作用のコールバックを渡したときだけ、いいね・返信・要相談・編集・削除ができる。渡さなければ表示専用。
@@ -60,6 +61,7 @@ function ReplyComposer({
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
   const canSend = !sending && draft.trim().length > 0
+  useDraftGuard(draft.trim().length > 0)
 
   const send = async (): Promise<void> => {
     if (!canSend) return
@@ -180,6 +182,7 @@ export function ProgressNoteThread({
   const canEdit = canModify && Boolean(onUpdate)
   const canDelete = canModify && Boolean(onDelete)
   const canSave = !saving && draft.trim().length > 0 && draft.trim() !== note.body
+  useDraftGuard(editing && draft !== note.body)
 
   const save = async (): Promise<void> => {
     if (!onUpdate || !canSave) return

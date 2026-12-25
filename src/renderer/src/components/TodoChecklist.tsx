@@ -26,6 +26,7 @@ import {
 } from '../lib/todoList'
 import { dataInk, textOnFill } from '../lib/theme'
 import { confirmAction } from '../lib/confirm'
+import { useDraftGuard } from '../hooks/useDraftGuard'
 
 // ToDoリスト（中の項目をチェックして使うタスク。期限はなしでもよい）の中身。項目＝サブタスク。
 // 繰り返しの項目は周期が変わると未チェックに戻り、繰り返さない項目はチェックすると「済み」に移る。
@@ -95,6 +96,7 @@ export function TodoChecklist({ stepStore, viewer, todo, items, users, disabled 
   // ToDo タブではリストが並ぶので、項目を追加する欄は押したときだけ開く
   const [formOpen, setFormOpen] = useState(!compact)
   const [clearing, setClearing] = useState(false)
+  useDraftGuard(title.trim().length > 0)
   const activeUsers = users.filter((user) => user.is_active === 1 || user.id === assigneeId)
 
   const todayKey = toDateKey(new Date())
@@ -713,6 +715,9 @@ function ItemEditor({ item, users, canMoveUp, canMoveDown, onMove, onCancel, onS
     due_date: item.due_date?.slice(0, 10) ?? null,
     assignee_id: item.assignee_id ?? null
   }))
+
+  useDraftGuard(title !== base.title || description !== base.description || startDate !== (base.start_date ?? '') || dueDate !== (base.due_date ?? '')
+    || assigneeId !== (base.assignee_id ?? '') || repeat !== repeatChoiceOf(base) || repeatDay !== repeatDayOf(repeatChoiceOf(base), base.recurrence_day))
 
   const save = async (): Promise<void> => {
     if (!title.trim()) {

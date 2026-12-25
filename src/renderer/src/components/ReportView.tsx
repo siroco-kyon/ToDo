@@ -56,6 +56,7 @@ import type {
 } from '../types'
 import { dataInk } from '../lib/theme'
 import { confirmAction } from '../lib/confirm'
+import { useTextDraft } from '../hooks/useTextDraft'
 import { mainButtonStyle, segmentButtonStyle } from '../lib/buttonStyles'
 import { attentionSectionOf, attentionSummary, groupByAttention, type AttentionSection } from '../lib/reportAttention'
 import { ReportAttentionRow, type AttentionRowView } from './ReportAttentionRow'
@@ -1536,7 +1537,10 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
 
   const updateTask = useCallback(async (todo: Todo, data: UpdateTodoInput, successMessage: string): Promise<boolean> => {
     // 変える前の値（「元に戻す」で戻す）。詳細・ガントの変更と同じく、報告タブの変更も戻せるようにする
-    const previous = Object.fromEntries(Object.keys(data).map((key) => [key, (todo as unknown as Record<string, unknown>)[key] ?? null])) as UpdateTodoInput
+    const fields = Object.keys(data).filter((key) => key !== 'expected_values')
+    const previous = Object.fromEntries(fields.map((key) => [key, (todo as unknown as Record<string, unknown>)[key] ?? null])) as UpdateTodoInput
+    // メモは、そのあとにほかの人が書き足していたら戻さない
+    if (data.memo !== undefined) previous.expected_values = { memo: data.memo }
     // 進捗で状態も変わる（100%で完了、未着手から進行中）ので、戻すときは状態も一緒に戻す
     if (data.progress !== undefined && data.status === undefined && (data.progress >= 100 || todo.status === 'not_started')) previous.status = todo.status
     try {
@@ -1546,7 +1550,7 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
       onShowToast(successMessage, 'success', {
         label: '元に戻す',
         // 同じタスクの同じ項目を続けて変えたときは、知らせを1枚にまとめる
-        key: `report:${todo.id}:${Object.keys(data).sort().join(',')}`,
+        key: `report:${todo.id}:${fields.sort().join(',')}`,
         run: () => {
           void onUpdateTodo(todo.id, previous).then(
             async () => { await load(); onShowToast('元に戻しました') },
@@ -2660,7 +2664,9 @@ function ReportTaskCard({
     if (!editingSchedule) setScheduleError('')
   }, [editingSchedule])
   const [editingMemo, setEditingMemo] = useState(false)
-  const [memoDraft, setMemoDraft] = useState('')
+  const { draft: memoDraft, base: memoBase, setDraft: setMemoDraft, load: loadMemoDraft, sync: syncMemoDraft } = useTextDraft()
+  // 欄を開いただけで書いていないうちは、タスクの詳細などで書き換わったメモに入れ替える
+  useEffect(() => { if (editingMemo) syncMemoDraft(todo.memo ?? '') }, [editingMemo, memoBase, memoDraft, syncMemoDraft, todo.memo])
   const [saving, setSaving] = useState(false)
   const tone = freshnessTone(freshness)
   const dueColor = todo.status === 'done' ? '' : getDueDateColor(todo.due_date)
@@ -2671,7 +2677,7 @@ function ReportTaskCard({
   const progressDelta = todo.list_mode ? null : progressDeltaText(row, row.todo.progress)
   const dueChange = dueChangeText(row)
   const canPost = !posting && cleanProgressNote(draft).length > 0
-  const memoChanged = memoDraft !== todo.memo
+  const memoChanged = memoDraft !== memoBase
 
   const submitNote = async (): Promise<void> => {
     if (!canPost) return
@@ -2717,7 +2723,7 @@ function ReportTaskCard({
   }
 
   const openMemoEditor = (): void => {
-    setMemoDraft(todo.memo ?? '')
+    loadMemoDraft(todo.memo ?? '')
     setEditingMemo(true)
   }
 
@@ -2727,7 +2733,7 @@ function ReportTaskCard({
       setEditingMemo(false)
       return
     }
-    if (await updateField({ memo: memoDraft }, 'メモを保存しました')) setEditingMemo(false)
+    if (await updateField({ memo: memoDraft, expected_values: { memo: memoBase } }, 'メモを保存しました')) setEditingMemo(false)
   }
 
   return (
