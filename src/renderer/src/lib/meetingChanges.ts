@@ -1,70 +1,120 @@
 import type { ProgressNote, Todo, TodoChangeEntry } from '../types'
+import { formatShortDate, isoToDateKey } from './dueDate'
 
-export interface Checkpoint { through: number; seen: string[] }
 export interface MeetingSnapshot {
   todos: Todo[]
   changes: TodoChangeEntry[]
   discussions: ProgressNote[]
-  since: Checkpoint
+  /** この時刻より後の変更を出す（前回の定例を始めた時刻） */
+  since: number
+  /** この時刻までの変更を出す（今回の定例を始めた時刻。会議中の変更は次回に出る） */
   through: number
 }
 
-export function meetingKey(user: string | null, filters: unknown): string {
-  // 検索語そのものをキーに残さない。接続先は localStorage のオリジンで分離される。
-  let hash = 14695981039346656037n
-  for (const char of JSON.stringify(filters)) {
-    hash = BigInt.asUintN(64, (hash ^ BigInt(char.codePointAt(0)!)) * 1099511628211n)
-  }
-  return 'hakobi-meeting-since:' + (user ?? 'local') + ':' + hash.toString(16)
+export interface MeetingChangeTask {
+  todoId: string
+  title: string
+  detail: string
+}
+export interface MeetingChange extends MeetingChangeTask {
+  key: string
+  /** 書いた人と日付など、内容のあとに薄く出すもの */
+  meta?: string
+  /** 依存関係で一緒に動いたタスク */
+  linked: MeetingChangeTask[]
+}
+export interface MeetingChangeSummary {
+  /** 決めたいこと（要相談） */
+  discussions: MeetingChange[]
+  /** 予定の変更 */
+  moved: MeetingChange[]
+  /** 完了 */
+  done: MeetingChange[]
 }
 
-export function readCheckpoint(key: string): Checkpoint | null {
+/** 個人用の「前回から」の起点（絞り込みを変えても同じ起点を使う） */
+const LOCAL_CHECKPOINT_KEY = 'hakobi-meeting-since:local'
+
+export function readLocalCheckpoint(): number | null {
   try {
-    const raw = JSON.parse(window.localStorage.getItem(key) ?? 'null')
-    return raw && Number.isFinite(raw.through) && raw.through > 0 && Array.isArray(raw.seen) ? raw : null
+    const through = JSON.parse(window.localStorage.getItem(LOCAL_CHECKPOINT_KEY) ?? 'null')?.through
+    return Number.isFinite(through) && through > 0 ? through : null
   } catch { return null }
 }
 
-export function meetingChanges(snapshot: MeetingSnapshot, visible: Todo[]) {
-  const allowed = new Set(visible.filter(todo => !todo.is_personal && !todo.legacy_excluded).map(todo => todo.id))
-  const todos = new Map(snapshot.todos.filter(todo => allowed.has(todo.id) && !todo.is_personal && !todo.legacy_excluded).map(todo => [todo.id, todo]))
-  const { since, through } = snapshot
-  const seen = new Set(through === since.through ? since.seen : [])
-  const previous = new Set(since.seen)
-  const inWindow = (iso: string, id: string): boolean => {
+export function writeLocalCheckpoint(through: number): void {
+  window.localStorage.setItem(LOCAL_CHECKPOINT_KEY, JSON.stringify({ through }))
+}
+
+/** 何度も変えていても、前回と今の違いだけを1行にする。元に戻っていれば null */
+function dateChange(entries: TodoChangeEntry[], field: 'start_date' | 'due_date'): string | null {
+  const own = entries.filter((entry) => entry.field === field)
+  if (own.length === 0) return null
+  const from = own[0].old_value?.slice(0, 10) ?? null
+  const to = own[own.length - 1].new_value?.slice(0, 10) ?? null
+  const label = (value: string | null): string => value ? formatShortDate(value) : 'なし'
+  return from === to ? null : `${field === 'due_date' ? '期限' : '開始'} ${label(from)} → ${label(to)}`
+}
+
+/** isShown に当てはまるタスクだけをまとめる */
+export function meetingChanges(snapshot: MeetingSnapshot, isShown: (todo: Todo) => boolean, nameOf: (userId: string) => string | null = () => null): MeetingChangeSummary {
+  const todos = new Map(snapshot.todos.filter((todo) => !todo.is_personal && !todo.legacy_excluded && isShown(todo)).map((todo) => [todo.id, todo]))
+  const inWindow = (iso: string): boolean => {
     const time = Date.parse(iso)
-    if (time === through) seen.add(id)
-    return time <= through && (time > since.through || (time === since.through && !previous.has(id)))
+    return time > snapshot.since && time <= snapshot.through
   }
-  const discussion = snapshot.discussions.flatMap(note => {
+
+  const discussions = snapshot.discussions.flatMap((note): MeetingChange[] => {
     const todo = todos.get(note.todo_id)
-    if (!todo || !note.needs_discussion || Date.parse(note.created_at) > through) return []
-    return [todo.title + '　' + note.body.trim().replace(/\s+/g, ' ')]
+    if (!todo || !note.needs_discussion) return []
+    const responder = note.responder ? nameOf(note.responder) : null
+    return [{
+      key: note.id, todoId: todo.id, title: todo.title, detail: note.body.trim().replace(/\s+/g, ' '), linked: [],
+      meta: [note.author_name, formatShortDate(isoToDateKey(note.created_at)), responder ? `回答 ${responder}` : null].filter(Boolean).join('・')
+    }]
   })
-  const groups = new Map<string, Map<string, TodoChangeEntry[]>>()
-  for (const change of snapshot.changes) {
+
+  const entriesByTodo = new Map<string, TodoChangeEntry[]>()
+  for (const change of [...snapshot.changes].sort((a, b) => a.created_at.localeCompare(b.created_at))) {
     if (change.subtask_id || !todos.has(change.todo_id) || (change.field !== 'start_date' && change.field !== 'due_date')) continue
-    if (!inWindow(change.created_at, change.id)) continue
-    const key = change.operation_id ?? change.id
-    if (!groups.has(key)) groups.set(key, new Map())
-    const group = groups.get(key)!
-    if (!group.has(change.todo_id)) group.set(change.todo_id, [])
-    group.get(change.todo_id)!.push(change)
+    if (!inWindow(change.created_at)) continue
+    const entries = entriesByTodo.get(change.todo_id)
+    if (entries) entries.push(change)
+    else entriesByTodo.set(change.todo_id, [change])
   }
-  const moved = [...groups.values()].map(group => {
-    const lines = [...group.entries()].sort(([, a], [, b]) => Number(a[0].change_reason === 'dependency') - Number(b[0].change_reason === 'dependency'))
-    return lines.map(([id, entries]) => {
-      const prefix = entries[0].change_reason === 'dependency' ? '連動　' : ''
-      const changes = entries.map(entry => (entry.field === 'due_date' ? '期限 ' : '開始 ') + (entry.old_value ?? 'なし') + ' → ' + (entry.new_value ?? 'なし'))
-      return prefix + todos.get(id)!.title + '　' + changes.join('、')
-    }).join('\n  ')
-  })
-  const done = [...todos.values()].flatMap(todo => {
-    if (todo.status !== 'done' || !todo.completed_at || todo.list_mode || !inWindow(todo.completed_at, 'done:' + todo.id)) return []
-    return [todo.title + (todo.assignee_name ? '（' + todo.assignee_name + '）' : '')]
-  })
-  return {
-    sections: [{ title: '決めたいこと', lines: discussion }, { title: '予定の変更', lines: moved }, { title: '完了', lines: done }],
-    checkpoint: { through, seen: [...seen] }
+  const moved: MeetingChange[] = []
+  const headByOperation = new Map<string, MeetingChange>()
+  const followers: Array<{ change: MeetingChange; operations: string[] }> = []
+  for (const [todoId, entries] of entriesByTodo) {
+    const detail = dateChange(entries, 'due_date') ?? dateChange(entries, 'start_date')
+    if (!detail) continue
+    const change: MeetingChange = { key: todoId, todoId, title: todos.get(todoId)!.title, detail, linked: [] }
+    const operations = entries.flatMap((entry) => entry.operation_id ?? [])
+    if (entries.every((entry) => entry.change_reason === 'dependency')) {
+      followers.push({ change, operations })
+      continue
+    }
+    moved.push(change)
+    for (const operation of operations) if (!headByOperation.has(operation)) headByOperation.set(operation, change)
   }
+  // 一緒に動いた分は、動かしたタスクの下にまとめる。動かしたタスクが分からなければ、そのまま1件にする
+  for (const { change, operations } of followers) {
+    const head = operations.map((operation) => headByOperation.get(operation)).find(Boolean)
+    if (head) head.linked.push({ todoId: change.todoId, title: change.title, detail: change.detail })
+    else moved.push({ ...change, meta: '依存関係で移動' })
+  }
+
+  const done = [...todos.values()].flatMap((todo): MeetingChange[] => {
+    const finished = todo.completed_at && (todo.status === 'done' || todo.status === 'archived')
+    if (!finished || todo.list_mode || !inWindow(todo.completed_at!)) return []
+    return [{ key: todo.id, todoId: todo.id, title: todo.title, detail: todo.assignee_name ?? '', linked: [] }]
+  })
+  return { discussions, moved, done }
+}
+
+/** 絞り込みで出していない行の数。一緒に動いた分も1件ずつ数える（出すと、別の行になることがあるため） */
+export function countHiddenChanges(snapshot: MeetingSnapshot, isShown: (todo: Todo) => boolean): number {
+  const { discussions, moved, done } = meetingChanges(snapshot, () => true)
+  const hidden = new Set(snapshot.todos.filter((todo) => !isShown(todo)).map((todo) => todo.id))
+  return [...discussions, ...moved.flatMap((row) => [row, ...row.linked]), ...done].filter((row) => hidden.has(row.todoId)).length
 }

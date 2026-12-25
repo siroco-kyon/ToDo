@@ -79,8 +79,8 @@ export function TeamDashboard({ onSelectTodo, onSelectMember, onSelectMemberMetr
 
   useEffect(() => {
     const unsubscribe = window.api.onDataChanged((scope) => {
-      // 進捗ノートの投稿・いいねはダッシュボードの集計に影響しない
-      if (scope === 'progress') return
+      // 進捗ノートの投稿・いいねと、定例の記録はダッシュボードの集計に影響しない
+      if (scope === 'progress' || scope === 'meeting') return
       void load()
     })
     return () => unsubscribe()

@@ -302,6 +302,44 @@ export function createSchema(db: Database.Database): void {
       FOREIGN KEY (user_id) REFERENCES Users(id) ON DELETE CASCADE
     );
 
+    -- discarded: 何も書かれないまま終わり、記録に出さないもの（あとから文が届いたら 0 に戻す）
+    CREATE TABLE IF NOT EXISTS Meetings (
+      id TEXT PRIMARY KEY,
+      started_at TEXT NOT NULL,
+      ended_at TEXT,
+      started_by TEXT,
+      ended_by TEXT,
+      discarded INTEGER NOT NULL DEFAULT 0,
+      FOREIGN KEY (started_by) REFERENCES Users(id) ON DELETE SET NULL,
+      FOREIGN KEY (ended_by) REFERENCES Users(id) ON DELETE SET NULL
+    );
+
+    -- member_id: ユーザーの ID。'' は未割り当て、'*' は定例全体
+    CREATE TABLE IF NOT EXISTS MeetingNotes (
+      meeting_id TEXT NOT NULL,
+      member_id TEXT NOT NULL,
+      body TEXT NOT NULL,
+      version INTEGER NOT NULL,
+      updated_by TEXT,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (meeting_id, member_id),
+      FOREIGN KEY (meeting_id) REFERENCES Meetings(id) ON DELETE CASCADE,
+      FOREIGN KEY (updated_by) REFERENCES Users(id) ON DELETE SET NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS MeetingTodos (
+      meeting_id TEXT NOT NULL,
+      todo_id TEXT NOT NULL,
+      member_id TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (meeting_id, todo_id),
+      FOREIGN KEY (meeting_id) REFERENCES Meetings(id) ON DELETE CASCADE,
+      FOREIGN KEY (todo_id) REFERENCES Todos(id) ON DELETE CASCADE
+    );
+
+    -- 進行中の定例は1つだけ
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_meetings_current ON Meetings(ended_at IS NULL) WHERE ended_at IS NULL;
+    CREATE INDEX IF NOT EXISTS idx_meeting_todos_todo ON MeetingTodos(todo_id);
     CREATE INDEX IF NOT EXISTS idx_todos_assignee ON Todos(assignee_id);
     CREATE INDEX IF NOT EXISTS idx_todos_status ON Todos(status);
     CREATE INDEX IF NOT EXISTS idx_worklogs_user ON WorkLogs(user_id);

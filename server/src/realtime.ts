@@ -51,7 +51,7 @@ function broadcastPresence(): void {
   }
 }
 
-export type DataScope = 'category' | 'todo' | 'subtask' | 'plan' | 'progress' | 'user'
+export type DataScope = 'category' | 'todo' | 'subtask' | 'plan' | 'progress' | 'user' | 'meeting'
 
 /** Mirror of the desktop app's `data:changed` IPC signal: tells every client to refetch. */
 export function broadcastDataChanged(scope: DataScope): void {

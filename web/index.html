@@ -44,7 +44,8 @@
       html { scrollbar-color: var(--slate-600, #475569) transparent; }
       [data-focus-region]:focus-visible { outline: 3px solid var(--sky-400, #38bdf8) !important; outline-offset: -3px !important; }
       @media (prefers-reduced-motion: reduce) {
-        *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+        /* transition は短くするのではなく、なくす（0.01ms でも、幅や余白を変えた直後に測ると、変わる前の値になる） */
+        *, *::before, *::after { animation-duration: 0.01ms !important; transition: none !important; scroll-behavior: auto !important; }
       }
     </style>
     <script>

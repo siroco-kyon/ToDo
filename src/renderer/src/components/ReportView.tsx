@@ -10,9 +10,11 @@ import { behindDaysLabel, behindDaysOf, isBehindSchedule, isScheduleTracked, loa
 import { ProgressNoteThread, discussionBadgeStyle } from './ProgressNoteThread'
 import { ProgressSlider } from './ProgressSlider'
 import { ReportSettingsPanel } from './ReportSettingsPanel'
-import { MeetingChanges } from './MeetingChanges'
-import { meetingKey, readCheckpoint } from '../lib/meetingChanges'
-import { MeetingMode, createMeetingState, resumeMeetingState, type MeetingGroup, type MeetingState } from './MeetingMode'
+import type { MeetingGroup } from './MeetingMode'
+import { useLeftMeetingNotes } from './LeftMeetingNotes'
+import { ReportMeeting, initialMeetingView, type MeetingReturn, type MeetingView } from './ReportMeeting'
+import { useMeetingOverview } from '../hooks/useMeetingOverview'
+import { useMeetingProgress } from '../hooks/useMeetingProgress'
 import { getOnHoldInfo } from '../lib/onHold'
 import {
   DEFAULT_REPORT_VIEW_SETTINGS,
@@ -70,7 +72,6 @@ import { BatchReport, type BatchReportRow } from './BatchReport'
 // 報告が止まっているタスクを鮮度バッジで一目で分かるようにする。
 
 interface Props {
-  meetingScope?: string
   /** 画面表示中のタスク一覧（検索・カテゴリ・担当・レンズ適用済み） */
   todos: Todo[]
   subTasks: SubTask[]
@@ -250,6 +251,8 @@ interface SessionView {
   toggledSections: AttentionSection[]
   collapsedGroups: string[]
   batchOpen: boolean
+  /** 定例モードを開いていたときの、その続き */
+  meeting: MeetingReturn & { view: MeetingView } | null
 }
 
 // 続きから出すのは、報告タブから全画面の詳細へ移って戻ってきたときだけ（タブで開き直したときは先頭から。
@@ -272,20 +275,6 @@ function loadReturningView(userId: string | null): (SessionView & { returning: R
 /** 期間の日数（両端を含む） */
 function rangeDays(range: DateRange): number {
   return Math.round((new Date(`${range.to}T00:00:00`).getTime() - new Date(`${range.from}T00:00:00`).getTime()) / 86400000) + 1
-}
-
-/** 定例の進み具合を読む。12時間より前に始めたもの（前の定例の残り）は使わない */
-const MEETING_KEEP_MS = 12 * 60 * 60 * 1000
-function loadMeetingState(key: string): MeetingState | null {
-  try {
-    const parsed = JSON.parse(window.localStorage.getItem(key) ?? 'null') as MeetingState | null
-    if (!parsed || typeof parsed.startedAt !== 'number' || Date.now() - parsed.startedAt > MEETING_KEEP_MS) return null
-    if (typeof parsed.notes !== 'object' || typeof parsed.spentSeconds !== 'object' || typeof parsed.createdTasks !== 'object') return null
-    // 開いたまま離れた（閉じた時刻がない）ときは、読んだ時刻から止まっていたことにする
-    return parsed.pausedAt == null ? { ...parsed, pausedAt: Date.now() } : parsed
-  } catch {
-    return null
-  }
 }
 
 function loadAssigneeFilter(): AssigneeFilter {
@@ -941,7 +930,7 @@ function reportToCsv(groups: ReportGroup[], subTaskMode: ReportSubTaskMode, peri
 
 // ─── 画面 ─────────────────────────────────────────────────────
 
-export function ReportView({ meetingScope, todos, subTasks, categories, users, currentUser, onSelectTodo, onOpenTodoFull, onUpdateTodo, onUpdateSubTask, onCreateSubTask, onShowToast, listFilters, onCreateTodo, initialUnreportedAssigneeId = null, batchTodos, openBatchRequest = null, meetingOpenRef }: Props): React.JSX.Element {
+export function ReportView({ todos, subTasks, categories, users, currentUser, onSelectTodo, onOpenTodoFull, onUpdateTodo, onUpdateSubTask, onCreateSubTask, onShowToast, listFilters, onCreateTodo, initialUnreportedAssigneeId = null, batchTodos, openBatchRequest = null, meetingOpenRef }: Props): React.JSX.Element {
   const multiUser = users.length > 0
   const settingsUserId = currentUser?.id ?? null
   // リマインドの通知から「まとめて報告」を開くときは、続きではなく先頭から出す
@@ -998,46 +987,35 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
   const [batchOpen, setBatchOpen] = useState(openBatchRequest != null || returningView?.batchOpen === true)
   const batchSendingRef = useRef(false)
   const batchStartRef = useRef(returningView?.batchOpen ? returningView.returning.todoId : undefined)
-  // 定例モード（担当者を1人ずつ大きく表示する）。閉じても、この画面を開いている間は進み具合を残す
-  const [meetingOpen, setMeetingOpen] = useState(false)
+  // 定例モード（担当者を1人ずつ大きく表示する）。全画面の詳細から戻ったときは、続きから開く
+  const [meeting, setMeeting] = useState<{ returning: MeetingReturn | null; view: MeetingView } | null>(() => returningView?.meeting ? { returning: returningView.meeting, view: returningView.meeting.view } : null)
+  const meetingOpen = meeting != null
   useLayoutEffect(() => {
     if (!meetingOpenRef) return
     // 「まとめて報告」を出しているあいだは、定例モードは隠れている
     meetingOpenRef.current = meetingOpen && !batchOpen
     return () => { meetingOpenRef.current = false }
   }, [batchOpen, meetingOpen, meetingOpenRef])
-  // 定例の進み具合（メモ・決まったこと・持ち時間）は、ほかの画面を見に行っても消えないよう端末に覚える（見ている人ごと）
-  // 読み込み直した直後はログイン中の人がまだ分からず、保存先が変わる。保存先が変わったら、その人の進み具合を読み直す
-  // （以前は空の状態のまま新しい保存先に書いてしまい、再読み込みで定例の途中経過が消えていた）
-  const meetingStorageKey = `report.meeting:${settingsUserId ?? 'local'}`
-  const [meetingStore, setMeetingStore] = useState<{ key: string; state: MeetingState | null }>(() => ({ key: meetingStorageKey, state: loadMeetingState(meetingStorageKey) }))
-  if (meetingStore.key !== meetingStorageKey) setMeetingStore({ key: meetingStorageKey, state: loadMeetingState(meetingStorageKey) })
-  const meetingState = meetingStore.key === meetingStorageKey ? meetingStore.state : null
-  const setMeetingState = useCallback((next: MeetingState | null | ((previous: MeetingState | null) => MeetingState | null)): void => {
-    setMeetingStore((previous) => ({ key: previous.key, state: typeof next === 'function' ? next(previous.state) : next }))
-  }, [])
-  useEffect(() => {
-    try {
-      if (meetingState) window.localStorage.setItem(meetingStorageKey, JSON.stringify(meetingState))
-      else window.localStorage.removeItem(meetingStorageKey)
-    } catch { /* 覚えられなくても定例は続けられる */ }
-  }, [meetingState, meetingStorageKey])
-  // 定例モードを開いたままほかの画面へ移ったときは、その時刻を「閉じた時刻」として覚え、戻ったときに離れていた時間を除く
-  const meetingStateRef = useRef(meetingState)
-  meetingStateRef.current = meetingState
-  useEffect(() => () => {
-    const state = meetingStateRef.current
-    if (!state || state.pausedAt != null) return
-    try { window.localStorage.setItem(meetingStorageKey, JSON.stringify({ ...state, pausedAt: Date.now() })) } catch { /* 覚えられなくてもよい */ }
-  }, [meetingStorageKey])
+  const [meetingProgress, updateMeetingProgress] = useMeetingProgress(settingsUserId)
+  const meetingOverview = useMeetingOverview(multiUser, meetingOpen)
+  const leftMeetingNotes = useLeftMeetingNotes(settingsUserId, meetingOverview.overview, meetingOpen ? meetingProgress?.meetingId ?? null : null, onShowToast)
   // 折りたたんだ担当者（カテゴリ）の見出しキー。定例で話し終えた人を畳んでおける
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set(returningView?.collapsedGroups))
   // 画面を離れるとき（DOM が消える前）に、位置と見ていた様子を覚える
-  const sessionViewRef = useRef<Omit<SessionView, 'scrollTop'> | null>(null)
+  const sessionViewRef = useRef<Omit<SessionView, 'scrollTop' | 'meeting'> | null>(null)
   sessionViewRef.current = { preset, range, openRows: [...openRows], toggledSections: [...toggledSections], collapsedGroups: [...collapsedGroups], batchOpen }
+  const meetingViewRef = useRef(initialMeetingView)
+  meetingViewRef.current = meeting?.view ?? initialMeetingView
   useLayoutEffect(() => () => {
     const scrollTop = scrollContainerRef.current?.scrollTop ?? lastScrollTopRef.current
-    try { window.sessionStorage.setItem(SESSION_KEYS.view, JSON.stringify({ ...sessionViewRef.current, scrollTop })) } catch { /* 位置は覚えなくてもよい */ }
+    // 定例モードで見ていた所。過去の定例を読んでいたときは、その記録（data-meeting-scroll に ID が入る）と、下に残っているページの両方
+    const pages = Array.from(document.querySelectorAll<HTMLElement>('[data-meeting-scroll]'))
+    const page = pages.find((element) => !element.dataset.meetingScroll)
+    const past = pages.find((element) => element.dataset.meetingScroll)
+    const meeting = page
+      ? { scrollTop: page.scrollTop, history: past ? { id: past.dataset.meetingScroll!, scrollTop: past.scrollTop } : null, view: meetingViewRef.current }
+      : null
+    try { window.sessionStorage.setItem(SESSION_KEYS.view, JSON.stringify({ ...sessionViewRef.current, scrollTop, meeting })) } catch { /* 位置は覚えなくてもよい */ }
   }, [])
   const [notes, setNotes] = useState<ProgressNote[]>([])
   const [activity, setActivity] = useState<Map<string, TodoReportActivity>>(() => new Map())
@@ -1055,7 +1033,9 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
   const effectiveOrder: ReportOrder = !multiUser && order === 'assignee' ? 'category' : order
   const effectiveGroupMode: GroupMode = !multiUser || order === 'category' ? 'category' : 'assignee'
   const unavailableAssignee = assigneeFilter.startsWith('user:') && !users.some((user) => user.id === assigneeFilter.slice(5))
-  const effectiveAssigneeFilter = multiUser && currentUser != null && !unavailableAssignee ? assigneeFilter : 'all'
+  // 定例モードで「全員分を出す」を押したら、閉じるまで担当と件数の絞り込みを外す（選んだ設定は変えない）
+  const everyone = meeting?.view.everyone === true
+  const effectiveAssigneeFilter = multiUser && currentUser != null && !unavailableAssignee && !everyone ? assigneeFilter : 'all'
   const selectedUserId = effectiveAssigneeFilter.startsWith('user:')
     ? effectiveAssigneeFilter.slice(5)
     : effectiveAssigneeFilter === 'all' ? null : currentUser!.id
@@ -1283,7 +1263,7 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
 
   const currentUserId = currentUser?.id ?? null
   // 自分の未報告の案内はサーバー版でログインしているときだけ
-  const effectiveQuickFilter: QuickFilter = quickFilter === 'myNeedsReport' && !(multiUser && currentUserId) ? 'all' : quickFilter
+  const effectiveQuickFilter: QuickFilter = everyone || (quickFilter === 'myNeedsReport' && !(multiUser && currentUserId)) ? 'all' : quickFilter
   const rows = useMemo(() => baseRows
     // 「報告なし」で絞っているあいだに書いたタスクは、すぐに消さず残す（書いた内容を確かめ・直せるように）
     .filter((row) => matchesQuickFilter(row, effectiveQuickFilter, currentUserId)
@@ -1624,14 +1604,16 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
     }
   }
 
+  // 定例では、報告の並びに関係なく、チーム用は担当者を1人ずつ（個人用はカテゴリを1つずつ）見せる
+  const meetingGroupMode: GroupMode = multiUser ? 'assignee' : 'category'
   const renderCard = (row: ReportRow, inMeeting = false): React.JSX.Element => (
     <ReportTaskCard
       key={row.todo.id}
       row={row}
       periodFrom={range.from}
       periodTo={range.to}
-      groupMode={effectiveGroupMode}
-      subGroupMode={effectiveOrder === 'attention' && !inMeeting ? null : subGroupMode}
+      groupMode={inMeeting ? meetingGroupMode : effectiveGroupMode}
+      subGroupMode={effectiveOrder === 'attention' || inMeeting ? null : subGroupMode}
       subTaskMode={settings.subTaskMode}
       showAssignee={selectedUserId != null || (effectiveOrder === 'attention' && !inMeeting)}
       multiUser={multiUser}
@@ -1691,7 +1673,8 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
   }
 
   // 定例モードで見せるまとまりと、その中身（要相談 → タスクのカード）
-  const meetingGroups: MeetingGroup[] = groups.map((group) => {
+  const meetingRowGroups = meetingOpen ? groupRows(rows, meetingGroupMode, users, currentUserId, selectedUserId) : []
+  const meetingGroups = meetingRowGroups.map((group): MeetingGroup => {
     const needs = group.rows.filter((row) => needsReport(row.freshness)).length
     const discussions = group.rows.reduce((sum, row) => sum + row.discussions.length, 0)
     return {
@@ -1702,8 +1685,8 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
     }
   })
   const renderMeetingBody = (groupKey: string): React.ReactNode => {
-    const group = groups.find((item) => item.key === groupKey)
-    if (!group) return null
+    const group = meetingRowGroups.find((item) => item.key === groupKey)
+    if (!group) return <div style={emptyStyle}>今の期間と絞り込みで出せるタスクはありません</div>
     const discussions = group.rows.flatMap((row) => row.discussions).sort((a, b) => b.created_at.localeCompare(a.created_at))
     return (
       <>
@@ -1717,59 +1700,35 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
       </>
     )
   }
-  const meetingTaskInput = (groupKey: string, title: string): CreateTodoInput => effectiveGroupMode === 'assignee'
-    ? { title, status: 'not_started', start_date: toDateKey(new Date()), assignee_id: users.some((user) => user.id === groupKey) ? groupKey : null }
-    : { title, status: 'not_started', start_date: toDateKey(new Date()), category_id: categories.some((category) => category.id === groupKey) ? groupKey : null, assignee_id: currentUser?.id ?? null }
-  const createMeetingTask = onCreateTodo
-    ? async (groupKey: string, title: string, dueDate: string | null): Promise<boolean> => {
-        try {
-          const created = await onCreateTodo({ ...meetingTaskInput(groupKey, title), due_date: dueDate })
-          // 間違えて作ったときのために、ほかの操作と同じく「元に戻す」を付ける（消さずにアーカイブする）
-          onShowToast(`タスク「${title}」を作りました${dueDate ? `（期限 ${formatShortDate(dueDate)}）` : ''}`, 'success', {
-            label: '元に戻す',
-            run: () => {
-              void window.api.todoArchive(created.id).then(
-                () => onShowToast(`タスク「${title}」を取り消しました（アーカイブしました）`),
-                (error: unknown) => onShowToast(error instanceof Error ? error.message : '取り消せませんでした', 'error')
-              )
-            }
-          })
-          return true
-        } catch (error) {
-          onShowToast(error instanceof Error ? error.message : 'タスクを作れませんでした', 'error')
-          return false
-        }
-      }
-    : undefined
-  const meetingTaskHint = (groupKey: string): string => {
-    const label = groups.find((group) => group.key === groupKey)?.label ?? ''
-    if (effectiveGroupMode === 'assignee') return groupKey ? `担当: ${label}` : '担当: なし'
-    return `カテゴリ: ${groupKey ? label : 'なし'}・担当: 自分`
-  }
-  const checkpointKey = useMemo(() => meetingKey(settingsUserId, [
-    meetingScope, effectiveAssigneeFilter, selectedUserId, excludeCoAssigned, effectiveQuickFilter,
-    settings.scope, settings.statuses, [...settings.hiddenCategoryKeys].sort(), [...settings.hiddenTodoIds].sort()
-  ]), [meetingScope, settingsUserId, effectiveAssigneeFilter, selectedUserId, excludeCoAssigned, effectiveQuickFilter, settings])
-  const meetingTodos = useMemo(() => {
-    if (!meetingOpen) return []
-    const shown = rows.map(row => row.todo)
-    const last = readCheckpoint(checkpointKey)
-    // 前回の会議から報告期間の開始までに完了したタスクも差分に含める。
-    if (!last || effectiveQuickFilter !== 'all' || settings.scope !== 'all' || !settings.statuses.doneInPeriod) return shown
-    const ids = new Set(shown.map(todo => todo.id))
-    return shown.concat(todos.filter(todo =>
-      !ids.has(todo.id) && todo.status === 'done' && todo.completed_at && Date.parse(todo.completed_at) >= last.through &&
-      !hiddenTodoIdSet.has(todo.id) && !hiddenCategoryKeySet.has(todo.category_id ?? '') &&
-      (selectedUserId == null || (isMyTask(todo, effectiveAssigneeFilter === 'mineWithSubTasks' ? subTasksByTodo.get(todo.id) ?? [] : [], selectedUserId)
-        && (!excludeCoAssigned || todo.assignee_id === selectedUserId)))
-    ))
-  }, [meetingOpen, rows, checkpointKey, effectiveQuickFilter, settings, todos, hiddenTodoIdSet, hiddenCategoryKeySet, selectedUserId, effectiveAssigneeFilter, subTasksByTodo, excludeCoAssigned])
-
-  const openMeeting = (): void => {
-    const first = meetingGroups[0]
-    setMeetingState((previous) => previous ? resumeMeetingState(previous) : createMeetingState(Date.now(), first ? { key: first.key, label: first.label } : undefined))
-    setMeetingOpen(true)
-  }
+  // 定例の「前回から」に出すタスク。件数のボタンと状態の設定は、変わったことを隠してしまうので見ない
+  const todoIds = useMemo(() => new Set(todos.map((todo) => todo.id)), [todos])
+  const isShownInMeeting = useCallback((todo: Todo): boolean => {
+    // 完了してアーカイブしたタスクは、一覧で絞り込んでいなければ出す
+    if (!todoIds.has(todo.id) && (todo.status !== 'archived' || listFilters)) return false
+    if (hiddenTodoIdSet.has(todo.id) || hiddenCategoryKeySet.has(todo.category_id ?? '')) return false
+    if (selectedUserId == null) return true
+    return isMyTask(todo, effectiveAssigneeFilter === 'mineWithSubTasks' ? subTasksByTodo.get(todo.id) ?? [] : [], selectedUserId)
+      && (!excludeCoAssigned || todo.assignee_id === selectedUserId)
+  }, [effectiveAssigneeFilter, excludeCoAssigned, hiddenCategoryKeySet, hiddenTodoIdSet, listFilters, selectedUserId, subTasksByTodo, todoIds])
+  const meetingNarrowedBy = [
+    effectiveAssigneeFilter === 'all' ? null : `担当 ${users.find((user) => user.id === selectedUserId)?.display_name ?? '自分'}`,
+    effectiveQuickFilter === 'all' ? null : quickFilterChips.find((chip) => chip.value === effectiveQuickFilter)?.label ?? '自分の未報告'
+  ].filter(Boolean).join('・') || null
+  const currentMeetingId = meetingOverview.overview?.current?.id ?? null
+  const joinedMeeting = multiUser ? currentMeetingId != null && meetingProgress?.meetingId === currentMeetingId : meetingProgress != null
+  const meetingButton = (
+    <button
+      data-meeting-open=""
+      onClick={() => setMeeting({ returning: null, view: initialMeetingView })}
+      disabled={!loaded || (multiUser && !currentUser)}
+      title={multiUser
+        ? '担当者を1人ずつ大きく表示し、持ち時間を計りながら進めます。メモと決まったことは、全員が読める記録に残ります'
+        : 'カテゴリを1つずつ大きく表示し、持ち時間を計りながら進めます。決まったことはその場でタスクにでき、終わったら議事録をコピーできます'}
+      style={{ ...secondaryButtonStyle, borderColor: 'var(--indigo-600)', color: 'var(--indigo-200)' }}
+    >
+      {joinedMeeting ? '定例に戻る' : currentMeetingId != null ? '定例に入る' : '定例モード'}
+    </button>
+  )
 
   const handleDownloadCsv = (): void => {
     downloadCsv(`report-${range.from}_${range.to}-${dateStamp()}.csv`, reportToCsv(groups, settings.subTaskMode, range))
@@ -1822,6 +1781,7 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
 
   return (
     <div ref={scrollContainerRef} data-report-scroll="" onScroll={(event) => { lastScrollTopRef.current = event.currentTarget.scrollTop }} style={{ height: '100%', overflowY: 'auto', background: 'var(--slate-900)' }}>
+      {!meetingOpen && leftMeetingNotes}
       <div style={{ padding: '18px 20px 40px', display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 1400, margin: '0 auto' }}>
         {/* ─── 見出し・操作 ─── */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -1857,15 +1817,7 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
               </button>
             )}
             {compactHeader && !headerExpanded && (
-              <button
-                data-meeting-open=""
-                title="担当者を1人ずつ大きく表示し、持ち時間を計りながら進めます"
-                onClick={openMeeting}
-                disabled={loading || !loaded || Boolean(loadError) || (groups.length === 0 && !readCheckpoint(checkpointKey))}
-                style={{ ...secondaryButtonStyle, borderColor: 'var(--indigo-600)', color: 'var(--indigo-200)' }}
-              >
-                {meetingState ? '定例モードに戻る' : '定例モード'}
-              </button>
+              meetingButton
             )}
           </div>
 
@@ -1917,18 +1869,7 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
               <button onClick={() => void load()} disabled={loading} style={secondaryButtonStyle}>{loading ? '更新中…' : '更新'}</button>
               <button onClick={() => void handleCopyMarkdown()} disabled={loading || !loaded || Boolean(loadError)} title="表示中の内容をMarkdownでコピーします（議事録などに貼れます）" style={secondaryButtonStyle}>Markdownをコピー</button>
               <button onClick={handleDownloadCsv} disabled={loading || !loaded || Boolean(loadError)} title="表示中の内容をCSVで保存します（Excelで開けます）" style={secondaryButtonStyle}>CSV</button>
-              <button
-                data-meeting-open=""
-                onClick={openMeeting}
-                disabled={loading || !loaded || Boolean(loadError) || (groups.length === 0 && !readCheckpoint(checkpointKey))}
-                title="担当者を1人ずつ大きく表示し、持ち時間を計りながら進めます。決まったことはその場でタスクにでき、終わったら議事録をコピーできます"
-                style={{ ...secondaryButtonStyle, borderColor: 'var(--indigo-600)', color: 'var(--indigo-200)' }}
-              >
-                {meetingState ? '定例モードに戻る' : '定例モード'}
-              </button>
-              {meetingState && !meetingOpen && (
-                <button onClick={() => { void confirmAction('定例のメモ・決まったこと・持ち時間を消して、最初からにしますか？', { confirmLabel: '最初からにする', danger: true }).then((ok) => { if (ok) setMeetingState(null) }) }} title="定例モードの進み具合（時間・メモ）を消して、最初からにします" style={secondaryButtonStyle}>定例をリセット</button>
-              )}
+              {meetingButton}
             </div>
           </div>
 
@@ -2110,23 +2051,35 @@ export function ReportView({ meetingScope, todos, subTasks, categories, users, c
           </div>
         )}
 
-        {meetingOpen && meetingState && (
-          <MeetingMode
-            overview={<MeetingChanges key={checkpointKey} storageKey={checkpointKey} visible={meetingTodos} from={range.from} to={range.to} />}
+        {meeting && loaded && (
+          <ReportMeeting
+            users={users}
+            categories={categories}
+            currentUser={currentUser}
             groups={meetingGroups}
-            state={meetingState}
-            onStateChange={(updater) => setMeetingState((previous) => previous ? updater(previous) : previous)}
-            periodLabel={`${formatShortDate(range.from)}（${weekdayLabel(range.from)}）〜${formatShortDate(range.to)}（${weekdayLabel(range.to)}）`}
             renderBody={renderMeetingBody}
-            onCreateTask={createMeetingTask}
-            createTaskHint={meetingTaskHint}
+            isShown={isShownInMeeting}
+            narrowedBy={meetingNarrowedBy}
+            view={meeting.view}
+            onViewChange={(change) => setMeeting((previous) => previous && { ...previous, view: { ...previous.view, ...change } })}
+            listFilters={listFilters}
+            periodFrom={range.from}
+            periodLabel={`${formatShortDate(range.from)}（${weekdayLabel(range.from)}）〜${formatShortDate(range.to)}（${weekdayLabel(range.to)}）`}
+            progress={meetingProgress}
+            onProgressChange={updateMeetingProgress}
+            overviewState={meetingOverview}
+            leftNotes={leftMeetingNotes}
+            onCreateTodo={onCreateTodo}
+            onOpenTodo={onOpenTodoFull}
             onShowToast={onShowToast}
+            returning={meeting.returning}
             onClose={() => {
-              setMeetingOpen(false)
-              // 閉じたら「定例モード（に戻る）」のボタンへ戻す（見出しの畳み方で、開いたボタンと別のボタンになることがある）
+              setMeeting(null)
+              // 閉じたら「定例モード（定例に戻る）」のボタンへ戻す（見出しの畳み方で、開いたボタンと別のボタンになることがある）。
+              // 報告の途中を見ていたときに、先頭まで動かさない
               window.requestAnimationFrame(() => {
                 const buttons = Array.from(document.querySelectorAll<HTMLElement>('[data-meeting-open]')).filter((element) => element.getClientRects().length > 0)
-                buttons[0]?.focus()
+                buttons[0]?.focus({ preventScroll: true })
               })
             }}
           />
