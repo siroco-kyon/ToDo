@@ -21,6 +21,7 @@ export interface ConfirmRequest {
 
 let host: ((request: ConfirmRequest) => void) | null = null
 let nextId = 0
+let cancelPrevious: () => void = () => undefined
 
 /** ConfirmHost が自分を登録する。外すための関数を返す */
 export function registerConfirmHost(show: (request: ConfirmRequest) => void): () => void {
@@ -31,7 +32,10 @@ export function registerConfirmHost(show: (request: ConfirmRequest) => void): ()
 export function confirmAction(message: string, options: ConfirmOptions = {}): Promise<boolean> {
   if (!host) return Promise.resolve(window.confirm(message))
   const show = host
+  // 小窓に答える前に次の確かめが来たら（ブラウザの「戻る」など）、前の方は「やめる」にする
+  cancelPrevious()
   return new Promise((resolve) => {
+    cancelPrevious = () => resolve(false)
     show({
       id: ++nextId,
       message,

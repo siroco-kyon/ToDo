@@ -912,7 +912,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
                     {hasNewReply && <span style={newBadgeStyle}>新しい返信</span>}
                     {note.todo_id === null
                       ? <span style={tweetMarkStyle}><LineIcon name="comment" size="0.875rem" />つぶやき</span>
-                      : <button onClick={() => onSelectTodo(note.todo_id!)} style={{ ...taskLinkStyle, color: dataInk(note.category_color ?? 'var(--blue-300)') }}>{note.todo_title}</button>}
+                      : <button data-open-task={note.todo_id} onClick={() => onSelectTodo(note.todo_id!)} style={{ ...taskLinkStyle, color: dataInk(note.category_color ?? 'var(--blue-300)') }}>{note.todo_title}</button>}
                   </div>
                   {note.category_name && (
                     <div style={{ marginTop: 5 }}>

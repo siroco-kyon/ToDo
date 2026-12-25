@@ -232,6 +232,7 @@ export function ProgressNoteThread({
         {showTask && (
           onSelectTodo ? (
             <button
+              data-open-task={note.todo_id}
               onClick={() => onSelectTodo(note.todo_id)}
               style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: dataInk(note.category_color ?? 'var(--blue-300)'), fontSize: 'var(--font-caption)', fontWeight: 700, textAlign: 'left' }}
             >

@@ -10,7 +10,11 @@ const PATHS = {
   newWindow: 'M9.5 2.5h4v4M13.3 2.7 8 8M6.8 3.5H3.7a1.2 1.2 0 0 0-1.2 1.2v7.6a1.2 1.2 0 0 0 1.2 1.2h7.6a1.2 1.2 0 0 0 1.2-1.2V9.2',
   comment: 'M3.7 3h8.6a1.2 1.2 0 0 1 1.2 1.2v5.4a1.2 1.2 0 0 1-1.2 1.2H8.2L5 13.4v-2.6H3.7a1.2 1.2 0 0 1-1.2-1.2V4.2A1.2 1.2 0 0 1 3.7 3Z',
   pause: 'M5.7 4v8M10.3 4v8',
-  play: 'M5.4 3.6v8.8L12.4 8Z'
+  play: 'M5.4 3.6v8.8L12.4 8Z',
+  up: 'M3.5 10 8 5.5l4.5 4.5',
+  down: 'M3.5 6 8 10.5 12.5 6',
+  expand: 'M9.5 2.8h3.7v3.7M13 3 9.3 6.7M6.5 13.2H2.8V9.5M3 13l3.7-3.7',
+  close: 'M4 4l8 8M12 4l-8 8'
 } as const
 
 export type LineIconName = keyof typeof PATHS

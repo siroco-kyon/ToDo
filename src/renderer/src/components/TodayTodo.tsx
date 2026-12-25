@@ -68,6 +68,7 @@ function ListHeading({ todo, onOpen }: { todo: Todo; onOpen: () => void }): Reac
   const color = todo.category_color ?? 'var(--slate-600)'
   return (
     <button
+      data-open-task={todo.id}
       onClick={onOpen}
       title={`「${todo.title}」を開く${todo.category_name ? `（カテゴリ: ${todo.category_name}）` : ''}`}
       style={{ display: 'flex', alignItems: 'center', gap: 5, minWidth: 0, background: 'none', border: 'none', padding: '2px 0', cursor: 'pointer', textAlign: 'left' }}

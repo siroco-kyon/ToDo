@@ -229,6 +229,7 @@ function NowCard({ item, extraSeconds, onSelectTodo }: { item: TeamNowItem; extr
         </span>
       </div>
       {todoId ? <button
+        data-open-task={todoId}
         onClick={() => onSelectTodo(todoId)}
         style={{ background: 'transparent', border: 'none', padding: 0, textAlign: 'left', color: 'var(--slate-200)', cursor: 'pointer', fontSize: 'var(--font-note)', fontWeight: 600 }}
       >
@@ -248,6 +249,7 @@ function DeadlineRow({ item, accent, label, onSelectTodo }: { item: TeamDeadline
     <div style={{ background: 'var(--slate-900)', border: '1px solid var(--slate-800)', borderLeft: `3px solid ${accent}`, borderRadius: 10, padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 6 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
         <button
+          data-open-task={item.todo_id}
           onClick={() => onSelectTodo(item.todo_id)}
           style={{ flex: 1, minWidth: 0, background: 'transparent', border: 'none', padding: 0, textAlign: 'left', color: 'var(--slate-200)', cursor: 'pointer', fontSize: 'var(--font-note)', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
         >

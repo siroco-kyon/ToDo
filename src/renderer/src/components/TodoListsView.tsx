@@ -200,7 +200,7 @@ export function TodoListsView({ todos, childrenList, itemsByTodo, users, current
                 <article key={todo.id} style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                     <span style={{ width: 9, height: 9, borderRadius: 2, background: todo.category_color ?? 'var(--slate-600)', flexShrink: 0 }} />
-                    <button onClick={() => onSelectTodo(todo.id)} title="詳細を開く（名前・担当・説明・進捗ログなど）" style={titleButtonStyle}>{todo.title}</button>
+                    <button data-open-task={todo.id} onClick={() => onSelectTodo(todo.id)} title="詳細を開く（名前・担当・説明・進捗ログなど）" style={titleButtonStyle}>{todo.title}</button>
                     {todo.status === 'on_hold' && <span style={{ fontSize: 'var(--font-caption)', color: 'var(--purple-300)' }}>保留中</span>}
                     {multiUser && todo.assignee_name && (
                       <span style={{ fontSize: 'var(--font-caption)', color: dataInk(todo.assignee_color ?? 'var(--slate-400)') }}>{todo.assignee_name}</span>

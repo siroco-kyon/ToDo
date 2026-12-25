@@ -16,15 +16,18 @@ export interface AttentionRowView {
 }
 
 /** 報告タブの1行表示。行を押すと、その場で全文のカードを開く */
-export function ReportAttentionRow({ view, open, narrow, onToggle, onSelect, children }: {
+export function ReportAttentionRow({ todoId, view, open, narrow, onToggle, onSelect, children }: {
+  todoId: string
   view: AttentionRowView
   open: boolean
-  /** 幅が狭いときは、最新の進捗ログを2段目に送る */
+  /** 幅が狭いときは、確かめたい理由と最新の進捗ログを2段目に送る */
   narrow: boolean
   onToggle: () => void
   onSelect: () => void
   children?: React.ReactNode
 }): React.JSX.Element {
+  // 理由は、この表示でいちばん見たいものなので切らない（題名と進捗ログのほうを縮める）
+  const reasons = view.reasons.length > 0 && <span style={reasonStyle}>{view.reasons.join('・')}</span>
   const latest = view.latest
     ? <><span style={ellipsisStyle} title={view.latest.text}>{view.latest.text}</span><span style={{ ...metaStyle, flexShrink: 0 }}>{view.latest.meta}</span></>
     : <span style={metaStyle}>この期間の進捗ログなし</span>
@@ -43,8 +46,8 @@ export function ReportAttentionRow({ view, open, narrow, onToggle, onSelect, chi
           <span aria-hidden="true" style={{ display: 'inline-block', transform: open ? 'rotate(90deg)' : 'none' }}>▸</span>
         </button>
         <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-          <button type="button" onClick={onSelect} title={`${view.title}（詳細を開く）`} style={titleStyle}>{view.title}</button>
-          {view.reasons.length > 0 && <span style={reasonStyle} title={view.reasons.join('・')}>{view.reasons.join('・')}</span>}
+          <button type="button" data-open-task={todoId} onClick={onSelect} title={`${view.title}（詳細を開く）`} style={titleStyle}>{view.title}</button>
+          {!narrow && reasons}
         </span>
         {view.assignee && (
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0, fontSize: 'var(--font-note)', color: 'var(--slate-300)' }}>
@@ -56,7 +59,7 @@ export function ReportAttentionRow({ view, open, narrow, onToggle, onSelect, chi
         <span style={{ fontSize: 'var(--font-note)', color: 'var(--slate-300)', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
           {view.progress}{view.progressDelta && <span style={{ marginLeft: 6, color: view.progressDeltaColor }}>{view.progressDelta}</span>}
         </span>
-        <span style={{ display: 'flex', alignItems: 'baseline', gap: 8, minWidth: 0, fontSize: 'var(--font-note)', color: 'var(--slate-300)', ...(narrow ? { gridColumn: '2 / -1', paddingBottom: 4 } : {}) }}>{latest}</span>
+        <span style={{ display: 'flex', alignItems: 'baseline', gap: 8, minWidth: 0, fontSize: 'var(--font-note)', color: 'var(--slate-300)', ...(narrow ? { gridColumn: '2 / -1', paddingBottom: 4 } : {}) }}>{narrow && reasons}{latest}</span>
       </div>
       {open && <div style={{ padding: '4px 0 14px 26px' }}>{children}</div>}
     </article>
@@ -65,7 +68,7 @@ export function ReportAttentionRow({ view, open, narrow, onToggle, onSelect, chi
 
 const ellipsisStyle: React.CSSProperties = { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }
 const metaStyle: React.CSSProperties = { fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', whiteSpace: 'nowrap' }
-const reasonStyle: React.CSSProperties = { ...ellipsisStyle, flexShrink: 2, fontSize: 'var(--font-caption)', color: 'var(--amber-200)' }
+const reasonStyle: React.CSSProperties = { flexShrink: 0, maxWidth: '65%', fontSize: 'var(--font-caption)', color: 'var(--amber-200)', lineHeight: 1.4 }
 const toggleStyle: React.CSSProperties = { width: 26, height: 26, border: 'none', background: 'transparent', color: 'var(--slate-400)', cursor: 'pointer', fontSize: 'var(--font-control)', borderRadius: 6 }
 const titleStyle: React.CSSProperties = {
   ...ellipsisStyle, border: 'none', background: 'transparent', padding: '2px 0', color: 'var(--slate-100)', cursor: 'pointer',

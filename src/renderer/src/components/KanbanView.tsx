@@ -107,6 +107,7 @@ function KanbanCard({
   return (
     <div
       ref={cardRef}
+      data-open-task={todo.id}
       draggable
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
@@ -163,7 +164,7 @@ function KanbanCard({
           <span title="自分だけのタスク" style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)', border: '1px solid var(--slate-700)', borderRadius: 99, padding: '0 5px' }}>🔒 自分だけ</span>
         )}
         {isRunning && (
-          <span style={{ fontSize: 'var(--font-caption)', background: 'color-mix(in srgb, var(--green-400) 12.5%, transparent)', color: 'var(--green-400)', padding: '1px 5px', borderRadius: 99 }}>計測中</span>
+          <span style={{ fontSize: 'var(--font-caption)', background: 'color-mix(in srgb, var(--green-400) 12.5%, transparent)', color: 'var(--green-200)', padding: '1px 5px', borderRadius: 99 }}>計測中</span>
         )}
       </div>
 

@@ -157,6 +157,7 @@ function TodoItem({
       onMouseLeave={() => setHovered(false)}
       // Tab で行に入り、Enter（Space）で開く、↑↓で前後の行へ移る。中のボタンのキー操作はそのまま
       data-todo-row=""
+      data-open-task={todo.id}
       role="listitem"
       tabIndex={tabbable ? 0 : -1}
       aria-label={rowLabel}
@@ -245,7 +246,7 @@ function TodoItem({
                 {todo.is_personal ? <span title="自分だけのタスク">🔒 </span> : null}<Highlight text={todo.title} query={searchQuery} />
               </span>
               {isRunning && (
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 'var(--font-caption)', background: 'color-mix(in srgb, var(--green-400) 12.5%, transparent)', color: 'var(--green-400)', padding: '1px 5px', borderRadius: 99, flexShrink: 0 }}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 'var(--font-caption)', background: 'color-mix(in srgb, var(--green-400) 12.5%, transparent)', color: 'var(--green-200)', padding: '1px 5px', borderRadius: 99, flexShrink: 0 }}>
                   ●<RunningTimerDisplay startTime={timerStartTime} />
                 </span>
               )}
