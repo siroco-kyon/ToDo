@@ -98,6 +98,35 @@
 .flow-item small {
   color: var(--slate-400);
 }
+/* 計画の「今日のToDo」の中。上に並ぶ ToDoリストの項目（QuickCheckItem）と大きさをそろえる */
+.flow-item-compact {
+  margin-top: 10px;
+  padding: 0;
+  border-top: none;
+  font-size: var(--font-control);
+}
+.flow-item-compact strong,
+.flow-item-compact small {
+  font-size: var(--font-caption);
+  color: var(--slate-400);
+}
+.flow-item-compact .flow-row {
+  margin: 0;
+  padding: 3px 2px;
+}
+.flow-item-compact label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+}
+.flow-item-compact input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 3px;
+  accent-color: var(--green-500);
+}
 .flow-step-empty {
   opacity: 0;
 }

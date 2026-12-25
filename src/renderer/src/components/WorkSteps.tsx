@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import type { Step, StepAction } from '../../../../server/src/shared/steps'
 import type { SubTask, Todo } from '../types'
 import { toDateKey } from '../lib/dueDate'
+import { isPlannable } from '../lib/planAgenda'
 import { useDraftGuard } from '../hooks/useDraftGuard'
 import { FlowPanel } from './FlowPanel'
 
@@ -365,27 +366,35 @@ function StepPanel({ todo, sub, childrenList, store, close }: Display & { close:
   )
 }
 
+/** 「今日やる」の印を付けたチェック項目。印は人ごとに付くので担当では絞らない。終えた・保留中のタスクのものは出さない */
+export function todayStepRows(byTodo: Map<string, Step[]>, todos: Todo[], today: string): Array<{ todo: Todo; item: Step }> {
+  return todos.filter(isPlannable).flatMap((todo) =>
+    (byTodo.get(todo.id) ?? []).filter((item) => item.today === today).map((item) => ({ todo, item }))
+  )
+}
+
 export function TodaySteps({
   store,
-  todos,
+  rows,
   childrenList,
-  today
+  onError,
+  compact = false
 }: {
   store: ReturnType<typeof useSteps>
-  todos: Todo[]
+  rows: ReturnType<typeof todayStepRows>
   childrenList: SubTask[]
-  today: string
+  /** チェックを保存できなかったときの知らせ */
+  onError: (message: string) => void
+  /** 計画の「今日のToDo」の中に、ToDoリストの項目と同じ大きさで続ける。読み込みの失敗は計画側で知らせる */
+  compact?: boolean
 }): React.JSX.Element | null {
   const { byTodo, error, accept, reload } = store
-  const [message, setMessage] = useState('')
-  const rows = todos.flatMap((todo) =>
-    (byTodo.get(todo.id) ?? []).filter((s) => s.today === today).map((item) => ({ todo, item }))
-  )
-  if (!rows.length && !error) return null
+  const shownError = compact ? '' : error
+  if (!rows.length && !shownError) return null
   return (
-    <section className="flow-item">
+    <section className={compact ? 'flow-item flow-item-compact' : 'flow-item'}>
       <strong>今日やるチェック項目</strong>
-      {(error || message) && <div role="alert">{error || message}</div>}
+      {shownError && <div role="alert">{shownError}</div>}
       {rows.map(({ todo, item }) => (
         <div key={item.id} className="flow-row">
           <label>
@@ -393,7 +402,6 @@ export function TodaySteps({
               type="checkbox"
               checked={!!item.done}
               onChange={(e) => {
-                setMessage('')
                 void window.api
                   .stepsEdit({
                     todo: todo.id,
@@ -404,7 +412,7 @@ export function TodaySteps({
                   .then((updated) => accept(todo.id, updated))
                   .catch((err) => {
                     reload()
-                    setMessage(err.message)
+                    onError(err.message)
                   })
               }}
             />

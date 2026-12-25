@@ -84,10 +84,8 @@ assert.equal(lib.isMyList({ assignee_id: 'u9', co_assignees: [] }, [{ assignee_i
 assert.equal(lib.isMyList({ assignee_id: 'u9', co_assignees: [] }, [], 'u1'), false)
 assert.equal(lib.isMyList({ assignee_id: 'u9', co_assignees: [] }, [], null), true, 'デスクトップ版はすべて自分のもの')
 
-// 今日の分が残っているか
-const summary = lib.summarizeChecklist(items, '2026-10-14')
-assert.equal(summary.todayCount, 2)
-assert.equal(lib.hasRemainingToday(summary), true)
+// 今日やる分の数
+assert.equal(lib.summarizeChecklist(items, '2026-10-14').todayCount, 2)
 
 // 短い表記。全部済ませたリストと、まだ項目がないリストを分ける
 const marks = (list) => { const value = lib.summarizeChecklist(list, '2026-10-14'); return [lib.checklistBadgeText(value), lib.checklistCountText(value)] }
@@ -95,7 +93,6 @@ assert.deepEqual(marks([]), ['項目なし', ''])
 assert.deepEqual(marks([item('a', { done: 1 }), item('b', { done: 1 })]), ['すべて済み', '済み'])
 assert.deepEqual(marks([item('a', { done: 1 }), item('b')]), ['残り1', '残り1'])
 assert.deepEqual(marks([item('a', { recurrence: 'daily', done: 1 }), item('b', { recurrence: 'daily' }), item('c')]), ['今回 1/2・残り1', '1/2・残り1'])
-assert.equal(lib.hasRemainingToday(lib.summarizeChecklist([item('done', { recurrence: 'daily', done: 1 })], '2026-10-14')), false)
 
 // 開始日: 開始日が来たやることは、期限がまだ先でも、期限がなくても今日やることに出す
 {
@@ -114,10 +111,8 @@ assert.equal(lib.hasRemainingToday(lib.summarizeChecklist([item('done', { recurr
   assert.equal(lib.isTodayItem(started[0], '2026-10-14'), true)
   assert.equal(lib.isTodayItem(started[1], '2026-10-14'), false, '開始日の前日までは出さない')
   assert.equal(lib.isTodayItem(started[1], '2026-10-15'), true, '開始日の当日から出す')
-  const startedSummary = lib.summarizeChecklist([started[0]], '2026-10-14')
-  assert.equal(startedSummary.todayCount, 1)
-  assert.equal(lib.hasRemainingToday(startedSummary), true, '開始日が来たやることがあれば、今日の分が残っている')
-  assert.equal(lib.hasRemainingToday(lib.summarizeChecklist([started[1]], '2026-10-14')), false)
+  assert.equal(lib.summarizeChecklist([started[0]], '2026-10-14').todayCount, 1, '開始日が来たやることは、今日やる分に数える')
+  assert.equal(lib.summarizeChecklist([started[1]], '2026-10-14').todayCount, 0)
 }
 
 // 日付の表記

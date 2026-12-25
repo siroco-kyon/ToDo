@@ -29,12 +29,17 @@ const suggest = (before, asOf = date) => planSuggestions(tasks, before ? [...tas
 const { ready, waiting } = suggest(prior)
 assert.deepEqual(Array.from(ready, row => row.todo.id), ['late', 'due', 'soon'])
 assert.equal(waiting.length, 2)
-assert.equal(waiting[1].overdue, true)
+assert.equal(waiting[0].reason, '開始前・12/13から', 'いつから始められるかを添える')
 assert.equal(waiting[1].predecessor.id, prior.id)
 assert.equal(suggest(null).waiting[1].predecessor, undefined)
 assert.equal(suggest({ ...prior, list_mode: 1 }).waiting[1].reason, '先行を確認')
 assert.match(suggest({ ...prior, status: 'done' }).waiting[1].reason, /待機/)
 assert.equal(suggest({ ...prior, status: 'done' }, '2026-12-13').waiting.length, 0)
+
+// 期限の書き方。遅れや近さは開いている日ではなく今日（12/24）と比べ、先のその日を開いているときだけ「この日まで」
+const { dueLabel } = load('dueDate')
+assert.deepEqual(['2026-12-22', '2026-12-24', '2026-12-25', '2026-12-28', '2027-01-08'].map((due) => dueLabel(due)), ['2日超過', '今日まで', '明日まで', '12/28まで', '2027/1/8まで'])
+assert.deepEqual(['2026-12-22', '2026-12-24', '2026-12-28', '2027-01-08'].map((due) => dueLabel(due, '2026-12-28')), ['2日超過', '今日まで', 'この日まで', '2027/1/8まで'])
 
 const { countHiddenChanges, meetingChanges } = load('meetingChanges')
 const all = () => true

@@ -38,11 +38,14 @@ export function formatShortDate(dateKey: string, today = new Date()): string {
   return y === today.getFullYear() ? `${m}/${d}` : `${y}/${m}/${d}`
 }
 
+/** base の日から見た暦日の差（前は負） */
+export function diffDays(dateKey: string, base: string): number {
+  return Math.round((parseDateOnly(dateKey).getTime() - parseDateOnly(base).getTime()) / 86400000)
+}
+
 /** 今日から見た暦日の差（過去は負） */
 export function diffDaysFromToday(dateKey: string): number {
-  const today = new Date()
-  today.setHours(0, 0, 0, 0)
-  return Math.round((parseDateOnly(dateKey).getTime() - today.getTime()) / 86400000)
+  return diffDays(dateKey, toDateKey(new Date()))
 }
 
 /**
@@ -57,6 +60,18 @@ export function dueStateSuffix(dueDate: string | null, done = false): string {
   if (diff === 1) return '・明日'
   if (diff <= 7) return `・あと${diff}日`
   return ''
+}
+
+/**
+ * 期限だけを短く伝える言い方（例: 2日超過・今日まで・明日まで・1/8まで）。遅れや近さは今日と比べる。
+ * openDate に、画面で開いている日を渡すと、先のその日が期限のものを「この日まで」にする
+ */
+export function dueLabel(dueDate: string, openDate?: string): string {
+  const diff = diffDaysFromToday(dueDate)
+  if (diff < 0) return `${-diff}日超過`
+  if (diff === 0) return '今日まで'
+  if (dueDate.slice(0, 10) === openDate) return 'この日まで'
+  return diff === 1 ? '明日まで' : `${formatShortDate(dueDate)}まで`
 }
 
 /** 期限の配色規約: 期限切れは赤、当日は橙、3日以内は黄。該当なしは空文字 */

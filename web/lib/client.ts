@@ -142,6 +142,7 @@ const notificationListeners = new Set<(unreadCount: number) => void>()
 const openNotificationListeners = new Set<(notificationId: string | null) => void>()
 const connectionListeners = new Set<(connected: boolean) => void>()
 let realtimeConnected = false
+let connectedBefore = false
 
 let onlineUserIds: string[] = []
 let socket: WebSocket | null = null
@@ -177,6 +178,13 @@ function openSocket(): void {
     emit(connectionListeners, true)
     emit(dataChangedListeners, 'todo')
     emit(dataChangedListeners, 'meeting')
+    // つなぎ直したときは、切れていたあいだのチェック・予定・進捗ログも取り直す（最初の接続では、画面が読み込んだばかり）
+    if (connectedBefore) {
+      emit(dataChangedListeners, 'subtask')
+      emit(dataChangedListeners, 'plan')
+      emit(dataChangedListeners, 'progress')
+    }
+    connectedBefore = true
   }
 
   ws.onmessage = (event) => {

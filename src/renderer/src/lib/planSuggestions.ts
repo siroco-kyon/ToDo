@@ -1,18 +1,15 @@
 import type { Todo, TodoDependency } from '../types'
-import { shiftDateKey, toDateKey } from './dueDate'
-import { hasRemainingToday, type ChecklistSummary } from './todoList'
+import { formatShortDate, shiftDateKey, toDateKey } from './dueDate'
 
 interface Candidate {
   todo: Todo
   reason: string
   priority: number
   predecessor?: Todo
-  overdue: boolean
 }
 
 export function planSuggestions(
-  unplanned: Todo[], visible: Todo[], edges: TodoDependency[], date: string, today: string,
-  lists?: Map<string, ChecklistSummary>
+  unplanned: Todo[], visible: Todo[], edges: TodoDependency[], date: string, today: string
 ): { ready: Candidate[]; waiting: Candidate[] } {
   const byId = new Map(visible.map(todo => [todo.id, todo]))
   const incoming = new Map<string, TodoDependency[]>()
@@ -31,7 +28,6 @@ export function planSuggestions(
   const stale = shiftDateKey(date, -7)
   for (const todo of unplanned) {
     const due = todo.due_date?.slice(0, 10)
-    const overdue = Boolean(due && due < date)
     let reason = ''
     let predecessor: Todo | undefined
     let earliest = todo.start_date?.slice(0, 10)
@@ -48,24 +44,22 @@ export function planSuggestions(
         if (!earliest || earliest <= first) { earliest = first; predecessor = before }
       }
     }
-    if (!reason && earliest && earliest > date) reason = (predecessor ? '先行後の待機中' : '開始前') + ' ・ ' + earliest + ' から'
+    if (!reason && earliest && earliest > date) reason = `${predecessor ? '先行後の待機中' : '開始前'}・${formatShortDate(earliest)}から`
     if (reason) {
-      waiting.push({ todo, reason, predecessor, overdue, priority: 0 })
+      waiting.push({ todo, reason, predecessor, priority: 0 })
       continue
     }
-    const summary = lists?.get(todo.id)
     const count = successors.get(todo.id)
     const reasons = [
-      overdue && '期限超過',
+      due && due < date && '期限超過',
       due === date && (date === today ? '本日期限' : 'この日が期限'),
       due && due <= soon && '期限が近い',
       count && '後続' + count + '件',
       todo.priority >= 4 && '優先度が高い',
-      date === today && todo.list_mode && summary && hasRemainingToday(summary) && '今日のToDoが残っています',
       !todo.list_mode && toDateKey(new Date(todo.updated_at)) <= stale && 'しばらく更新なし'
     ]
     const priority = reasons.findIndex(Boolean)
-    if (priority >= 0) ready.push({ todo, priority, reason: String(reasons[priority]), overdue })
+    if (priority >= 0) ready.push({ todo, priority, reason: String(reasons[priority]) })
   }
   return { ready: ready.sort((a, b) => a.priority - b.priority), waiting }
 }

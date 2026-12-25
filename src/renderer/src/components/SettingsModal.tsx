@@ -8,6 +8,7 @@ import { LegacyDraftRecoveryModal } from './LegacyDraftRecoveryModal'
 import { FONT_PRESETS, FONT_SCALE_PRESETS } from '../lib/fontSettings'
 import { todoRecurrenceLabel } from '../lib/recurrence'
 import { handleTablistKeyDown } from '../lib/tablistKeys'
+import { WorkHoursSettings } from './WorkHoursSettings'
 
 interface Props {
   onClose: () => void
@@ -541,6 +542,14 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
           </p>
           <button onClick={onNotificationSettings} style={secondaryBtn}>通知の受け取り方を決める</button>
         </section>}
+
+        <section>
+          <h3 style={sectionHead}>勤務時間</h3>
+          <p style={{ fontSize: '0.75rem', color: 'var(--text-subtle)', margin: '6px 0 12px' }}>
+            「計画」に出る「空き」（あとどれだけ予定を入れられるか）を数えるのに使います。
+          </p>
+          <WorkHoursSettings onShowToast={onShowToast} />
+        </section>
 
         {!showTeamTab && desktopReleaseSection}
 

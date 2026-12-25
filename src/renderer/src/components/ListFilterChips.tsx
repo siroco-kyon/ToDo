@@ -32,7 +32,7 @@ export function ListFilterChips({ chips, assignee }: { chips: ListFilterChip[]; 
     <span
       role="group"
       aria-label="絞り込み"
-      title="この絞り込みは、一覧・ガント・カンバン・計画で共通です"
+      title="この絞り込みは、一覧・ガント・カンバンで共通です"
       style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexWrap: 'wrap', minWidth: 0 }}
     >
       {assignee ? (

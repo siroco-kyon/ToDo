@@ -470,7 +470,36 @@ button:enabled:not([aria-disabled="true"], [draggable="true"]):active {
     scale:.975; transition-duration:45ms;
   }
 }
-.hakobi-report-row:hover { background: color-mix(in srgb, var(--slate-700) 32%, transparent); }
+/* 1件1行で並べる一覧（報告・計画）の、マウスを乗せた行 */
+:root { --row-hover: color-mix(in srgb, var(--slate-700) 32%, transparent); }
+/* ライトで灰色を重ねると、期限の色の文字が 4.5:1 を下回るので、白くする */
+:root[data-theme="light"] { --row-hover: var(--gray-900); }
+:is(.hakobi-report-row, .hakobi-agenda-row):hover { background: var(--row-hover); }
+/* 計画の左の一覧（PlanAgenda）。1件1行で続けて並べ、補助のボタンは行にマウスを乗せるか行の中にフォーカスがあるときだけ見せる。
+   場所は取ったままにして、乗せたときに期限などの文字が動かないようにする。見えないあいだは押せない（指で触れて現れたボタンは、PlanAgenda の useDeliberateClicks が受けない） */
+.hakobi-agenda { container-type: inline-size; }
+.hakobi-agenda-row { display: flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 4px; border-top: 1px solid var(--slate-800); }
+.hakobi-agenda-row[draggable="true"] { cursor: grab; }
+.hakobi-agenda-row[data-placing] { background: color-mix(in srgb, var(--blue-950) 50%, var(--gray-900)); box-shadow: inset 2px 0 0 var(--blue-500); }
+.hakobi-row-icon, .hakobi-row-lead { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; flex-shrink: 0; }
+.hakobi-row-icon { padding: 0; border: none; border-radius: 6px; background: transparent; color: var(--slate-400); cursor: pointer; }
+.hakobi-row-icon:hover { background: var(--slate-700); color: var(--slate-100); }
+@media (hover: hover) {
+  .hakobi-agenda-row:not(:hover, :focus-within) .hakobi-row-extra { opacity: 0; pointer-events: none; }
+}
+/* 先行のタスク名。場所が足りないときは、その行のタスク名（flex-shrink 1e5）より先に縮め、一覧が狭いときは出さない */
+.hakobi-row-predecessor { flex: 0 1e10 auto; min-width: 4em; max-width: 12em; padding: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: none; background: transparent; color: var(--blue-300); font-size: var(--font-note); cursor: pointer; }
+@container (max-width: 34rem) { .hakobi-row-predecessor { display: none; } }
+.hakobi-row-select { flex-shrink: 0; padding: 3px 2px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--slate-300); font-size: var(--font-note); text-align: right; cursor: pointer; appearance: none; }
+.hakobi-row-select[data-empty] { color: var(--text-subtle); }
+.hakobi-row-select:is(:hover, :focus-visible) { border-color: var(--slate-600); background: var(--slate-900); }
+/* 計画の時間割の予定。枠が狭いとき（2件が重なったときなど）は、−15・+15 を「⋯」のメニューへ入れて、時刻の場所を残す */
+.hakobi-plan-block { container-type: inline-size; }
+.hakobi-plan-shift-menu { display: none; }
+@container (max-width: 17rem) {
+  .hakobi-plan-shift { display: none; }
+  .hakobi-plan-shift-menu { display: block; }
+}
 /* 右のパネルで開いているタスクの目印（どのボタンやカードかは lib/taskOpener.ts の openTaskMark が指す） */
 :root {
   --open-task-background: color-mix(in srgb, var(--indigo-500) 8%, var(--slate-900));
