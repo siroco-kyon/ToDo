@@ -131,7 +131,7 @@ const del = <T>(path: string): Promise<T> => request<T>('DELETE', path)
 
 // ─── Realtime + local event bus ───────────────────────────────
 
-type DataScope = 'category' | 'todo' | 'subtask' | 'plan' | 'progress' | 'user'
+type DataScope = 'category' | 'todo' | 'subtask' | 'plan' | 'progress' | 'user' | 'meeting'
 
 const dataChangedListeners = new Set<(scope: DataScope) => void>()
 const navigateTodoListeners = new Set<(todoId: string) => void>()
@@ -171,11 +171,12 @@ function openSocket(): void {
   const ws = new WebSocket(`${proto}://${location.host}/ws`)
   socket = ws
 
-  // 切断中に保留されたタスクと、停止した計測も再接続時に取り直す。
+  // 切断中に保留されたタスク、停止した計測、始まった・終わった定例も再接続時に取り直す。
   ws.onopen = () => {
     realtimeConnected = true
     emit(connectionListeners, true)
     emit(dataChangedListeners, 'todo')
+    emit(dataChangedListeners, 'meeting')
   }
 
   ws.onmessage = (event) => {
@@ -424,6 +425,15 @@ export const api: Api = {
   tweetUpdate: (id, body) => put(`/tweets/${id}`, { body }),
   tweetDelete: (id) => del(`/tweets/${id}`),
   tweetReactionToggle: (id, emoji) => post(`/tweets/${id}/reactions`, { emoji }),
+
+  meetingGetOverview: () => get('/meetings/overview'),
+  meetingList: () => get('/meetings'),
+  meetingGet: (id) => get(`/meetings/${id}`),
+  meetingStart: () => post('/meetings', {}),
+  meetingSaveNote: (id, note) => put(`/meetings/${id}/note`, note),
+  meetingAddTodo: (id, todoId, memberId) => post(`/meetings/${id}/todos`, { todoId, memberId }),
+  meetingFinish: (id, keep) => post(`/meetings/${id}/finish`, { keep }),
+  meetingDelete: (id) => del(`/meetings/${id}`),
   progressDigestGet: (query: ProgressDigestQuery) =>
     get<ProgressDigest>('/progress-digest', {
       from: query.from,

@@ -1,6 +1,7 @@
 import type { BatchRequest, BatchPreview } from '../../server/src/shared/batch'
 import type { Step, StepEdit } from '../../server/src/shared/steps'
 import type { Tweet } from '../../server/src/shared/tweets'
+import type { MeetingNoteResult, MeetingOverview, MeetingRecord, MeetingSummary } from '../../server/src/shared/meetings'
 import { contextBridge, ipcRenderer } from 'electron'
 import type {
   Category,
@@ -111,6 +112,8 @@ export interface IconPickResult {
   success: boolean
   dataUrl: string | null
 }
+
+const meetingUnavailable = async (): Promise<never> => { throw new Error('定例の記録はチーム接続でだけ使えます') }
 
 const api = {
   // Categories
@@ -268,6 +271,19 @@ const api = {
   tweetUpdate: (id: string, body: string): Promise<Tweet> => ipcRenderer.invoke('tweet:update', id, body),
   tweetDelete: (id: string): Promise<Tweet | null> => ipcRenderer.invoke('tweet:delete', id),
   tweetReactionToggle: (id: string, emoji: string): Promise<Tweet> => ipcRenderer.invoke('tweet:toggleReaction', id, emoji),
+
+  // 定例の記録（チーム用だけ。個人用のメモは端末に残す）
+  meetingGetOverview: async (): Promise<MeetingOverview | null> => null,
+  meetingList: async (): Promise<MeetingSummary[]> => [],
+  meetingGet: (_id: string): Promise<MeetingRecord> => meetingUnavailable(),
+  meetingStart: (): Promise<MeetingOverview> => meetingUnavailable(),
+  /** version は読んだときの版（まだメモがなければ 0）。先にほかの人が書き換えていたら、保存せずに conflict を返す */
+  meetingSaveNote: (_id: string, _note: { memberId: string; body: string; version: number }): Promise<MeetingNoteResult> => meetingUnavailable(),
+  meetingAddTodo: (_id: string, _todoId: string, _memberId: string): Promise<MeetingRecord> => meetingUnavailable(),
+  /** keep が false なら、何も書かれていない定例を残さない */
+  meetingFinish: (_id: string, _keep: boolean): Promise<MeetingOverview> => meetingUnavailable(),
+  meetingDelete: (_id: string): Promise<MeetingOverview> => meetingUnavailable(),
+
   progressDigestGet: (query: ProgressDigestQuery): Promise<ProgressDigest> =>
     ipcRenderer.invoke('progressDigest:get', query),
 
@@ -315,8 +331,9 @@ const api = {
     ipcRenderer.on('navigation:openTodo', handler)
     return () => ipcRenderer.removeListener('navigation:openTodo', handler)
   },
-  onDataChanged: (cb: (scope: 'category' | 'todo' | 'subtask' | 'plan' | 'progress' | 'user') => void): (() => void) => {
-    const handler = (_event: Electron.IpcRendererEvent, scope: 'category' | 'todo' | 'subtask' | 'plan' | 'progress' | 'user'): void => cb(scope)
+  /** 'meeting' は定例の記録（チーム用だけ） */
+  onDataChanged: (cb: (scope: 'category' | 'todo' | 'subtask' | 'plan' | 'progress' | 'user' | 'meeting') => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, scope: 'category' | 'todo' | 'subtask' | 'plan' | 'progress'): void => cb(scope)
     ipcRenderer.on('data:changed', handler)
     return () => ipcRenderer.removeListener('data:changed', handler)
   },

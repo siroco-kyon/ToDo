@@ -2307,7 +2307,6 @@ export function App(): React.JSX.Element {
           ) : activeView === 'report' ? (
             <ReportView
               todos={reportTodos}
-              meetingScope={JSON.stringify([selectedCategoryId, q, showArchived])}
               listFilters={categoryAndSearchFilters}
               subTasks={allSubTasks}
               categories={categories}

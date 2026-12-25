@@ -478,3 +478,13 @@ button:enabled:not([aria-disabled="true"], [draggable="true"]):active {
 }
 /* ライトで slate-900 に重ねると文字が 4.5:1 を下回るので、白に重ねる */
 :root[data-theme="light"] { --open-task-background: color-mix(in srgb, var(--indigo-500) 4%, var(--gray-900)); }
+
+/* 定例の最初の画面。広いときは4列（個人用は3列）、狭いときは「予定の変更」の下に「完了」を置く。列の数は inline で渡す */
+.hakobi-meeting-start { container-type: inline-size; }
+.hakobi-meeting-columns { display: grid; grid-template-columns: var(--columns); gap: 20px 28px; align-items: start; }
+@container (max-width: 60rem) {
+  .hakobi-meeting-columns { grid-template-columns: var(--narrow-columns); grid-template-rows: auto 1fr; }
+  .hakobi-meeting-columns > :nth-last-child(n + 3) { grid-row: span 2; }
+  .hakobi-meeting-columns > :last-child { grid-column: var(--last-column); }
+}
+.hakobi-meeting-title:hover { text-decoration: underline; text-underline-offset: 3px; }

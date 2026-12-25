@@ -60,6 +60,7 @@ import {
 } from '../db/plan'
 import { getSetting, setSetting, getUserSetting, setUserSetting } from '../db/settings'
 import { getTeamDashboard } from '../db/team'
+import { addMeetingTodo, deleteMeeting, finishMeeting, getMeeting, getMeetingOverview, listMeetings, saveMeetingNote, startMeeting } from '../db/meetings'
 import {
   getProgressNotesByTodo,
   getProgressNotesByRange,
@@ -663,6 +664,21 @@ dataRouter.post('/tweets/:id/reactions', (req, res) =>
     }
     return tweet
   }, 'progress'))
+
+// ─── 定例の記録（全員で1つ。メモはだれでも読み書きできる） ─────────────────────
+dataRouter.get('/meetings', (_req, res) => run(res, () => listMeetings()))
+dataRouter.get('/meetings/overview', (_req, res) => run(res, () => getMeetingOverview()))
+dataRouter.get('/meetings/:id', (req, res) => run(res, () => getMeeting(req.params.id)))
+dataRouter.post('/meetings', (req, res) => run(res, () => startMeeting(req.user!), 'meeting'))
+dataRouter.put('/meetings/:id/note', (req, res) =>
+  run(res, () => {
+    const { changed, ...result } = saveMeetingNote(req.user!, req.params.id, req.body)
+    if (changed) broadcastDataChanged('meeting')
+    return result
+  }))
+dataRouter.post('/meetings/:id/todos', (req, res) => run(res, () => addMeetingTodo(req.user!, req.params.id, req.body), 'meeting'))
+dataRouter.post('/meetings/:id/finish', (req, res) => run(res, () => finishMeeting(req.user!, req.params.id, req.body.keep !== false), 'meeting'))
+dataRouter.delete('/meetings/:id', (req, res) => run(res, () => deleteMeeting(req.user!, req.params.id), 'meeting'))
 
 // ─── Progress digest (team activity or the signed-in user's personal report) ──
 dataRouter.get('/progress-digest', (req, res) => {

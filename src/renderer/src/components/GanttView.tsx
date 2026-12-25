@@ -1277,6 +1277,7 @@ function GanttViewContent({
         void loadProgressSignals()
         return
       }
+      if (scope === 'meeting') return
       void loadGanttData()
       if (scope === 'todo') void loadProgressSignals()
     })

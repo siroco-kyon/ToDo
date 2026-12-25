@@ -85,7 +85,8 @@ src/renderer/src/components/ReportAttentionRow.tsx 報告タブの1行表示（�
 src/renderer/src/components/BatchReport.tsx    まとめて報告（計算と1件ずつの送信は lib/batchReport.ts）
 src/renderer/src/components/ReportSettingsPanel.tsx 報告タブの表示設定（カテゴリ・状態・対象・サブタスク・小見出し・隠したタスク）
 src/renderer/src/lib/reportViewSettings.ts     報告タブの表示設定の型と保存（見ている人ごと。キーにユーザーID）
-src/renderer/src/components/MeetingMode.tsx    報告タブの定例モード（1人ずつ表示・持ち時間・その場でタスク作成・議事録のコピー）
+src/renderer/src/components/MeetingMode.tsx    報告タブの定例モードの枠（前回から → 1人ずつ → まとめ・持ち時間・キー操作）
+src/renderer/src/components/ReportMeeting.tsx  定例モードの中身（チーム用はサーバーに記録、個人用は端末に残す。メモの保存は lib/meetingNotes.ts）
 src/renderer/src/components/ProgressTimeline.tsx 進捗タブ（進捗ログ・つぶやき・返信の時系列。両方を同じ形にそろえるのは lib/timelineItems.ts）
 src/renderer/src/components/TweetComposer.tsx  進捗タブのいちばん上の、つぶやく欄
 src/renderer/src/components/ProgressNoteHelpers.tsx 進捗ログの投稿欄の「ひな形」「予定どおり」（詳細・報告タブ・進捗タブで共通）
@@ -99,6 +100,7 @@ src/renderer/src/components/TodoChecklist.tsx ToDoリスト（中の項目をチ
 src/renderer/src/lib/todoList.ts              ToDoリストの項目の繰り返しの選択肢と「今回 3/5・残り2」の集計
 src/renderer/src/lib/todoListReport.ts        報告タブの ToDoリストの実施状況（終わった回と今の回を分けて数える。React 非依存）
 server/src/shared/recurring-period.ts         ToDoリストの項目の周期の計算（サーバー版・デスクトップ版で共通）
+server/src/db/meetings.ts                     定例の記録（メモ・決まったタスク・前回の宿題。チーム用だけ）
 server/src/shared/tweets.ts                   つぶやき（タスクに付かない投稿）の保存（サーバー版・デスクトップ版で共通。報告・集計には入れない）
 src/renderer/src/lib/desktopRelease.ts        配布中のデスクトップ版の取得・検証とバージョン比較（React 非依存）
 src/renderer/src/components/NotificationSettings.tsx 通知の受け取り方（種類ごとの3段階と、ポップアップを出さないとき。条件の判定は lib/popupRules.ts）
@@ -131,7 +133,7 @@ server/scripts/publish-desktop.ts npm run publish:desktop の本体（dist/ を�
 次の部分を変えるときは、先に該当するメモを読む。関係のない作業では読まなくてよい。
 
 - [docs/dev-notes/gantt.md](docs/dev-notes/gantt.md): ガントの表示・操作、遅れ判定、一括日程変更
-- [docs/dev-notes/progress-report.md](docs/dev-notes/progress-report.md): 進捗タブ、報告タブ、進捗レポート、変更履歴、メンション、リマインド
+- [docs/dev-notes/progress-report.md](docs/dev-notes/progress-report.md): 進捗タブ、報告タブ、定例モード、進捗レポート、変更履歴、メンション、リマインド
 - [docs/dev-notes/todo-list.md](docs/dev-notes/todo-list.md): ToDoリスト（`list_mode`）、項目の繰り返しと実施状況、通常タスクの手順（WorkSteps）
 - [docs/dev-notes/desktop-and-server.md](docs/dev-notes/desktop-and-server.md): OS 通知・トレイ、`DesktopBridge`、`/api/desktop-release`、`/download`、更新のお知らせ、自動バックアップ
 - [docs/dev-notes/ui.md](docs/dev-notes/ui.md): 絞り込み、タスク追加、設定画面、知らせ（Toast）、フォーカス、色とテーマ、遅延読み込みと再描画

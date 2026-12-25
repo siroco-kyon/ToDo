@@ -11,6 +11,7 @@ export async function copyTextToClipboard(text: string): Promise<void> {
     }
   }
 
+  const focused = document.activeElement
   const ta = document.createElement('textarea')
   ta.value = text
   ta.style.position = 'fixed'
@@ -23,5 +24,7 @@ export async function copyTextToClipboard(text: string): Promise<void> {
     if (!document.execCommand('copy')) throw new Error('コピーできませんでした')
   } finally {
     ta.remove()
+    // 押したボタンへフォーカスを戻す（ページの先頭へ落ちると、小窓の Esc や ← → が効かなくなる）
+    if (focused instanceof HTMLElement) focused.focus({ preventScroll: true })
   }
 }

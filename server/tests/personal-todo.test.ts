@@ -49,7 +49,7 @@ test('personal tasks are visible only to their owner and read-only to admins', a
     for (const route of ['/todos', '/dependencies', '/subtasks', '/subtasks/calendar', `/subtask-checks/summary${range}`,
       `/progress-notes/timeline${range}`, `/progress-notes/activity-timeline${range}`, '/progress-notes/last-activity',
       '/progress-notes/discussions', `/todo-changes${range}`, `/progress-digest${range}`, '/overview', '/team',
-      '/notifications', '/plan?date=2026-12-07', '/worklogs/all', '/markdown']) {
+      '/notifications', '/plan?date=2026-12-07', '/worklogs/all', '/markdown', '/meetings', '/meetings/overview']) {
       const response = await call('member', route)
       assert.equal(response.status, 200, route)
       const contents = await response.text()
