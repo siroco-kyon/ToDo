@@ -70,6 +70,8 @@ export function TodoListsView({ todos, childrenList, itemsByTodo, users, current
     () => buildTodayGroups(lists, itemsByTodo, effectiveScope === 'mine' ? userId : null),
     [effectiveScope, itemsByTodo, lists, userId]
   )
+  // 今日の項目が初めて増えても、入力中の管理欄を閉じない
+  const [managementOpen, setManagementOpen] = useState(todayGroups.length === 0)
   const remaining = countRemaining(todayGroups)
   // 「残り」には今週・今月の分も入る。「今日やる」が全部済んでいても残りが出て食い違って見えるので、内訳を添える
   const remainingBySection = TODAY_SECTIONS.map((section) => ({
@@ -190,7 +192,7 @@ export function TodoListsView({ todos, childrenList, itemsByTodo, users, current
         )}
 
         {!showIntro && (
-          <details open={todayGroups.length === 0 || undefined} style={{ borderTop: '1px solid var(--slate-700)', paddingTop: 12 }}>
+          <details open={managementOpen} onToggle={(event) => setManagementOpen(event.currentTarget.open)} style={{ borderTop: '1px solid var(--slate-700)', paddingTop: 12 }}>
           <summary style={{ cursor: 'pointer', fontWeight: 700, color: 'var(--slate-200)', fontSize: 'var(--font-control)', padding: '6px 0' }}>リストと項目を管理・追加する（{lists.length}リスト）</summary>
           <p style={{ margin: '6px 0 14px', color: 'var(--text-subtle)', fontSize: 'var(--font-caption)' }}>上の「今日やること」と同じ項目です。ここでは、日付・繰り返しの設定や項目の追加ができます。</p>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 420px), 1fr))', gap: 16, alignItems: 'start' }}>

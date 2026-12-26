@@ -1930,6 +1930,15 @@ export function App(): React.JSX.Element {
       keywords: '計測 タイマー timer 開始 停止',
       run: () => { if (runningTodoId === selectedTodo.id) stopFromToolbar(); else void start(selectedTodo.id) }
     },
+    {
+      key: 'task-add', group: taskCommandGroup,
+      label: `「${selectedTodo.title}」に${selectedTodo.list_mode ? '項目' : 'サブタスク'}を追加`,
+      keywords: 'サブタスク 項目 追加 add',
+      run: () => {
+        if (!taskDetailShown || meetingOpenRef.current) void openTodoDetail(selectedTodo.id, 'add')
+        else window.setTimeout(() => requestTaskDetailFocus('add'), 30)
+      }
+    },
     ...(selectedTodo.due_date && selectedTodo.status !== 'done' ? [{
       key: 'task-due-1', group: taskCommandGroup, label: `「${selectedTodo.title}」の期限を1日延ばす（${formatShortDate(selectedTodo.due_date)} → ${formatShortDate(shiftDateKey(selectedTodo.due_date, 1))}）`,
       keywords: '期限 延期 延ばす due',

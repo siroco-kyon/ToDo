@@ -500,6 +500,14 @@ button:enabled:not([aria-disabled="true"], [draggable="true"]):active {
   .hakobi-plan-shift { display: none; }
   .hakobi-plan-shift-menu { display: block; }
 }
+/* 一覧の下の「追加」の欄（lib/addBar.ts）。一覧が長くても下まで送らずに足せるよう、その一覧が見えているあいだは
+   スクロールする箱の下の端に留まる。一覧と欄だけを .hakobi-add-area で囲む（見出しも入れると、見出しだけが見えているときに欄が重なる）。
+   後ろの一覧が透けないように、置いた所の地の色を --add-bar-background で渡す */
+.hakobi-add-bar { position: sticky; bottom: 0; z-index: 3; display: flex; flex-direction: column; gap: 6px; margin: 0 -4px; padding: 8px 4px; background: var(--add-bar-background, var(--slate-900)); }
+.hakobi-add-bar[data-loose] { position: static; }
+#hakobi-side-panel { --add-bar-background: var(--c-0b1220); }
+/* Tab で移った行が、留まっている欄の後ろに隠れないように */
+.hakobi-add-area :is(button, input, textarea, select, [tabindex]):not(.hakobi-add-bar *) { scroll-margin-bottom: 4rem; }
 /* 右のパネルで開いているタスクの目印（どのボタンやカードかは lib/taskOpener.ts の openTaskMark が指す） */
 :root {
   --open-task-background: color-mix(in srgb, var(--indigo-500) 8%, var(--slate-900));

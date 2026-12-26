@@ -20,9 +20,13 @@ import { NoteMenu, ProgressNoteThread } from './ProgressNoteThread'
 import { MentionTextarea } from './MentionTextarea'
 import { ON_TRACK_NOTE, ProgressNoteHelpers, cleanProgressNote, withProgressNoteTemplate } from './ProgressNoteHelpers'
 import { TodoChecklist } from './TodoChecklist'
+import { DuePicker } from './DatePresets'
 import { HoldReviewDate } from './HoldReview'
 import { isListTodo } from '../lib/todoList'
 import { autoScrollNearEdge, dropTargetAt, moveIdBy, moveIdTo, scrollParentOf, type DropPosition } from '../lib/reorder'
+import { useSubtaskQueue } from '../hooks/useSubtaskQueue'
+import { FailedAdds } from './FailedAdds'
+import { collapseOnBlur, goToAddBar, revealAboveAddBar } from '../lib/addBar'
 import { copyTextToClipboard } from '../lib/clipboard'
 import { taskLinkFor } from '../lib/urlState'
 import { dataInk, textOnFill } from '../lib/theme'
@@ -110,6 +114,31 @@ const subTaskIconButtonStyle: React.CSSProperties = {
   minHeight: 26,
   padding: '2px 4px',
   borderRadius: 6
+}
+
+/** 進捗の欄から、下の方にある入力欄へ移るボタン */
+const jumpButtonStyle: React.CSSProperties = {
+  padding: '4px 10px',
+  borderRadius: 999,
+  border: '1px solid var(--indigo-700)',
+  background: 'transparent',
+  color: 'var(--indigo-300)',
+  cursor: 'pointer',
+  fontSize: 'var(--font-caption)',
+  fontWeight: 700,
+  whiteSpace: 'nowrap',
+  flexShrink: 0
+}
+
+/** サブタスクの名前・担当・日付。文字のまま押せて、その値を直す欄を開く */
+const subTaskTextButtonStyle: React.CSSProperties = {
+  background: 'none',
+  border: 'none',
+  padding: 0,
+  color: 'inherit',
+  font: 'inherit',
+  textAlign: 'left',
+  cursor: 'pointer'
 }
 
 const fieldErrorStyle: React.CSSProperties = {
@@ -237,6 +266,12 @@ export function TodoDetail({
   const [draggingSubTaskId, setDraggingSubTaskId] = useState<string | null>(null)
   const [subTaskDropTarget, setSubTaskDropTarget] = useState<{ id: string; position: DropPosition } | null>(null)
   const subTaskListRef = useRef<HTMLDivElement>(null)
+  // サブタスクを追加する欄と、その名前の欄（ToDoリストでは、項目を追加する名前の欄）
+  const subTaskBarRef = useRef<HTMLFormElement>(null)
+  const subTaskInputRef = useRef<HTMLTextAreaElement>(null)
+  /** 追加の欄に担当や期限も出しているか。ふだんは名前の1行だけにして、書き始めたら開く */
+  const [subTaskBarOpen, setSubTaskBarOpen] = useState(false)
+  const [addedSubTaskId, setAddedSubTaskId] = useState<string | null>(null)
   const [subscribed, setSubscribed] = useState(false)
   const [subscriptionPending, setSubscriptionPending] = useState(false)
   const subscriptionPendingRef = useRef(false)
@@ -331,6 +366,7 @@ export function TodoDetail({
     if (!titleHeadingRef.current) return
     const target = consumeTaskDetailFocus()
     if (target === 'progressLog') focusProgressLogInput()
+    else if (target === 'add') goToAddBar(subTaskInputRef.current)
     else if (target === 'title') titleHeadingRef.current.focus()
   }
   useEffect(() => {
@@ -406,13 +442,26 @@ export function TodoDetail({
     }))
   ), [])
 
+  const startEdited = useRef(false)
+  const { enqueue, pending, failures, dismissFailure } = useSubtaskQueue(todoId ?? '', (created) => {
+    setSubTasks((previous) => previous.some((item) => item.id === created.id) ? previous : [...previous, created])
+    setAddedSubTaskId(created.id)
+    if (editingRef.current) {
+      const base = createEditableSubTasks([created])[0]
+      subTaskBasesRef.current.set(created.id, base)
+      setEditableSubTasks((previous) => previous.some((item) => item.id === created.id) ? previous : [...previous, base])
+    }
+    setSubTaskAnnouncement(`サブタスク「${created.title}」を追加しました`)
+    if (created.parent_due_date_extended_to) onShowToast(`サブタスクに合わせて親タスクの期限を${created.parent_due_date_extended_to}まで延長しました`)
+  }, onShowToast)
+
   const editFormChanged = (): boolean => Object.keys(buildEditPatch(editBaseRef.current, editData)).length > 0
     || editableSubTasks.some((draft) => {
       const base = subTaskBasesRef.current.get(draft.id)
       return base ? Object.keys(buildEditPatch(base, draft)).length > 0 : false
     })
   const hasUnsavedEdits = (): boolean => Boolean(todo) && ((editing && editFormChanged()) || openDraftsRef.current.size > 0
-    || description.hasUnsaved() || memo.hasUnsaved() || Boolean(newSubTask.title || newSubTask.description)
+    || pending || failures.length > 0 || description.hasUnsaved() || memo.hasUnsaved() || Boolean(newSubTask.title || newSubTask.description)
     // 停止メモは、計測中だけ欄が出る
     || (runningTodoId === todoId && Boolean(stopNote.trim())))
   const hasUnsavedEditsRef = useRef(hasUnsavedEdits)
@@ -781,9 +830,7 @@ export function TodoDetail({
         }}
         onMove={(direction) => handleMoveSubTask(subTask.id, direction)}
       />
-      <div style={{ flex: 1, minWidth: 0 }}>{content}
-        {todo && !editing && <StepButton store={stepStore} todo={todo} sub={subTask.id} childrenList={subTasks} viewer={currentUser?.id} />}
-      </div>
+      <div style={{ flex: 1, minWidth: 0 }}>{content}</div>
     </div>
   )
 
@@ -870,69 +917,41 @@ export function TodoDetail({
     }
   }
 
-  // Enter のすぐ後に次の名前を打っても前の名前とつながらないよう、送る前に入力欄を空にし、
-  // 保存中に押された分は順番待ちにして1件ずつ追加する
-  const subTaskQueueRef = useRef<Array<{ todoId: string; input: CreateSubTaskInput }>>([])
-  const subTaskAddingRef = useRef(false)
-  const handleAddSubTask = async (event: React.FormEvent): Promise<void> => {
+  const handleAddSubTask = (event: React.FormEvent): void => {
     event.preventDefault()
     if (!todo || savingRef.current) return
 
     const titles = newSubTask.title.split(/\r?\n/).map((value) => value.trim()).filter(Boolean)
     if (titles.length === 0) return
-    if (newSubTask.start_date && newSubTask.due_date && newSubTask.start_date > newSubTask.due_date) {
-      onShowToast('サブタスクの日付が不正です', 'error')
-      return
-    }
-
-    for (const title of titles) {
-      subTaskQueueRef.current.push({
-        todoId: todo.id,
-        input: {
-          title,
-          description: newSubTask.description?.trim() ?? '',
-          assignee_id: users.length > 0 ? newSubTask.assignee_id ?? null : null,
-          start_date: newSubTask.start_date ?? null,
-          due_date: newSubTask.due_date ?? null,
-          progress: clampProgress(newSubTask.progress ?? 0)
-        }
-      })
-    }
-    setNewSubTask((previous) => ({ ...previous, title: '' }))
-    if (subTaskAddingRef.current) return
-
-    subTaskAddingRef.current = true
-    const createdItems: SubTask[] = []
-    try {
-      while (subTaskQueueRef.current.length > 0) {
-        const next = subTaskQueueRef.current[0]
-        const created = await window.api.subtaskCreate(next.todoId, next.input)
-        subTaskQueueRef.current.shift()
-        createdItems.push(created)
-        setSubTasks((previous) => previous.some((item) => item.id === created.id) ? previous : [...previous, created])
-        if (editingRef.current) {
-          const base = createEditableSubTasks([created])[0]
-          subTaskBasesRef.current.set(created.id, base)
-          setEditableSubTasks((previous) => previous.some((item) => item.id === created.id) ? previous : [...previous, base])
-        }
+    const dueDate = newSubTask.due_date ?? null
+    let startDate = newSubTask.start_date ?? null
+    if (startDate && dueDate && startDate > dueDate) {
+      if (startEdited.current || showSubTaskDetails) {
+        onShowToast('サブタスクの開始日は期限以前にしてください', 'error')
+        return
       }
-    } catch (error) {
-      // 追加できなかった分は入力欄へ戻し、そのまま再試行できるようにする
-      const failedTitles = subTaskQueueRef.current.map((item) => item.input.title)
-      subTaskQueueRef.current = []
-      setNewSubTask((previous) => ({ ...previous, title: [...failedTitles, previous.title].filter((value) => value.trim()).join('\n') }))
-      onShowToast(`${createdItems.length}件は追加済みです。残りを再試行できます: ${error instanceof Error ? error.message : '追加できませんでした'}`, 'error')
-      return
-    } finally {
-      subTaskAddingRef.current = false
+      // 開始日は初めの値（今日）のままで、欄も出していない。過ぎた日を期限にしたときは、開始日も同じ日にする
+      startDate = dueDate
     }
-    // 名前の欄は、保存中に打ち始めた次の名前を消さないようそのまま残す
-    setNewSubTask((previous) => ({ title: previous.title, description: '', assignee_id: previous.assignee_id ?? null, start_date: toDateKey(new Date()), due_date: null, progress: 0 }))
-    // 入力欄にフォーカスを残したまま続けて足せるので、知らせは出さず読み上げだけで伝える（一覧には増えた行が見える）
-    setSubTaskAnnouncement(createdItems.length === 1 ? `サブタスク「${createdItems[0].title}」を追加しました` : `サブタスクを${createdItems.length}件追加しました`)
-    const extendedTo = createdItems.map((item) => item.parent_due_date_extended_to).filter(Boolean).sort().at(-1)
-    if (extendedTo) onShowToast(`サブタスクに合わせて親タスクの期限を${extendedTo}まで延長しました`)
+
+    enqueue(titles.map((title) => ({
+      title,
+      description: newSubTask.description?.trim() ?? '',
+      assignee_id: users.length > 0 ? newSubTask.assignee_id ?? null : null,
+      start_date: startDate,
+      due_date: dueDate,
+      progress: clampProgress(newSubTask.progress ?? 0)
+    })))
+    startEdited.current = false
+    setNewSubTask({ title: '', assignee_id: newSubTask.assignee_id, start_date: toDateKey(new Date()) })
+    subTaskInputRef.current?.focus({ preventScroll: true })
   }
+
+  // 続けて足しているあいだは、足した行を追加の欄のすぐ上に見せる
+  useEffect(() => {
+    if (!addedSubTaskId || !subTaskBarRef.current?.contains(document.activeElement)) return
+    revealAboveAddBar(subTaskListRef.current?.querySelector(`[data-subtask-row="${CSS.escape(addedSubTaskId)}"]`), subTaskBarRef.current)
+  }, [addedSubTaskId])
 
   const handleCreateDependency = async (): Promise<void> => {
     if (!todoId || !dependencyDraft.relatedTodoId) {
@@ -1176,6 +1195,7 @@ export function TodoDetail({
             <TodoChecklist
               stepStore={stepStore}
               viewer={currentUser?.id}
+              addInputRef={subTaskInputRef}
               todo={todo}
               items={subTasks}
               users={users}
@@ -1355,20 +1375,17 @@ export function TodoDetail({
     <>
           {!editing && !listMode && (
             <div style={{ background: 'var(--slate-800)', borderRadius: 10, padding: '12px 16px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 2 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '4px 8px', marginBottom: 2 }}>
                 <span style={{ fontSize: 'var(--font-control)', color: 'var(--slate-400)' }}>
                   進捗{' '}
-                  {todo.status !== 'done' && <span style={{ color: 'var(--text-subtle)', fontSize: 'var(--font-caption)' }}>バーをドラッグ（←→キーでも可）。100%で完了になります</span>}
+                  {todo.status !== 'done' && <span style={{ color: 'var(--text-subtle)', fontSize: 'var(--font-caption)' }}>100%で完了になります</span>}
                 </span>
                 {!isArchived && (
-                  <button
-                    type="button"
-                    onClick={focusProgressLogInput}
-                    title="下の進捗ログの入力欄へ移ります（Ctrl+Enter で投稿）"
-                    style={{ padding: '4px 10px', borderRadius: 999, border: '1px solid var(--indigo-700)', background: 'transparent', color: 'var(--indigo-300)', cursor: 'pointer', fontSize: 'var(--font-caption)', fontWeight: 700, whiteSpace: 'nowrap', flexShrink: 0 }}
-                  >
-                    ✎ 進捗ログを書く
-                  </button>
+                  // 下の方にある入力欄へ、ここから移れるようにする
+                  <span style={{ display: 'flex', gap: 6 }}>
+                    <button type="button" onClick={focusProgressLogInput} title="下の進捗ログの入力欄へ移ります（Ctrl+Enter で投稿）" style={jumpButtonStyle}>✎ 進捗ログを書く</button>
+                    <button type="button" onClick={() => goToAddBar(subTaskInputRef.current)} title="サブタスクを追加する欄へ移ります" style={jumpButtonStyle}>＋ サブタスク</button>
+                  </span>
                 )}
               </div>
               {todo.status === 'done' ? (
@@ -1531,6 +1548,7 @@ export function TodoDetail({
             <StepButton store={stepStore} todo={todo} childrenList={subTasks} viewer={currentUser?.id} />
             <h3 style={sectionTitleStyle}>サブタスク {subTasks.length > 0 && `(${doneCount}/${subTasks.length})`}</h3>
             <div role="status" style={visuallyHiddenStyle}>{subTaskAnnouncement}</div>
+            <div className="hakobi-add-area">
             <div
               ref={subTaskListRef}
               onDragOver={handleSubTaskListDragOver}
@@ -1538,7 +1556,7 @@ export function TodoDetail({
                 if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setSubTaskDropTarget(null)
               }}
               onDrop={handleSubTaskListDrop}
-              style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 8 }}
+              style={{ display: 'flex', flexDirection: 'column', gap: 6 }}
             >
               {editing
                 ? editableSubTasks.map((subTask) => renderSubTaskRow(subTask, (
@@ -1553,6 +1571,7 @@ export function TodoDetail({
                       <ReadonlySubTaskItem
                         subTask={subTask}
                         users={users}
+                        steps={<StepButton store={stepStore} todo={todo} sub={subTask.id} childrenList={subTasks} viewer={currentUser?.id} compact />}
                         onToggle={() => {
                           // チェックを外したときは、チェックする前の進捗に戻す（覚えていないときは、これまでどおり 99%）
                           const nextDone = !subTask.done
@@ -1573,25 +1592,49 @@ export function TodoDetail({
                       />
                 )))}
             </div>
-            <form onSubmit={(event) => void handleAddSubTask(event)} style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: 10, borderRadius: 10, border: '1px dashed var(--slate-700)' }}>
+            {/* 一覧が長くても下まで送らずに足せるよう、この欄は画面の下の端に留まる。担当や期限の欄は、書き始めたら開く。
+                並べ替えのドラッグ中は留めるのをやめ、後ろの行へも落とせるようにする */}
+            <form
+              ref={subTaskBarRef}
+              aria-busy={pending}
+              className="hakobi-add-bar"
+              data-loose={draggingSubTaskId ? '' : undefined}
+              onSubmit={handleAddSubTask}
+              onFocus={() => setSubTaskBarOpen(true)}
+              onBlur={(event) => collapseOnBlur(event, () => setSubTaskBarOpen(false))}
+            >
+              <FailedAdds failures={failures} onDismiss={dismissFailure} onRestore={(input) => {
+                if (newSubTask.title || newSubTask.description || newSubTask.due_date || startEdited.current || newSubTask.progress) {
+                  onShowToast('先に入力中のサブタスクを追加するか、欄を空にしてください', 'error')
+                  return false
+                }
+                setNewSubTask(input)
+                startEdited.current = input.start_date !== toDateKey(new Date())
+                setShowSubTaskDetails(true)
+                subTaskInputRef.current?.focus({ preventScroll: true })
+                return true
+              }} />
               <div style={{ display: 'flex', gap: 6, alignItems: 'flex-start' }}>
                 <textarea
+                  ref={subTaskInputRef}
                   value={newSubTask.title}
                   onChange={(event) => setNewSubTask((previous) => ({ ...previous, title: event.target.value }))}
                   onKeyDown={(event) => {
                     // Enter で追加、Shift+Enter で改行（複数行は1行ずつ追加）。日本語変換の確定の Enter では追加しない
-                    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
                       event.preventDefault()
-                      void handleAddSubTask(event)
+                      if (!event.repeat) handleAddSubTask(event)
                     }
                   }}
                   aria-label="追加するサブタスク名"
-                  placeholder="＋ サブタスクを追加（Enterで追加・Shift+Enterで改行）"
-                  rows={newSubTask.title.includes('\n') ? Math.min(6, newSubTask.title.split('\n').length + 1) : 1}
+                  title="Enterで追加・Shift+Enterで改行（複数行は1行ずつ追加します）"
+                  placeholder="＋ サブタスクを追加"
+                  rows={subTaskBarOpen && newSubTask.title.includes('\n') ? Math.min(6, newSubTask.title.split('\n').length + 1) : 1}
                   style={{ ...inputStyle, fontSize: 'var(--font-note)', padding: '7px 9px', resize: 'vertical', flex: 1 }}
                 />
-                <button type="submit" disabled={!newSubTask.title.trim()} style={buttonStyle(newSubTask.title.trim() ? 'var(--blue-600)' : 'var(--slate-800)', newSubTask.title.trim() ? 'var(--on-fill-white)' : 'var(--slate-500)')}>追加</button>
+                {subTaskBarOpen && <button type="submit" disabled={!newSubTask.title.trim()} style={buttonStyle(newSubTask.title.trim() ? 'var(--blue-600)' : 'var(--slate-800)', newSubTask.title.trim() ? 'var(--on-fill-white)' : 'var(--slate-500)')}>追加</button>}
               </div>
+              {subTaskBarOpen && (
               <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>
                 {users.length > 0 && (
                   <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
@@ -1609,17 +1652,15 @@ export function TodoDetail({
                     </select>
                   </label>
                 )}
-                <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                  期限
-                  <input type="date" value={newSubTask.due_date ?? ''} onChange={(event) => setNewSubTask((previous) => ({ ...previous, due_date: event.target.value || null }))} aria-label="追加するサブタスクの期限" style={{ ...inputStyle, width: 'auto', fontSize: 'var(--font-control)', padding: '3px 6px' }} />
-                </label>
+                <DuePicker value={newSubTask.due_date ?? ''} onChange={(value) => setNewSubTask((previous) => ({ ...previous, due_date: value || null }))} label="追加するサブタスクの期限" />
                 <button type="button" onClick={() => setShowSubTaskDetails((previous) => !previous)} aria-expanded={showSubTaskDetails} style={{ background: 'none', border: 'none', padding: 0, color: 'var(--blue-300)', cursor: 'pointer', fontSize: 'var(--font-caption)', fontWeight: 700 }}>
                   {showSubTaskDetails ? '▾ 閉じる' : '▸ 開始日・メモ・進捗'}
                 </button>
               </div>
-              {showSubTaskDetails && (
+              )}
+              {subTaskBarOpen && showSubTaskDetails && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  <label style={labelStyle}>開始日<input type="date" value={newSubTask.start_date ?? ''} onChange={(event) => setNewSubTask((previous) => ({ ...previous, start_date: event.target.value || null }))} style={{ ...inputStyle, fontSize: 'var(--font-control)', padding: '6px 8px' }} /></label>
+                  <label style={labelStyle}>開始日<input type="date" value={newSubTask.start_date ?? ''} onChange={(event) => { startEdited.current = event.target.value !== toDateKey(new Date()); setNewSubTask((previous) => ({ ...previous, start_date: event.target.value || null })) }} style={{ ...inputStyle, fontSize: 'var(--font-control)', padding: '6px 8px' }} /></label>
                   <textarea value={newSubTask.description ?? ''} onChange={(event) => setNewSubTask((previous) => ({ ...previous, description: event.target.value }))} placeholder="メモ..." aria-label="追加するサブタスクのメモ" rows={2} style={{ ...inputStyle, fontSize: 'var(--font-control)', padding: '6px 8px', resize: 'vertical', minHeight: 56 }} />
                   <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>
                     <span>進捗 {clampProgress(newSubTask.progress ?? 0)}%</span>
@@ -1636,6 +1677,7 @@ export function TodoDetail({
                 </div>
               )}
             </form>
+            </div>
           </fieldset>
           )}
     </>
@@ -1826,7 +1868,8 @@ export function TodoDetail({
         </div>
       </div>
 
-      <div ref={detailBodyRef} style={{ flex: 1, overflowY: 'auto', padding: '12px 20px 20px', display: 'flex', flexDirection: 'column', gap: 16 }}>
+      {/* 下の余白は箱に付けず、最後の空の要素で取る（箱に付けると、下の端に留める追加の欄が余白の分だけ浮き、すき間から一覧が見える） */}
+      <div ref={detailBodyRef} style={{ flex: 1, overflowY: 'auto', padding: '12px 20px 0', display: 'flex', flexDirection: 'column', gap: 16 }}>
       {!editing && todo.status === 'on_hold' && (
         <HoldReviewDate todo={todo} currentUserId={currentUser?.id ?? (users.length ? undefined : null)} />
       )}
@@ -1839,40 +1882,28 @@ export function TodoDetail({
         </div>
       )}
       {sectionLoadError && <div role="alert" style={{ padding: 10, borderRadius: 8, border: '1px solid var(--red-500)', background: 'var(--red-950)', color: 'var(--red-200)', fontSize: 'var(--font-control)' }}>{sectionLoadError}<button onClick={() => { setSectionLoadError(null); void Promise.all([loadWorkLogs(todo.id), loadSubTasks(todo.id), loadDependencies(todo.id), loadProgressNotes(todo.id)]) }} style={{ marginLeft: 10, padding: '4px 8px', borderRadius: 6, border: '1px solid var(--red-500)', background: 'var(--red-900)', color: 'var(--white)' }}>再試行</button></div>}
-      {twoColumns ? (
-        <div data-detail-columns="2" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(18.75rem, 22.5rem)', gap: 20, alignItems: 'start' }}>
-          <div style={detailColumnStyle}>
-            {checklistSection}
-            {descriptionSection}
-            {memoSection}
-            {subTaskSection}
-            {progressLogSection}
-          </div>
-          <div style={detailColumnStyle}>
-            {quickPropsSection}
-            {timerSection}
-            {progressSection}
-            {dependencySection}
-            {workLogSection}
-            {historySection}
-          </div>
-        </div>
-      ) : (
-        <>
-          {quickPropsSection}
+      <div data-detail-columns={twoColumns ? '2' : undefined} style={twoColumns ? { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(18.75rem, 22.5rem)', gap: 20, alignItems: 'start' } : { display: 'contents' }}>
+        <div style={twoColumns ? detailColumnStyle : { display: 'contents' }}>
+          {!twoColumns && quickPropsSection}
           {checklistSection}
-          {timerSection}
+          {!twoColumns && timerSection}
           {editSection}
-          {progressSection}
+          {!twoColumns && progressSection}
           {descriptionSection}
           {memoSection}
           {subTaskSection}
           {progressLogSection}
+        </div>
+        <div style={twoColumns ? detailColumnStyle : { display: 'contents' }}>
+          {twoColumns && quickPropsSection}
+          {twoColumns && timerSection}
+          {twoColumns && progressSection}
           {dependencySection}
           {workLogSection}
           {historySection}
-        </>
-      )}
+        </div>
+      </div>
+      <div aria-hidden="true" style={{ height: 4, flexShrink: 0 }} />
     </div>
     </div>
     </DraftGuardContext.Provider>
@@ -2151,6 +2182,7 @@ function SubTaskAssigneeSelect({ users, value, onChange, disabled = false }: { u
       disabled={disabled}
       onChange={(event) => onChange(event.target.value || null)}
       aria-label="サブタスクの担当"
+      data-field="assignee"
       style={{ ...inputStyle, fontSize: 'var(--font-control)', padding: '6px 8px' }}
     >
       <option value="">担当なし</option>
@@ -2207,24 +2239,40 @@ interface SubTaskDraft {
 
 // 閲覧モードでもサブタスク単体をその場で編集できる項目。
 // ✎ でフォームに切り替わり、保存するとそのサブタスクだけ即時更新される。
-function ReadonlySubTaskItem({ subTask, users, onToggle, onSave, onDelete, onShowToast }: {
+function ReadonlySubTaskItem({ subTask, users, steps, onToggle, onSave, onDelete, onShowToast }: {
   subTask: SubTask
   users: PublicUser[]
+  /** チェックリスト（☑）の印。まだ手順がないときは、行にマウスを乗せると出る */
+  steps: React.ReactNode
   onToggle: () => void
   onSave: (data: UpdateSubTaskInput) => Promise<void>
   onDelete: () => void
   onShowToast: (message: string, type?: 'success' | 'error') => void
 }): React.JSX.Element {
-  const [editing, setEditing] = useState(false)
+  // 開いている編集の欄と、初めにフォーカスする所（押した所の値をすぐ直せるように）
+  const [editing, setEditing] = useState<false | 'title' | 'assignee' | 'due'>(false)
   const [draft, setDraft] = useState<SubTaskDraft>({ title: '', description: '', assignee_id: null, start_date: null, due_date: null, progress: 0 })
   const [saving, setSaving] = useState(false)
   const savingRef = useRef(false)
   const baseRef = useRef<SubTaskDraft>({ title: '', description: '', assignee_id: null, start_date: null, due_date: null, progress: 0 })
   const [saveError, setSaveError] = useState('')
-  useDraftGuard(editing && Object.keys(buildEditPatch(baseRef.current, draft)).length > 0)
+  const changed = editing !== false && Object.keys(buildEditPatch(baseRef.current, draft)).length > 0
+  useDraftGuard(changed)
+  const editorRef = useRef<HTMLFieldSetElement>(null)
+  const titleRef = useRef<HTMLButtonElement>(null)
+  // 開いたら押した所の欄へ、閉じたら名前へフォーカスを移す
+  const wasEditingRef = useRef(false)
+  useEffect(() => {
+    if (editing) {
+      const field = editorRef.current?.querySelector<HTMLElement>(`[data-field="${editing}"]`)
+      field?.focus()
+      if (editing === 'due' && field instanceof HTMLInputElement) try { field.showPicker() } catch { /* 開けないときは、欄から選ぶ */ }
+    } else if (wasEditingRef.current) titleRef.current?.focus()
+    wasEditingRef.current = editing !== false
+  }, [editing])
   const progress = clampProgress(Boolean(subTask.done) ? 100 : subTask.progress ?? 0)
 
-  const startEditing = (): void => {
+  const startEditing = (field: 'title' | 'assignee' | 'due' = 'title'): void => {
     const original = {
       title: subTask.title,
       description: subTask.description ?? '',
@@ -2236,7 +2284,26 @@ function ReadonlySubTaskItem({ subTask, users, onToggle, onSave, onDelete, onSho
     baseRef.current = original
     setDraft(original)
     setSaveError('')
-    setEditing(true)
+    setEditing(field)
+  }
+
+  // Ctrl+Enter（1行の欄では Enter）で保存、Esc でやめる
+  const handleEditorKeyDown = (event: React.KeyboardEvent<HTMLElement>): void => {
+    if (event.nativeEvent.isComposing) return
+    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey || event.target instanceof HTMLInputElement)) {
+      event.preventDefault()
+      event.stopPropagation()
+      void handleSave()
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      void (async () => {
+        if (savingRef.current) return
+        if (changed && !(await confirmAction('未保存の変更があります。編集をやめますか？\n入力した変更は消えます。', { confirmLabel: '変更を捨てる', cancelLabel: '編集を続ける', danger: true }))) return
+        setEditing(false)
+      })()
+    }
   }
 
   const handleSave = async (): Promise<void> => {
@@ -2285,21 +2352,21 @@ function ReadonlySubTaskItem({ subTask, users, onToggle, onSave, onDelete, onSho
 
   if (editing) {
     return (
-      <fieldset disabled={saving} style={{ margin: 0, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 6, padding: '8px 10px', borderRadius: 8, background: 'var(--slate-800)', border: '1px solid var(--indigo-500)' }}>
+      <fieldset ref={editorRef} disabled={saving} onKeyDown={handleEditorKeyDown} style={{ margin: 0, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 6, padding: '8px 10px', borderRadius: 8, background: 'var(--slate-800)', border: '1px solid var(--indigo-500)' }}>
         {saveError && <div role="alert" style={{ color: 'var(--red-200)', fontSize: 'var(--font-control)' }}>{saveError}</div>}
         <input
+          data-field="title"
           value={draft.title}
           onChange={(event) => setDraft((previous) => ({ ...previous, title: event.target.value }))}
-          onKeyDown={(event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); void handleSave() } }}
           placeholder="サブタスク名"
-          autoFocus
+          aria-label="サブタスク名"
           style={{ ...inputStyle, fontSize: 'var(--font-note)', padding: '6px 8px' }}
         />
         <textarea value={draft.description} onChange={(event) => setDraft((previous) => ({ ...previous, description: event.target.value }))} placeholder="メモ..." rows={2} style={{ ...inputStyle, fontSize: 'var(--font-control)', padding: '6px 8px', resize: 'vertical', minHeight: 56 }} />
         {users.length > 0 && <SubTaskAssigneeSelect users={users} value={draft.assignee_id} onChange={(assigneeId) => setDraft((previous) => ({ ...previous, assignee_id: assigneeId }))} />}
         <div style={dateRowStyle}>
           <label style={{ ...labelStyle, marginBottom: 0 }}>開始日<input type="date" value={draft.start_date ?? ''} onChange={(event) => setDraft((previous) => ({ ...previous, start_date: event.target.value || null }))} style={{ ...inputStyle, fontSize: 'var(--font-control)', padding: '6px 8px' }} /></label>
-          <label style={{ ...labelStyle, marginBottom: 0 }}>期限<input type="date" value={draft.due_date ?? ''} onChange={(event) => setDraft((previous) => ({ ...previous, due_date: event.target.value || null }))} style={{ ...inputStyle, fontSize: 'var(--font-control)', padding: '6px 8px' }} /></label>
+          <label style={{ ...labelStyle, marginBottom: 0 }}>期限<input data-field="due" type="date" value={draft.due_date ?? ''} onChange={(event) => setDraft((previous) => ({ ...previous, due_date: event.target.value || null }))} style={{ ...inputStyle, fontSize: 'var(--font-control)', padding: '6px 8px' }} /></label>
         </div>
         <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>
           <span>進捗 {draft.progress}%</span>
@@ -2321,43 +2388,51 @@ function ReadonlySubTaskItem({ subTask, users, onToggle, onSave, onDelete, onSho
     )
   }
 
+  const done = Boolean(subTask.done)
+  const dates = [subTask.start_date ? formatShortDate(subTask.start_date) : '', subTask.due_date ? `期限 ${formatShortDate(subTask.due_date)}` : ''].filter(Boolean).join(' → ')
   return (
-    <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, padding: '6px 8px', borderRadius: 6, background: 'var(--slate-800)' }}>
-      {/* 見た目の四角は 16px のまま、押せる範囲を 26px に広げる */}
-      <button
-        onClick={onToggle}
-        title={subTask.done ? '未完了に戻す' : '完了にする'}
-        aria-label={subTask.done ? `${subTask.title}を未完了に戻す` : `${subTask.title}を完了にする`}
-        style={{ width: 26, height: 26, margin: '-3px -5px -5px', flexShrink: 0, border: 'none', background: 'transparent', cursor: 'pointer', padding: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-      >
-        <span aria-hidden="true" style={{ width: 16, height: 16, borderRadius: 3, boxSizing: 'border-box', border: `2px solid ${subTask.done ? 'var(--green-400)' : 'var(--slate-600)'}`, background: subTask.done ? 'var(--green-400)' : 'transparent' }} />
-      </button>
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ fontSize: 'var(--font-control)', color: subTask.done ? 'var(--slate-600)' : 'var(--slate-300)', textDecoration: subTask.done ? 'line-through' : 'none', wordBreak: 'break-word' }}>{subTask.title}</div>
-        {(assigneeName || subTask.start_date || subTask.due_date) && (
-          <div style={{ marginTop: 4, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>
-            {assigneeName && <AssigneeChip name={assigneeName} color={subTask.assignee_color ?? null} fontSize={0.66} />}
-            {(subTask.start_date || subTask.due_date) && (
-              <span style={{ color: subTask.done ? 'var(--slate-400)' : getDueDateColor(subTask.due_date) || 'var(--slate-400)' }}>
-                {subTask.start_date ? formatShortDate(subTask.start_date) : ''}{subTask.start_date && subTask.due_date ? ' → ' : ''}{subTask.due_date ? `期限 ${formatShortDate(subTask.due_date)}` : ''}
-              </span>
-            )}
-          </div>
-        )}
-        {subTask.description && <div style={{ marginTop: 2, fontSize: 'var(--font-control)', color: subTask.done ? 'var(--slate-700)' : 'var(--text-subtle)', whiteSpace: 'pre-wrap' }}><LinkedText text={subTask.description} /></div>}
-        <div style={{ marginTop: 2 }}>
-          <ProgressSlider
-            value={progress}
-            height={6}
-            valueMinWidth={34}
-            disabled={saving}
-            label={`${subTask.title}の進捗率`}
-            onCommit={handleProgressCommit}
-          />
-        </div>
+    <div style={{ padding: '4px 8px', borderRadius: 6, background: 'var(--slate-800)' }}>
+      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+        {/* 見た目の四角は 16px のまま、押せる範囲を 26px に広げる */}
+        <button
+          onClick={onToggle}
+          title={done ? '未完了に戻す' : '完了にする'}
+          aria-label={done ? `${subTask.title}を未完了に戻す` : `${subTask.title}を完了にする`}
+          style={{ width: 26, height: 26, margin: '0 -5px', flexShrink: 0, border: 'none', background: 'transparent', cursor: 'pointer', padding: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+        >
+          <span aria-hidden="true" style={{ width: 16, height: 16, borderRadius: 3, boxSizing: 'border-box', border: `2px solid ${done ? 'var(--green-400)' : 'var(--slate-600)'}`, background: done ? 'var(--green-400)' : 'transparent' }} />
+        </button>
+        <button ref={titleRef} type="button" onClick={() => startEditing()} title="押すと編集できます" style={{ ...subTaskTextButtonStyle, flex: 1, minWidth: 0, padding: '3px 0', fontSize: 'var(--font-control)', lineHeight: 1.5, color: done ? 'var(--slate-500)' : 'var(--slate-200)', textDecoration: done ? 'line-through' : 'none', overflowWrap: 'anywhere' }}>{subTask.title}</button>
+        {steps}
+        <button onClick={() => startEditing()} title="編集" aria-label={`${subTask.title}を編集`} style={subTaskIconButtonStyle}>✎</button>
+        <button onClick={onDelete} title="サブタスクを削除" aria-label={`${subTask.title}を削除`} style={subTaskIconButtonStyle}>削除</button>
       </div>
-      <button onClick={startEditing} title="編集" aria-label={`${subTask.title}を編集`} style={subTaskIconButtonStyle}>✎</button>
-      <button onClick={onDelete} title="サブタスクを削除" aria-label={`${subTask.title}を削除`} style={subTaskIconButtonStyle}>削除</button>
+      {/* 担当・日付・進捗は1段に並べる（狭いパネルでは進捗のバーだけ下へ折り返す）。終えたものはバーを出さない */}
+      {(assigneeName || dates || !done) && (
+        <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '2px 10px', paddingLeft: 24, fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>
+          {assigneeName && (
+            <button type="button" onClick={() => startEditing('assignee')} title={`担当: ${assigneeName}（押すと変えられます）`} style={subTaskTextButtonStyle}>
+              <AssigneeChip name={assigneeName} color={subTask.assignee_color ?? null} fontSize={0.66} />
+            </button>
+          )}
+          {dates && (
+            <button type="button" onClick={() => startEditing('due')} title="押すと期限を変えられます" style={{ ...subTaskTextButtonStyle, color: done ? 'var(--slate-400)' : getDueDateColor(subTask.due_date) || 'var(--slate-400)' }}>{dates}</button>
+          )}
+          {!done && (
+            <div style={{ flex: '1 1 100px', minWidth: 0, display: 'flex' }}>
+              <ProgressSlider
+                value={progress}
+                height={6}
+                valueMinWidth={34}
+                disabled={saving}
+                label={`${subTask.title}の進捗率`}
+                onCommit={handleProgressCommit}
+              />
+            </div>
+          )}
+        </div>
+      )}
+      {subTask.description && <div style={{ padding: '2px 0 2px 24px', fontSize: 'var(--font-control)', color: done ? 'var(--slate-500)' : 'var(--text-subtle)', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}><LinkedText text={subTask.description} /></div>}
     </div>
   )
 }
