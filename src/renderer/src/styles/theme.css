@@ -21,6 +21,19 @@ input[type="date"], input[type="time"], input[type="datetime-local"] { color-sch
 input[type="date"]:user-invalid { border-color: var(--red-500) !important; }
 input[type="date"]:user-invalid:focus-visible { outline-color: var(--red-500) !important; }
 
+/* 長文は折り返した行まで広げ、画面を占めすぎるときだけ欄の中で送る */
+@supports (field-sizing: content) {
+  textarea[data-writing] {
+    field-sizing: content;
+    min-height: calc(1lh + 20px);
+    max-height: min(40vh, 22rem);
+    min-width: 0;
+    box-sizing: border-box;
+  }
+  textarea[data-writing][rows="2"] { min-height: calc(2lh + 16px); }
+  textarea[data-writing][rows="3"] { min-height: calc(3lh + 16px); }
+}
+
 /* ガント列幅の操作範囲は広く保ち、見出しに重ならない細い線だけを描く。 */
 .hakobi-column-resize {
   position: absolute;

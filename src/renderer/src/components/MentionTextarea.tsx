@@ -25,7 +25,7 @@ interface MentionQuery {
 const MAX_CANDIDATES = 6
 
 function findMentionQuery(value: string, caret: number): MentionQuery | null {
-  const before = value.slice(0, caret)
+  const before = value.slice(0, caret).replace(/＠/g, '@')
   const match = new RegExp(`${MENTION_BEFORE}@([^\\s@]*)$`, 'u').exec(before)
   if (!match) return null
   return { start: caret - match[1].length - 1, query: match[1] }
@@ -36,13 +36,14 @@ function findMentionQuery(value: string, caret: number): MentionQuery | null {
  */
 export function unresolvedMentions(body: string, users: PublicUser[]): string[] {
   const active = users.filter((user) => user.is_active === 1)
+  const normalized = body.replace(/＠/g, '@')
   const found: string[] = []
   const pattern = new RegExp(`${MENTION_BEFORE}@([^\\s@、。,，]+)`, 'gu')
-  for (const match of body.matchAll(pattern)) {
+  for (const match of normalized.matchAll(pattern)) {
     const word = match[1]
     // その「@」から始まる部分だけを見て、誰かへのメンションになっているかを確かめる
     const from = (match.index ?? 0) + match[0].indexOf('@')
-    const rest = body.slice(from)
+    const rest = normalized.slice(from)
     if (!active.some((user) => mentionsUser(rest.slice(0, user.display_name.length + user.username.length + 16), user) && (rest.startsWith(`@${user.display_name}`) || rest.toLowerCase().startsWith(`@${user.username.toLowerCase()}`)))) {
       if (!found.includes(word)) found.push(word)
     }
@@ -78,12 +79,12 @@ export const MentionTextarea = forwardRef<HTMLTextAreaElement, Props>(function M
   }, [mention, users])
 
   // 投稿して本文が空になったときは、候補も閉じる
-  const open = mention !== null && mention.start < value.length && candidates.length > 0
+  const open = !rest.readOnly && !rest.disabled && mention !== null && mention.start < value.length && candidates.length > 0
   // 誰にも当てはまらない「@〜」（入力中の「@」の直後は除く）
   const unresolved = useMemo(() => (users.length > 0 ? unresolvedMentions(value, users) : []), [users, value])
 
   const refreshMention = (element: HTMLTextAreaElement): void => {
-    if (users.length === 0) return
+    if (users.length === 0 || element.readOnly) return
     const next = findMentionQuery(element.value, element.selectionStart ?? element.value.length)
     setMention(next)
     if (next?.query !== mention?.query) setActiveIndex(0)
@@ -91,7 +92,7 @@ export const MentionTextarea = forwardRef<HTMLTextAreaElement, Props>(function M
 
   const insert = (user: PublicUser): void => {
     const element = textareaRef.current
-    if (!element || !mention) return
+    if (!element || !mention || element.readOnly || element.disabled) return
     const caret = element.selectionStart ?? value.length
     // 後ろがすでに空白なら空白を足さない（「@佐藤 美咲  確認」と2つ並んでいた）
     const after = value.slice(caret)
@@ -135,6 +136,7 @@ export const MentionTextarea = forwardRef<HTMLTextAreaElement, Props>(function M
     <span style={{ position: 'relative', display: 'block', width: style?.width ?? '100%', flex: style?.flex, minWidth: 0 }}>
       <textarea
         {...rest}
+        data-writing=""
         ref={textareaRef}
         value={value}
         onChange={(event) => {

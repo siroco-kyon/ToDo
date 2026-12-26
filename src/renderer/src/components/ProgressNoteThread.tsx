@@ -5,7 +5,8 @@ import { ReactionBar, countReactions } from './LikeButton'
 import { MentionTextarea } from './MentionTextarea'
 import type { ProgressNote, ProgressNoteComment, PublicUser } from '../types'
 import { dataInk } from '../lib/theme'
-import { useDraftGuard } from '../hooks/useDraftGuard'
+import { changeReplyDraft, replyDraftKey, replyStorageKey, useStoredDrafts } from '../hooks/useStoredDrafts'
+import { ProgressEditor } from './ProgressEditor'
 
 // 進捗ログ1件を、返信スレッドまで省略せずに表示するカード（報告タブ・概要で共通）。
 // 操作用のコールバックを渡したときだけ、いいね・返信・要相談・編集・削除ができる。渡さなければ表示専用。
@@ -13,6 +14,7 @@ import { useDraftGuard } from '../hooks/useDraftGuard'
 const MAX_INDENT_DEPTH = 3
 
 interface Props {
+  userId?: string | null
   note: ProgressNote
   /** true のときタスク名を見出しに出す（タスク横断の一覧で使う） */
   showTask?: boolean
@@ -48,41 +50,48 @@ function getAuthorName(authorName: string | null): string {
 
 /** 返信の入力欄。Ctrl+Enter で送信、Esc で閉じる */
 function ReplyComposer({
-  placeholder,
+  userId, draftKey, placeholder,
   users,
   onSubmit,
   onCancel
 }: {
+  userId: string | null
+  draftKey: string
   placeholder: string
   users: PublicUser[]
   onSubmit: (body: string) => Promise<boolean>
   onCancel: () => void
 }): React.JSX.Element {
-  const [draft, setDraft] = useState('')
+  const [drafts, setDrafts] = useStoredDrafts(replyStorageKey(userId))
+  const draft = drafts[draftKey] ?? ''
   const [sending, setSending] = useState(false)
+  const pending = useRef(false)
   const canSend = !sending && draft.trim().length > 0
-  useDraftGuard(draft.trim().length > 0)
-
   const send = async (): Promise<void> => {
-    if (!canSend) return
+    if (!canSend || pending.current) return
+    pending.current = true
     setSending(true)
-    const ok = await onSubmit(draft)
-    setSending(false)
-    if (ok) setDraft('')
+    try {
+      if (await onSubmit(draft)) setDrafts((previous) => changeReplyDraft(previous, draftKey, '', draft))
+    } finally {
+      pending.current = false
+      setSending(false)
+    }
   }
 
   return (
     <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 6 }}>
       <MentionTextarea
         value={draft}
-        onValueChange={setDraft}
+        readOnly={sending}
+        onValueChange={(value) => setDrafts((previous) => changeReplyDraft(previous, draftKey, value))}
         users={users}
         onKeyDown={(event) => {
           if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
             event.preventDefault()
             void send()
           }
-          if (event.key === 'Escape') onCancel()
+          if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); onCancel() }
         }}
         placeholder={placeholder}
         rows={2}
@@ -91,7 +100,7 @@ function ReplyComposer({
         style={textareaStyle}
       />
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
-        <button onClick={onCancel} style={ghostButtonStyle}>キャンセル</button>
+        <button disabled={sending} onClick={onCancel} style={ghostButtonStyle}>閉じる</button>
         <button onClick={() => void send()} disabled={!canSend} style={saveButtonStyle(canSend)}>{sending ? '送信中…' : '返信'}</button>
       </div>
     </div>
@@ -159,6 +168,7 @@ function CommentItem({
 }
 
 export function ProgressNoteThread({
+  userId = null,
   note,
   showTask = false,
   onSelectTodo,
@@ -172,8 +182,6 @@ export function ProgressNoteThread({
   onDelete
 }: Props): React.JSX.Element {
   const [editing, setEditing] = useState(false)
-  const [draft, setDraft] = useState('')
-  const [saving, setSaving] = useState(false)
   // 返信先: 'note' は進捗ログ本体、それ以外はコメントID
   const [replyingTo, setReplyingTo] = useState<string | null>(null)
   const authorColor = note.author_color ?? 'var(--blue-300)'
@@ -181,16 +189,6 @@ export function ProgressNoteThread({
   const needsDiscussion = note.needs_discussion === 1
   const canEdit = canModify && Boolean(onUpdate)
   const canDelete = canModify && Boolean(onDelete)
-  const canSave = !saving && draft.trim().length > 0 && draft.trim() !== note.body
-  useDraftGuard(editing && draft !== note.body)
-
-  const save = async (): Promise<void> => {
-    if (!onUpdate || !canSave) return
-    setSaving(true)
-    const ok = await onUpdate(note.id, draft)
-    setSaving(false)
-    if (ok) setEditing(false)
-  }
 
   // 送ったら入力欄が消えるので、フォーカスをこの投稿の「返信」へ戻す（ページの先頭へ飛ばないように）
   const noteReplyButtonRef = useRef<HTMLButtonElement>(null)
@@ -206,6 +204,7 @@ export function ProgressNoteThread({
 
   const renderCommentReplyComposer = (comment: ProgressNoteComment): React.ReactNode => (
     <ReplyComposer
+      userId={userId} draftKey={replyDraftKey(note.id, comment.id)}
       placeholder={`${getAuthorName(comment.author_name)}さんに返信`}
       users={mentionUsers}
       onSubmit={(body) => submitReply(body, comment.id)}
@@ -244,28 +243,11 @@ export function ProgressNoteThread({
         )}
       </div>
 
-      {editing ? (
-        <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <textarea
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-            onKeyDown={(event) => {
-              if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
-                event.preventDefault()
-                void save()
-              }
-              if (event.key === 'Escape') setEditing(false)
-            }}
-            rows={Math.min(10, Math.max(3, draft.split('\n').length + 1))}
-            autoFocus
-            aria-label="進捗ログを編集"
-            style={textareaStyle}
-          />
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
-            <button onClick={() => setEditing(false)} style={ghostButtonStyle}>キャンセル</button>
-            <button onClick={() => void save()} disabled={!canSave} style={saveButtonStyle(canSave)}>{saving ? '保存中…' : '保存'}</button>
-          </div>
-        </div>
+      {editing && canModify && onUpdate ? (
+        <ProgressEditor
+          userId={userId} kind="note" id={note.id} original={note.body} users={mentionUsers}
+          label="進捗ログを編集" onSave={(text) => onUpdate(note.id, text)} onClose={() => setEditing(false)}
+        />
       ) : (
         <div style={{ marginTop: 5, fontSize: 'var(--font-note)', color: 'var(--slate-200)', whiteSpace: 'pre-wrap', wordBreak: 'break-word', lineHeight: 1.6 }}>
           <LinkedText text={note.body} />
@@ -283,7 +265,7 @@ export function ProgressNoteThread({
               ...(onToggleDiscussion
                 ? [{ label: needsDiscussion ? '要相談を外す' : '要相談にする', onSelect: () => onToggleDiscussion(note.id, !needsDiscussion) }]
                 : []),
-              ...(canEdit ? [{ label: '編集', onSelect: () => { setDraft(note.body); setEditing(true) } }] : []),
+              ...(canEdit ? [{ label: '編集', onSelect: () => setEditing(true) }] : []),
               ...(canDelete ? [{ label: '削除', onSelect: () => onDelete?.(note.id), danger: true }] : [])
             ]}
           />
@@ -308,6 +290,7 @@ export function ProgressNoteThread({
 
       {replyingTo === 'note' && (
         <ReplyComposer
+          userId={userId} draftKey={replyDraftKey(note.id, null)}
           placeholder={mentionUsers.length > 0 ? 'この進捗ログに返信（@で名前を呼ぶと通知・Ctrl+Enterで送信）' : 'この進捗ログに返信（Ctrl+Enterで送信）'}
           users={mentionUsers}
           onSubmit={(body) => submitReply(body, null)}

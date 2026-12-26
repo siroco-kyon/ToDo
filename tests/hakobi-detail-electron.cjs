@@ -234,6 +234,41 @@ async function runElectron() {
       await js('Array.from(document.querySelectorAll("article")).find(e=>e.textContent.includes("削除確認用の進捗ログ")).querySelector("button[aria-label=\'その他の操作\']").click()')
       await until('Array.from(document.querySelectorAll("[role=menuitem]")).some(e=>e.textContent==="削除")', 'Progress menu did not open')
     }
+    // ログと返信の書きかけは閉じても残る。変換中の Enter は保存しない。
+    const setDraftText = async (selector, text) => {
+      await js('(()=>{const box=document.querySelector('+JSON.stringify(selector)+');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(box,'+JSON.stringify(text)+');box.dispatchEvent(new Event("input",{bubbles:true}));})()')
+    }
+    const openEditor = async () => {
+      await openProgressMenu()
+      await js('Array.from(document.querySelectorAll("[role=menuitem]")).find(e=>e.textContent==="編集").click()')
+      await until('Boolean(document.querySelector("textarea[aria-label=進捗ログを編集]"))','Editor not shown')
+    }
+    const escapeEditor = async (selector) => {
+      const field='document.querySelector('+JSON.stringify(selector)+')'
+      await js(field+'.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true,cancelable:true}))')
+      await until('!'+field,'Could not close the draft')
+    }
+    const editBox = 'textarea[aria-label=進捗ログを編集]'
+    await openEditor()
+    await setDraftText(editBox,'編集中の下書き')
+    await js('document.querySelector("textarea[aria-label=進捗ログを編集]").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",ctrlKey:true,isComposing:true,bubbles:true}))')
+    await escapeEditor(editBox)
+    await openEditor()
+    assert.equal(await js('document.querySelector("textarea[aria-label=進捗ログを編集]").value'),'編集中の下書き')
+    await setDraftText(editBox,'削除確認用の進捗ログ')
+    await escapeEditor(editBox)
+    const replyBox = 'textarea[placeholder^=この進捗ログに返信]'
+    const replyToLog = async () => {
+      await js('Array.from(document.querySelectorAll("article")).find(e=>e.textContent.includes("削除確認用の進捗ログ")).querySelector("button[aria-label$=進捗ログに返信する]").click()')
+      await until('Boolean(document.querySelector("textarea[placeholder^=この進捗ログに返信]"))','Reply editor not shown')
+    }
+    await replyToLog()
+    await setDraftText(replyBox, '確認したいこと')
+    await escapeEditor(replyBox)
+    await replyToLog()
+    assert.equal(await js('document.querySelector("textarea[placeholder^=この進捗ログに返信]").value'),'確認したいこと')
+    await setDraftText(replyBox, '')
+    await escapeEditor(replyBox)
     await js('(function(){const more=Array.from(document.querySelectorAll("article")).find(e=>e.textContent.includes("削除確認用の進捗ログ")).querySelector("button[aria-label=\'その他の操作\']");more.scrollIntoView({block:"end"});more.focus({preventScroll:true});})()')
     await delay(75)
     main.webContents.focus()
