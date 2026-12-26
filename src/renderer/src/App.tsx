@@ -364,9 +364,15 @@ export function App(): React.JSX.Element {
     catch (error) { if (current()) throw error }
   }, [])
 
+  // 接続時の再取得が初回の読み込みを追い越す場合も、実データの反映前にリンク先の有無を判定しない。
+  const [todosLoaded, setTodosLoaded] = useState(false)
+  const [usersLoaded, setUsersLoaded] = useState(false)
   const loadTodayPlan = useCallback(() => loadResource('todayPlan', () => window.api.dailyPlanGetByDate(getTodayKey()), setTodayPlanItems), [loadResource])
   const loadTodos = useCallback(async () => {
-    await Promise.all([loadResource('todos', () => window.api.todoGetAll(), setTodos), loadTodayPlan()])
+    await Promise.all([loadResource('todos', () => window.api.todoGetAll(), (rows) => {
+      setTodos(rows)
+      setTodosLoaded(true)
+    }), loadTodayPlan()])
   }, [loadResource, loadTodayPlan])
   const loadAllSubTasks = useCallback(() => loadResource('allSubTasks', () => window.api.subtaskGetAll(), setAllSubTasks), [loadResource])
 
@@ -404,6 +410,7 @@ export function App(): React.JSX.Element {
       window.api.authGetCurrentUser()
     ]), ([allUsers, me]) => {
     setUsers(allUsers)
+    setUsersLoaded(true)
     setCurrentUser(me)
     setSelectedAssigneeId((previous) => previous && !allUsers.some((user) => user.id === previous) ? null : previous)
   }), [loadResource])
@@ -957,10 +964,10 @@ export function App(): React.JSX.Element {
   const deepLinkTaskIdRef = useRef(initialUrlState.taskId)
   useEffect(() => {
     const id = deepLinkTaskIdRef.current
-    if (!id || !initialDataLoaded) return
+    if (!id || !initialDataLoaded || !todosLoaded || !usersLoaded) return
     deepLinkTaskIdRef.current = null
     if (!todos.some((todo) => todo.id === id) || hiddenPrivateTodoIds.has(id)) showToast('タスクを表示できません。公開範囲または表示設定を確認してください', 'info')
-  }, [hiddenPrivateTodoIds, initialDataLoaded, showToast, todos])
+  }, [hiddenPrivateTodoIds, initialDataLoaded, showToast, todos, todosLoaded, usersLoaded])
 
   // レンズ以外の検索・担当・カテゴリ絞り込みとは分離し、詳細や依存候補にも同じ集合を使う。
   const lensTodos = useMemo(
@@ -1583,8 +1590,13 @@ export function App(): React.JSX.Element {
       assignee_id: selectedAssigneeId === null ? currentUser?.id ?? null : selectedAssigneeId || null,
       start_date: getTodayKey()
     })
-    await loadTodos()
-    showToast(`「${created.title}」を追加しました`)
+    // 保存済みなら、一覧の読み直しだけが失敗しても再送を促さない。
+    try {
+      await loadTodos()
+      showToast(`「${created.title}」を追加しました`, 'success', { key: 'kanban-add' })
+    } catch {
+      showToast(`「${created.title}」は追加済みです。一覧を再読み込みしてください`, 'error')
+    }
   }, [loadTodos, selectedCategoryId, selectedAssigneeId, currentUser, showToast])
 
   const handleCategoryAdd = useCallback(async (name: string, color: string, isPrivate: boolean) => {

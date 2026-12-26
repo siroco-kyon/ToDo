@@ -220,7 +220,10 @@ export function KanbanView({
   const [draggedId, setDraggedId] = useState<string | null>(null)
   const [dragOverStatus, setDragOverStatus] = useState<TodoStatus | null>(null)
   const [addingStatus, setAddingStatus] = useState<TodoStatus | null>(null)
-  const [addTitle, setAddTitle] = useState('')
+  const [drafts, setDrafts] = useState<Partial<Record<TodoStatus, string>>>({})
+  const addTitle = addingStatus ? drafts[addingStatus] ?? '' : ''
+  const setDraft = (status: TodoStatus, title: string): void => setDrafts((previous) => ({ ...previous, [status]: title }))
+  const addInputRef = useRef<HTMLInputElement>(null)
   const [addError, setAddError] = useState('')
   const [adding, setAdding] = useState(false)
   const addingRef = useRef(false)
@@ -255,13 +258,23 @@ export function KanbanView({
     void Promise.resolve(onChangeStatus(todo, next.status)).then(() => setFocusAfterMoveId(todo.id))
   }
 
-  // 追加し終えたら「＋」へフォーカスを戻す。追加中はボタンが押せない（disabled）ので、解除が画面に反映されてから移す
-  const focusAfterAddRef = useRef<TodoStatus | null>(null)
+  // 追加欄を開いている間は、列を行き来しても書きかけを列ごとに残す。
+  const openAdd = (status: TodoStatus): void => {
+    if (status === addingStatus) {
+      addInputRef.current?.focus()
+      return
+    }
+    setAddingStatus(status)
+    setAddError('')
+  }
+  const closeAdd = (status: TodoStatus): void => {
+    setAddingStatus(null)
+    setDraft(status, '')
+    addButtonsRef.current.get(status)?.focus()
+  }
   useEffect(() => {
-    if (adding || !focusAfterAddRef.current) return
-    addButtonsRef.current.get(focusAfterAddRef.current)?.focus()
-    focusAfterAddRef.current = null
-  }, [adding])
+    if (addingStatus && !adding && document.activeElement === document.body) addInputRef.current?.focus()
+  }, [addingStatus, adding])
 
   const submitAdd = async (status: TodoStatus): Promise<void> => {
     const title = addTitle.trim()
@@ -271,9 +284,7 @@ export function KanbanView({
     setAddError('')
     try {
       await onCreateInColumn(title, status)
-      setAddTitle('')
-      setAddingStatus(null)
-      focusAfterAddRef.current = status
+      setDraft(status, '')
     } catch (error) {
       setAddError(error instanceof Error ? error.message : '追加できませんでした。入力を残しています。もう一度お試しください。')
     } finally {
@@ -311,7 +322,8 @@ export function KanbanView({
               <button
                 ref={(element) => { if (element) addButtonsRef.current.set(col.status, element); else addButtonsRef.current.delete(col.status) }}
                 disabled={adding}
-                onClick={() => { setAddingStatus(col.status); setAddTitle(''); setAddError('') }}
+                onClick={() => openAdd(col.status)}
+                aria-expanded={addingStatus === col.status}
                 title={`「${col.label}」の列にタスクを追加`}
                 aria-label={`${col.label}にタスクを追加`}
                 style={{ marginLeft: 'auto', background: 'transparent', border: '1px solid var(--slate-700)', borderRadius: 6, color: 'var(--slate-400)', cursor: 'pointer', fontSize: 'var(--font-control)', lineHeight: 1, padding: '3px 7px' }}
@@ -324,25 +336,27 @@ export function KanbanView({
               {addingStatus === col.status && (
                 <form aria-label={`${col.label}にタスクを追加`} onSubmit={(event) => { event.preventDefault(); void submitAdd(col.status) }} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <input
+                  ref={addInputRef}
                   autoFocus
                   aria-label="タスク名"
                   aria-describedby={addError ? 'kanban-add-error' : undefined}
                   aria-invalid={Boolean(addError)}
                   disabled={adding}
                   value={addTitle}
-                  onChange={(e) => setAddTitle(e.target.value)}
+                  onChange={(e) => setDraft(col.status, e.target.value)}
                   onKeyDown={(e) => {
                     // 日本語変換の確定の Enter では追加しない
-                    if (e.nativeEvent.isComposing) { if (e.key === 'Enter') e.preventDefault(); return }
-                    if (e.key === 'Escape' && !addingRef.current) { e.preventDefault(); setAddingStatus(null); setAddTitle(''); addButtonsRef.current.get(col.status)?.focus() }
+                    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229 || e.repeat) { if (e.key === 'Enter') e.preventDefault(); return }
+                    if (e.key === 'Escape' && !addingRef.current) { e.preventDefault(); closeAdd(col.status) }
                   }}
                   placeholder="タスク名を入力して Enter"
+                  title="Enterで続けて追加・Escで閉じる"
                   style={{ width: '100%', padding: '7px 9px', background: 'var(--slate-900)', border: '1px solid var(--blue-500)', borderRadius: 8, color: 'var(--slate-200)', fontSize: 'var(--font-note)', outline: 'none', boxSizing: 'border-box' }}
                 />
                 {addError && <p id="kanban-add-error" role="alert" style={{ color: 'var(--red-400)', fontSize: 'var(--font-control)', overflowWrap: 'anywhere' }}>{addError} 入力内容は残っています。</p>}
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                   <button type="submit" disabled={adding || !addTitle.trim()} style={{ padding: '6px 10px', borderRadius: 6, border: '1px solid var(--blue-500)', background: 'var(--blue-900)', color: 'var(--blue-100)', cursor: adding ? 'wait' : 'pointer' }}>{adding ? '追加中…' : '追加'}</button>
-                  <button type="button" disabled={adding} onClick={() => { setAddingStatus(null); setAddTitle(''); addButtonsRef.current.get(col.status)?.focus() }} style={{ padding: '6px 10px', borderRadius: 6, border: '1px solid var(--slate-700)', background: 'transparent', color: 'var(--slate-300)', cursor: 'pointer' }}>キャンセル</button>
+                  <button type="button" disabled={adding} onClick={() => { closeAdd(col.status) }} style={{ padding: '6px 10px', borderRadius: 6, border: '1px solid var(--slate-700)', background: 'transparent', color: 'var(--slate-300)', cursor: 'pointer' }}>{addTitle ? 'キャンセル' : '閉じる'}</button>
                 </div>
                 </form>
               )}

@@ -1018,6 +1018,26 @@ async function runElectron() {
       })
       await untilDOM(isCompact, parent.title + 'の追加欄から離れても1行に戻りません')
       await runDOM(() => { delete window.barTest })
+      if (!parent.list_mode) {
+        await runDOM(() => document.querySelector('[data-subtask-row] .steps').click())
+        await untilDOM(() => !!document.querySelector('dialog.hakobi-flow textarea'), 'チェック項目の入力欄')
+        await runDOM(() => {
+          const field = document.querySelector('dialog.hakobi-flow textarea')
+          Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, Array.from({ length: 18 }, (_, i) => '手順' + i).join('\n'))
+          field.dispatchEvent(new Event('input', { bubbles: true }))
+        })
+        await runDOM(() => document.querySelector('dialog.hakobi-flow .primary').click())
+        await untilDOM(() => document.querySelectorAll('dialog.hakobi-flow .flow-item').length === 18, '手順の一括追加')
+        await runDOM(() => { document.querySelector('dialog.hakobi-flow').scrollTop = 0 })
+        await untilDOM(() => {
+          const dialog = document.querySelector('dialog.hakobi-flow')
+          const input = dialog.querySelector('textarea')
+          const r = input.getBoundingClientRect()
+          return document.elementFromPoint(r.left + 8, r.top + 8) === input && r.bottom <= dialog.getBoundingClientRect().bottom
+            && dialog.querySelectorAll('.flow-item')[17].getBoundingClientRect().top > r.bottom
+        }, '長い手順の先頭でも追加できる')
+        await runDOM(() => document.querySelector('dialog.hakobi-flow header button').click())
+      }
     }
     console.log('サブタスクとToDoリストの追加欄で18件・IME・連続入力・表示位置・フォーカスの確認に合格')
     console.log('HAKOBI detail Electron checks passed: progress menu visibility/light-theme colors/dismissal and delete cancel/failure/retry, target/same-task/global response ordering, subscription ordering, concurrent member edits, inline conflicts, native dirty navigation, drag cleanup, failed/partial save, stop retry and background sync failures')
