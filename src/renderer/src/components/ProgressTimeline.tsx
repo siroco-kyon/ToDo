@@ -5,7 +5,8 @@ import { ReactionBar, countReactions } from './LikeButton'
 import { LineIcon } from './LineIcon'
 import { MentionTextarea } from './MentionTextarea'
 import { TweetComposer } from './TweetComposer'
-import { ON_TRACK_NOTE, ProgressNoteHelpers, cleanProgressNote, withProgressNoteTemplate } from './ProgressNoteHelpers'
+import { ProgressNoteHelpers, cleanProgressNote } from './ProgressNoteHelpers'
+import { keepTyping, useComposerFocus } from '../hooks/useComposerFocus'
 import { isAddressedToUser, isUnseen, noteHasUnseen, readProgressSeenAt, writeProgressSeenAt } from '../lib/progressActivity'
 import { serverNow } from '../lib/serverClock'
 import { NoteMenu, discussionBadgeStyle } from './ProgressNoteThread'
@@ -247,6 +248,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
   const [noteDrafts, setNoteDrafts] = useStoredDrafts(noteDraftsKey)
   const [composerOpen, setComposerOpen] = useState<boolean | null>(null)
   const [savingNote, setSavingNote] = useState(false)
+  const noteComposer = useComposerFocus()
   const savingNoteRef = useRef(false)
   const pendingRepliesRef = useRef(new Set<string>())
   const [pendingReplies, setPendingReplies] = useState(new Set<string>())
@@ -414,14 +416,15 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
       return
     }
 
+    noteComposer.focusForSend()
     try {
       savingNoteRef.current = true
       setSavingNote(true)
       const created = await window.api.progressNoteCreate(todoId, body)
-      if (bodyOverride === undefined) setNoteDraft('', todoId)
+      if (bodyOverride === undefined && readStoredDrafts(noteDraftsKey)[todoId] === written) setNoteDraft('', todoId)
       try { window.localStorage.setItem(lastTodoKey, todoId) } catch { /* 記憶できなくても投稿は済んでいる */ }
       if (isInRange(getDateKeyFromIso(created.created_at), range)) {
-        setNotes((previous) => [normalizeNote(created), ...previous])
+        setNotes((previous) => [normalizeNote(created), ...previous.filter((note) => note.id !== created.id)])
       }
       onShowToast('進捗ログを投稿しました')
     } catch (error) {
@@ -797,7 +800,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
           }} style={{ cursor: 'pointer', color: 'var(--slate-100)', fontWeight: 700, padding: '4px 0' }}>進捗ログを書く{noteDraft.trim() ? '（書きかけがあります）' : ''}</summary>
           <div style={{ display: 'flex', gap: 12, marginTop: 12 }}>
             <Avatar name={currentAuthorName} color={currentAuthorColor} size={42} />
-            <div style={{ flex: 1, minWidth: 0 }}>
+            <div ref={noteComposer.boxRef} style={{ flex: 1, minWidth: 0 }}>
               <select
                 value={selectedTodoId}
                 onChange={(event) => setSelectedTodoId(event.target.value)}
@@ -821,8 +824,10 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
                 )}
               </select>
               <MentionTextarea
+                ref={noteComposer.inputRef}
                 value={noteDraft}
-                disabled={savingNote || !selectedTodoId}
+                disabled={!selectedTodoId}
+                readOnly={savingNote}
                 onValueChange={(value) => { setComposerOpen(true); setNoteDraft(value) }}
                 users={mentionCandidates}
                 onKeyDown={(event) => {
@@ -840,12 +845,12 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
                   <ProgressNoteHelpers
                     draft={noteDraft}
                     disabled={!selectedTodoId || savingNote}
-                    onInsertTemplate={() => setNoteDraft(withProgressNoteTemplate(noteDraft))}
-                    onInsertOnTrack={() => setNoteDraft(ON_TRACK_NOTE)}
+                    inputRef={noteComposer.inputRef}
+                    onInsert={(value) => { setComposerOpen(true); setNoteDraft(value) }}
                   />
                   <span style={{ color: 'var(--slate-400)', fontSize: 'var(--font-caption)' }}>{noteDraft.length}文字</span>
                 </span>
-                <button onClick={() => void handleCreateNote()} disabled={!selectedTodoId || !noteDraft.trim() || savingNote} style={primaryPostButtonStyle(Boolean(selectedTodoId && noteDraft.trim() && !savingNote))}>
+                <button onMouseDown={keepTyping} onClick={() => void handleCreateNote()} disabled={!selectedTodoId || !noteDraft.trim() || savingNote} style={primaryPostButtonStyle(Boolean(selectedTodoId && noteDraft.trim() && !savingNote))}>
                   {savingNote ? '投稿中' : '投稿'}
                 </button>
               </div>

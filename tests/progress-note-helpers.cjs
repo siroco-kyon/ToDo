@@ -6,11 +6,15 @@ const { buildSync } = require('esbuild')
 // 進捗ログの投稿欄の「ひな形」「予定どおり」の文の扱いを確かめる
 const bundle = buildSync({
   entryPoints: [path.join(__dirname, '../src/renderer/src/components/ProgressNoteHelpers.tsx')],
-  bundle: true, write: false, format: 'cjs', platform: 'node', external: ['react']
+  bundle: true, write: false, format: 'cjs', platform: 'node', external: ['react', 'react-dom']
 }).outputFiles[0].text
 const sandbox = { module: { exports: {} }, require: () => ({}) }
 vm.runInNewContext(bundle, sandbox)
 const lib = sandbox.module.exports
+
+assert.equal(lib.progressNoteCaret(lib.PROGRESS_NOTE_TEMPLATE), 'やったこと：'.length)
+assert.equal(lib.progressNoteCaret(lib.withProgressNoteTemplate('経過')), '経過\nやったこと：'.length)
+assert.equal(lib.progressNoteCaret(lib.ON_TRACK_NOTE), lib.ON_TRACK_NOTE.length)
 
 // 何も書かなかったひな形の見出しは投稿しない
 assert.equal(lib.cleanProgressNote(lib.PROGRESS_NOTE_TEMPLATE), '', 'ひな形だけなら空（投稿しない）')

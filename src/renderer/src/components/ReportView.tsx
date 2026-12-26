@@ -4,7 +4,8 @@ import { copyTextToClipboard } from '../lib/clipboard'
 import { dateStamp, downloadCsv, toCsv } from '../lib/csv'
 import { diffDaysFromToday, dueStateSuffix, formatShortDate as formatShortDateKey, getDueDateColor, isoToDateKey, toDateKey } from '../lib/dueDate'
 import { MentionTextarea } from './MentionTextarea'
-import { ON_TRACK_NOTE, ProgressNoteHelpers, cleanProgressNote, withProgressNoteTemplate } from './ProgressNoteHelpers'
+import { ProgressNoteHelpers, cleanProgressNote } from './ProgressNoteHelpers'
+import { keepTyping, useComposerFocus } from '../hooks/useComposerFocus'
 import { countPostponements } from '../lib/dueChanges'
 import { behindDaysLabel, behindDaysOf, isBehindSchedule, isScheduleTracked, loadScheduleSettings } from '../lib/scheduleHealth'
 import { ProgressNoteThread, discussionBadgeStyle } from './ProgressNoteThread'
@@ -2568,6 +2569,8 @@ function ReportTaskCard({
 }): React.JSX.Element {
   const { todo, subTasks, notes, lastReportAt, lastMemoAt, freshness } = row
   const { visible: visibleSubTasks, folded: foldedSubTasks, foldedLabel } = splitSubTasks(subTasks, subTaskMode, periodFrom)
+  const noteComposer = useComposerFocus()
+  const postingRef = useRef(false)
   const [composerOpen, setComposerOpen] = useState(false)
   const [draft, setDraft] = useState('')
   const [draftNeedsDiscussion, setDraftNeedsDiscussion] = useState(false)
@@ -2595,14 +2598,18 @@ function ReportTaskCard({
   const memoChanged = memoDraft !== memoBase
 
   const submitNote = async (): Promise<void> => {
-    if (!canPost) return
+    if (!canPost || postingRef.current) return
+    noteComposer.focusForSend()
+    postingRef.current = true
     setPosting(true)
-    const ok = await actions.onCreateNote(todo, cleanProgressNote(draft), draftNeedsDiscussion)
-    setPosting(false)
-    if (ok) {
-      setDraft('')
-      setDraftNeedsDiscussion(false)
-      setComposerOpen(false)
+    try {
+      if (await actions.onCreateNote(todo, cleanProgressNote(draft), draftNeedsDiscussion)) {
+        setDraft('')
+        setDraftNeedsDiscussion(false)
+      }
+    } finally {
+      postingRef.current = false
+      setPosting(false)
     }
   }
 
@@ -2852,8 +2859,10 @@ function ReportTaskCard({
         </div>
 
         {composerOpen && (
-          <div style={{ background: 'var(--gray-900)', border: '1px solid var(--slate-700)', borderRadius: 10, padding: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div ref={noteComposer.boxRef} style={{ background: 'var(--gray-900)', border: '1px solid var(--slate-700)', borderRadius: 10, padding: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
             <MentionTextarea
+              ref={noteComposer.inputRef}
+              readOnly={posting}
               value={draft}
               onValueChange={setDraft}
               users={actions.mentionUsers}
@@ -2874,15 +2883,15 @@ function ReportTaskCard({
                 draft={draft}
                 disabled={posting}
                 showOnTrack={showOnTrackHelper}
-                onInsertTemplate={() => setDraft(withProgressNoteTemplate(draft))}
-                onInsertOnTrack={() => setDraft(ON_TRACK_NOTE)}
+                inputRef={noteComposer.inputRef}
+                onInsert={setDraft}
               />
               <label style={{ ...checkboxLabelStyle, marginRight: 'auto', color: draftNeedsDiscussion ? 'var(--c-d6b38a)' : 'var(--slate-400)' }}>
-                <input type="checkbox" checked={draftNeedsDiscussion} onChange={(event) => setDraftNeedsDiscussion(event.target.checked)} style={{ accentColor: 'var(--indigo-500)' }} />
+                <input type="checkbox" disabled={posting} checked={draftNeedsDiscussion} onChange={(event) => setDraftNeedsDiscussion(event.target.checked)} style={{ accentColor: 'var(--indigo-500)' }} />
                 要相談として投稿（定例で話したいこと）
               </label>
-              <button onClick={() => { setComposerOpen(false); setDraft(''); setDraftNeedsDiscussion(false) }} style={secondaryButtonStyle}>キャンセル</button>
-              <button onClick={() => void submitNote()} disabled={!canPost} style={primaryButtonStyle(canPost)}>
+              <button disabled={posting} onClick={() => { setComposerOpen(false); setDraft(''); setDraftNeedsDiscussion(false) }} style={secondaryButtonStyle}>キャンセル</button>
+              <button onMouseDown={keepTyping} onClick={() => void submitNote()} disabled={!canPost} style={primaryButtonStyle(canPost)}>
                 {posting ? '投稿中…' : '投稿'}
               </button>
             </div>

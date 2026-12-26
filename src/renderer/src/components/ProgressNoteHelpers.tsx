@@ -1,4 +1,6 @@
 import React from 'react'
+import { flushSync } from 'react-dom'
+import { keepTyping } from '../hooks/useComposerFocus'
 
 /** 進捗ログのひな形。書き出しに迷うときの枠 */
 export const PROGRESS_NOTE_TEMPLATE = 'やったこと：\n次にやること：\n困っていること：'
@@ -28,23 +30,37 @@ export function withProgressNoteTemplate(draft: string): string {
   return draft.trim() ? `${draft.replace(/\s+$/, '')}\n${PROGRESS_NOTE_TEMPLATE}` : PROGRESS_NOTE_TEMPLATE
 }
 
+/** 「ひな形」「予定どおり」を入れたあとの、続きを書く位置。ひな形なら最初の見出しのうしろ、ほかは文の終わり */
+export function progressNoteCaret(text: string): number {
+  const template = text.lastIndexOf(PROGRESS_NOTE_TEMPLATE)
+  return template < 0 ? text.length : template + TEMPLATE_HEADINGS[0].length
+}
+
 // 進捗ログの投稿欄に置く「ひな形」「予定どおり」（詳細・報告タブ・進捗タブで共通）。
 // 変化がない週でも一言で報告でき、書き出しに迷う人は枠から書き始められる。
 // どちらも入力欄に文を入れるだけで、投稿は「投稿」ボタンで行う（押し間違いでチームに報告が出ないように）
-export function ProgressNoteHelpers({ draft, disabled = false, showOnTrack = true, onInsertTemplate, onInsertOnTrack }: {
+export function ProgressNoteHelpers({ draft, disabled = false, showOnTrack = true, inputRef, onInsert }: {
   draft: string
   disabled?: boolean
   showOnTrack?: boolean
-  onInsertTemplate: () => void
-  onInsertOnTrack: () => void
+  /** 文を入れる欄。入れたら、ここで続きを書ける */
+  inputRef: React.RefObject<HTMLTextAreaElement>
+  onInsert: (text: string) => void
 }): React.JSX.Element {
   const hasDraft = draft.trim() !== ''
+  const insert = (text: string): void => {
+    flushSync(() => onInsert(text))
+    const caret = progressNoteCaret(text)
+    inputRef.current?.focus()
+    inputRef.current?.setSelectionRange(caret, caret)
+  }
   return (
     <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
       <button
         type="button"
         disabled={disabled}
-        onClick={onInsertTemplate}
+        onMouseDown={keepTyping}
+        onClick={() => insert(withProgressNoteTemplate(draft))}
         title="「やったこと／次にやること／困っていること」の枠を入れます"
         style={helperButtonStyle(disabled)}
       >
@@ -54,7 +70,8 @@ export function ProgressNoteHelpers({ draft, disabled = false, showOnTrack = tru
         <button
           type="button"
           disabled={disabled || hasDraft}
-          onClick={onInsertOnTrack}
+          onMouseDown={keepTyping}
+          onClick={() => insert(ON_TRACK_NOTE)}
           title={hasDraft ? '書きかけの文があるときは使えません' : `「${ON_TRACK_NOTE}」を入力欄に入れます（「投稿」で送ります）`}
           style={helperButtonStyle(disabled || hasDraft)}
         >

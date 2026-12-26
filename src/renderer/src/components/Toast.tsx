@@ -66,7 +66,7 @@ export function Toast({ toasts, onRemove }: Props): React.JSX.Element {
   return (
     <div style={{
       position: 'fixed', ...(placeTop ? { top: 72 } : { bottom: 20 }), right: rightOffset,
-      display: 'flex', flexDirection: 'column', gap: 8, zIndex: 9999,
+      display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 8, zIndex: 9999,
       pointerEvents: 'none'
     }} aria-live="polite" aria-atomic="false">
       {toasts.map((t) => (
@@ -79,6 +79,8 @@ export function Toast({ toasts, onRemove }: Props): React.JSX.Element {
 function ToastItem({ toast, onRemove }: { toast: ToastMessage; onRemove: (id: number) => void }): React.JSX.Element {
   // マウスを乗せている・フォーカスがあるあいだは消さない（「元に戻す」を押す前に消えないように）
   const [held, setHeld] = useState(false)
+  const quiet = toast.type === 'success' && !toast.actionLabel
+  const neutral = quiet || toast.type === 'info'
   // キーボードで知らせに入る前にいた場所。押して知らせが消えたら、そこへ戻す（ページの先頭に飛ばないように）
   const returnFocusRef = useRef<HTMLElement | null>(null)
   const removeAndReturn = (): void => {
@@ -115,21 +117,21 @@ function ToastItem({ toast, onRemove }: { toast: ToastMessage; onRemove: (id: nu
         removeAndReturn()
       }}
       style={{
-      padding: '10px 16px',
+      padding: quiet ? '4px 8px 4px 12px' : '10px 16px',
       // 文が折り返しても、「元に戻す」「×」は右に並べたままにする（× だけ次の行に落ちない）
       display: 'flex',
       alignItems: 'center',
       // 長い文は折り返す（横に長く伸びて、画面の中ほどのメニューやボタンを覆わないように）
       maxWidth: 'min(28rem, calc(100vw - 40px))',
       boxSizing: 'border-box',
-      background: toast.type === 'success' ? 'var(--green-800)' : toast.type === 'info' ? 'var(--slate-800)' : 'var(--red-900)',
-      border: `1px solid ${toast.type === 'success' ? 'var(--green-400)' : toast.type === 'info' ? 'var(--slate-600)' : 'var(--red-500)'}`,
+      background: neutral ? 'var(--slate-800)' : toast.type === 'success' ? 'var(--green-800)' : 'var(--red-900)',
+      border: `1px solid ${neutral ? 'var(--slate-600)' : toast.type === 'success' ? 'var(--green-400)' : 'var(--red-500)'}`,
       // 案内（info）は灰色の地なので、文字もテーマに合わせる（ライトでは濃い文字）
-      borderRadius: 8, color: toast.type === 'info' ? 'var(--slate-100)' : 'var(--white)', fontSize: 'var(--font-control)',
+      borderRadius: 8, color: neutral ? 'var(--slate-100)' : 'var(--white)', fontSize: 'var(--font-control)',
       boxShadow: '0 4px 12px rgba(0,0,0,0.4)',
       pointerEvents: 'auto', userSelect: 'none'
     }}>
-      <span style={{ flex: '1 1 auto', minWidth: 0 }}>{toast.type === 'success' ? '✓ ' : toast.type === 'info' ? 'ⓘ ' : '✗ '}{toast.message}</span>
+      <span style={{ flex: '1 1 auto', minWidth: 0 }}>{toast.type === 'success' ? <span aria-hidden="true" style={{ color: quiet ? 'var(--green-400)' : undefined }}>✓ </span> : toast.type === 'info' ? 'ⓘ ' : '✗ '}{toast.message}</span>
       {toast.actionLabel && toast.onAction && <button onClick={() => { toast.onAction?.(); removeAndReturn() }} style={{ marginLeft: 12, flexShrink: 0, whiteSpace: 'nowrap', border: '1px solid currentColor', borderRadius: 6, background: 'transparent', color: 'inherit', cursor: 'pointer', padding: '3px 7px' }}>{toast.actionLabel}</button>}
       <button onClick={removeAndReturn} aria-label="この知らせを閉じる" style={{ marginLeft: 8, flexShrink: 0, minWidth: '1.75rem', minHeight: '1.75rem', border: 0, borderRadius: 6, background: 'transparent', color: 'inherit', cursor: 'pointer', fontSize: 'var(--font-title)' }}>×</button>
     </div>

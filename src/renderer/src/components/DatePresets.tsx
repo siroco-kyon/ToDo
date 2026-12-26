@@ -1,8 +1,10 @@
 import React from 'react'
+import { keepTyping } from '../hooks/useComposerFocus'
 import { duePresets } from '../lib/todoList'
 import { DateInput } from './DateInput'
 
-// 「今日・明日・今週中」をボタン一つで入れられる日付の入力（ToDoリストの項目とサブタスクで共通）
+// 「今日・明日・今週中」をボタン一つで入れられる日付の入力（ToDoリストの項目とサブタスクで共通）。
+// マウスで押してもフォーカスは名前の欄に残る。続けて Enter を押すと、近道が外れずに追加できる
 
 /** 期限の入力。今日・明日・今週中（来週中）はボタン一つで */
 export function DuePicker({ value, onChange, label }: { value: string; onChange: (value: string) => void; label: string }): React.JSX.Element {
@@ -13,6 +15,7 @@ export function DuePicker({ value, onChange, label }: { value: string; onChange:
         <button
           key={preset.label}
           type="button"
+          onMouseDown={keepTyping}
           onClick={() => onChange(value === preset.value ? '' : preset.value)}
           aria-pressed={value === preset.value}
           title={`${preset.value}（もう一度押すと期限なし）`}
@@ -35,6 +38,7 @@ export function StartPicker({ value, onChange, label }: { value: string; onChang
         <button
           key={preset.label}
           type="button"
+          onMouseDown={keepTyping}
           onClick={() => onChange(value === preset.value ? '' : preset.value)}
           aria-pressed={value === preset.value}
           title={`${preset.value}（もう一度押すと開始日なし）`}

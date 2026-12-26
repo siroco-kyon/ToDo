@@ -16,6 +16,7 @@ import type { ToastMessage } from './components/Toast'
 import { FONT_SCALE_DEFAULT, resolveFontFamily } from './lib/fontSettings'
 import './styles/theme.css'
 import { installButtonFeedback } from './lib/buttonFeedback'
+import { keepFocusInPlace } from './lib/focusKeeper'
 import type { ProgressTimelineFocusTarget } from './components/ProgressTimeline'
 import { GanttView } from './components/GanttView'
 import { NotificationPanel } from './components/NotificationPanel'
@@ -348,7 +349,9 @@ export function App(): React.JSX.Element {
       // 同じ文の失敗が続いたときは1枚にまとめる（通信が切れているあいだに何度も操作すると、同じ知らせが重なっていた）
       ...(action?.key ? prev.filter((toast) => toast.key !== action.key) : prev)
         .filter((toast) => type !== 'success' || toast.type !== 'error')
-        .filter((toast) => type !== 'error' || toast.type !== 'error' || toast.message !== message),
+        .filter((toast) => type !== 'error' || toast.type !== 'error' || toast.message !== message)
+        // 続けて書くとき、同じ完了通知を積み重ねない。元に戻す等の操作はそれぞれ残す
+        .filter((toast) => type !== 'success' || action || toast.type !== type || toast.actionLabel || toast.key || toast.message !== message),
       { id, message, type, actionLabel: action?.label && action.run ? action.label : undefined, onAction: action?.label ? action.run : undefined, key: action?.key }
     ])
   }, [])
@@ -590,34 +593,9 @@ export function App(): React.JSX.Element {
     return () => window.removeEventListener('popstate', handlePopState)
   }, [confirmLeaveDetail, isStandaloneGanttWindow, isStandaloneTaskReportWindow])
 
-  // フォーカスしていた部品が消えた（小窓を閉じた・画面を切り替えた・返信を送ったなど）ときは、
-  // ページの先頭（body）に落とさず、いた区分け（一覧・本文・右のパネル・小窓）へ戻す。次の Tab がそこから続く
-  useEffect(() => {
-    let lastFocused: HTMLElement | null = null
-    let lastRegion: HTMLElement | null = null
-    const handleFocusIn = (event: FocusEvent): void => {
-      if (!(event.target instanceof HTMLElement) || event.target === document.body) return
-      lastFocused = event.target
-      lastRegion = event.target.closest<HTMLElement>('[role="dialog"], [data-focus-region]')
-    }
-    const rescue = (): void => {
-      if (document.activeElement && document.activeElement !== document.body) return
-      // 何もない所を押して外した（部品はまだある）ときは、そのままにする
-      if (!lastFocused || lastFocused.isConnected) return
-      lastFocused = null
-      const target = lastRegion?.isConnected ? lastRegion : document.getElementById('hakobi-main')
-      if (!target) return
-      if (!target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1')
-      target.focus({ preventScroll: true })
-    }
-    const observer = new MutationObserver(rescue)
-    observer.observe(document.body, { childList: true, subtree: true })
-    document.addEventListener('focusin', handleFocusIn)
-    return () => {
-      observer.disconnect()
-      document.removeEventListener('focusin', handleFocusIn)
-    }
-  }, [])
+  // フォーカスしていた部品が消えた（小窓を閉じた・画面を切り替えた・返信を送ったなど）ときや、保存中だけ押せなくなったときに、
+  // キーの位置をページの先頭（body）へ落とさない
+  useEffect(() => keepFocusInPlace(() => document.getElementById('hakobi-main')), [])
 
   // Ctrl+K（Mac は ⌘K）で移動・操作のパレットを開く
   useEffect(() => {

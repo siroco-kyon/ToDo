@@ -6,6 +6,7 @@ import React, { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { Category, CreateSubTaskInput, DailyPlanItem, ProgressNote, PublicUser, SubTask, Todo, TodoDependency, TodoHistoryEntry, UpdateSubTaskInput, UpdateTodoInput, WorkLog } from '../types'
 import { RunningTimerDisplay, TimerDisplay } from './TimerDisplay'
 import { useAutosaveText, type AutosaveText } from '../hooks/useAutosaveText'
+import { keepTyping, useComposerFocus } from '../hooks/useComposerFocus'
 import { DraftGuardContext, useDraftGuard } from '../hooks/useDraftGuard'
 import { useEditorFocus } from '../hooks/useEditorFocus'
 import { useElapsedSeconds } from '../hooks/useElapsedSeconds'
@@ -19,7 +20,7 @@ import { buildEditPatch } from '../lib/editChanges'
 import { ProgressSlider } from './ProgressSlider'
 import { NoteMenu, ProgressNoteThread } from './ProgressNoteThread'
 import { MentionTextarea } from './MentionTextarea'
-import { ON_TRACK_NOTE, ProgressNoteHelpers, cleanProgressNote, withProgressNoteTemplate } from './ProgressNoteHelpers'
+import { ProgressNoteHelpers, cleanProgressNote } from './ProgressNoteHelpers'
 import { TodoChecklist } from './TodoChecklist'
 import { DateInput, stopAtUnfinishedDate } from './DateInput'
 import { DuePicker } from './DatePresets'
@@ -247,6 +248,7 @@ export function TodoDetail({
   const [progressNotes, setProgressNotes] = useState<ProgressNote[]>([])
   const [noteDraft, setNoteDraft] = useState('')
   const [noteSaving, setNoteSaving] = useState(false)
+  const noteComposer = useComposerFocus()
   const [editing, setEditing] = useState(false)
   // 説明の自動保存が終わったときに、全体の編集を始めていたかを見る（保存の途中で「編集」を押すことがある）
   const editingRef = useRef(false)
@@ -982,6 +984,7 @@ export function TodoDetail({
       return
     }
     notePostingRef.current = true
+    noteComposer.focusForSend()
     const unlock = lockProgressDrafts([progressDraftKey])
     setNoteSaving(true)
     try {
@@ -1211,6 +1214,19 @@ export function TodoDetail({
     </>
   )
 
+  const stopTimer = (event: React.FormEvent): void => {
+    event.preventDefault()
+    if (timerStoppingRef.current) return
+    timerStoppingRef.current = true
+    setTimerStopping(true)
+    void onStopTimer(stopNote || undefined).then(() => {
+      if (mountedRef.current) setStopNote('')
+    }).catch(() => { /* App displays the error; preserve the memo for retry. */ }).finally(() => {
+      timerStoppingRef.current = false
+      if (mountedRef.current) setTimerStopping(false)
+    })
+  }
+
   const timerSection = (
     <>
           {/* 狭いパネルでは停止メモと停止を下の段へ折り返す（右端で切れないように） */}
@@ -1222,20 +1238,10 @@ export function TodoDetail({
             </div>
             <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end', minWidth: 0 }}>
               {isRunning ? (
-                <>
-                  <input disabled={timerStopping} value={stopNote} onChange={(event) => setStopNote(event.target.value)} placeholder="停止メモ" aria-label="停止メモ" style={{ ...inputStyle, width: 160, maxWidth: '100%', flex: '1 1 120px', fontSize: 'var(--font-control)', padding: '6px 8px' }} />
-                  <button disabled={timerStopping} onClick={() => {
-                    if (timerStoppingRef.current) return
-                    timerStoppingRef.current = true
-                    setTimerStopping(true)
-                    void onStopTimer(stopNote || undefined).then(() => {
-                      if (mountedRef.current) setStopNote('')
-                    }).catch(() => { /* App displays the error; preserve the memo for retry. */ }).finally(() => {
-                      timerStoppingRef.current = false
-                      if (mountedRef.current) setTimerStopping(false)
-                    })
-                  }} style={buttonStyle('var(--red-600)')}>{timerStopping ? '停止中…' : '停止'}</button>
-                </>
+                <form onSubmit={stopTimer} style={{ display: 'contents' }}>
+                  <input disabled={timerStopping} value={stopNote} onChange={(event) => setStopNote(event.target.value)} placeholder="停止メモ（Enterで停止）" aria-label="停止メモ" style={{ ...inputStyle, width: 160, maxWidth: '100%', flex: '1 1 120px', fontSize: 'var(--font-control)', padding: '6px 8px' }} />
+                  <button type="submit" disabled={timerStopping} style={buttonStyle('var(--red-600)')}>{timerStopping ? '停止中…' : '停止'}</button>
+                </form>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6 }}>
                   <button disabled={todo.status === 'on_hold'} aria-describedby={todo.status === 'on_hold' ? `timer-blocked-${todo.id}` : undefined} onClick={() => void onStartTimer(todo.id)} title="このタスクの作業時間を計り始めます（終わったら「停止」）" style={mainButtonStyle(todo.status !== 'on_hold')}>計測開始</button>
@@ -1480,8 +1486,9 @@ export function TodoDetail({
                 summary="日付つきで積み上がる報告"
                 detail={`報告タブ・進捗タブに表示され、返信やリアクションが付きます。${users.length > 0 ? '「@名前」で呼ぶと相手に通知が届きます。' : ''}Ctrl+Enter でも投稿できます。`}
               />
-              <div style={{ background: 'var(--slate-800)', borderRadius: 10, padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div ref={noteComposer.boxRef} style={{ background: 'var(--slate-800)', borderRadius: 10, padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <MentionTextarea
+                  ref={noteComposer.inputRef}
                   value={noteDraft}
                   users={mentionUsers}
                   onValueChange={changeNoteDraft}
@@ -1503,12 +1510,13 @@ export function TodoDetail({
                     <ProgressNoteHelpers
                       draft={noteDraft}
                       disabled={noteSaving || noteSentElsewhere}
-                      onInsertTemplate={() => changeNoteDraft(withProgressNoteTemplate(noteDraft))}
-                      onInsertOnTrack={() => changeNoteDraft(ON_TRACK_NOTE)}
+                      inputRef={noteComposer.inputRef}
+                      onInsert={changeNoteDraft}
                     />
                   </div>
                   <div role={noteSentElsewhere ? 'status' : undefined} style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>{noteSentElsewhere ? '「まとめて報告」から投稿しています…' : `${noteDraft.length}文字`}</div>
                   <button
+                    onMouseDown={keepTyping}
                     onClick={() => void handleAddProgressNote()}
                     data-ripple="" aria-busy={noteSaving}
                     disabled={!canPostNote}
@@ -2683,6 +2691,7 @@ function QuickProperties({ todo, categories, users, onUpdate, onShowToast }: {
                 <button
                   key={option.label}
                   type="button"
+                  onMouseDown={keepTyping}
                   onClick={() => shiftDueDraft(option.days)}
                   title={`期限を${option.days}日後ろにします（${dueDraft ? '今の期限' : '今日'}から）`}
                   style={dueShortcutStyle}
@@ -2690,7 +2699,7 @@ function QuickProperties({ todo, categories, users, onUpdate, onShowToast }: {
                   {option.label}
                 </button>
               ))}
-              <button type="button" onClick={nextFridayDraft} title="期限を来週の金曜にします" style={dueShortcutStyle}>来週金曜</button>
+              <button type="button" onMouseDown={keepTyping} onClick={nextFridayDraft} title="期限を来週の金曜にします" style={dueShortcutStyle}>来週金曜</button>
             </span>
             {!listMode && (
               <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
