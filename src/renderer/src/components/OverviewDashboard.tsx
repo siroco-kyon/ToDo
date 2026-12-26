@@ -15,6 +15,7 @@ import type {
 } from '../types'
 import { dataInk } from '../lib/theme'
 import { changeFieldLabel } from '../lib/changeFields'
+import { ViewHeader } from './ViewHeader'
 
 interface Props {
   todos: Todo[]
@@ -25,8 +26,8 @@ interface Props {
   runningTodoId: string | null
   /** 計測を始めた時刻（計測中でなければ null） */
   timerStartTime: string | null
-  /** タスク一覧の絞り込みの表示（見出しの横に出す） */
-  listFilters?: React.ReactNode
+  /** 上の段に出す担当の選択（ガント・カンバンと共通。1人か全員だけを選べる）。個人用では null */
+  assigneePicker: React.ReactNode
   onSelectTodo: (id: string) => void
 }
 
@@ -583,7 +584,7 @@ export function OverviewDashboard({
   includePrivate,
   runningTodoId,
   timerStartTime,
-  listFilters,
+  assigneePicker,
   onSelectTodo
 }: Props): React.JSX.Element {
   const [data, setData] = useState<OverviewData | null>(null)
@@ -657,30 +658,11 @@ export function OverviewDashboard({
   const activityLogCount = data?.memberActivity.reduce((sum, user) => sum + user.work_log_count, 0) ?? 0
 
   return (
-    <div style={{ height: '100%', overflowY: 'auto', padding: 20 }}>
-      <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 16, marginBottom: 18, flexWrap: 'wrap' }}>
-        <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-            <div style={{ fontSize: '1.2rem', color: 'var(--slate-50)', fontWeight: 700 }}>
-              ダッシュボード
-            </div>
-            {listFilters}
-          </div>
-          <div style={{ fontSize: '0.82rem', color: 'var(--text-subtle)', marginTop: 4 }}>
-            {data?.categories.length ?? 0}カテゴリを1画面で俯瞰
-          </div>
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginTop: 8, border: '1px solid var(--slate-700)', background: 'var(--gray-900)', borderRadius: 999, padding: '3px 9px', fontSize: '0.74rem', color: 'var(--slate-300)' }}>
-            {selectedUser && <span style={{ width: 7, height: 7, borderRadius: '50%', background: selectedUser.color }} />}
-            対象: {scopeLabel}
-          </div>
-        </div>
-        {data && (
-          <div style={{ fontSize: '0.78rem', color: 'var(--text-subtle)' }}>
-            未完了 {data.summary.activeTasks}件 / 完了 {data.summary.doneTasks}件
-          </div>
-        )}
-      </div>
-
+    <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
+      <ViewHeader name="概要" end={data && <span style={{ fontSize: 'var(--font-note)', color: 'var(--slate-400)' }}>未完了 {data.summary.activeTasks}件・完了 {data.summary.doneTasks}件</span>}>
+        {assigneePicker}
+      </ViewHeader>
+      <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: 20 }}>
       {loading && !data ? (
         <div style={{ color: 'var(--text-subtle)', fontSize: '0.9rem', paddingTop: 24 }}>
           ダッシュボードを読み込み中...
@@ -875,6 +857,7 @@ export function OverviewDashboard({
           </div>
         </div>
       )}
+      </div>
     </div>
   )
 }

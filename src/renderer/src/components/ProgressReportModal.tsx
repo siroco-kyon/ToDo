@@ -473,10 +473,12 @@ export function ProgressReportModal({ users, onClose, onShowToast, selfOnly = fa
   )
   const authorFiltered = reportAuthorIds.size > 0
   const reportNotes = useMemo(() => filterNotesByAuthors(taskNotes ?? [], reportAuthorIds), [taskNotes, reportAuthorIds])
-  // タスク別レポートは一覧の表示順。一覧で担当を絞っていても、集計したメンバーの担当タスク・書き込みのあるタスクは後ろに足す
+  // タスク別レポートは一覧の表示順。一覧で絞り込んでいても、集計したメンバーの担当タスク・書き込みのあるタスクは後ろに足す
   const reportTodos = useMemo(() => {
-    if (!allTodos || reportAuthorIds.size === 0) return visibleTodos
+    if (!allTodos) return visibleTodos
     const visibleIds = new Set(visibleTodos.map((todo) => todo.id))
+    // 個人用（利用者がいない）では、すべてが自分のタスク
+    if (reportAuthorIds.size === 0) return [...visibleTodos, ...allTodos.filter((todo) => !visibleIds.has(todo.id) && todo.status !== 'archived')]
     const notedTodoIds = new Set(reportNotes.map((note) => note.todo_id))
     const relevant = (todo: Todo): boolean => (todo.assignee_id != null && reportAuthorIds.has(todo.assignee_id))
       || (todo.co_assignees ?? []).some((item) => reportAuthorIds.has(item.user_id))

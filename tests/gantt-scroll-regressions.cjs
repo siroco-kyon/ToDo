@@ -32,6 +32,7 @@ async function main() {
         todoGetAll: async () => window.rows,
         onDataChanged: (callback) => { window.listeners.add(callback); return () => window.listeners.delete(callback) } }
       window.unhandled = []; window.addEventListener('unhandledrejection', event => { window.unhandled.push(String(event.reason)); event.preventDefault() })
+      const filters = { assignee: null, fields: null, labels: [], clear() {} }
       let activeRoot
       function Probe() {
         const [rows, setRows] = useState(window.rows)
@@ -40,7 +41,7 @@ async function main() {
           window.updates.push({id,data}); flushSync(() => setRows(window.rows))
           if (notify) for (const callback of window.listeners) callback('todo')
         }
-        return <GanttView todos={rows} categories={[]} currentUserId={null} onSelectTodo={() => {}}
+        return <GanttView todos={rows} categories={[]} currentUserId={null} onSelectTodo={() => {}} filters={filters} assigneeFilter={null} onApplyAssignee={() => {}}
           onUpdateTodo={async (id,data) => window.update(id,data,true)}/>
       }
       window.mount = (snapshot, restoreSettings = false) => {
@@ -54,6 +55,21 @@ async function main() {
       window.snapshot = () => JSON.parse(window.localStorage.getItem('gantt-scroll-state'))
       window.scrollChart = (left) => { const e=window.chart(); e.scrollLeft=left; e.dispatchEvent(new Event('scroll')); }
       window.click = text => { const e=Array.from(document.querySelectorAll('button')).find(e=>e.textContent===text); if(!e) throw new Error('Missing button '+text);e.click() }
+      // 上の段の小さな枠を開く・Esc で閉じる
+      window.openPanel = name => {
+        const e = Array.from(document.querySelectorAll('.hakobi-head-button')).find(e => e.getAttribute('aria-label')?.startsWith(name))
+        if (!e) throw new Error('Missing panel '+name)
+        e.focus()
+        e.click()
+      }
+      window.closePanel = () => { const e=document.querySelector('.hakobi-head-popover:popover-open'); e.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true})) }
+      window.rangeInput = label => document.querySelector('#gantt-view-settings input[aria-label="期間の'+label+'"]')
+      window.typeDate = (label, value) => {
+        const field = window.rangeInput(label)
+        field.focus()
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field, value)
+        field.dispatchEvent(new Event('input', { bubbles:true }))
+      }
       window.flush = () => flushSync(() => {})
       window.inspectGrip = () => {
         const el=window.grip=document.querySelector('.hakobi-column-resize')
@@ -146,9 +162,12 @@ async function main() {
       assert.equal(await js('JSON.parse(localStorage.getItem("gantt-view-settings")).showTodoLists'),false)
       await js('window.unmount();window.mount(null,true)')
       await until('!!document.querySelector("[data-gantt-row-title]")','No normal task after remount')
+      await js("window.openPanel('表示設定')");await settle()
       assert.equal(await js(listToggle+'.checked'),false)
       assert.equal(await js('!!document.querySelector(".gantt-kind.list")'),false)
-      await click('閉じる')
+      await js('window.closePanel()');await settle()
+      assert.equal(await js('!!document.getElementById("gantt-view-settings")'),false,'Escape closes the settings')
+      await js("window.openPanel('ほかの操作')");await settle()
       await click('一括変更');await click('表示中をすべて選択')
       assert.ok(await js('document.querySelector("dialog.hakobi-flow").innerText.includes("1件選択中")'))
       await js('document.querySelector("dialog.hakobi-flow header button").click()')
@@ -159,17 +178,29 @@ async function main() {
       await js('window.childrenForTest=[];window.update("A",{list_mode:0});window.update("B",{list_mode:0},true)')
       await settle()
       win.setContentSize(1300,850);await settle()
+      await js("window.openPanel('ほかの操作')");await settle()
       await js("window.click('一括変更')")
       await until('!!document.querySelector("dialog.hakobi-flow")','Missing batch panel')
       await js("window.click('表示中をすべて選択')")
       await until('document.querySelector("dialog.hakobi-flow")?.innerText.includes("2件選択中")','Missing selected tasks')
       await js("document.querySelector('dialog.hakobi-flow header button').click()")
-      await js("window.click('条件')")
-      await until('!!document.querySelector("dialog.hakobi-flow")','Missing filter panel')
-      await js("window.click('進行中 2')")
-      await js("window.click('ガントを見る')")
-      await until('!!document.querySelector("[aria-label=追加条件を解除]")','No active conditions')
-      await js("document.querySelector('[aria-label=追加条件を解除]').click()")
+      // 状態は名前を押すとそれだけになり、条件の名前がボタンに出て、× で未完了に戻る
+      await js("window.openPanel('絞り込み')")
+      await until('!!document.activeElement.closest(".hakobi-filter-fields")','Missing focused filter panel')
+      // チェックはほかの状態も続けて選べる。名前を押したらその状態だけに絞って、ボタンに戻る
+      const doneToggle = 'document.querySelector(".hakobi-filter-fields [aria-label=完了も出す]")'
+      await js(doneToggle+'.click()');await settle()
+      assert.equal(await js('!!document.querySelector(".hakobi-head-popover:popover-open")'),true)
+      assert.deepEqual(await js('JSON.parse(localStorage.getItem("gantt-view-settings")).states'),['not_started','active','on_hold'])
+      await js("window.click('進行中 2')");await settle()
+      assert.deepEqual(await js('JSON.parse(localStorage.getItem("gantt-view-settings")).states'),['active'])
+      assert.equal(await js('!!document.querySelector(".hakobi-head-popover:popover-open")'),false,'Choosing one state closes the panel')
+      assert.equal(await js('document.activeElement === document.querySelector(".hakobi-head-pair .hakobi-head-button")'),true,'The filter button regains focus')
+      assert.equal(await js('document.querySelector(".hakobi-head-button[data-active]").getAttribute("aria-label")'),'絞り込み: 進行中')
+      await js("document.querySelector('[aria-label=絞り込みを外す]').click()");await settle()
+      assert.deepEqual(await js('JSON.parse(localStorage.getItem("gantt-view-settings")).states'),['not_started','active','on_hold'])
+      assert.equal(await js('!!document.querySelector("[aria-label=絞り込みを外す]")'),false)
+      assert.equal(await js('document.activeElement.getAttribute("aria-label")'),'絞り込み','Clearing the filter keeps focus on its button')
       await settle()
       const initial=await snapshot()
       assert.ok(initial.leftDate>='2026-09-20'&&initial.leftDate<='2026-10-09','Initial view opens around today')
@@ -301,6 +332,48 @@ async function main() {
       await js('window.update("A",{progress:40,start_date:"2026-08-01",due_date:"2026-09-20"})');await settle()
       await click('今日');await delay(250);await settle()
       await until('Array.from(document.querySelectorAll("[data-gantt-todo-id=A] span")).some(e=>/^40% [0-9]+日超過$/.test(e.textContent)&&e.getBoundingClientRect().left>window.chart().getBoundingClientRect().left+300&&e.getBoundingClientRect().right<window.innerWidth)','An overdue bar left of the view must keep its label readable')
+      // 「自動」で片端だけ変更したとき、もう一方には今の表示期間を使う。遠い日付は年表示で検査する
+      await click('年')
+      await js("window.openPanel('表示設定')");await settle()
+      const rangeFields = () => js('[window.rangeInput("開始日").value,window.rangeInput("終了日").value]')
+      const savedRange = () => js('(({rangeMode,manualStart,manualEnd}) => [rangeMode,manualStart,manualEnd])(JSON.parse(localStorage.getItem("gantt-view-settings")))')
+      const [autoStart, autoEnd] = await rangeFields()
+      assert.ok(autoStart && autoEnd)
+      const typeDate = async (label, value) => {
+        await js('window.typeDate('+JSON.stringify(label)+','+JSON.stringify(value)+')')
+        await settle()
+      }
+      await typeDate('開始日','2026-09-01')
+      assert.deepEqual(await rangeFields(),['2026-09-01',autoEnd])
+      assert.deepEqual(await savedRange(),['manual','2026-09-01',autoEnd])
+      await click('自動')
+      await typeDate('終了日','2099-12-31')
+      assert.deepEqual(await rangeFields(),[autoStart,'2099-12-31'])
+      assert.deepEqual(await savedRange(),['manual',autoStart,'2099-12-31'])
+      // 入力途中と範囲外の年は反映せず、欄を離れたら最後に確定した値へ戻す
+      for (const invalid of ['','0202-12-31','1999-12-31','2100-01-01','20270-01-01']) {
+        await typeDate('終了日',invalid)
+        assert.deepEqual(await savedRange(),['manual',autoStart,'2099-12-31'],'Invalid year was applied: '+invalid)
+        // 隠れた窓では、フォーカスを移しても focusout が起きないので自分で送る
+        await js('window.rangeInput("終了日").dispatchEvent(new FocusEvent("focusout",{bubbles:true}))');await settle()
+        assert.deepEqual(await rangeFields(),[autoStart,'2099-12-31'],'Invalid date remained after blur: '+invalid)
+      }
+      await typeDate('開始日','2000-01-01')
+      assert.deepEqual(await savedRange(),['manual','2000-01-01','2099-12-31'])
+      // 枠の中の日付の欄は、Tab で年・月・日と進んでから次の欄へ移る（popovertarget で開いた枠では、年から枠の外へ飛ぶ）
+      debuggerClient.attach('1.3')
+      await debuggerClient.sendCommand('Emulation.setFocusEmulationEnabled',{enabled:true})
+      await js('window.rangeInput("終了日").focus();window.rangeInput("開始日").focus()')
+      const tabbed = []
+      for (let i = 0; i < 3; i++) {
+        for (const type of ['rawKeyDown','keyUp']) await debuggerClient.sendCommand('Input.dispatchKeyEvent',{type,key:'Tab',code:'Tab',windowsVirtualKeyCode:9})
+        await settle()
+        tabbed.push(await js('document.activeElement.getAttribute("aria-label")'))
+      }
+      assert.deepEqual(tabbed,['期間の開始日','期間の開始日','期間の終了日'],'Tab inside the panel must step through the date fields')
+      assert.equal(await js('!!document.querySelector(".hakobi-head-popover:popover-open")'),true)
+      debuggerClient.detach()
+      await js('window.closePanel()');await settle()
       assert.deepEqual(await js('window.unhandled'),[])
       await js('window.unmount()')
       console.log('Gantt scroll regressions passed: column resize, forced colors, real bar resize, range shifts, refresh, window resize, zoom, display units, explicit today and saved viewport')

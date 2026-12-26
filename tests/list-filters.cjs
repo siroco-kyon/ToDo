@@ -1,0 +1,107 @@
+const assert = require('node:assert/strict')
+const path = require('node:path')
+const { buildSync } = require('esbuild')
+
+// 上の段の絞り込み（担当・カテゴリ・状態）の計算を確かめる
+function load(file) {
+  const bundle = buildSync({
+    entryPoints: [path.join(__dirname, '../src/renderer/src/lib', file)],
+    bundle: true, write: false, format: 'cjs', platform: 'node'
+  }).outputFiles[0].text
+  const loaded = { exports: {} }
+  new Function('module', 'exports', bundle)(loaded, loaded.exports)
+  return loaded.exports
+}
+
+// ---- 担当（ガント・カンバン・タスク一覧で共通）
+{
+  const lib = load('assigneeFilter.ts')
+  const task = (assignee_id, ...co) => ({ assignee_id, co_assignees: co.map((user_id) => ({ user_id })) })
+  const ids = ['me', 'ito', 'sato']
+
+  // 全員・1人・複数人・未割り当て。サブ担当だけのタスクも、その人のタスクとして出す
+  assert.equal(lib.matchesAssigneeFilter(task(null), null), true)
+  assert.equal(lib.matchesAssigneeFilter(task('me'), ['me']), true)
+  assert.equal(lib.matchesAssigneeFilter(task('ito', 'me'), ['me']), true)
+  assert.equal(lib.matchesAssigneeFilter(task('ito'), ['me']), false)
+  assert.equal(lib.matchesAssigneeFilter(task('ito'), ['me', 'ito']), true)
+  assert.equal(lib.matchesAssigneeFilter(task(null), ['me']), false)
+  assert.equal(lib.matchesAssigneeFilter(task(null), ['me', lib.NO_ASSIGNEE]), true)
+  assert.equal(lib.matchesAssigneeFilter(task(null, 'ito'), [lib.NO_ASSIGNEE]), false)
+  assert.equal(lib.matchesAssigneeFilter({ assignee_id: null }, [lib.NO_ASSIGNEE]), true)
+
+  // 加える・外す。最後の1人を外したら全員
+  assert.deepEqual(lib.toggleAssignee(['me'], 'ito'), ['me', 'ito'])
+  assert.deepEqual(lib.toggleAssignee(['me', 'ito'], 'me'), ['ito'])
+  assert.equal(lib.toggleAssignee(['me'], 'me'), null)
+  assert.deepEqual(lib.toggleAssignee(null, 'ito'), ['ito'])
+
+  // 以前の覚え方（1人だけ）を引き継ぐ。いない人・壊れた値は「自分」
+  const read = (value) => lib.parseAssigneeFilter(value, ids, 'me')
+  assert.equal(read('__all__'), null)
+  assert.deepEqual(read('__none__'), [''])
+  assert.deepEqual(read('ito'), ['ito'])
+  for (const value of [null, '', 'gone', '[', '[]', '["gone"]', '{"a":1}', '[1,null]']) assert.deepEqual(read(value), ['me'], String(value))
+  assert.deepEqual(read('["ito","gone","ito",""]'), ['ito', ''])
+  for (const value of [null, ['me'], ['ito', ''], ['']]) assert.deepEqual(read(lib.serializeAssigneeFilter(value)), value)
+
+  // ボタンの名前
+  const label = (value) => lib.assigneeFilterLabel(value, (id) => ({ ito: '伊藤 遥', sato: '佐藤' })[id], 'me')
+  assert.deepEqual([null, ['me'], ['ito'], [''], ['ito', 'me'], ['ito', 'sato', '']].map(label), ['全員', '自分', '伊藤 遥', '未割り当て', '自分ほか1人', '伊藤 遥ほか2人'])
+
+  // 新しいタスクの担当
+  assert.deepEqual([null, ['me'], ['ito'], [''], ['ito', 'sato']].map((value) => lib.defaultAssigneeFor(value, 'me')), ['me', 'me', 'ito', null, 'me'])
+  assert.equal(lib.defaultAssigneeFor(null, null), null)
+
+  // いなくなった人を外す。だれも残らなければ全員。変わらなければ同じ配列のまま（保存や描き直しを起こさない）
+  const kept = ['ito', '']
+  assert.equal(lib.keepKnownAssignees(kept, ['ito']), kept)
+  assert.deepEqual([lib.keepKnownAssignees(['ito', 'gone'], ['ito']), lib.keepKnownAssignees(['gone'], ['ito']), lib.keepKnownAssignees(null, [])], [['ito'], null, null])
+}
+
+// ---- カテゴリ（空文字は「カテゴリなし」）
+{
+  const lib = load('categoryFilter.ts')
+  const read = (stored, old = null) => lib.readCategoryFilter(stored, old, ['a', 'b'])
+  assert.deepEqual(read(null), [])
+  assert.deepEqual(read('["b","","gone","b"]'), ['b', ''])
+  // まだ覚えていなければ、以前のガントだけの絞り込みを引き継ぐ。「すべて」を覚えていれば引き継がない
+  const old = JSON.stringify({ zoom: 'detail', selectedCategoryKeys: ['__uncategorized__', 'a', 'gone'] })
+  assert.deepEqual(read(null, old), ['', 'a'])
+  assert.deepEqual(read('[]', old), [])
+  for (const broken of ['{', '1', 'null', '{"a":1}']) assert.deepEqual([read(broken), read(null, broken)], [[], []])
+  const kept = ['a', '']
+  assert.equal(lib.keepKnownCategories(kept, ['a']), kept)
+  assert.deepEqual(lib.keepKnownCategories(kept, []), [''])
+}
+
+// ---- 状態（ガントだけ）
+{
+  const lib = load('ganttStates.ts')
+  const open = ['not_started', 'active', 'on_hold'], all = [...open, 'done']
+
+  // 以前の覚え方（1つだけ）を引き継ぐ。読めない値は未完了
+  assert.deepEqual([undefined, 'active', 'on_hold', 'done', 'all', 'x'].map((legacy) => lib.readGanttStates(undefined, legacy)), [open, open, ['on_hold'], ['done'], all, open])
+  assert.deepEqual(lib.readGanttStates(['done', 'active', 'x'], 'all'), ['active', 'done'])
+  for (const broken of [[], ['x'], 'done', null, {}]) assert.deepEqual(lib.readGanttStates(broken), open)
+
+  // 加える・外す。最後の1つを外したら未完了に戻る
+  assert.deepEqual(lib.toggleGanttState(open, 'done'), all)
+  assert.deepEqual(lib.toggleGanttState(all, 'active'), ['not_started', 'on_hold', 'done'])
+  assert.deepEqual(lib.toggleGanttState(['on_hold'], 'on_hold'), open)
+
+  assert.deepEqual([open, all, ['on_hold'], ['done', 'active']].map(lib.ganttStatesLabel), [null, '完了も表示', '保留中', '進行中・完了'])
+
+  // 行の出し方。以前の「未完了・保留中・完了・すべて」と同じになること
+  const rows = (states) => ['not_started', 'active', 'on_hold', 'done', 'archived'].map((status) => lib.ganttRowFor(status, states))
+  assert.deepEqual(rows(open), ['full', 'full', 'full', 'subtasks', 'full'])
+  assert.deepEqual(rows(all), ['full', 'full', 'full', 'full', 'full'])
+  assert.deepEqual(rows(['done']), ['subtasks', 'subtasks', 'subtasks', 'full', 'subtasks'])
+  assert.deepEqual(rows(['on_hold']), ['none', 'none', 'full', 'none', 'none'])
+  assert.deepEqual(rows(['active']), ['none', 'full', 'none', 'none', 'none'])
+
+  const subTasks = (states) => [false, true].map((done) => lib.showsGanttSubTask(done, states))
+  assert.deepEqual([open, all, ['done'], ['on_hold'], ['active']].map(subTasks), [[true, false], [true, true], [false, true], [true, true], [true, false]])
+}
+
+console.log('list-filters: ok')

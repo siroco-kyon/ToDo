@@ -1,0 +1,177 @@
+/* 本文の上の1段（ViewHeader）と、そこから開く小さな枠（HeaderPopover）。どの画面でも同じ形にする */
+.hakobi-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.hakobi-view-header {
+  display: flex;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px 8px;
+  min-height: 46px;
+  padding: 6px 16px;
+  box-sizing: border-box;
+  border-bottom: 1px solid var(--slate-800);
+  container: view-header / inline-size;
+}
+.hakobi-view-header-end { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-left: auto; }
+.hakobi-head-pair { display: inline-flex; align-items: center; min-width: 0; max-width: 100%; }
+/* 幅が足りないときは、名前のほうを先に縮める（▾ と × は切らない） */
+.hakobi-head-pair > .hakobi-head-button { min-width: 0; }
+.hakobi-head-pair > .hakobi-head-button > :not(.hakobi-head-label), .hakobi-head-pair > .hakobi-head-clear { flex-shrink: 0; }
+
+.hakobi-head-button, .hakobi-head-clear {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 10px;
+  box-sizing: border-box;
+  border: 1px solid var(--slate-700);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--slate-300);
+  font-size: var(--font-note);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.hakobi-head-button b { color: var(--slate-100); font-weight: 700; }
+.hakobi-head-button:hover, .hakobi-head-button[aria-expanded="true"] { background: var(--slate-800); color: var(--slate-100); }
+.hakobi-head-button:disabled { opacity: 0.4; cursor: not-allowed; background: transparent; }
+.hakobi-head-button[data-active], .hakobi-head-button[data-active] + .hakobi-head-popover + .hakobi-head-clear {
+  border-color: var(--blue-600);
+  background: var(--blue-950);
+  color: var(--blue-100);
+}
+.hakobi-head-button[data-icon] { justify-content: center; min-width: 32px; padding: 0 7px; }
+.hakobi-head-label { max-width: 14rem; overflow: hidden; text-overflow: ellipsis; }
+/* 効いている条件と × は1つのボタンのように続ける */
+.hakobi-head-pair:has(.hakobi-head-clear) > .hakobi-head-button { border-radius: 7px 0 0 7px; }
+.hakobi-head-clear { justify-content: center; min-width: 28px; padding: 0 6px; border-left: none; border-radius: 0 7px 7px 0; }
+.hakobi-head-clear:hover { background: var(--slate-800); }
+
+/* 並んだ中から1つを選ぶ切り替え（日・週・月など） */
+.hakobi-head-segment { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: color-mix(in srgb, var(--slate-700) 40%, transparent); }
+.hakobi-head-segment > button {
+  min-height: 28px;
+  padding: 0 11px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--slate-400);
+  font-size: var(--font-note);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.hakobi-head-segment > button:hover { color: var(--slate-100); }
+.hakobi-head-segment > button:is([aria-pressed="true"], [aria-selected="true"]) { background: var(--slate-900); color: var(--slate-100); font-weight: 700; box-shadow: 0 1px 2px color-mix(in srgb, var(--slate-950) 30%, transparent); }
+
+.hakobi-head-popover {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 6px;
+  box-sizing: border-box;
+  overflow: auto;
+  border: 1px solid var(--slate-700);
+  border-radius: 10px;
+  background: var(--slate-900);
+  color: var(--slate-200);
+  font-size: var(--font-note);
+  font-weight: 400;
+  box-shadow: 0 16px 40px color-mix(in srgb, var(--slate-950) 60%, transparent);
+}
+.hakobi-pick-row { display: flex; align-items: center; min-width: 0; border-radius: 6px; }
+.hakobi-pick-row:hover { background: var(--slate-800); }
+.hakobi-pick-row > input { flex-shrink: 0; width: 15px; height: 15px; margin: 0 2px 0 8px; accent-color: var(--blue-600); cursor: pointer; }
+.hakobi-pick-row > button {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 32px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--slate-200);
+  font-size: var(--font-note);
+  text-align: left;
+  cursor: pointer;
+}
+.hakobi-pick-row > button > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hakobi-pick-row > button[aria-pressed="true"] { color: var(--slate-50); font-weight: 700; }
+.hakobi-pick-row > button:disabled { color: var(--slate-600); cursor: not-allowed; }
+
+.hakobi-filter-fields { display: flex; flex-direction: column; gap: 12px; padding: 6px; }
+.hakobi-filter-fields h2 { margin: 0 0 4px; color: var(--slate-400); font-size: var(--font-caption); font-weight: 700; }
+.hakobi-filter-search {
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 10px;
+  box-sizing: border-box;
+  border: 1px solid var(--slate-700);
+  border-radius: 7px;
+  background: var(--slate-950);
+  color: var(--slate-100);
+  font-size: var(--font-control);
+}
+.hakobi-pick-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 6px; }
+.hakobi-filter-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.hakobi-filter-chips > button {
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--slate-700);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--slate-300);
+  font-size: var(--font-note);
+  cursor: pointer;
+}
+.hakobi-filter-chips > button[aria-pressed="true"] { border-color: var(--blue-600); background: var(--blue-950); color: var(--blue-100); font-weight: 700; }
+
+/* 件数つきのボタン（ガントの期限超過・遅れなど）。0件のときは出さないので、出ているものは見る必要がある */
+.hakobi-head-count {
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--slate-700) 45%, transparent);
+  color: var(--slate-300);
+  font-size: var(--font-note);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.hakobi-head-count[data-tone="red"] { background: var(--red-950); color: var(--red-200); }
+.hakobi-head-count[data-tone="amber"] { background: var(--amber-950); color: var(--amber-200); }
+.hakobi-head-count:is(:hover, [aria-pressed="true"]) { border-color: currentcolor; }
+
+/* ガントの「表示設定」の中身。項目は枠で囲まず、細い線で区切る */
+#gantt-view-settings { display: flex; flex-direction: column; gap: 14px; padding: 8px; }
+#gantt-view-settings > div + div { padding-top: 14px; border-top: 1px solid var(--slate-800); }
+/* 枠の中の、押すと続きを出す見出し（HeaderDisclosure） */
+.hakobi-head-disclosure {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 0 6px 0 2px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--slate-300);
+  font-size: var(--font-note);
+  cursor: pointer;
+}
+.hakobi-head-disclosure:hover { color: var(--slate-100); }
+.hakobi-head-disclosure[aria-expanded="false"] > svg { transform: rotate(-90deg); }
+.hakobi-filter-fields small { color: var(--text-subtle); font-size: var(--font-caption); }
