@@ -4,7 +4,7 @@ import type { CreateSubTaskInput, SubTask } from '../types'
 /** 送信時の担当や日付を1件ずつ固定する。応答を待つ間も次の名前を書ける。 */
 export function useSubtaskQueue(
   todoId: string,
-  onCreated: (created: SubTask) => void,
+  onCreated: (created: SubTask) => void | Promise<void>,
   onShowToast: (message: string, type: 'error') => void
 ) {
   const queue = useRef<CreateSubTaskInput[]>([])
@@ -16,8 +16,8 @@ export function useSubtaskQueue(
     try {
       while (queue.current.length) {
         const created = await window.api.subtaskCreate(todoId, queue.current[0])
+        await onCreated(created)
         queue.current.shift()
-        onCreated(created)
       }
     } catch (error) {
       // 送れなかった分を次の入力と混ぜない。通信が切れた場合も自動で再送しない。
