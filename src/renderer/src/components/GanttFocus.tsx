@@ -1,15 +1,18 @@
 import React, { useMemo, useState } from 'react'
 import type { ProgressNote, PublicUser, Todo, TodoDependency } from '../types'
+import { NO_ASSIGNEE, type AssigneeFilterValue } from '../lib/assigneeFilter'
+import { ganttStatesLabel, GANTT_STATE_LABELS, GANTT_STATES, OPEN_STATES, readGanttStates, toggleGanttState, type GanttState } from '../lib/ganttStates'
+import { moveBetweenRows } from './AssigneeFilterPicker'
 import { FlowPanel } from './FlowPanel'
+import { HeaderDisclosure } from './HeaderPopover'
 import { ProgressNoteThread } from './ProgressNoteThread'
+import { TaskStateIcon } from './TaskStateIcon'
 
-type Focus = { people: string[]; states: string[]; flags: string[] }
-const empty: Focus = { people: [], states: [], flags: [] }
-type Saved = { name: string; focus: Focus }
+/** 端末に保存した条件。people は利用者ID（'-' は未割り当て、'*' は全員、空なら担当は変えない） */
+type Saved = { name: string; focus: { people: string[]; states: string[]; flags: string[] } }
 type Options = {
   tasks: Todo[]
   visible: Todo[]
-  users: PublicUser[]
   viewer?: string | null
   edges: TodoDependency[]
   ready: boolean
@@ -17,25 +20,28 @@ type Options = {
   reports: Map<string, string>
   today: string
   signals: boolean
+  states: GanttState[]
+  onStatesChange: (states: GanttState[]) => void
+  users: PublicUser[]
+  assigneeFilter: AssigneeFilterValue
+  onApplyAssignee: (filter: AssigneeFilterValue) => void
 }
-export function useGanttFocus({ tasks, visible, users, viewer, edges, ready, notes, reports, today, signals }: Options) {
-  const [focus, setFocus] = useState(empty)
-  const [open, setOpen] = useState(false)
+
+/** ガントの「絞り込み」のうち、状態・確認したいこと・保存した条件。担当・カテゴリ・検索は App がほかの画面と共通で持つ */
+export function useGanttFocus({ tasks, visible, viewer, edges, ready, notes, reports, today, signals, states, onStatesChange, users, assigneeFilter, onApplyAssignee }: Options) {
+  const [flags, setFlags] = useState<string[]>([])
   const [name, setName] = useState('')
   const [message, setMessage] = useState('')
   const key = 'hakobi-focus:' + (viewer ?? 'local')
   const [saved, setSaved] = useState<Saved[]>([])
   React.useEffect(() => {
-    setFocus(empty)
+    setFlags([])
     setName('')
-    setOpen(false)
     try {
       const rows = JSON.parse(localStorage.getItem(key) || '[]')
       setSaved(
         Array.isArray(rows)
-          ? rows.filter(
-              (row) => typeof row?.name === 'string' && Object.keys(empty).every((k) => Array.isArray(row.focus?.[k]))
-            )
+          ? rows.filter((row) => typeof row?.name === 'string' && ['people', 'states', 'flags'].every((k) => Array.isArray(row.focus?.[k])))
           : []
       )
     } catch {
@@ -52,6 +58,14 @@ export function useGanttFocus({ tasks, visible, users, viewer, edges, ready, not
       setMessage('条件を保存できませんでした')
     }
   }
+  function apply({ focus }: Saved): void {
+    // 保存したあとで削除された人は外す。だれも残らなければ、担当は変えない
+    const people = focus.people.map((id) => id === '-' ? NO_ASSIGNEE : id).filter((id) => id === NO_ASSIGNEE || users.some((user) => user.id === id))
+    if (focus.people.includes('*')) onApplyAssignee(null)
+    else if (people.length > 0) onApplyAssignee(people)
+    onStatesChange(readGanttStates(focus.states))
+    setFlags(focus.flags)
+  }
   const index = useMemo(() => {
     const waiting = new Set<string>()
     const known = new Map(visible.map((task) => [task.id, task]))
@@ -63,126 +77,97 @@ export function useGanttFocus({ tasks, visible, users, viewer, edges, ready, not
     const discussions = new Set(notes.map((n) => n.todo_id))
     const date = Date.parse(today)
     const end = date + ((7 - new Date(date).getUTCDay()) % 7) * 86400000
-    return tasks.map((t) => {
+    return tasks.map((task) => {
       const flags: string[] = []
-      const due = Date.parse(t.due_date?.slice(0, 10) ?? '')
-      if (t.status !== 'done' && due < date) flags.push('期限超過')
+      const due = Date.parse(task.due_date?.slice(0, 10) ?? '')
+      if (task.status !== 'done' && due < date) flags.push('期限超過')
       if (due >= date && due <= end) flags.push('今週の残り')
-      if (t.status !== 'done' && ready) flags.push(waiting.has(t.id) ? '先行未完了' : '先行未完了なし')
-      if (signals && discussions.has(t.id)) flags.push('要相談')
-      if (signals && mine.has(t.id)) flags.push('自分の回答待ち')
-      if (signals && Math.max(Date.parse(t.updated_at), Date.parse(reports.get(t.id) ?? '') || 0) < date - 7 * 86400000)
+      if (task.status !== 'done' && ready) flags.push(waiting.has(task.id) ? '先行未完了' : '先行未完了なし')
+      if (signals && discussions.has(task.id)) flags.push('要相談')
+      if (signals && mine.has(task.id)) flags.push('自分の回答待ち')
+      if (signals && Math.max(Date.parse(task.updated_at), Date.parse(reports.get(task.id) ?? '') || 0) < date - 7 * 86400000)
         flags.push('7日以上更新なし')
-      return {
-        t,
-        flags,
-        states: [t.status] as string[],
-        people: [t.assignee_id || '-', ...(t.co_assignees ?? []).map((p) => p.user_id)]
-      }
+      return { task, flags }
     })
   }, [tasks, visible, edges, ready, notes, reports, today, viewer, signals])
-  const match = (row: (typeof index)[number], except?: keyof Focus): boolean =>
-    (['people', 'states', 'flags'] as const).every(
-      (k) =>
-        except === k ||
-        !focus[k].length ||
-        (k === 'flags'
-          ? focus[k].every((value) => row[k].includes(value))
-          : focus[k].some((value) => row[k].includes(value)))
-    )
-  const active = focus.states.length + focus.people.length + focus.flags.length
   const result = useMemo(
-    () => (active ? index.filter((row) => match(row)).map((row) => row.t) : tasks),
-    [index, focus, tasks]
+    () => (flags.length ? index.filter((row) => flags.every((flag) => row.flags.includes(flag))).map((row) => row.task) : tasks),
+    [index, flags, tasks]
   )
-  function group(k: keyof Focus, options: string[][]): React.ReactNode {
-    return (
-      <div className="flow-row">
-        {options.map(([id, label]) => {
-          const selected = focus[k].includes(id)
-          const count = index.filter((row) => match(row, k === 'flags' ? undefined : k) && row[k].includes(id)).length
-          return (
-            <button
-              key={id}
-              aria-pressed={selected}
-              onClick={() => setFocus({ ...focus, [k]: selected ? focus[k].filter((x) => x !== id) : [...focus[k], id] })}
-            >
-              {label ?? id} {count}
-            </button>
-          )
-        })}
-      </div>
-    )
-  }
-  const controls = (
+  const stateLabel = ganttStatesLabel(states)
+  const fields = (): React.ReactNode => (
     <>
-      <button className="flow-chip" aria-pressed={!!active} onClick={() => setOpen(true)}>
-        条件{active ? ' ' + result.length + '件' : ''}
-      </button>
-      {!!active && (
-        <button className="flow-chip" aria-label="追加条件を解除" onClick={() => setFocus(empty)}>
-          解除
-        </button>
-      )}
-      {open && (
-        <FlowPanel title={'ガントの条件　' + result.length + ' / ' + tasks.length + '件'} close={() => setOpen(false)}>
-          <small>一覧の担当・検索などで絞り込んだ範囲が対象です。ガントの期間や表示設定は別に適用されます。</small>
-          {!!users.length && (
+      <section aria-label="状態">
+        <h2>状態</h2>
+        <div className="hakobi-pick-columns" onKeyDown={moveBetweenRows}>
+          {GANTT_STATES.map((state) => {
+            const only = states.length === 1 && states[0] === state
+            return (
+              <div key={state} className="hakobi-pick-row">
+                <input type="checkbox" aria-label={`${GANTT_STATE_LABELS[state]}も出す`} title="ほかの状態と一緒に出す" checked={states.includes(state)} onChange={() => onStatesChange(toggleGanttState(states, state))} />
+                <button type="button" data-pick="" title={only ? '未完了のタスクをすべて出す' : `${GANTT_STATE_LABELS[state]}だけを出す`} onClick={() => onStatesChange(only ? [...OPEN_STATES] : [state])}>
+                  <TaskStateIcon decorative status={state} />
+                  <span>{GANTT_STATE_LABELS[state]} {result.filter((task) => task.status === state).length}</span>
+                </button>
+              </div>
+            )
+          })}
+        </div>
+      </section>
+      <section aria-label="確認したいこと">
+        <h2 title="2つ以上選ぶと、すべてに当てはまるタスクだけを出します">確認したいこと</h2>
+        <div className="hakobi-filter-chips">
+          {['期限超過', '今週の残り', '先行未完了', '先行未完了なし', '要相談', ...(viewer ? ['自分の回答待ち'] : []), '7日以上更新なし'].map((flag) => {
+            const selected = flags.includes(flag)
+            const count = index.filter((row) => states.includes(row.task.status as GanttState) && row.flags.includes(flag) && flags.every((other) => row.flags.includes(other))).length
+            return (
+              <button key={flag} type="button" aria-pressed={selected} onClick={() => setFlags(selected ? flags.filter((value) => value !== flag) : [...flags, flag])}>
+                {flag} {count}
+              </button>
+            )
+          })}
+        </div>
+        {!signals && <p>相談と更新情報を確認できません。</p>}
+        {!ready && <p>先行作業を確認できません。</p>}
+      </section>
+      <section aria-label="保存した条件">
+        {saved.length > 0 && <h2>保存した条件</h2>}
+        {saved.map((row, i) => (
+          <div className="hakobi-pick-row" key={i}>
+            <button type="button" data-pick="" onClick={() => apply(row)}><span>{row.name}</span></button>
+            <button type="button" style={{ flex: 'none' }} aria-label={`${row.name}を削除`} onClick={() => save(saved.filter((value) => value !== row))}><span>削除</span></button>
+          </div>
+        ))}
+        <HeaderDisclosure summary="今の条件に名前を付けて保存">
+          {() => (
             <>
-              <h4>担当（いずれか）</h4>
-              {group('people', [...users.map((u) => [u.id, u.display_name]), ['-', '未割り当て']])}
+              <form
+                style={{ display: 'flex', gap: 6, margin: '6px 0 4px' }}
+                onSubmit={(event) => {
+                  event.preventDefault()
+                  if (!name.trim() || saved.some((row) => row.name === name.trim())) return
+                  save([...saved, { name: name.trim(), focus: { people: assigneeFilter === null ? ['*'] : assigneeFilter.map((id) => id || '-'), states: [...states], flags } }])
+                }}
+              >
+                <input className="hakobi-filter-search" aria-label="条件の名前" placeholder="例: 朝の確認" value={name} onChange={(event) => setName(event.target.value)} />
+                <button type="submit" className="hakobi-head-button" disabled={!name.trim() || saved.some((row) => row.name === name.trim())}>保存</button>
+              </form>
+              <small>担当・状態・確認したいことを、この端末に保存します。</small>
             </>
           )}
-          <h4>状態（いずれか）</h4>
-          {group('states', [
-            ['not_started', '未着手'],
-            ['active', '進行中'],
-            ['on_hold', '保留中'],
-            ['done', '完了']
-          ])}
-          <h4>確認したいこと（すべて満たす）</h4>
-          {group(
-            'flags',
-            [
-              '期限超過',
-              '今週の残り',
-              '先行未完了',
-              '先行未完了なし',
-              '要相談',
-              ...(viewer ? ['自分の回答待ち'] : []),
-              '7日以上更新なし'
-            ].map((t) => [t])
-          )}
-          {!signals && <p>相談と更新情報を確認できません。</p>}
-          {!ready && <p>先行作業を確認できません。</p>}
-          <div className="flow-row">
-            <button onClick={() => setFocus(empty)}>追加条件を解除</button>
-            <button className="primary" onClick={() => setOpen(false)}>
-              ガントを見る
-            </button>
-          </div>
-          <h4>この端末に保存した条件</h4>
-          {saved.map((s, i) => (
-            <div className="flow-row" key={i}>
-              <button onClick={() => setFocus(s.focus)}>{s.name}</button>
-              <button onClick={() => save(saved.filter((row) => row !== s))}>削除</button>
-            </div>
-          ))}
-          <div className="flow-row">
-            <input aria-label="条件名" placeholder="条件名" value={name} onChange={(e) => setName(e.target.value)} />
-            <button
-              onClick={() => save([...saved, { name: name.trim(), focus }])}
-              disabled={!active || !name.trim() || saved.some((s) => s.name === name.trim())}
-            >
-              条件を保存
-            </button>
-          </div>
-          {message && <div role="alert">{message}</div>}
-        </FlowPanel>
-      )}
+        </HeaderDisclosure>
+        {message && <div role="alert">{message}</div>}
+      </section>
     </>
   )
-  return { controls, result, reset: () => setFocus(empty) }
+  return {
+    fields,
+    result,
+    labels: [...(stateLabel ? [stateLabel] : []), ...flags],
+    /** 出すタスクを減らす条件があるか（「完了も表示」は増やす側なので数えない） */
+    narrowed: flags.length > 0 || !OPEN_STATES.every((state) => states.includes(state)),
+    reset: () => { setFlags([]); onStatesChange([...OPEN_STATES]) }
+  }
 }
 
 export function Responder({ note, users }: { note: ProgressNote; users: PublicUser[] }): React.JSX.Element | null {

@@ -4,13 +4,15 @@ import { checklistBadgeText, checklistBadgeTitle, type ChecklistSummary } from '
 import { dataInk, inkOnData } from '../lib/theme'
 import { todoRecurrenceLabel } from '../lib/recurrence'
 import { dueStateSuffix, formatShortDate } from '../lib/dueDate'
+import { FilterPopover, type TaskFilterParts } from './TaskFilterBar'
+import { ViewHeader } from './ViewHeader'
 
 interface Props {
   todos: Todo[]
   categories: Category[]
   runningTodoId: string | null
-  /** タスク一覧の絞り込みの表示。絞り込み中だけ上に出す */
-  listFilters?: React.ReactNode
+  /** 上の段に出す、タスク一覧・ガントと共通の絞り込み */
+  filters: TaskFilterParts
   onSelectTodo: (id: string) => void
   onChangeStatus: (todo: Todo, status: TodoStatus) => void | Promise<void>
   onCreateInColumn: (title: string, status: TodoStatus) => void | Promise<void>
@@ -215,7 +217,7 @@ function KanbanCard({
 }
 
 export function KanbanView({
-  todos, runningTodoId, listFilters, onSelectTodo, onChangeStatus, onCreateInColumn, checklistSummaries
+  todos, runningTodoId, filters, onSelectTodo, onChangeStatus, onCreateInColumn, checklistSummaries
 }: Props): React.JSX.Element {
   const [draggedId, setDraggedId] = useState<string | null>(null)
   const [dragOverStatus, setDragOverStatus] = useState<TodoStatus | null>(null)
@@ -295,7 +297,7 @@ export function KanbanView({
 
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column', boxSizing: 'border-box' }}>
-      {listFilters && <div style={{ flexShrink: 0, padding: '8px 12px 0' }}>{listFilters}</div>}
+      <ViewHeader name="カンバン">{filters.assignee}<FilterPopover parts={filters} /></ViewHeader>
     <div style={{ flex: 1, minHeight: 0, display: 'flex', gap: 10, padding: 12, overflowX: 'auto', boxSizing: 'border-box' }}>
       {COLUMNS.map((col) => {
         const items = byStatus[col.status]

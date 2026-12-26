@@ -15,7 +15,15 @@ import { buildPreview } from '../lib/ganttPreview'
 import { canReviewHold } from '../lib/holdReview'
 import { buildChecklistSummaries, checklistBadgeText, checklistBadgeTitle, checklistCountText } from '../lib/todoList'
 import { autoScrollNearEdge, dropPositionOf, moveIdBy, moveIdTo, type DropPosition } from '../lib/reorder'
-import { dataInk, inkOnData } from '../lib/theme'
+import { dataInk } from '../lib/theme'
+import type { AssigneeFilterValue } from '../lib/assigneeFilter'
+import { ganttRowFor, GANTT_STATES, OPEN_STATES, readGanttStates, showsGanttSubTask, type GanttState } from '../lib/ganttStates'
+import { DateInput, isPeriodDate } from './DateInput'
+import { HeaderDisclosure, HeaderPopover } from './HeaderPopover'
+import { personInitial, personMarkStyle } from './PersonMark'
+import { moveBetweenRows } from './AssigneeFilterPicker'
+import { FilterPopover, type TaskFilterParts } from './TaskFilterBar'
+import { ViewHeader } from './ViewHeader'
 import { GANTT_VIEW_EVENT, type GanttViewRequest } from '../lib/appEvents'
 import { formatShortDate } from '../lib/dueDate'
 import { BEHIND_THRESHOLD_OPTIONS, DEFAULT_BEHIND_THRESHOLD_DAYS, GANTT_VIEW_SETTINGS_STORAGE_KEY, behindDaysLabel, calculateSchedule, isBehindSchedule, isScheduleTracked, type ScheduleOptions } from '../lib/scheduleHealth'
@@ -33,8 +41,11 @@ interface Props {
   onOpenSeparateWindow?: () => void
   /** タスク追加画面を開く。見出しの「＋」から開くときは、そのカテゴリ・担当を初期値にする */
   onAddTodo?: (defaults?: { categoryId?: string | null; assigneeId?: string | null }) => void
-  /** タスク一覧の絞り込みの表示（見出しの横に出す） */
-  listFilters?: React.ReactNode
+  /** 上の段に出す、タスク一覧・カンバンと共通の絞り込み */
+  filters: TaskFilterParts
+  /** 保存した条件に担当を含め、呼び出したときに App の絞り込みへ戻すために使う */
+  assigneeFilter: AssigneeFilterValue
+  onApplyAssignee: (filter: AssigneeFilterValue) => void
   standalone?: boolean
   groupByCategory?: boolean
   /** 絞り込む前にタスクが1件でもあるか。1件もないときは、絞り込みの案内ではなく最初のタスクを作る案内を出す */
@@ -162,7 +173,6 @@ type GanttLeftColumnKey = 'title' | 'start' | 'due' | 'progress' | 'assignee'
 /** 左の表で出し入れできる列（タスク名はいつも出す） */
 type GanttOptionalColumnKey = Exclude<GanttLeftColumnKey, 'title'>
 type ZoomMode = 'compact' | 'normal' | 'detail' | 'focus'
-type StatusFilter = 'active' | 'on_hold' | 'done' | 'all'
 type TimeScale = 'day' | 'week' | 'month' | 'year'
 type GroupMode = 'category' | 'assignee'
 type DayKind = 'weekend' | 'holiday' | null
@@ -403,7 +413,7 @@ interface PersistedGanttViewSettings {
   groupMode: GroupMode
   behindThresholdDays: number
   workingDaysOnly: boolean
-  statusFilter: StatusFilter
+  states: GanttState[]
   showTodoLists: boolean
   showBarNames: boolean
   showSubtasks: boolean
@@ -415,8 +425,6 @@ interface PersistedGanttViewSettings {
   manualStart: string
   manualEnd: string
   manualPreset: RangePreset
-  controlsCollapsed: boolean
-  selectedCategoryKeys: CategoryFilterKey[]
 }
 
 interface PersistedGanttScrollState {
@@ -524,7 +532,7 @@ function defaultGanttViewSettings(): PersistedGanttViewSettings {
     groupMode: 'category',
     behindThresholdDays: DEFAULT_BEHIND_THRESHOLD_DAYS,
     workingDaysOnly: false,
-    statusFilter: 'active',
+    states: [...OPEN_STATES],
     showTodoLists: true,
     showBarNames: false,
     showSubtasks: true,
@@ -535,9 +543,7 @@ function defaultGanttViewSettings(): PersistedGanttViewSettings {
     rangeMode: 'auto',
     manualStart: '',
     manualEnd: '',
-    manualPreset: null,
-    controlsCollapsed: true,
-    selectedCategoryKeys: []
+    manualPreset: null
   }
 }
 
@@ -548,7 +554,8 @@ function loadGanttViewSettings(): PersistedGanttViewSettings {
     const raw = window.localStorage.getItem(GANTT_VIEW_SETTINGS_STORAGE_KEY)
     if (!raw) return defaults
 
-    const parsed = JSON.parse(raw) as Partial<PersistedGanttViewSettings>
+    // statusFilter は、状態を1つだけ選べた頃の値
+    const parsed = JSON.parse(raw) as Partial<PersistedGanttViewSettings> & { statusFilter?: unknown }
     return {
       zoom: parsed.zoom === 'compact' || parsed.zoom === 'normal' || parsed.zoom === 'detail' || parsed.zoom === 'focus'
         ? parsed.zoom
@@ -561,9 +568,7 @@ function loadGanttViewSettings(): PersistedGanttViewSettings {
         ? parsed.behindThresholdDays
         : defaults.behindThresholdDays,
       workingDaysOnly: typeof parsed.workingDaysOnly === 'boolean' ? parsed.workingDaysOnly : defaults.workingDaysOnly,
-      statusFilter: parsed.statusFilter === 'on_hold' || parsed.statusFilter === 'active' || parsed.statusFilter === 'done' || parsed.statusFilter === 'all'
-        ? parsed.statusFilter
-        : defaults.statusFilter,
+      states: readGanttStates(parsed.states, parsed.statusFilter),
       showTodoLists: typeof parsed.showTodoLists === 'boolean' ? parsed.showTodoLists : defaults.showTodoLists,
       showBarNames: typeof parsed.showBarNames === 'boolean' ? parsed.showBarNames : defaults.showBarNames,
       showSubtasks: typeof parsed.showSubtasks === 'boolean' ? parsed.showSubtasks : defaults.showSubtasks,
@@ -573,16 +578,13 @@ function loadGanttViewSettings(): PersistedGanttViewSettings {
         ? parsed.showScheduleSignals
         : defaults.showScheduleSignals,
       showBaseline: typeof parsed.showBaseline === 'boolean' ? parsed.showBaseline : defaults.showBaseline,
-      rangeMode: parsed.rangeMode === 'manual' ? 'manual' : 'auto',
-      manualStart: typeof parsed.manualStart === 'string' ? parsed.manualStart : defaults.manualStart,
-      manualEnd: typeof parsed.manualEnd === 'string' ? parsed.manualEnd : defaults.manualEnd,
+      rangeMode: parsed.rangeMode === 'manual' && isPeriodDate(parsed.manualStart) && isPeriodDate(parsed.manualEnd)
+        ? 'manual' : 'auto',
+      manualStart: isPeriodDate(parsed.manualStart) ? parsed.manualStart : defaults.manualStart,
+      manualEnd: isPeriodDate(parsed.manualEnd) ? parsed.manualEnd : defaults.manualEnd,
       manualPreset: parsed.manualPreset === '14d' || parsed.manualPreset === '30d' || parsed.manualPreset === '90d'
         ? parsed.manualPreset
-        : null,
-      controlsCollapsed: typeof parsed.controlsCollapsed === 'boolean' ? parsed.controlsCollapsed : defaults.controlsCollapsed,
-      selectedCategoryKeys: Array.isArray(parsed.selectedCategoryKeys)
-        ? parsed.selectedCategoryKeys.filter((value): value is CategoryFilterKey => typeof value === 'string')
-        : defaults.selectedCategoryKeys
+        : null
     }
   } catch {
     return defaults
@@ -719,11 +721,6 @@ function getDraftSubTaskBar(draft: NewSubTaskDraft): TodoBar | null {
 
 function intersectsRange(startDate: string, endDate: string, rangeStart: string, rangeEnd: string): boolean {
   return startDate <= rangeEnd && endDate >= rangeStart
-}
-
-function matchesStatusFilter(done: boolean, statusFilter: StatusFilter): boolean {
-  if (statusFilter === 'all') return true
-  return statusFilter === 'done' ? done : !done
 }
 
 function outOfRangeDirection(bar: TodoBar, rangeStart: string, rangeEnd: string): 'before' | 'after' | null {
@@ -942,21 +939,6 @@ function buildTodoBarTooltip(options: {
   return lines.join('\n')
 }
 
-function todoMatchesQuery(todo: Todo, subTasks: SubTask[], normalizedQuery: string): boolean {
-  if (!normalizedQuery) return true
-  return todo.title.toLowerCase().includes(normalizedQuery)
-    || todo.description.toLowerCase().includes(normalizedQuery)
-    || todo.memo.toLowerCase().includes(normalizedQuery)
-    || (todo.category_name?.toLowerCase().includes(normalizedQuery) ?? false)
-    || (todo.assignee_name?.toLowerCase().includes(normalizedQuery) ?? false)
-    || (todo.co_assignees ?? []).some((assignee) => assignee.display_name.toLowerCase().includes(normalizedQuery))
-    || subTasks.some((subTask) => subTask.todo_id === todo.id && (
-      subTask.title.toLowerCase().includes(normalizedQuery)
-      || subTask.description.toLowerCase().includes(normalizedQuery)
-      || (subTask.assignee_name?.toLowerCase().includes(normalizedQuery) ?? false)
-    ))
-}
-
 /** バーに出す文字のおおよその幅（全角は約12px、半角は約7px） */
 function barTextWidth(text: string): number {
   return Array.from(text).reduce((sum, char) => sum + (char.charCodeAt(0) < 0x2000 ? 7 : 12), 0)
@@ -998,7 +980,9 @@ function GanttViewContent({
   onReorderTodos,
   onOpenSeparateWindow,
   onAddTodo,
-  listFilters,
+  filters,
+  assigneeFilter,
+  onApplyAssignee,
   standalone = false,
   groupByCategory = false,
   hasAnyTodos = true,
@@ -1022,7 +1006,7 @@ function GanttViewContent({
   const [dependencyDrag, setDependencyDrag] = useState<DependencyDragState | null>(null)
   const [dependencyPaths, setDependencyPaths] = useState<DependencyPath[]>([])
   const [loading, setLoading] = useState(true)
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>(initialSettings.statusFilter)
+  const [states, setStates] = useState<GanttState[]>(initialSettings.states)
   const [showTodoLists, setShowTodoLists] = useState(initialSettings.showTodoLists)
   // 名前は左の表にいつも出ているので、バーには既定で出さない（同じ名前が2回並んで文字が多く見えていた）
   const [showBarNames, setShowBarNames] = useState(initialSettings.showBarNames)
@@ -1050,25 +1034,18 @@ function GanttViewContent({
   const [manualStart, setManualStart] = useState(initialSettings.manualStart)
   const [manualEnd, setManualEnd] = useState(initialSettings.manualEnd)
   const [manualPreset, setManualPreset] = useState<RangePreset>(initialSettings.manualPreset)
-  const [controlsCollapsed, setControlsCollapsed] = useState(initialSettings.controlsCollapsed)
-  const settingsToggleRef = useRef<HTMLButtonElement>(null)
-  const settingsCloseRef = useRef<HTMLButtonElement>(null)
-  // 「表示設定」を押して開いたときは、中の「閉じる」へフォーカスを移す（キーボードで続けて中を操作できるように）
-  const settingsOpenedByUserRef = useRef(false)
-  useEffect(() => {
-    if (controlsCollapsed || !settingsOpenedByUserRef.current) return
-    settingsOpenedByUserRef.current = false
-    settingsCloseRef.current?.focus()
-  }, [controlsCollapsed])
   // 見出しの「期限超過」「遅れ」を押したときの絞り込み（覚えない）
   const [healthFilter, setHealthFilter] = useState<'overdue' | 'behind' | null>(initialHealthFilter)
-  const [selectedCategoryKeys, setSelectedCategoryKeys] = useState<CategoryFilterKey[]>(initialSettings.selectedCategoryKeys)
-  const [taskQuery, setTaskQuery] = useState('')
   const [selectedTodoIds, setSelectedTodoIds] = useState<string[]>([])
   const [collapsedTodoIds, setCollapsedTodoIds] = useState<string[]>(() => loadCollapsedTodoIds())
   const [baselineSnapshot, setBaselineSnapshot] = useState<GanttBaselineSnapshot | null>(() => loadBaselineSnapshot())
   const [dependencyDraft, setDependencyDraft] = useState<{ predecessorTodoId: string; successorTodoId: string; lagDays: string }>({ predecessorTodoId: '', successorTodoId: '', lagDays: '0' })
   const [dependencyFeedback, setDependencyFeedback] = useState<string | null>(null)
+  // できなかったことと入力の不備は、知らせで出す。表示設定の中の欄は、開いているあいだしか見えない
+  const reportProblem = useCallback((message: string): void => {
+    setDependencyFeedback(message)
+    onShowToast?.(message, 'error')
+  }, [onShowToast])
   const [lastUndoEntry, setLastUndoEntry] = useState<UndoEntry | null>(null)
   const [undoPending, setUndoPending] = useState(false)
   const [isReorderMode, setIsReorderMode] = useState(false)
@@ -1301,8 +1278,9 @@ function GanttViewContent({
   }, [])
 
   useEffect(() => {
-    setSelectedTodoIds((previous) => previous.filter((id) => rowTodoIds.has(id)))
-  }, [rowTodoIds])
+    // 絞り込みで隠れているだけのタスクは、選んだままにする（検索を変えながら何件も選べるように）
+    setSelectedTodoIds((previous) => previous.every((id) => visibleTodos.some((todo) => todo.id === id)) ? previous : previous.filter((id) => visibleTodos.some((todo) => todo.id === id)))
+  }, [visibleTodos])
 
   useEffect(() => {
     setDependencyDraft((previous) => ({
@@ -1313,8 +1291,10 @@ function GanttViewContent({
   }, [rowTodoIds])
 
   useEffect(() => {
-    setCollapsedTodoIds((previous) => previous.filter((id) => todos.some((todo) => todo.id === id)))
-  }, [todos])
+    // 絞り込みで隠れているだけのタスクと、まだ読み込んでいないタスクは、折りたたみを覚えたままにする
+    if (visibleTodos.length === 0) return
+    setCollapsedTodoIds((previous) => previous.filter((id) => visibleTodos.some((todo) => todo.id === id)))
+  }, [visibleTodos])
 
   useEffect(() => {
     window.localStorage.setItem(COLLAPSED_TODO_STORAGE_KEY, JSON.stringify(collapsedTodoIds))
@@ -1336,7 +1316,7 @@ function GanttViewContent({
       groupMode,
       behindThresholdDays,
       workingDaysOnly,
-      statusFilter,
+      states,
       showTodoLists,
       showBarNames,
       showSubtasks,
@@ -1347,21 +1327,17 @@ function GanttViewContent({
       rangeMode,
       manualStart,
       manualEnd,
-      manualPreset,
-      controlsCollapsed,
-      selectedCategoryKeys
+      manualPreset
     }
 
     window.localStorage.setItem(GANTT_VIEW_SETTINGS_STORAGE_KEY, JSON.stringify(nextSettings))
   }, [
     behindThresholdDays,
-    controlsCollapsed,
     groupMode,
     manualEnd,
     manualPreset,
     manualStart,
     rangeMode,
-    selectedCategoryKeys,
     showBaseline,
     showScheduleSignals,
     showTodoLists,
@@ -1369,7 +1345,7 @@ function GanttViewContent({
     showSubtasks,
     showOutOfRange,
     showUnscheduled,
-    statusFilter,
+    states,
     timeScale,
     workingDaysOnly,
     zoom
@@ -1456,19 +1432,12 @@ function GanttViewContent({
   }, [panDrag])
 
   useEffect(() => {
-    setSelectedCategoryKeys((previous) => previous.filter((key) => {
-      if (key === NO_CATEGORY_KEY) return todos.some((todo) => !todo.category_id)
-      return categories.some((category) => category.id === key)
-    }))
-  }, [categories, todos])
-
-  useEffect(() => {
     setCollapsedCategoryKeys((previous) => previous.filter((key) => {
       if (key.startsWith(ASSIGNEE_SECTION_PREFIX)) return true
-      if (key === NO_CATEGORY_KEY) return todos.some((todo) => !todo.category_id)
+      if (key === NO_CATEGORY_KEY) return visibleTodos.some((todo) => !todo.category_id)
       return categories.some((category) => category.id === key)
     }))
-  }, [categories, todos])
+  }, [categories, visibleTodos])
 
   useEffect(() => {
     if (!addingSubTaskTodoId || todos.some((todo) => todo.id === addingSubTaskTodoId)) return
@@ -1488,7 +1457,6 @@ function GanttViewContent({
   const todayKey = getTodayKey()
   const unitWidth = Math.round(UNIT_WIDTH[timeScale][zoom] * Math.max(1, textScale))
   const isTimelineEditable = !isReorderMode
-  const normalizedTaskQuery = taskQuery.trim().toLowerCase()
 
   const beginLeftColumnResize = useCallback((column: GanttLeftColumnKey, event: React.PointerEvent<HTMLSpanElement>): void => {
     event.preventDefault()
@@ -1517,10 +1485,6 @@ function GanttViewContent({
     setPanDrag({ originClientX: event.clientX, originScrollLeft: container.scrollLeft })
   }, [])
 
-  const stepZoom = useCallback((direction: -1 | 1) => {
-    setZoom((previous) => ZOOM_ORDER[clamp(ZOOM_ORDER.indexOf(previous) + direction, 0, ZOOM_ORDER.length - 1)])
-  }, [])
-
   const applyManualPreset = useCallback((preset: Exclude<RangePreset, null>) => {
     const config = RANGE_PRESETS.find((item) => item.key === preset)
     if (!config) return
@@ -1547,7 +1511,8 @@ function GanttViewContent({
 
     const handleKeyDown = (event: KeyboardEvent): void => {
       if (event.isComposing) return
-      if (event.key !== 'Escape') return
+      // 上の段の枠が開いているときの Esc は、枠を閉じるのに使う
+      if (event.key !== 'Escape' || document.querySelector('.hakobi-head-popover:popover-open')) return
       const target = event.target
       if (
         target instanceof HTMLInputElement
@@ -1590,28 +1555,15 @@ function GanttViewContent({
       .sort((a, b) => a.display_name.localeCompare(b.display_name, 'ja'))
   ), [users])
 
-  const categoryFilteredTodos = useMemo(() => (
-    rowTodos.filter((todo) => {
-      if (selectedCategoryKeys.length === 0) return true
-      const key = (todo.category_id ?? NO_CATEGORY_KEY) as CategoryFilterKey
-      return selectedCategoryKeys.includes(key)
-    })
-  ), [selectedCategoryKeys, rowTodos])
-
   const todoOrderById = useMemo(() => new Map(todos.map((todo, index) => [todo.id, index])), [todos])
-
-  const todoSelectionCandidates = useMemo(() => (
-    categoryFilteredTodos
-      .filter((todo) => todoMatchesQuery(todo, subTasks, normalizedTaskQuery))
-      .sort((a, b) => (todoOrderById.get(a.id) ?? 0) - (todoOrderById.get(b.id) ?? 0) || a.title.localeCompare(b.title, 'ja'))
-  ), [categoryFilteredTodos, normalizedTaskQuery, subTasks, todoOrderById])
-  const todoById = useMemo(() => new Map(todos.map((todo) => [todo.id, todo])), [todos])
+  // 日程を戻すときの控えや依存関係の名前には、絞り込みで隠れているタスクも要る
+  const todoById = useMemo(() => new Map(visibleTodos.map((todo) => [todo.id, todo])), [visibleTodos])
   const subTaskById = useMemo(() => new Map(subTasks.map((subTask) => [subTask.id, subTask])), [subTasks])
 
   useEffect(() => {
     if (!editingTodoCell) return
-    if (!todoById.has(editingTodoCell.todoId)) setEditingTodoCell(null)
-  }, [editingTodoCell, todoById])
+    if (!rowTodoIds.has(editingTodoCell.todoId)) setEditingTodoCell(null)
+  }, [editingTodoCell, rowTodoIds])
 
   useEffect(() => {
     if (!editingSubTaskCell) return
@@ -1820,11 +1772,12 @@ function GanttViewContent({
   }, [cancelSubTaskCellEdit, commitSubTaskCellEdit])
 
   const focusCandidates = useMemo(() => (
-    todoSelectionCandidates.filter((todo) => selectedTodoIds.length === 0 || selectedTodoIds.includes(todo.id))
-  ), [selectedTodoIds, todoSelectionCandidates])
+    rowTodos.filter((todo) => selectedTodoIds.length === 0 || selectedTodoIds.includes(todo.id))
+  ), [rowTodos, selectedTodoIds])
 
-  const focus=useGanttFocus({tasks:focusCandidates,visible:visibleTodos,users,viewer:currentUserId,edges:dependencies,
-    ready:scheduleLoaded,notes:openNotes,reports:lastReportByTodo,today:todayKey,signals:signalsReady})
+  const focus=useGanttFocus({tasks:focusCandidates,visible:visibleTodos,viewer:currentUserId,edges:dependencies,
+    ready:scheduleLoaded,notes:openNotes,reports:lastReportByTodo,today:todayKey,signals:signalsReady,
+    states,onStatesChange:setStates,users,assigneeFilter,onApplyAssignee})
   const ganttTodos=focus.result
   const waitingForMe=useMemo(()=>currentUserId && signalsReady
     ? visibleTodos.filter(t=>t.status!=='archived'&&openNotes.some(n=>n.todo_id===t.id&&n.responder===currentUserId))
@@ -1871,10 +1824,11 @@ function GanttViewContent({
 
   const filteredGroups = useMemo(() => {
     return groups.map((group): ChartGroup | null => {
-      if (statusFilter === 'on_hold' && group.todo.status !== 'on_hold') return null
-      const parentMatches = statusFilter === 'on_hold' || matchesStatusFilter(group.todo.status === 'done', statusFilter)
+      const row = ganttRowFor(group.todo.status, states)
+      if (row === 'none') return null
+      const parentMatches = row === 'full'
       const matchingSubTasks = showSubtasks
-        ? group.allSubTasks.filter((subTask) => statusFilter === 'on_hold' || matchesStatusFilter(Boolean(subTask.done), statusFilter))
+        ? group.allSubTasks.filter((subTask) => showsGanttSubTask(Boolean(subTask.done), states))
         : []
       if (!parentMatches && matchingSubTasks.length === 0) return null
 
@@ -1895,7 +1849,7 @@ function GanttViewContent({
         anchorDate: anchorCandidates[0] ?? null
       }
     }).filter((group): group is ChartGroup => Boolean(group))
-  }, [groups, showSubtasks, statusFilter])
+  }, [groups, showSubtasks, states])
 
   const scheduledGroups = useMemo(() => (
     filteredGroups
@@ -1996,10 +1950,10 @@ function GanttViewContent({
   }, [rangeHealthByTodoId])
   // 右に詳細を開いているタスクは、絞り込みの条件から外れても残す（期限を延ばして「遅れ」でなくなった行が、黙って消えないように）
   const displayedRangeGroups = useMemo(() => (
-    healthFilter && showScheduleSignals
+    healthFilter
       ? rangeChartGroups.filter((group) => rangeHealthByTodoId.get(group.todo.id)?.status === healthFilter || group.todo.id === focusTodoId)
       : rangeChartGroups
-  ), [focusTodoId, healthFilter, rangeChartGroups, rangeHealthByTodoId, showScheduleSignals])
+  ), [focusTodoId, healthFilter, rangeChartGroups, rangeHealthByTodoId])
 
   // 担当者別はサーバー版（メンバーがいる）だけ。カテゴリで絞り込み中でも担当者別には分けられる
   const sectionGrouping: 'category' | 'assignee' | 'none' = groupMode === 'assignee' && users.length > 0
@@ -2391,11 +2345,11 @@ function GanttViewContent({
       // キーで変えたときの知らせが残っていれば、「元に戻しました」で置き換える
       if (lastUndoEntry.toastKey && onShowToast) onShowToast(`元に戻しました（${lastUndoEntry.label}）`, 'success', { key: lastUndoEntry.toastKey })
     } catch (error) {
-      setDependencyFeedback(error instanceof Error ? error.message : '元に戻せませんでした。')
+      reportProblem(error instanceof Error ? error.message : '元に戻せませんでした。')
     } finally {
       setUndoPending(false)
     }
-  }, [lastUndoEntry, onShowToast, undoPending])
+  }, [lastUndoEntry, onShowToast, reportProblem, undoPending])
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent): void => {
@@ -2825,11 +2779,10 @@ function GanttViewContent({
     })
   }
 
-  const toggleCategory = (key: CategoryFilterKey): void => {
-    setSelectedCategoryKeys((previous) => previous.includes(key)
-      ? previous.filter((current) => current !== key)
-      : [...previous, key]
-    )
+  const revealUnscheduled = (): void => {
+    setShowUnscheduled(true)
+    toggleUnscheduledOpen(true)
+    window.requestAnimationFrame(() => unscheduledSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
   }
 
   const toggleTodoSelection = (todoId: string): void => {
@@ -2865,11 +2818,9 @@ function GanttViewContent({
     setShowSubtasks(true)
     setCollapsedTodoIds((previous) => previous.filter((id) => id !== todo.id))
     setAddingSubTaskTodoId(todo.id)
-    setNewSubTaskDraft({
-      title: '',
-      startDate: formatDateKey(new Date()),
-      dueDate: todoBar?.endDate ?? todoBar?.startDate ?? todayKey
-    })
+    const dueDate = todoBar?.endDate ?? todoBar?.startDate ?? todayKey
+    // 親の期限が過ぎているときは、開始日も期限に合わせる（今日のままだと、開始日が期限より後になって追加できない）
+    setNewSubTaskDraft({ title: '', startDate: dueDate < todayKey ? dueDate : todayKey, dueDate })
   }, [creatingSubTask, isReorderMode, todayKey])
 
   const cancelAddSubTask = useCallback((): void => {
@@ -2882,11 +2833,11 @@ function GanttViewContent({
 
     const title = newSubTaskDraft.title.trim()
     if (!title) {
-      setDependencyFeedback('サブタスク名を入力してください。')
+      reportProblem('サブタスク名を入力してください。')
       return
     }
     if (newSubTaskDraft.startDate && newSubTaskDraft.dueDate && newSubTaskDraft.startDate > newSubTaskDraft.dueDate) {
-      setDependencyFeedback('サブタスクの開始日は期限以前にしてください。')
+      reportProblem('サブタスクの開始日は期限以前にしてください。')
       return
     }
 
@@ -2917,14 +2868,16 @@ function GanttViewContent({
         ensureRangeIncludesTodos([todo.id], latestTodos)
       }
     } catch (error) {
-      setDependencyFeedback(error instanceof Error ? error.message : 'サブタスクを追加できませんでした。')
+      reportProblem(error instanceof Error ? error.message : 'サブタスクを追加できませんでした。')
     } finally {
       setCreatingSubTask(false)
     }
-  }, [creatingSubTask, ensureRangeIncludesTodos, newSubTaskDraft, onUpdateTodo])
+  }, [creatingSubTask, ensureRangeIncludesTodos, newSubTaskDraft, onUpdateTodo, reportProblem])
 
   const captureBaseline = useCallback((): void => {
-    const todoEntries = todos
+    // 絞り込みで隠れているタスクの予定も残す（あとで絞り込みを変えても見比べられるように）
+    const todoEntries = visibleTodos
+      .filter((todo) => todo.status !== 'archived')
       .map((todo) => {
         const bar = getTodoBar(todo)
         return bar ? [todo.id, bar] as const : null
@@ -2943,7 +2896,7 @@ function GanttViewContent({
       subTasks: Object.fromEntries(subTaskEntries)
     })
     setShowBaseline(true)
-  }, [subTasks, todos])
+  }, [subTasks, visibleTodos])
 
   const createDependency = useCallback(async (
     predecessorTodoId = dependencyDraft.predecessorTodoId,
@@ -2951,7 +2904,7 @@ function GanttViewContent({
     lagDaysInput: string | number = dependencyDraft.lagDays
   ): Promise<boolean> => {
     if (!predecessorTodoId || !successorTodoId) {
-      setDependencyFeedback('前タスクと後タスクの両方を選択してください。')
+      reportProblem('前タスクと後タスクの両方を選択してください。')
       return false
     }
 
@@ -2984,7 +2937,7 @@ function GanttViewContent({
       }))
       return true
     } catch (error) {
-      setDependencyFeedback(error instanceof Error ? error.message : '依存関係を追加できませんでした。')
+      reportProblem(error instanceof Error ? error.message : '依存関係を追加できませんでした。')
       return false
     }
   }, [
@@ -2993,6 +2946,7 @@ function GanttViewContent({
     dependencyDraft.predecessorTodoId,
     dependencyDraft.successorTodoId,
     ensureRangeIncludesTodos,
+    reportProblem,
     restoreTodoSchedules,
     snapshotTodoSchedules,
     todoById
@@ -3027,15 +2981,15 @@ function GanttViewContent({
       })
       setDependencyFeedback('待機日数を更新しました。')
     } catch (error) {
-      setDependencyFeedback(error instanceof Error ? error.message : '待機日数を更新できませんでした。')
+      reportProblem(error instanceof Error ? error.message : '待機日数を更新できませんでした。')
     }
-  }, [collectDependentTodoIds, dependencies, ensureRangeIncludesTodos, restoreTodoSchedules, snapshotTodoSchedules])
+  }, [collectDependentTodoIds, dependencies, ensureRangeIncludesTodos, reportProblem, restoreTodoSchedules, snapshotTodoSchedules])
 
   const removeDependency = useCallback(async (dependencyId: string): Promise<void> => {
     try {
       const dependency = dependencies.find((entry) => entry.id === dependencyId)
       if (!dependency) {
-        setDependencyFeedback('依存関係が見つかりません。')
+        reportProblem('依存関係が見つかりません。')
         return
       }
 
@@ -3057,9 +3011,9 @@ function GanttViewContent({
       })
       setDependencyFeedback('依存関係を削除しました。')
     } catch (error) {
-      setDependencyFeedback(error instanceof Error ? error.message : '依存関係を削除できませんでした。')
+      reportProblem(error instanceof Error ? error.message : '依存関係を削除できませんでした。')
     }
-  }, [collectDependentTodoIds, dependencies, restoreTodoSchedules, snapshotTodoSchedules, todoById])
+  }, [collectDependentTodoIds, dependencies, reportProblem, restoreTodoSchedules, snapshotTodoSchedules, todoById])
 
   const expandableTodoIds = chartGroups
     .filter((group) => group.datedSubTasks.length > 0)
@@ -3093,7 +3047,7 @@ function GanttViewContent({
     }, { overdue: 0, behind: 0, healthy: 0, future: 0 })
   ), [scheduleHealthEntries])
   const baselineCapturedLabel = baselineSnapshot ? shortDateLabel(baselineSnapshot.capturedAt.slice(0, 10)) : null
-  const dependencyOptions = todoSelectionCandidates
+  const dependencyOptions = rowTodos
   const visibleTodoIdSet = useMemo(() => new Set(chartGroups.map((group) => group.todo.id)), [chartGroups])
   const displayedTodoBarsById = useMemo(() => {
     const next = new Map<string, TodoBar>()
@@ -3307,10 +3261,6 @@ function GanttViewContent({
   const todayLineX = todayIndex >= 0 && todayIndex < totalUnits ? todayX : null
 
   const datedSubTaskCount = chartGroups.reduce((sum, group) => sum + group.datedSubTasks.length, 0)
-  const taskSelectionSummary = selectedTodoIds.length === 0
-    ? `${todoSelectionCandidates.length}件を表示中`
-    : `${selectedTodoIds.length}件を選択中`
-
   const setDependencyDragState = useCallback((
     next: DependencyDragState | null | ((previous: DependencyDragState | null) => DependencyDragState | null)
   ): void => {
@@ -3378,8 +3328,316 @@ function GanttViewContent({
     }
   }, [createDependency, dependencyDrag, getHoveredDependencyTargetId, getSuggestedDependencyLagDays, isTimelineEditable, leftTableWidth, setDependencyDragState])
 
+  const settingsFields = (): React.JSX.Element => (
+    <div id="gantt-view-settings">
+      <div style={settingsSectionStyle}>
+        <span style={controlLabelStyle}>並べ方とズーム</span>
+        <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+          {users.length > 0 && (
+            <span role="group" aria-label="タスクの並べ方" className="hakobi-head-segment">
+              <button type="button" onClick={() => setGroupMode('category')} aria-pressed={groupMode === 'category'}>カテゴリ別</button>
+              <button type="button" onClick={() => setGroupMode('assignee')} aria-pressed={groupMode === 'assignee'}>担当者別</button>
+            </span>
+          )}
+          <span role="group" aria-label="ズーム" className="hakobi-head-segment">
+            {ZOOM_ORDER.map((mode) => (
+              <button key={mode} type="button" onClick={() => setZoom(mode)} aria-pressed={zoom === mode}>{ZOOM_LABELS[mode]}</button>
+            ))}
+          </span>
+        </div>
+      </div>
+
+      {/* 以前は見出しの下に並べていた今の表示の内容と凡例。毎回は見ないので、ここにまとめる */}
+      <div style={settingsSectionStyle}>
+        <label style={controlLabelStyle}>今の表示</label>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          <span style={collapsedSummaryChipStyle}>期間 {shortDateLabel(normalizedRange.start)} - {shortDateLabel(normalizedRange.end)}</span>
+          <span style={collapsedSummaryChipStyle}>表示 {displayedRangeGroups.length}件</span>
+          <span style={collapsedSummaryChipStyle}>サブタスク {visibleSubTaskCount}/{datedSubTaskCount}</span>
+          {expandableTodoIds.length > 0 && <span style={collapsedSummaryChipStyle}>展開 {expandedTodoCount}/{expandableTodoIds.length}</span>}
+          {showBaseline && baselineCapturedLabel && <span style={collapsedSummaryChipStyle}>基準線 {baselineCapturedLabel}</span>}
+          {showScheduleSignals && scheduleHealthSummary.healthy > 0 && <span style={healthSummaryChipStyle('var(--sky-950)', 'var(--sky-400)', 'var(--sky-100)')}>順調 {scheduleHealthSummary.healthy}</span>}
+          {showScheduleSignals && scheduleHealthSummary.future > 0 && <span style={healthSummaryChipStyle('var(--slate-900)', 'var(--slate-500)', 'var(--slate-300)')}>開始前 {scheduleHealthSummary.future}</span>}
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }} aria-label="凡例">
+          <span style={legendItemStyle()}><TaskStateIcon decorative status="not_started" />未着手</span>
+          <span style={legendItemStyle()}><TaskStateIcon decorative status="active" progress={40} />進行中（塗りは進捗）</span>
+          <span style={legendItemStyle()}><TaskStateIcon decorative status="on_hold" />保留中</span>
+          <span style={legendItemStyle()}><TaskStateIcon decorative status="done" />完了</span>
+          <span style={legendItemStyle()}><TaskStateIcon decorative status="active" list />ToDoリスト</span>
+          <span style={legendItemStyle()}><span style={{ ...discussionBadgeStyle, padding: '1px 4px', display: 'inline-flex' }}><LineIcon name="comment" size="0.8125rem" /></span>要相談（数は件数）</span>
+          <span style={legendItemStyle()}><span style={{ width: 2, height: 12, background: TODAY_LINE_COLOR }} />今日</span>
+          {timeScale === 'day' && (
+            <span style={legendItemStyle()}><span style={{ width: 10, height: 10, borderRadius: 2, background: 'color-mix(in srgb, var(--slate-400) 25%, transparent)', border: '1px solid color-mix(in srgb, var(--slate-400) 40%, transparent)' }} />土日祝</span>
+          )}
+          {showScheduleSignals && (
+            <>
+              <span style={legendItemStyle()}><span style={{ width: 10, height: 10, borderRadius: 2, background: HEALTH_BAR_TONE.onTrack.fill }} />順調</span>
+              <span style={legendItemStyle()}><span style={{ width: 10, height: 10, borderRadius: 2, background: HEALTH_BAR_TONE.behind.fill }} />遅れ</span>
+              <span style={legendItemStyle()}><span style={{ width: 10, height: 10, borderRadius: 2, background: HEALTH_BAR_TONE.overdue.fill }} />期限超過</span>
+              <span style={legendItemStyle()}><span style={{ width: 14, height: 8, background: OVERDUE_HATCH, border: '1px dashed var(--red-500)' }} />超過している日数</span>
+            </>
+          )}
+        </div>
+        {assigneeOptions.length > 0 && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }} aria-label="担当の丸">
+            {assigneeOptions.map((user) => (
+              <span key={user.id} style={legendItemStyle()}><span aria-hidden="true" style={personMarkStyle(user.color, 16)}>{personInitial(user.display_name)}</span>{user.display_name}</span>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div style={settingsSectionStyle}>
+        <span style={controlLabelStyle}>表示の切り替え</span>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+          <button style={chipStyle(false)} onClick={() => switchLayout(false)}>自分の作業</button>
+          {users.length > 0 && <button style={chipStyle(false)} onClick={() => switchLayout(true)}>全体の確認</button>}
+          {previousLayout && <button style={chipStyle(false)} onClick={() => { applyLayout(previousLayout); setPreviousLayout(null) }}>元の表示に戻す</button>}
+        </div>
+        <small style={{ color: GANTT_MUTED }}>自分の作業は日単位でサブタスクまで表示。{users.length > 0 && '全体は週単位で担当者別に表示。'}絞り込みはそのままです。</small>
+      </div>
+      <div style={settingsSectionStyle}>
+        <label style={controlLabelStyle}>左の表に出す列</label>
+        <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+          {OPTIONAL_LEFT_COLUMNS.map((key) => (
+            <label key={key} style={toggleLabelStyle}>
+              <input
+                type="checkbox"
+                checked={visibleLeftColumns.includes(key)}
+                onChange={(event) => setVisibleLeftColumns((previous) => (
+                  event.target.checked
+                    ? OPTIONAL_LEFT_COLUMNS.filter((column) => column === key || previous.includes(column))
+                    : previous.filter((column) => column !== key)
+                ))}
+              />
+              <span>{leftColumnDef(key).label}</span>
+            </label>
+          ))}
+        </div>
+        <div style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>タスク名はいつも出します。バーには担当の頭文字・進捗・遅れが出ます。</div>
+        <label style={toggleLabelStyle}>
+          <input type="checkbox" checked={showBarNames} onChange={(event) => setShowBarNames(event.target.checked)} />
+          <span>バーにもタスク名を出す</span>
+        </label>
+      </div>
+
+      <div style={settingsSectionStyle}>
+        <label style={controlLabelStyle}>期間</label>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          <button onClick={() => setRangeMode('auto')} style={chipStyle(rangeMode === 'auto')}>自動</button>
+          <button
+            onClick={() => {
+              setRangeMode('manual')
+              setManualPreset(null)
+              if (!manualStart) setManualStart(addDays(todayKey, -7))
+              if (!manualEnd) setManualEnd(addDays(todayKey, 14))
+            }}
+            style={chipStyle(rangeMode === 'manual' && manualPreset === null)}
+          >
+            カスタム
+          </button>
+          {RANGE_PRESETS.map((preset) => (
+            <button
+              key={`floating-${preset.key}`}
+              onClick={() => applyManualPreset(preset.key)}
+              style={chipStyle(rangeMode === 'manual' && manualPreset === preset.key)}
+            >
+              {preset.label}
+            </button>
+          ))}
+        </div>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <DateInput
+            aria-label="期間の開始日"
+            value={rangeMode === 'manual' ? manualStart : normalizedRange.start}
+            onDateChange={(value) => {
+              setRangeMode('manual')
+              setManualPreset(null)
+              if (rangeMode === 'auto') setManualEnd(normalizedRange.end)
+              setManualStart(value)
+            }}
+            style={{ ...inputStyle, minWidth: 152 }}
+          />
+          <DateInput
+            aria-label="期間の終了日"
+            value={rangeMode === 'manual' ? manualEnd : normalizedRange.end}
+            onDateChange={(value) => {
+              setRangeMode('manual')
+              setManualPreset(null)
+              if (rangeMode === 'auto') setManualStart(normalizedRange.start)
+              setManualEnd(value)
+            }}
+            style={{ ...inputStyle, minWidth: 152 }}
+          />
+        </div>
+      </div>
+
+      <div style={settingsSectionStyle}>
+        <span style={controlLabelStyle}>表示するもの</span>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <label style={toggleLabelStyle}>
+            <input type="checkbox" checked={showTodoLists} onChange={(event) => setShowTodoLists(event.target.checked)} />
+            <span>ToDoリストを表示</span>
+          </label>
+          <label style={toggleLabelStyle}>
+            <input type="checkbox" checked={showSubtasks} onChange={(event) => setShowSubtasks(event.target.checked)} />
+            <span>サブタスクを表示</span>
+          </label>
+          <label style={toggleLabelStyle}>
+            <input type="checkbox" checked={showOutOfRange} onChange={(event) => setShowOutOfRange(event.target.checked)} />
+            <span>期間外の項目を表示</span>
+          </label>
+          <label style={toggleLabelStyle}>
+            <input type="checkbox" checked={showUnscheduled} onChange={(event) => setShowUnscheduled(event.target.checked)} />
+            <span>未配置を表示</span>
+          </label>
+          <label style={toggleLabelStyle}>
+            <input type="checkbox" checked={showScheduleSignals} onChange={(event) => setShowScheduleSignals(event.target.checked)} />
+            <span>進捗シグナルを表示</span>
+          </label>
+          {baselineSnapshot && (
+            <label style={toggleLabelStyle}>
+              <input type="checkbox" checked={showBaseline} onChange={(event) => setShowBaseline(event.target.checked)} />
+              <span>基準線を表示</span>
+            </label>
+          )}
+        </div>
+        {showSubtasks && expandableTodoIds.length > 0 && (
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            <button onClick={() => setCollapsedTodoIds([])} style={chipStyle(collapsedTodoIds.length === 0)}>
+              すべて展開
+            </button>
+            <button onClick={() => setCollapsedTodoIds(expandableTodoIds)} style={chipStyle(expandedTodoCount === 0)}>
+              すべて折りたたむ
+            </button>
+          </div>
+        )}
+      </div>
+
+      <div style={settingsSectionStyle}>
+        <label style={controlLabelStyle}>遅れの判定</label>
+        <div style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)', lineHeight: 1.6 }}>
+          期間のうち今日までに過ぎた日数の割合を「予定の進捗」とし、実際の進捗が予定より何日分遅れているかで判定します。
+        </div>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+          <span style={{ fontSize: 'var(--font-control)', color: 'var(--slate-300)' }}>予定より</span>
+          {BEHIND_THRESHOLD_OPTIONS.map((days) => (
+            <button key={days} onClick={() => setBehindThresholdDays(days)} style={chipStyle(behindThresholdDays === days)}>
+              {days}日
+            </button>
+          ))}
+          <span style={{ fontSize: 'var(--font-control)', color: 'var(--slate-300)' }}>以上遅れていたら「遅れ」</span>
+        </div>
+        <label style={toggleLabelStyle}>
+          <input type="checkbox" checked={workingDaysOnly} onChange={(event) => setWorkingDaysOnly(event.target.checked)} />
+          <span>土日・祝日を除いて数える</span>
+        </label>
+        <div style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', lineHeight: 1.6 }}>
+          例: 10日間のタスクの5日目なら予定は45%。実際が20%なら約2.5日分の遅れです。
+          期限を過ぎて100%未満は「期限超過」、開始日前で0%は「開始前」になります。
+        </div>
+      </div>
+
+      <div style={settingsSectionStyle}>
+        <label style={controlLabelStyle}>依存関係</label>
+        <div style={{ fontSize: 'var(--font-control)', color: 'var(--slate-400)', lineHeight: 1.5 }}>
+          前タスクの完了後に後タスクを開始する関係です。待機日数を入れると、その分だけ開始を後ろへずらします。
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 8 }}>
+          <select
+            value={dependencyDraft.predecessorTodoId}
+            onChange={(event) => setDependencyDraft((previous) => ({ ...previous, predecessorTodoId: event.target.value }))}
+            style={inputStyle}
+          >
+            <option value="">前タスクを選択</option>
+            {dependencyOptions.map((todo) => (
+              <option key={`pred-${todo.id}`} value={todo.id}>{todo.title}</option>
+            ))}
+          </select>
+          <select
+            value={dependencyDraft.successorTodoId}
+            onChange={(event) => setDependencyDraft((previous) => ({ ...previous, successorTodoId: event.target.value }))}
+            style={inputStyle}
+          >
+            <option value="">後タスクを選択</option>
+            {dependencyOptions.map((todo) => (
+              <option key={`succ-${todo.id}`} value={todo.id}>{todo.title}</option>
+            ))}
+          </select>
+          <input
+            type="number"
+            min={0}
+            max={60}
+            value={dependencyDraft.lagDays}
+            onChange={(event) => setDependencyDraft((previous) => ({ ...previous, lagDays: event.target.value }))}
+            style={inputStyle}
+            placeholder="待機日数"
+          />
+        </div>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          <button onClick={() => void createDependency()} style={chipStyle(false)}>依存関係を追加</button>
+        </div>
+        <div style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>タスクバー右端の丸をドラッグしても依存関係を追加できます。</div>
+        {dependencyFeedback && <div style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>{dependencyFeedback}</div>}
+        {dependencyList.length === 0 ? (
+          <div style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>依存関係はまだありません。</div>
+        ) : (
+          <div style={dependencyListStyle}>
+            {dependencyList.map((dependency) => (
+              <div key={dependency.id} style={dependencyRowStyle}>
+                <div style={{ minWidth: 0, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <span style={{ color: 'var(--slate-200)', fontSize: 'var(--font-control)', fontWeight: 700 }}>
+                    {todoById.get(dependency.predecessor_todo_id)?.title ?? '不明なタスク'}
+                  </span>
+                  <span style={{ color: 'var(--text-subtle)', fontSize: 'var(--font-caption)' }}>-&gt;</span>
+                  <span style={{ color: 'var(--slate-300)', fontSize: 'var(--font-control)' }}>
+                    {todoById.get(dependency.successor_todo_id)?.title ?? '不明なタスク'}
+                  </span>
+                  <span style={dependencyLagBadgeStyle}>
+                    待機 {dependency.lag_days}日
+                  </span>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                  <button onClick={() => void updateDependencyLag(dependency.id, Math.max(0, dependency.lag_days - 1), dependency.predecessor_todo_id, dependency.successor_todo_id)} style={dependencyLagButtonStyle}>-1日</button>
+                  <button onClick={() => void updateDependencyLag(dependency.id, dependency.lag_days + 1, dependency.predecessor_todo_id, dependency.successor_todo_id)} style={dependencyLagButtonStyle}>+1日</button>
+                  <button onClick={() => void removeDependency(dependency.id)} style={dependencyDeleteButtonStyle}>削除</button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div style={settingsSectionStyle}>
+        <label style={controlLabelStyle}>基準線</label>
+        <div style={{ fontSize: 'var(--font-control)', color: 'var(--slate-400)', lineHeight: 1.5 }}>
+          現在の予定を保存し、あとから実際の計画と見比べられます。
+        </div>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          <button onClick={captureBaseline} style={chipStyle(false)}>現在の予定を保存</button>
+          {baselineSnapshot && (
+            <button onClick={() => setShowBaseline((previous) => !previous)} style={chipStyle(showBaseline)}>
+              {showBaseline ? '基準線を隠す' : '基準線を表示'}
+            </button>
+          )}
+          {baselineSnapshot && (
+            <button onClick={() => setBaselineSnapshot(null)} style={secondaryActionChipStyle}>
+              基準線を削除
+            </button>
+          )}
+        </div>
+        <div style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>
+          {baselineSnapshot
+            ? `保存日時 ${baselineSnapshot.capturedAt.slice(0, 10)} ${baselineSnapshot.capturedAt.slice(11, 16)}`
+            : '保存済みの基準線はありません。'}
+        </div>
+      </div>
+    </div>
+  )
+
   return (
-    <div className="tarbo-gantt" style={{ height: '100%', overflow: 'auto', padding: 10, display: 'flex', flexDirection: 'column', gap: 8, position: 'relative', background: GANTT_SURFACE, color: GANTT_TEXT }}>
+    <div className="tarbo-gantt" style={{ height: '100%', overflow: 'auto', padding: '0 10px 10px', display: 'flex', flexDirection: 'column', gap: 8, position: 'relative', background: GANTT_SURFACE, color: GANTT_TEXT }}>
       {inbox&&<FlowPanel title="自分の回答待ち" close={()=>setInbox(false)}>
         <p>一覧の絞り込みに関係なく、回答を依頼されたタスクを表示します。</p>
         {waitingForMe.map(t=><div key={t.id} className="flow-item">
@@ -3406,510 +3664,139 @@ function GanttViewContent({
           </form>
         </dialog>
       )}
-      {/* 見出しは1段の道具バー。期間・単位・ズームの操作をここに出し、件数や凡例は表示設定の中へ */}
-      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginRight: 4 }}>
-          <div style={{ fontSize: 'var(--font-title)', color: 'var(--slate-50)', fontWeight: 700, whiteSpace: 'nowrap' }}>ガントチャート</div>
-          {listFilters}
-        </div>
+      {/* 上の1段。左から、絞り込み・期間・表示単位・確かめたい件数。右端に、ときどき使う操作 */}
+      <div style={{ margin: '0 -10px' }}>
+        <ViewHeader
+          name="ガントチャート"
+          end={(
+            <>
+              <button
+                type="button"
+                className="hakobi-head-button"
+                data-icon=""
+                onClick={() => void performUndo()}
+                disabled={!lastUndoEntry || undoPending}
+                title={undoPending ? '戻しています' : lastUndoEntry ? `1つ戻る: ${lastUndoEntry.label}（Ctrl+Z）` : '1つ戻る（いまは戻すものがありません）。ガントで動かした日程や依存関係を戻せます。詳細での変更は、知らせの「元に戻す」で戻せます'}
+                aria-label={undoPending ? '戻しています' : '1つ戻る'}
+              >
+                <LineIcon name="undo" />
+              </button>
+              {isReorderMode && (
+                <button
+                  type="button"
+                  className="hakobi-head-button"
+                  data-active=""
+                  disabled={reorderPending}
+                  title="並べ替えを終わります（Esc でも終わります）"
+                  onClick={(event) => {
+                    // このボタンは消えるので、始めたときの「⋯」へフォーカスを戻しておく
+                    event.currentTarget.parentElement?.querySelector<HTMLElement>('[aria-label="ほかの操作"]')?.focus()
+                    setIsReorderMode(false)
+                  }}
+                >
+                  {reorderPending ? '並べ替えを保存中…' : '並べ替え完了'}
+                </button>
+              )}
+              <HeaderPopover name="表示設定" label="表示設定" title="並べ方・列・期間・遅れの判定などを変えます" align="end" width={37}>{settingsFields}</HeaderPopover>
+              <HeaderPopover name="ほかの操作" label={<LineIcon name="more" />} title="ほかの操作" align="end" width={13} bare>
+                {(close) => (
+                  <div onKeyDown={moveBetweenRows}>
+                    <div className="hakobi-pick-row">
+                      <button type="button" data-pick="" disabled={!chartGroups.length || !scheduleLoaded || isReorderMode} title="出ているタスクから選んで、日程や担当をまとめて変えます" onClick={() => { close(); setBatch(true) }}><span>一括変更</span></button>
+                    </div>
+                    <div className="hakobi-pick-row">
+                      <button type="button" data-pick="" disabled={reorderPending || isReorderMode || !canStartReorderMode} title={canStartReorderMode ? 'タスクの行をドラッグして並べ替えます' : '並べ替えられるタスクが2件以上あるときに使えます'} onClick={() => { close(); setIsReorderMode(true) }}><span>並べ替え</span></button>
+                    </div>
+                    {!standalone && onOpenSeparateWindow && (
+                      <div className="hakobi-pick-row">
+                        <button type="button" data-pick="" onClick={() => { close(); onOpenSeparateWindow() }}><span>別ウィンドウで開く</span></button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </HeaderPopover>
+            </>
+          )}
+        >
+          {filters.assignee}
+          <FilterPopover
+            parts={filters}
+            labels={[...focus.labels, ...(selectedTodoIds.length > 0 ? [`選んだタスク${selectedTodoIds.length}件`] : [])]}
+            onClear={() => { focus.reset(); setSelectedTodoIds([]) }}
+          >
+            {() => (
+              <>
+                {focus.fields()}
+                <HeaderDisclosure summary={`タスクを選んで出す${selectedTodoIds.length > 0 ? `（${selectedTodoIds.length}件）` : ''}`}>
+                  {() => (
+                    <div className="hakobi-filter-chips" style={{ marginTop: 6 }}>
+                      {/* 選んだタスクは、検索やカテゴリに合わなくなっても外せるように先頭へ残す */}
+                      {[...selectedTodoIds.filter((id) => !rowTodoIds.has(id)).flatMap((id) => todoById.get(id) ?? []), ...rowTodos].map((todo) => (
+                        <button key={todo.id} type="button" aria-pressed={selectedTodoIds.includes(todo.id)} onClick={() => toggleTodoSelection(todo.id)}>{todo.title}</button>
+                      ))}
+                    </div>
+                  )}
+                </HeaderDisclosure>
+              </>
+            )}
+          </FilterPopover>
 
-        <span role="group" aria-label="表示する期間" style={toolGroupStyle}>
-          <button onClick={() => shiftVisibleRange(-1)} aria-label="前の期間へ" title="前の期間へ" style={toolButtonStyle(false)}>◀</button>
-          <button onClick={handleJumpToToday} title="今日を左から 1/4 の位置に表示します" style={toolButtonStyle(false)}>今日</button>
-          <button onClick={() => shiftVisibleRange(1)} aria-label="次の期間へ" title="次の期間へ" style={toolButtonStyle(false)}>▶</button>
-        </span>
-
-        <span role="group" aria-label="表示単位" style={toolGroupStyle}>
-          {(['day', 'week', 'month', 'year'] as const).map((scale) => (
-            <button key={scale} onClick={() => setTimeScale(scale)} aria-pressed={timeScale === scale} style={toolButtonStyle(timeScale === scale)}>
-              {SCALE_LABELS[scale]}
-            </button>
-          ))}
-        </span>
-
-        <span role="group" aria-label={`ズーム（${ZOOM_LABELS[zoom]}）`} title={`ズーム: ${ZOOM_LABELS[zoom]}`} style={toolGroupStyle}>
-          <button onClick={() => stepZoom(-1)} disabled={zoom === ZOOM_ORDER[0]} aria-label="縮小" title={`縮小（今: ${ZOOM_LABELS[zoom]}）`} style={toolButtonStyle(false, zoom === ZOOM_ORDER[0])}>−</button>
-          <button onClick={() => stepZoom(1)} disabled={zoom === ZOOM_ORDER[ZOOM_ORDER.length - 1]} aria-label="拡大" title={`拡大（今: ${ZOOM_LABELS[zoom]}）`} style={toolButtonStyle(false, zoom === ZOOM_ORDER[ZOOM_ORDER.length - 1])}>＋</button>
-        </span>
-
-        {users.length > 0 && (
-          <span role="group" aria-label="タスクの並べ方" title="タスクの並べ方" style={toolGroupStyle}>
-            <button onClick={() => setGroupMode('category')} aria-pressed={groupMode === 'category'} style={toolButtonStyle(groupMode === 'category')}>カテゴリ別</button>
-            <button onClick={() => setGroupMode('assignee')} aria-pressed={groupMode === 'assignee'} style={toolButtonStyle(groupMode === 'assignee')}>担当者別</button>
+          <span role="group" aria-label="表示する期間" className="hakobi-head-segment">
+            <button type="button" onClick={() => shiftVisibleRange(-1)} aria-label="前の期間へ" title="前の期間へ">◀</button>
+            <button type="button" onClick={handleJumpToToday} title="今日を左から 1/4 の位置に表示します">今日</button>
+            <button type="button" onClick={() => shiftVisibleRange(1)} aria-label="次の期間へ" title="次の期間へ">▶</button>
           </span>
-        )}
+          <span role="group" aria-label="表示単位" className="hakobi-head-segment">
+            {(['day', 'week', 'month', 'year'] as const).map((scale) => (
+              <button key={scale} type="button" onClick={() => setTimeScale(scale)} aria-pressed={timeScale === scale}>{SCALE_LABELS[scale]}</button>
+            ))}
+          </span>
 
-        {focus.controls}
-        {waitingForMe.length>0&&<button className="flow-chip" onClick={()=>setInbox(true)}>自分の回答待ち {waitingForMe.length}</button>}
-        <button className="flow-chip" disabled={!chartGroups.length||!scheduleLoaded||isReorderMode} onClick={()=>setBatch(true)}>一括変更</button>
-        {stepStore.error&&<span role="alert">{stepStore.error}</span>}
-        {/* 押すと、その状態のタスクだけに絞る。もう一度押すと戻す */}
-        {showScheduleSignals && (healthChipCounts.overdue > 0 || healthFilter === 'overdue') && (
-          <button
-            onClick={() => setHealthFilter((previous) => previous === 'overdue' ? null : 'overdue')}
-            aria-pressed={healthFilter === 'overdue'}
-            title={healthFilter === 'overdue' ? '押すと絞り込みを外します' : '期限を過ぎたタスクだけを表示します'}
-            style={healthFilterChipStyle('var(--red-950)', 'var(--red-500)', 'var(--red-200)', healthFilter === 'overdue')}
-          >
-            期限超過 {healthChipCounts.overdue}{healthFilter === 'overdue' ? ' ×' : ''}
-          </button>
-        )}
-        {showScheduleSignals && (healthChipCounts.behind > 0 || healthFilter === 'behind') && (
-          <button
-            onClick={() => setHealthFilter((previous) => previous === 'behind' ? null : 'behind')}
-            aria-pressed={healthFilter === 'behind'}
-            title={healthFilter === 'behind' ? '押すと絞り込みを外します' : `予定より${behindThresholdDays}日分以上、または半分以上遅れているタスクだけを表示します（日数は表示設定で変えられます）`}
-            style={healthFilterChipStyle('var(--amber-950)', 'var(--amber-500)', 'var(--amber-200)', healthFilter === 'behind')}
-          >
-            遅れ {healthChipCounts.behind}{healthFilter === 'behind' ? ' ×' : ''}
-          </button>
-        )}
-        {unscheduledGroups.length > 0 && (
-          // 日付のないタスクはチャートの下に出るので、件数を見せて押すとそこへ移動する
-          <button
-            onClick={() => {
-              setShowUnscheduled(true)
-              toggleUnscheduledOpen(true)
-              window.requestAnimationFrame(() => unscheduledSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
-            }}
-            title="開始日・期限のないタスク。押すとチャートの下の一覧へ移動します"
-            style={{ ...healthSummaryChipStyle('var(--yellow-950)', 'var(--amber-500)', 'var(--amber-200)'), cursor: 'pointer' }}
-          >
-            日付なし {unscheduledGroups.length}件 ↓
-          </button>
-        )}
-
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginLeft: 'auto' }}>
-          <button
-            onClick={() => void performUndo()}
-            disabled={!lastUndoEntry || undoPending}
-            title={undoPending ? '戻しています' : lastUndoEntry ? `1つ戻る: ${lastUndoEntry.label}（Ctrl+Z）` : '1つ戻る（いまは戻すものがありません）。ガントで動かした日程や依存関係を戻せます。詳細での変更は、知らせの「元に戻す」で戻せます'}
-            aria-label={undoPending ? '戻しています' : '1つ戻る'}
-            style={{
-              ...headerIconButtonStyle,
-              color: lastUndoEntry && !undoPending ? 'var(--slate-100)' : 'var(--slate-600)',
-              cursor: lastUndoEntry && !undoPending ? 'pointer' : 'not-allowed'
-            }}
-          >
-            <LineIcon name="undo" />
-          </button>
-          <button
-            onClick={() => setIsReorderMode((previous) => !previous)}
-            disabled={reorderPending || (!isReorderMode && !canStartReorderMode)}
-            style={{
-              ...headerActionButtonStyle,
-              ...(isReorderMode ? { border: '1px solid var(--green-600)', background: 'var(--green-900)', color: 'var(--green-100)' } : {}),
-              cursor: reorderPending || (!isReorderMode && !canStartReorderMode) ? 'not-allowed' : 'pointer',
-              opacity: reorderPending || (!isReorderMode && !canStartReorderMode) ? 0.55 : 1
-            }}
-            title={!isReorderMode && !canStartReorderMode ? '並べ替え対象のタスクが2件以上あるときに有効です。' : isReorderMode ? '並べ替えモード中です。押すと終わります（Esc でも終わります）' : 'タスクの行をドラッグして並べ替えます'}
-          >
-            {reorderPending ? '並べ替えを保存中...' : isReorderMode ? '並べ替え完了' : '並べ替え'}
-          </button>
-          <button ref={settingsToggleRef} onClick={() => { settingsOpenedByUserRef.current = controlsCollapsed; setControlsCollapsed((previous) => !previous) }} aria-expanded={!controlsCollapsed} aria-controls="gantt-view-settings" style={headerActionButtonStyle}>
-            表示設定
-          </button>
-          {!standalone && onOpenSeparateWindow && (
-            <button onClick={onOpenSeparateWindow} title="別ウィンドウで開く" aria-label="別ウィンドウで開く" style={headerIconButtonStyle}>
-              <LineIcon name="newWindow" />
+          {/* 押すと、その状態のタスクだけに絞る。もう一度押すと戻す */}
+          {((showScheduleSignals && healthChipCounts.overdue > 0) || healthFilter === 'overdue') && (
+            <button
+              type="button"
+              className="hakobi-head-count"
+              data-tone="red"
+              onClick={() => setHealthFilter((previous) => previous === 'overdue' ? null : 'overdue')}
+              aria-pressed={healthFilter === 'overdue'}
+              title={healthFilter === 'overdue' ? '押すと絞り込みを外します' : '期限を過ぎたタスクだけを表示します'}
+            >
+              期限超過 {healthChipCounts.overdue}{healthFilter === 'overdue' ? ' ×' : ''}
             </button>
           )}
-          {standalone && <div style={standaloneBadgeStyle}>別ウィンドウ表示</div>}
-        </div>
+          {((showScheduleSignals && healthChipCounts.behind > 0) || healthFilter === 'behind') && (
+            <button
+              type="button"
+              className="hakobi-head-count"
+              data-tone="amber"
+              onClick={() => setHealthFilter((previous) => previous === 'behind' ? null : 'behind')}
+              aria-pressed={healthFilter === 'behind'}
+              title={healthFilter === 'behind' ? '押すと絞り込みを外します' : `予定より${behindThresholdDays}日分以上、または半分以上遅れているタスクだけを表示します（日数は表示設定で変えられます）`}
+            >
+              遅れ {healthChipCounts.behind}{healthFilter === 'behind' ? ' ×' : ''}
+            </button>
+          )}
+          {unscheduledGroups.length > 0 && (
+            // 日付のないタスクはチャートの下に出るので、件数を見せて押すとそこへ移動する
+            <button
+              type="button"
+              className="hakobi-head-count"
+              onClick={revealUnscheduled}
+              title="開始日・期限のないタスク。押すとチャートの下の一覧へ移動します"
+            >
+              日付なし {unscheduledGroups.length}
+            </button>
+          )}
+          {waitingForMe.length > 0 && (
+            <button type="button" className="hakobi-head-count" onClick={() => setInbox(true)} aria-label={`自分の回答待ち ${waitingForMe.length}`} title="回答を依頼されたタスクを出します">
+              回答待ち {waitingForMe.length}
+            </button>
+          )}
+          {stepStore.error && <span role="alert">{stepStore.error}</span>}
+        </ViewHeader>
       </div>
       {reorderFeedback && <div role="alert" style={{ fontSize: 'var(--font-caption)', color: 'var(--red-300)' }}>{reorderFeedback}</div>}
-
-      {!controlsCollapsed && (
-        // 開いたら中へフォーカスを移し、Esc で閉じて「表示設定」のボタンへ戻す（ほかの小窓と同じ動き）
-        <div
-          id="gantt-view-settings"
-          role="region"
-          aria-label="ガントの表示設定"
-          onKeyDown={(event) => {
-            if (event.key !== 'Escape' || event.nativeEvent.isComposing) return
-            event.preventDefault()
-            event.stopPropagation()
-            setControlsCollapsed(true)
-            window.requestAnimationFrame(() => settingsToggleRef.current?.focus())
-          }}
-          style={settingsPanelStyle}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-            <h2 style={{ margin: 0, fontSize: 'var(--font-control)', color: 'var(--slate-50)', fontWeight: 700 }}>表示設定</h2>
-            <button ref={settingsCloseRef} onClick={() => { setControlsCollapsed(true); window.requestAnimationFrame(() => settingsToggleRef.current?.focus()) }} style={floatingCloseButtonStyle}>閉じる</button>
-          </div>
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginTop: 12 }}>
-            {/* 以前は見出しの下に並べていた今の表示の内容と凡例。毎回は見ないので、ここにまとめる */}
-            <div style={settingsSectionStyle}>
-              <label style={controlLabelStyle}>今の表示</label>
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                <span style={collapsedSummaryChipStyle}>期間 {shortDateLabel(normalizedRange.start)} - {shortDateLabel(normalizedRange.end)}</span>
-                <span style={collapsedSummaryChipStyle}>表示単位 {SCALE_LABELS[timeScale]}</span>
-                <span style={collapsedSummaryChipStyle}>ズーム {ZOOM_LABELS[zoom]}</span>
-                <span style={collapsedSummaryChipStyle}>表示 {displayedRangeGroups.length}件</span>
-                <span style={collapsedSummaryChipStyle}>サブタスク {visibleSubTaskCount}/{datedSubTaskCount}</span>
-                {expandableTodoIds.length > 0 && <span style={collapsedSummaryChipStyle}>展開 {expandedTodoCount}/{expandableTodoIds.length}</span>}
-                {showBaseline && baselineCapturedLabel && <span style={collapsedSummaryChipStyle}>基準線 {baselineCapturedLabel}</span>}
-                {showScheduleSignals && scheduleHealthSummary.healthy > 0 && <span style={healthSummaryChipStyle('var(--sky-950)', 'var(--sky-400)', 'var(--sky-100)')}>順調 {scheduleHealthSummary.healthy}</span>}
-                {showScheduleSignals && scheduleHealthSummary.future > 0 && <span style={healthSummaryChipStyle('var(--slate-900)', 'var(--slate-500)', 'var(--slate-300)')}>開始前 {scheduleHealthSummary.future}</span>}
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }} aria-label="凡例">
-                <span style={legendItemStyle()}><TaskStateIcon decorative status="not_started" />未着手</span>
-                <span style={legendItemStyle()}><TaskStateIcon decorative status="active" progress={40} />進行中（塗りは進捗）</span>
-                <span style={legendItemStyle()}><TaskStateIcon decorative status="on_hold" />保留中</span>
-                <span style={legendItemStyle()}><TaskStateIcon decorative status="done" />完了</span>
-                <span style={legendItemStyle()}><TaskStateIcon decorative status="active" list />ToDoリスト</span>
-                <span style={legendItemStyle()}><span style={{ ...discussionBadgeStyle, padding: '1px 4px', display: 'inline-flex' }}><LineIcon name="comment" size="0.8125rem" /></span>要相談（数は件数）</span>
-                <span style={legendItemStyle()}><span style={{ width: 2, height: 12, background: TODAY_LINE_COLOR }} />今日</span>
-                {timeScale === 'day' && (
-                  <span style={legendItemStyle()}><span style={{ width: 10, height: 10, borderRadius: 2, background: 'color-mix(in srgb, var(--slate-400) 25%, transparent)', border: '1px solid color-mix(in srgb, var(--slate-400) 40%, transparent)' }} />土日祝</span>
-                )}
-                {showScheduleSignals && (
-                  <>
-                    <span style={legendItemStyle()}><span style={{ width: 10, height: 10, borderRadius: 2, background: HEALTH_BAR_TONE.onTrack.fill }} />順調</span>
-                    <span style={legendItemStyle()}><span style={{ width: 10, height: 10, borderRadius: 2, background: HEALTH_BAR_TONE.behind.fill }} />遅れ</span>
-                    <span style={legendItemStyle()}><span style={{ width: 10, height: 10, borderRadius: 2, background: HEALTH_BAR_TONE.overdue.fill }} />期限超過</span>
-                    <span style={legendItemStyle()}><span style={{ width: 14, height: 8, background: OVERDUE_HATCH, border: '1px dashed var(--red-500)' }} />超過している日数</span>
-                  </>
-                )}
-              </div>
-              {assigneeOptions.length > 0 && (
-                <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }} aria-label="担当の丸">
-                  {assigneeOptions.map((user) => (
-                    <span key={user.id} style={legendItemStyle()}><span aria-hidden="true" style={assigneeInitialStyle(user.color, 16)}>{assigneeInitial(user.display_name)}</span>{user.display_name}</span>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <div style={settingsSectionStyle}>
-              <span style={controlLabelStyle}>表示の切り替え</span>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                <button style={chipStyle(false)} onClick={() => switchLayout(false)}>自分の作業</button>
-                {users.length > 0 && <button style={chipStyle(false)} onClick={() => switchLayout(true)}>全体の確認</button>}
-                {previousLayout && <button style={chipStyle(false)} onClick={() => { applyLayout(previousLayout); setPreviousLayout(null) }}>元の表示に戻す</button>}
-              </div>
-              <small style={{ color: GANTT_MUTED }}>自分の作業は日単位でサブタスクまで表示。{users.length > 0 && '全体は週単位で担当者別に表示。'}絞り込みはそのままです。</small>
-            </div>
-            <div style={settingsSectionStyle}>
-              <label style={controlLabelStyle}>左の表に出す列</label>
-              <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-                {OPTIONAL_LEFT_COLUMNS.map((key) => (
-                  <label key={key} style={toggleLabelStyle}>
-                    <input
-                      type="checkbox"
-                      checked={visibleLeftColumns.includes(key)}
-                      onChange={(event) => setVisibleLeftColumns((previous) => (
-                        event.target.checked
-                          ? OPTIONAL_LEFT_COLUMNS.filter((column) => column === key || previous.includes(column))
-                          : previous.filter((column) => column !== key)
-                      ))}
-                    />
-                    <span>{leftColumnDef(key).label}</span>
-                  </label>
-                ))}
-              </div>
-              <div style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>タスク名はいつも出します。バーには担当の頭文字・進捗・遅れが出ます。</div>
-              <label style={toggleLabelStyle}>
-                <input type="checkbox" checked={showBarNames} onChange={(event) => setShowBarNames(event.target.checked)} />
-                <span>バーにもタスク名を出す</span>
-              </label>
-            </div>
-
-            <div style={settingsSectionStyle}>
-              <label style={controlLabelStyle}>期間</label>
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                <button onClick={() => setRangeMode('auto')} style={chipStyle(rangeMode === 'auto')}>自動</button>
-                <button
-                  onClick={() => {
-                    setRangeMode('manual')
-                    setManualPreset(null)
-                    if (!manualStart) setManualStart(addDays(todayKey, -7))
-                    if (!manualEnd) setManualEnd(addDays(todayKey, 14))
-                  }}
-                  style={chipStyle(rangeMode === 'manual' && manualPreset === null)}
-                >
-                  カスタム
-                </button>
-                {RANGE_PRESETS.map((preset) => (
-                  <button
-                    key={`floating-${preset.key}`}
-                    onClick={() => applyManualPreset(preset.key)}
-                    style={chipStyle(rangeMode === 'manual' && manualPreset === preset.key)}
-                  >
-                    {preset.label}
-                  </button>
-                ))}
-              </div>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <input
-                  type="date"
-                  value={rangeMode === 'manual' ? manualStart : normalizedRange.start}
-                  onChange={(event) => {
-                    setRangeMode('manual')
-                    setManualPreset(null)
-                    setManualStart(event.target.value)
-                  }}
-                  style={{ ...inputStyle, minWidth: 152 }}
-                />
-                <input
-                  type="date"
-                  value={rangeMode === 'manual' ? manualEnd : normalizedRange.end}
-                  onChange={(event) => {
-                    setRangeMode('manual')
-                    setManualPreset(null)
-                    setManualEnd(event.target.value)
-                  }}
-                  style={{ ...inputStyle, minWidth: 152 }}
-                />
-              </div>
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                <button onClick={() => shiftVisibleRange(-1)} style={chipStyle(false)}>前へ</button>
-                <button onClick={handleJumpToToday} style={chipStyle(false)}>今日</button>
-                <button onClick={() => shiftVisibleRange(1)} style={chipStyle(false)}>次へ</button>
-              </div>
-            </div>
-
-            <div style={settingsSectionStyle}>
-              <label style={controlLabelStyle}>表示単位とズーム</label>
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                {(['day', 'week', 'month', 'year'] as const).map((scale) => (
-                  <button key={scale} onClick={() => setTimeScale(scale)} style={chipStyle(timeScale === scale)}>
-                    {SCALE_LABELS[scale]}
-                  </button>
-                ))}
-              </div>
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                {(['compact', 'normal', 'detail', 'focus'] as const).map((mode) => (
-                  <button key={mode} onClick={() => setZoom(mode)} style={chipStyle(zoom === mode)}>
-                    {ZOOM_LABELS[mode]}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div style={settingsSectionStyle}>
-              <label style={controlLabelStyle}>フィルター</label>
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                <button onClick={() => setStatusFilter('active')} style={chipStyle(statusFilter === 'active')}>未完了</button>
-                <button onClick={() => setStatusFilter('on_hold')} style={chipStyle(statusFilter === 'on_hold')}>保留中</button>
-                <button onClick={() => setStatusFilter('done')} style={chipStyle(statusFilter === 'done')}>完了</button>
-                <button onClick={() => setStatusFilter('all')} style={chipStyle(statusFilter === 'all')}>すべて</button>
-              </div>
-              <input
-                value={taskQuery}
-                onChange={(event) => setTaskQuery(event.target.value)}
-                placeholder="タイトル・メモ・カテゴリで絞り込み"
-                style={{ ...inputStyle, width: '100%' }}
-              />
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <label style={toggleLabelStyle}>
-                  <input type="checkbox" checked={showTodoLists} onChange={(event) => setShowTodoLists(event.target.checked)} />
-                  <span>ToDoリストを表示</span>
-                </label>
-                <label style={toggleLabelStyle}>
-                  <input type="checkbox" checked={showSubtasks} onChange={(event) => setShowSubtasks(event.target.checked)} />
-                  <span>サブタスクを表示</span>
-                </label>
-                <label style={toggleLabelStyle}>
-                  <input type="checkbox" checked={showOutOfRange} onChange={(event) => setShowOutOfRange(event.target.checked)} />
-                  <span>期間外の項目を表示</span>
-                </label>
-                <label style={toggleLabelStyle}>
-                  <input type="checkbox" checked={showUnscheduled} onChange={(event) => setShowUnscheduled(event.target.checked)} />
-                  <span>未配置を表示</span>
-                </label>
-                <label style={toggleLabelStyle}>
-                  <input type="checkbox" checked={showScheduleSignals} onChange={(event) => setShowScheduleSignals(event.target.checked)} />
-                  <span>進捗シグナルを表示</span>
-                </label>
-                {baselineSnapshot && (
-                  <label style={toggleLabelStyle}>
-                    <input type="checkbox" checked={showBaseline} onChange={(event) => setShowBaseline(event.target.checked)} />
-                    <span>基準線を表示</span>
-                  </label>
-                )}
-              </div>
-              {showSubtasks && expandableTodoIds.length > 0 && (
-                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                  <button onClick={() => setCollapsedTodoIds([])} style={chipStyle(collapsedTodoIds.length === 0)}>
-                    すべて展開
-                  </button>
-                  <button onClick={() => setCollapsedTodoIds(expandableTodoIds)} style={chipStyle(expandedTodoCount === 0)}>
-                    すべて折りたたむ
-                  </button>
-                </div>
-              )}
-            </div>
-
-            <div style={settingsSectionStyle}>
-              <label style={controlLabelStyle}>遅れの判定</label>
-              <div style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)', lineHeight: 1.6 }}>
-                期間のうち今日までに過ぎた日数の割合を「予定の進捗」とし、実際の進捗が予定より何日分遅れているかで判定します。
-              </div>
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                <span style={{ fontSize: 'var(--font-control)', color: 'var(--slate-300)' }}>予定より</span>
-                {BEHIND_THRESHOLD_OPTIONS.map((days) => (
-                  <button key={days} onClick={() => setBehindThresholdDays(days)} style={chipStyle(behindThresholdDays === days)}>
-                    {days}日
-                  </button>
-                ))}
-                <span style={{ fontSize: 'var(--font-control)', color: 'var(--slate-300)' }}>以上遅れていたら「遅れ」</span>
-              </div>
-              <label style={toggleLabelStyle}>
-                <input type="checkbox" checked={workingDaysOnly} onChange={(event) => setWorkingDaysOnly(event.target.checked)} />
-                <span>土日・祝日を除いて数える</span>
-              </label>
-              <div style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', lineHeight: 1.6 }}>
-                例: 10日間のタスクの5日目なら予定は45%。実際が20%なら約2.5日分の遅れです。
-                期限を過ぎて100%未満は「期限超過」、開始日前で0%は「開始前」になります。
-              </div>
-            </div>
-
-            {categoryOptions.length > 0 && (
-              <div style={settingsSectionStyle}>
-                <label style={controlLabelStyle}>カテゴリ</label>
-                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                  <button onClick={() => setSelectedCategoryKeys([])} style={chipStyle(selectedCategoryKeys.length === 0)}>すべて</button>
-                  {categoryOptions.map((option) => (
-                    <button
-                      key={option.key}
-                      onClick={() => toggleCategory(option.key)}
-                      style={tagStyle(selectedCategoryKeys.includes(option.key), option.color ?? 'var(--slate-500)')}
-                    >
-                      {option.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            <div style={settingsSectionStyle}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-                <label style={controlLabelStyle}>表示タスク</label>
-                <div style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>{taskSelectionSummary}</div>
-              </div>
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                <button onClick={() => setSelectedTodoIds([])} style={chipStyle(selectedTodoIds.length === 0)}>すべて</button>
-                {selectedTodoIds.length > 0 && (
-                  <button onClick={() => setSelectedTodoIds([])} style={chipStyle(false)}>解除</button>
-                )}
-              </div>
-              <div style={taskSelectionPanelStyle}>
-                {todoSelectionCandidates.length === 0 ? (
-                  <div style={selectionEmptyStyle}>該当するタスクはありません。</div>
-                ) : (
-                  todoSelectionCandidates.map((todo) => (
-                    <button
-                      key={todo.id}
-                      onClick={() => toggleTodoSelection(todo.id)}
-                      style={taskToggleStyle(selectedTodoIds.includes(todo.id), todo.category_color)}
-                    >
-                      {todo.title}
-                    </button>
-                  ))
-                )}
-              </div>
-            </div>
-
-            <div style={settingsSectionStyle}>
-              <label style={controlLabelStyle}>依存関係</label>
-              <div style={{ fontSize: 'var(--font-control)', color: 'var(--slate-400)', lineHeight: 1.5 }}>
-                前タスクの完了後に後タスクを開始する関係です。待機日数を入れると、その分だけ開始を後ろへずらします。
-              </div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 8 }}>
-                <select
-                  value={dependencyDraft.predecessorTodoId}
-                  onChange={(event) => setDependencyDraft((previous) => ({ ...previous, predecessorTodoId: event.target.value }))}
-                  style={inputStyle}
-                >
-                  <option value="">前タスクを選択</option>
-                  {dependencyOptions.map((todo) => (
-                    <option key={`pred-${todo.id}`} value={todo.id}>{todo.title}</option>
-                  ))}
-                </select>
-                <select
-                  value={dependencyDraft.successorTodoId}
-                  onChange={(event) => setDependencyDraft((previous) => ({ ...previous, successorTodoId: event.target.value }))}
-                  style={inputStyle}
-                >
-                  <option value="">後タスクを選択</option>
-                  {dependencyOptions.map((todo) => (
-                    <option key={`succ-${todo.id}`} value={todo.id}>{todo.title}</option>
-                  ))}
-                </select>
-                <input
-                  type="number"
-                  min={0}
-                  max={60}
-                  value={dependencyDraft.lagDays}
-                  onChange={(event) => setDependencyDraft((previous) => ({ ...previous, lagDays: event.target.value }))}
-                  style={inputStyle}
-                  placeholder="待機日数"
-                />
-              </div>
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                <button onClick={() => void createDependency()} style={chipStyle(false)}>依存関係を追加</button>
-              </div>
-              <div style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>タスクバー右端の丸をドラッグしても依存関係を追加できます。</div>
-              {dependencyFeedback && <div style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>{dependencyFeedback}</div>}
-              {dependencyList.length === 0 ? (
-                <div style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>依存関係はまだありません。</div>
-              ) : (
-                <div style={dependencyListStyle}>
-                  {dependencyList.map((dependency) => (
-                    <div key={dependency.id} style={dependencyRowStyle}>
-                      <div style={{ minWidth: 0, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                        <span style={{ color: 'var(--slate-200)', fontSize: 'var(--font-control)', fontWeight: 700 }}>
-                          {todoById.get(dependency.predecessor_todo_id)?.title ?? '不明なタスク'}
-                        </span>
-                        <span style={{ color: 'var(--text-subtle)', fontSize: 'var(--font-caption)' }}>-&gt;</span>
-                        <span style={{ color: 'var(--slate-300)', fontSize: 'var(--font-control)' }}>
-                          {todoById.get(dependency.successor_todo_id)?.title ?? '不明なタスク'}
-                        </span>
-                        <span style={dependencyLagBadgeStyle}>
-                          待機 {dependency.lag_days}日
-                        </span>
-                      </div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-                        <button onClick={() => void updateDependencyLag(dependency.id, Math.max(0, dependency.lag_days - 1), dependency.predecessor_todo_id, dependency.successor_todo_id)} style={dependencyLagButtonStyle}>-1日</button>
-                        <button onClick={() => void updateDependencyLag(dependency.id, dependency.lag_days + 1, dependency.predecessor_todo_id, dependency.successor_todo_id)} style={dependencyLagButtonStyle}>+1日</button>
-                        <button onClick={() => void removeDependency(dependency.id)} style={dependencyDeleteButtonStyle}>削除</button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <div style={settingsSectionStyle}>
-              <label style={controlLabelStyle}>基準線</label>
-              <div style={{ fontSize: 'var(--font-control)', color: 'var(--slate-400)', lineHeight: 1.5 }}>
-                現在の予定を保存し、あとから実際の計画と見比べられます。
-              </div>
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                <button onClick={captureBaseline} style={chipStyle(false)}>現在の予定を保存</button>
-                {baselineSnapshot && (
-                  <button onClick={() => setShowBaseline((previous) => !previous)} style={chipStyle(showBaseline)}>
-                    {showBaseline ? '基準線を隠す' : '基準線を表示'}
-                  </button>
-                )}
-                {baselineSnapshot && (
-                  <button onClick={() => setBaselineSnapshot(null)} style={secondaryActionChipStyle}>
-                    基準線を削除
-                  </button>
-                )}
-              </div>
-              <div style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>
-                {baselineSnapshot
-                  ? `保存日時 ${baselineSnapshot.capturedAt.slice(0, 10)} ${baselineSnapshot.capturedAt.slice(11, 16)}`
-                  : '保存済みの基準線はありません。'}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* チャートは、ガントの画面に残っている高さいっぱいに広げる（低い窓で横スクロールバーが窓の外に出ないように）。最小は CHART_MIN_HEIGHT */}
       <div style={{ flex: `1 0 ${CHART_MIN_HEIGHT}px`, minHeight: CHART_MIN_HEIGHT, border: '1px solid var(--slate-800)', borderRadius: 8, background: 'var(--c-0b1220)', overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
@@ -3927,18 +3814,24 @@ function GanttViewContent({
           </div>
         ) : displayedRangeGroups.length === 0 ? (
           <div style={{ ...centerEmptyStyle, flexDirection: 'column' }}>
-            <div>この条件で表示できる予定タスクはありません。</div>
-            <div style={{ marginTop: 6, fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>
-              {unscheduledGroups.length > 0 ? `日付のないタスクが${unscheduledGroups.length}件あります（下の「未配置タスク」）。` : ''}
-              画面上部に「タスク一覧の絞り込み」が出ているときは、そこでも解除できます。
-            </div>
+            <div>この条件で出せるタスクはありません。</div>
+            {unscheduledGroups.length > 0 && showUnscheduled && (
+              <div style={{ marginTop: 6, fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>日付のないタスクが{unscheduledGroups.length}件あります（下の「未配置タスク」）。</div>
+            )}
+            {/* いま効いている条件だけを、外すボタンとして出す（押しても何も出てこないボタンは出さない） */}
             <div style={{ display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap', justifyContent: 'center' }}>
-              {onAddTodo && <button onClick={() => onAddTodo()} style={{ ...headerActionButtonStyle, background: 'var(--blue-700)', borderColor: 'var(--blue-600)', color: 'var(--on-fill-blue-50)' }}>＋ タスクを追加</button>}
-              {rowTodos.length < todos.length && (
-                <button onClick={() => setShowTodoLists(true)} style={headerActionButtonStyle}>ToDoリストを再表示</button>
+              {unscheduledGroups.length > 0 && !showUnscheduled && (
+                <button type="button" onClick={revealUnscheduled} style={headerActionButtonStyle}>日付のないタスク{unscheduledGroups.length}件を出す</button>
               )}
-              <button onClick={() => { focus.reset(); setTaskQuery(''); setStatusFilter('all'); setShowOutOfRange(true); setShowUnscheduled(true); setHealthFilter(null) }} style={headerActionButtonStyle}>ガントの絞り込みを解除</button>
-              <button onClick={() => setRangeMode('auto')} style={headerActionButtonStyle}>期間を自動に戻す</button>
+              {(filters.labels.length > 0 || focus.narrowed || selectedTodoIds.length > 0 || healthFilter) && (
+                <button type="button" onClick={() => { filters.clear(); focus.reset(); setSelectedTodoIds([]); setHealthFilter(null) }} style={headerActionButtonStyle}>絞り込みを外す</button>
+              )}
+              {assigneeFilter !== null && <button type="button" onClick={() => onApplyAssignee(null)} style={headerActionButtonStyle}>全員のタスクを出す</button>}
+              {!states.includes('done') && <button type="button" onClick={() => setStates([...GANTT_STATES])} style={headerActionButtonStyle}>完了したタスクも出す</button>}
+              {rowTodos.length < todos.length && <button type="button" onClick={() => setShowTodoLists(true)} style={headerActionButtonStyle}>ToDoリストを再表示</button>}
+              {!showOutOfRange && <button type="button" onClick={() => setShowOutOfRange(true)} style={headerActionButtonStyle}>期間の外のタスクも出す</button>}
+              {rangeMode === 'manual' && !showOutOfRange && <button type="button" onClick={() => setRangeMode('auto')} style={headerActionButtonStyle}>期間を自動に戻す</button>}
+              {onAddTodo && <button type="button" onClick={() => onAddTodo()} style={headerActionButtonStyle}>＋ タスクを追加</button>}
             </div>
           </div>
         ) : (
@@ -4211,7 +4104,7 @@ function GanttViewContent({
                 // バーの外に出した丸にも、バーと同じ説明とクリックを付ける（頭文字だけでは誰か分からないことがある）
                 const assigneeMark = (
                   <span aria-hidden="true" title={markInside ? undefined : barTooltip} onClick={markInside ? undefined : () => handleChartItemSelect(group.todo.id)}
-                    style={{ ...assigneeInitialStyle(group.todo.assignee_color, 16), textShadow: 'none', ...(markInside ? {} : { pointerEvents: 'auto', cursor: 'pointer' }) }}>{assigneeInitial(group.todo.assignee_name)}</span>
+                    style={{ ...personMarkStyle(group.todo.assignee_color, 16), textShadow: 'none', ...(markInside ? {} : { pointerEvents: 'auto', cursor: 'pointer' }) }}>{personInitial(group.todo.assignee_name)}</span>
                 )
 
                 return (
@@ -4477,14 +4370,14 @@ function GanttViewContent({
                               ].filter(Boolean).join('\n') || undefined}
                             >
                               {group.todo.assignee_name && (
-                                <span style={assigneeInitialStyle(group.todo.assignee_color, 12)}>{assigneeInitial(group.todo.assignee_name)}</span>
+                                <span style={personMarkStyle(group.todo.assignee_color, 12)}>{personInitial(group.todo.assignee_name)}</span>
                               )}
                               <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                 {group.todo.assignee_name ?? '-'}
                               </span>
                               {(group.todo.co_assignees ?? []).map((coAssignee) => (
-                                <span key={coAssignee.user_id} style={assigneeInitialStyle(coAssignee.color, 12)} title={`サブ担当: ${coAssignee.display_name}`}>
-                                  {assigneeInitial(coAssignee.display_name)}
+                                <span key={coAssignee.user_id} style={personMarkStyle(coAssignee.color, 12)} title={`サブ担当: ${coAssignee.display_name}`}>
+                                  {personInitial(coAssignee.display_name)}
                                 </span>
                               ))}
                             </button>
@@ -4837,7 +4730,7 @@ function GanttViewContent({
                                 >
                                   {subTask.assignee_name ? (
                                     <>
-                                      <span style={assigneeInitialStyle(subTask.assignee_color, 12)}>{assigneeInitial(subTask.assignee_name)}</span>
+                                      <span style={personMarkStyle(subTask.assignee_color, 12)}>{personInitial(subTask.assignee_name)}</span>
                                       <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{subTask.assignee_name}</span>
                                     </>
                                   ) : '-'}
@@ -5114,13 +5007,10 @@ const controlLabelStyle: React.CSSProperties = {
 const toggleLabelStyle: React.CSSProperties = {
   display: 'inline-flex',
   alignItems: 'center',
-  gap: 8,
-  padding: '8px 10px',
-  borderRadius: 10,
-  background: 'var(--slate-900)',
-  border: '1px solid var(--slate-700)',
+  gap: 6,
   color: 'var(--slate-300)',
-  fontSize: 'var(--font-control)'
+  fontSize: 'var(--font-control)',
+  cursor: 'pointer'
 }
 
 const leftHeaderGridStyle: React.CSSProperties = {
@@ -5162,28 +5052,6 @@ const leftHeaderLabelStyle: React.CSSProperties = {
   overflow: 'hidden',
   textOverflow: 'ellipsis',
   whiteSpace: 'nowrap'
-}
-
-function assigneeInitial(name: string | null | undefined): string {
-  const trimmed = name?.trim()
-  return trimmed ? trimmed.slice(0, 1) : '?'
-}
-
-function assigneeInitialStyle(color: string | null | undefined, size: number): React.CSSProperties {
-  return {
-    width: size,
-    height: size,
-    borderRadius: '50%',
-    background: color ?? 'var(--slate-500)',
-    color: inkOnData(color),
-    display: 'inline-flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-    fontSize: `${Math.max(size - 5, 7)}px`,
-    fontWeight: 800,
-    lineHeight: 1
-  }
 }
 
 const tableTitleButtonStyle: React.CSSProperties = {
@@ -5332,36 +5200,6 @@ const headerActionButtonStyle: React.CSSProperties = {
   fontWeight: 700
 }
 
-const headerIconButtonStyle: React.CSSProperties = {
-  ...headerActionButtonStyle,
-  display: 'inline-flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  padding: '6px 8px'
-}
-
-const standaloneBadgeStyle: React.CSSProperties = {
-  padding: '6px 10px',
-  borderRadius: 6,
-  border: '1px solid var(--slate-700)',
-  background: 'var(--gray-900)',
-  color: 'var(--slate-300)',
-  fontSize: 'var(--font-caption)',
-  fontWeight: 700
-}
-
-const taskSelectionPanelStyle: React.CSSProperties = {
-  display: 'flex',
-  gap: 6,
-  flexWrap: 'wrap',
-  maxHeight: 120,
-  overflow: 'auto',
-  padding: 10,
-  borderRadius: 12,
-  border: '1px solid var(--gray-800)',
-  background: 'var(--slate-900)'
-}
-
 const dependencyListStyle: React.CSSProperties = {
   display: 'flex',
   flexDirection: 'column',
@@ -5419,11 +5257,6 @@ const dependencyLagButtonStyle: React.CSSProperties = {
   flexShrink: 0
 }
 
-const selectionEmptyStyle: React.CSSProperties = {
-  fontSize: 'var(--font-control)',
-  color: 'var(--text-subtle)'
-}
-
 const collapsedSummaryChipStyle: React.CSSProperties = {
   padding: '4px 8px',
   borderRadius: 5,
@@ -5432,17 +5265,6 @@ const collapsedSummaryChipStyle: React.CSSProperties = {
   color: 'var(--slate-300)',
   fontSize: 'var(--font-caption)',
   fontWeight: 600
-}
-
-// 見出しの道具バーで、関係するボタンを1つの枠にまとめる
-const toolGroupStyle: React.CSSProperties = {
-  display: 'inline-flex',
-  alignItems: 'center',
-  gap: 2,
-  padding: 2,
-  borderRadius: 8,
-  background: 'var(--c-0b1220)',
-  border: '1px solid var(--gray-800)'
 }
 
 function toolButtonStyle(active: boolean, disabled = false): React.CSSProperties {
@@ -5461,15 +5283,6 @@ function toolButtonStyle(active: boolean, disabled = false): React.CSSProperties
   }
 }
 
-// 「期限超過」「遅れ」のチップ。押すとその行だけに絞る。絞っている間は枠を太くする
-function healthFilterChipStyle(background: string, border: string, text: string, active: boolean): React.CSSProperties {
-  return {
-    ...healthSummaryChipStyle(background, border, text),
-    cursor: 'pointer',
-    boxShadow: active ? `0 0 0 2px ${border}` : undefined
-  }
-}
-
 function healthSummaryChipStyle(background: string, border: string, text: string): React.CSSProperties {
   return {
     ...collapsedSummaryChipStyle,
@@ -5479,41 +5292,10 @@ function healthSummaryChipStyle(background: string, border: string, text: string
   }
 }
 
-const settingsPanelStyle: React.CSSProperties = {
-  position: 'absolute',
-  top: 52,
-  right: 14,
-  width: 'min(720px, calc(100% - 28px))',
-  maxHeight: '72vh',
-  overflow: 'auto',
-  padding: 14,
-  borderRadius: 16,
-  border: '1px solid var(--slate-700)',
-  background: 'color-mix(in srgb, var(--c-0b1220) 94.9%, transparent)',
-  backdropFilter: 'blur(10px)',
-  boxShadow: '0 20px 48px color-mix(in srgb, var(--slate-900) 42%, transparent)',
-  zIndex: 12
-}
-
 const settingsSectionStyle: React.CSSProperties = {
   display: 'flex',
   flexDirection: 'column',
-  gap: 8,
-  padding: 12,
-  borderRadius: 12,
-  border: '1px solid var(--gray-800)',
-  background: 'var(--gray-900)'
-}
-
-const floatingCloseButtonStyle: React.CSSProperties = {
-  padding: '6px 10px',
-  borderRadius: 8,
-  border: '1px solid var(--slate-700)',
-  background: 'var(--gray-900)',
-  color: 'var(--slate-300)',
-  cursor: 'pointer',
-  fontSize: 'var(--font-caption)',
-  fontWeight: 700
+  gap: 8
 }
 
 const centerEmptyStyle: React.CSSProperties = {
@@ -5633,37 +5415,6 @@ function reorderHandleStyle(disabled: boolean, dragging: boolean): React.CSSProp
     cursor: disabled ? 'not-allowed' : 'grab',
     flexShrink: 0,
     opacity: disabled ? 0.5 : 1
-  }
-}
-
-function tagStyle(active: boolean, accent: string): React.CSSProperties {
-  return {
-    padding: '7px 10px',
-    borderRadius: 999,
-    border: `1px solid ${active ? accent : 'var(--slate-700)'}`,
-    background: active ? `color-mix(in srgb, ${accent} 20%, transparent)` : 'var(--gray-900)',
-    color: active ? 'var(--slate-200)' : 'var(--slate-400)',
-    cursor: 'pointer',
-    fontSize: 'var(--font-control)',
-    fontWeight: 700
-  }
-}
-
-function taskToggleStyle(active: boolean, accent?: string | null): React.CSSProperties {
-  const color = accent ?? 'var(--indigo-500)'
-  return {
-    padding: '6px 10px',
-    borderRadius: 999,
-    border: `1px solid ${active ? color : 'var(--slate-700)'}`,
-    background: active ? `color-mix(in srgb, ${color} 14.9%, transparent)` : 'var(--gray-900)',
-    color: active ? 'var(--slate-200)' : 'var(--slate-400)',
-    cursor: 'pointer',
-    fontSize: 'var(--font-control)',
-    fontWeight: 700,
-    maxWidth: 240,
-    overflow: 'hidden',
-    textOverflow: 'ellipsis',
-    whiteSpace: 'nowrap'
   }
 }
 

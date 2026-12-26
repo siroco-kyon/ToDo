@@ -30,7 +30,7 @@ async function runElectron() {
     // 左右のパネルは閉じて始める。初めての端末では「閉じた」という知らせも出さない
     const taskListOpen = 'getComputedStyle(document.getElementById("hakobi-task-list")).display!=="none"'
     const paneNotice = 'Array.from(document.querySelectorAll("[data-toast]")).some(t=>t.textContent.includes("左の一覧を閉じました"))'
-    await until('Boolean(document.getElementById("hakobi-task-list"))&&Boolean(document.querySelector("select[aria-label=担当で絞り込む]"))','Gantt starts with the assignee filter')
+    await until('Boolean(document.getElementById("hakobi-task-list"))&&Boolean(document.querySelector(".hakobi-view-header [aria-label^=担当]"))','Gantt starts with the assignee filter')
     assert.equal(await js(taskListOpen),false,'Task list starts closed')
     assert.equal(await js('Boolean(document.getElementById("hakobi-side-panel"))'),false,'Side panel starts closed')
     assert.equal(await js(paneNotice),false,'New devices get no migration notice')
@@ -587,7 +587,7 @@ async function runElectron() {
     assert.ok(await js('(()=>{const s=document.querySelector(".tarbo-gantt")||document.querySelector("main");const header=Array.from(document.querySelectorAll("div")).find(d=>d.children.length>1&&Array.from(d.children).every(c=>/年$/.test(c.textContent||"")));return header?header.getBoundingClientRect().right>=innerWidth-40:false})()'),'Year columns fill the chart width')
     await js('window.dispatchEvent(new CustomEvent("hakobi:gantt-view",{detail:{timeScale:"day"}}));void 0')
     await js('Array.from(document.querySelectorAll("button")).find(b=>b.textContent.trim()==="表示設定").click();void 0')
-    await until('Boolean(document.getElementById("gantt-view-settings"))&&document.activeElement&&document.activeElement.textContent==="閉じる"','Settings opened with focus inside')
+    await until('Boolean(document.getElementById("gantt-view-settings"))&&document.activeElement&&document.activeElement.textContent==="カテゴリ別"','Settings opened with focus inside')
     await click('全体の確認')
     await until('Array.from(document.querySelectorAll("button[aria-pressed=true]")).some(b=>b.textContent==="週")','Team layout')
     await click('自分の作業')
@@ -715,7 +715,7 @@ async function runElectron() {
     // 右の「今日の予定」はなくした。開いて使っていた人には一度だけ知らせる
     main.setSize(1200, 850)
     await main.loadURL(fixture.origin+'/?view=gantt')
-    await until('window.innerWidth<1280&&Boolean(document.querySelector("select[aria-label=担当で絞り込む]"))','Narrow gantt ready')
+    await until('window.innerWidth<1280&&Boolean(document.querySelector(".hakobi-view-header [aria-label^=担当]"))','Narrow gantt ready')
     assert.equal(await js(taskListOpen),false,'Gantt remembers its panels separately')
     const menuItems = await displayMenu()
     assert.ok(menuItems.some(text => text.includes('タスク一覧')))
@@ -726,11 +726,14 @@ async function runElectron() {
     await until(railNotice,'People who kept the today panel open are told once')
     assert.equal(await js('Boolean(document.getElementById("hakobi-side-panel"))'),false,'The today panel is gone')
     await main.loadURL(fixture.origin+'/?view=gantt')
-    await until('Boolean(document.querySelector("select[aria-label=担当で絞り込む]"))','Gantt ready again')
+    await until('Boolean(document.querySelector(".hakobi-view-header [aria-label^=担当]"))','Gantt ready again')
     await delay(300)
     assert.equal(await js(railNotice),false,'The today panel notice is not repeated')
     // 担当は、一覧を閉じていてもガントの見出しで選べ、覚える
-    await js('(()=>{const s=document.querySelector("select[aria-label=担当で絞り込む]");s.value="__all__";s.dispatchEvent(new Event("change",{bubbles:true}))})()')
+    await js('document.querySelector(".hakobi-view-header [aria-label^=担当]").click();void 0')
+    await until('Boolean(document.querySelector(".hakobi-head-popover:popover-open"))','Assignee list opens')
+    await js('Array.from(document.querySelectorAll(".hakobi-head-popover:popover-open button")).find(b=>b.textContent==="全員").click();void 0')
+    await until('!document.querySelector(".hakobi-head-popover:popover-open")','Choosing one name closes the list')
     await until('Object.keys(localStorage).some(key=>key.startsWith("hakobi-list-assignee:")&&localStorage.getItem(key)==="__all__")','Assignee filter remembered')
     // 以前の版で開いていた人には一度だけ知らせ、「前の表示に戻す」で開き直せる
     main.setSize(1440, 900)

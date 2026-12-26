@@ -16,7 +16,9 @@ const PATHS = {
   up: 'M3.5 10 8 5.5l4.5 4.5',
   down: 'M3.5 6 8 10.5 12.5 6',
   expand: 'M9.5 2.8h3.7v3.7M13 3 9.3 6.7M6.5 13.2H2.8V9.5M3 13l3.7-3.7',
-  close: 'M4 4l8 8M12 4l-8 8'
+  close: 'M4 4l8 8M12 4l-8 8',
+  filter: 'M2.5 4h11M4.7 8h6.6M6.8 12h2.4',
+  more: 'M3.1 8a.5.5 0 1 0 1 0a.5.5 0 1 0-1 0M7.5 8a.5.5 0 1 0 1 0a.5.5 0 1 0-1 0M11.9 8a.5.5 0 1 0 1 0a.5.5 0 1 0-1 0'
 } as const
 
 export type LineIconName = keyof typeof PATHS

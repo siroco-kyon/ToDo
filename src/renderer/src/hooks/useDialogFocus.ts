@@ -24,7 +24,13 @@ function focusableIn(root: HTMLElement): HTMLElement[] {
 
 export function useDialogFocus(ref: RefObject<HTMLElement | null>): void {
   // 描画より前（autoFocus が効く前）のフォーカスを覚えておく
-  const [opener] = useState<HTMLElement | null>(() => document.activeElement instanceof HTMLElement ? document.activeElement : null)
+  const [opener] = useState<HTMLElement | null>(() => {
+    const active = document.activeElement
+    if (!(active instanceof HTMLElement)) return null
+    // 上の段の枠の中から開いたときは、枠が閉じて消えるので、枠を開いたボタンへ戻す
+    const panel = active.closest('.hakobi-head-popover')
+    return (panel && document.querySelector<HTMLElement>(`[aria-controls="${CSS.escape(panel.id)}"]`)) || active
+  })
 
   useEffect(() => {
     const dialog = ref.current

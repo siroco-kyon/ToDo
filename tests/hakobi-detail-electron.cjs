@@ -495,9 +495,11 @@ async function runElectron() {
 
     await click('カンバン')
     // 試験のタスクには担当がないので、全員分を表示する
-    const assigneeSelect = 'Array.from(document.querySelectorAll("select")).find(e=>Array.from(e.options).some(o=>o.textContent==="担当: 全員"))'
-    await until('Boolean(' + assigneeSelect + ')', 'Kanban did not render')
-    await js('(()=>{const select=' + assigneeSelect + ';select.value=Array.from(select.options).find(o=>o.textContent==="担当: 全員").value;select.dispatchEvent(new Event("change",{bubbles:true}))})()')
+    const assigneeButton = 'document.querySelector("#hakobi-main .hakobi-view-header [aria-label^=担当]")'
+    await until('Boolean(' + assigneeButton + ')', 'Kanban did not render')
+    await js(assigneeButton + '.click();void 0')
+    await until('Boolean(document.querySelector(".hakobi-head-popover:popover-open"))', 'Assignee list did not open')
+    await js('Array.from(document.querySelectorAll(".hakobi-head-popover:popover-open button")).find(b=>b.textContent==="全員").click();void 0')
     await until('Boolean(' + opener(tasks.a.id) + ')', 'Kanban card did not render')
     await js(opener(tasks.a.id) + '.focus();void 0')
     await press('Enter')

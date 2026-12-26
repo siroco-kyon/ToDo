@@ -21,7 +21,12 @@ import { GanttView } from './components/GanttView'
 import { NotificationPanel } from './components/NotificationPanel'
 import { ViewBoundary } from './components/ViewBoundary'
 import { loadPaneLayouts, paneScreenFor, PANE_LAYOUTS_STORAGE_KEY, type PaneLayout, type PaneLayouts, type PaneVisibility } from './lib/paneVisibility'
-import { ListFilterChips, type AssigneeFilterOption, type ListFilterChip } from './components/ListFilterChips'
+import { AssigneeFilterPicker } from './components/AssigneeFilterPicker'
+import { ListFilterChips, type ListFilterChip } from './components/ListFilterChips'
+import { TaskFilterFields, type TaskFilterParts } from './components/TaskFilterBar'
+import { keepKnownCategories, readCategoryFilter } from './lib/categoryFilter'
+import { GANTT_VIEW_SETTINGS_STORAGE_KEY } from './lib/scheduleHealth'
+import { defaultAssigneeFor, keepKnownAssignees, matchesAssigneeFilter, parseAssigneeFilter, serializeAssigneeFilter, type AssigneeFilterValue } from './lib/assigneeFilter'
 import { buildChecklistSummaries, buildTodayGroups, countRemaining, groupListItems, isActiveList, isMyList } from './lib/todoList'
 import { mergeSubsetOrder } from './lib/reorder'
 import { clearReportReturn, markReportReturn } from './lib/reportReturn'
@@ -235,10 +240,11 @@ export function App(): React.JSX.Element {
   const [notifications, setNotifications] = useState<UserNotification[]>([])
   const [notificationUnreadCount, setNotificationUnreadCount] = useState(0)
   const [progressTimelineFocus, setProgressTimelineFocus] = useState<ProgressTimelineFocusTarget | null>(null)
-  const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null)
-  const [selectedAssigneeId, setSelectedAssigneeId] = useState<string | null>(null)
-  const selectedAssigneeIdRef = useRef(selectedAssigneeId)
-  selectedAssigneeIdRef.current = selectedAssigneeId
+  // カテゴリの絞り込み。空ならすべて、空文字は「カテゴリなし」
+  const [categoryFilter, setCategoryFilter] = useState<string[]>([])
+  const [assigneeFilter, setAssigneeFilter] = useState<AssigneeFilterValue>(null)
+  // チームの数字からほかの人のタスクをガントで見るときは、絞り込みを一時的に借りる。ここには借りる前の条件を控える
+  const borrowedFiltersRef = useRef<{ assignee: AssigneeFilterValue; categories: string[]; query: string } | null>(null)
   const [selectedTodoId, setSelectedTodoId] = useState<string | null>(initialUrlState.taskId)
   // 詳細から離れる前に呼ぶ。説明・メモの書きかけは保存し終え、まだ保存していない編集が残っていれば true を返す
   const detailLeaveGuardRef = useRef<(() => Promise<boolean>) | null>(null)
@@ -412,7 +418,7 @@ export function App(): React.JSX.Element {
     setUsers(allUsers)
     setUsersLoaded(true)
     setCurrentUser(me)
-    setSelectedAssigneeId((previous) => previous && !allUsers.some((user) => user.id === previous) ? null : previous)
+    setAssigneeFilter((previous) => keepKnownAssignees(previous, allUsers.map((user) => user.id)))
   }), [loadResource])
 
   const loadNotifications = useCallback(() => loadResource('notifications', () => Promise.all([
@@ -620,10 +626,16 @@ export function App(): React.JSX.Element {
   useEffect(() => {
     if (isFirstLaunch !== false) return
 
+    // まだ一度もタスクを読めていないうちの失敗は、「まだタスクがありません」の画面のままにせず、「再試行」の画面で知らせる
+    const reportTodoLoadError = (error: unknown, fallback: string): void => {
+      const message = error instanceof Error ? error.message : fallback
+      if (todosLoaded) showToast(message, 'error')
+      else setInitialLoadError(message)
+    }
     const unsubscribe = window.api.onDataChanged((scope) => {
       if (scope === 'user') {
         void Promise.all([loadUsers(), loadTodos(), loadAllSubTasks()])
-          .catch((error) => showToast(error instanceof Error ? error.message : 'メンバー情報を再読み込みできませんでした', 'error'))
+          .catch((error) => reportTodoLoadError(error, 'メンバー情報を再読み込みできませんでした'))
         return
       }
       if (scope === 'category') {
@@ -633,9 +645,8 @@ export function App(): React.JSX.Element {
       }
 
       if (scope === 'todo') {
-        void Promise.all([loadTodos(), loadSelectedPlan(planDate), syncTimer()]).catch((error) => {
-          showToast(error instanceof Error ? error.message : 'タスクを再読み込みできませんでした', 'error')
-        })
+        void Promise.all([loadTodos(), loadSelectedPlan(planDate), syncTimer()])
+          .catch((error) => reportTodoLoadError(error, 'タスクを再読み込みできませんでした'))
         return
       }
 
@@ -652,7 +663,7 @@ export function App(): React.JSX.Element {
       }
     })
     return () => unsubscribe()
-  }, [isFirstLaunch, loadAllSubTasks, loadCategories, loadSelectedPlan, loadTodayPlan, loadTodos, loadUsers, planDate, showToast, syncTimer])
+  }, [isFirstLaunch, loadAllSubTasks, loadCategories, loadSelectedPlan, loadTodayPlan, loadTodos, loadUsers, planDate, showToast, syncTimer, todosLoaded])
 
   useEffect(() => {
     if (!currentUser) {
@@ -747,18 +758,16 @@ export function App(): React.JSX.Element {
     if (assigneeDefaultApplied || !currentUser || users.length === 0) return
     let stored: string | null = null
     try { stored = window.localStorage.getItem(`hakobi-list-assignee:${currentUser.id}`) } catch { /* 読めなければ「自分」 */ }
-    setSelectedAssigneeId(stored === '__all__' ? null
-      : stored === '__none__' ? ''
-        : stored && users.some((user) => user.id === stored) ? stored
-          : currentUser.id)
+    setAssigneeFilter(parseAssigneeFilter(stored, users.map((user) => user.id), currentUser.id))
     setAssigneeDefaultApplied(true)
   }, [assigneeDefaultApplied, currentUser, users])
   useEffect(() => {
     if (!assigneeDefaultApplied || !assigneeFilterStorageKey) return
     try {
-      window.localStorage.setItem(assigneeFilterStorageKey, selectedAssigneeId === null ? '__all__' : selectedAssigneeId === '' ? '__none__' : selectedAssigneeId)
+      // 借りているあいだは、元の条件を覚えておく（ガントを見ながら読み直しても、次は元に戻る）
+      window.localStorage.setItem(assigneeFilterStorageKey, serializeAssigneeFilter(borrowedFiltersRef.current ? borrowedFiltersRef.current.assignee : assigneeFilter))
     } catch { /* 覚えられなくても絞り込みは使える */ }
-  }, [assigneeDefaultApplied, assigneeFilterStorageKey, selectedAssigneeId])
+  }, [assigneeDefaultApplied, assigneeFilterStorageKey, assigneeFilter])
 
   // 「OS に合わせる」のときは、OS のライト・ダークの切り替えにもついていく
   const [systemPrefersLight, setSystemPrefersLight] = useState(() => window.matchMedia?.('(prefers-color-scheme: light)').matches ?? false)
@@ -831,26 +840,49 @@ export function App(): React.JSX.Element {
   // 最初のデータ（タスク・カテゴリなど）がそろったか。URL で開いたタスクの確認に使う
   const [initialDataLoaded, setInitialDataLoaded] = useState(false)
 
-  const handleSetupComplete = useCallback(async () => {
-    setIsFirstLaunch(false)
+  const startWithData = useCallback(async (): Promise<void> => {
     await loadInitialData()
     setInitialDataLoaded(true)
     await syncTimer()
   }, [loadInitialData, syncTimer])
 
-  useEffect(() => {
-    if (isFirstLaunch !== false) return
+  const handleSetupComplete = useCallback(async () => {
+    setIsFirstLaunch(false)
+    await startWithData()
+  }, [startWithData])
 
-    const init = async (): Promise<void> => {
-      await loadInitialData()
-      setInitialDataLoaded(true)
-      await syncTimer()
-    }
-
-    init().catch((error) => {
+  // 起動したときと、読み込めなかったあとの「再試行」
+  const loadFirstData = useCallback((): void => {
+    startWithData().catch((error) => {
       setInitialLoadError(error instanceof Error ? error.message : 'データを読み込めませんでした')
     })
-  }, [isFirstLaunch, loadInitialData, syncTimer])
+  }, [startWithData])
+
+  useEffect(() => {
+    if (isFirstLaunch === false) loadFirstData()
+  }, [isFirstLaunch, loadFirstData])
+
+  // カテゴリの絞り込みも、見ている人ごとに端末へ覚える。
+  // 以前のガントが覚えていた絞り込みは、ガントが設定を書き直す前に読んでおく
+  const [oldGanttSettings] = useState(() => { try { return window.localStorage.getItem(GANTT_VIEW_SETTINGS_STORAGE_KEY) } catch { return null } })
+  const [categoryFilterReady, setCategoryFilterReady] = useState(false)
+  const categoryFilterStorageKey = `hakobi-list-category:${currentUser?.id ?? 'local'}`
+  useEffect(() => {
+    if (!initialDataLoaded) return
+    const categoryIds = categories.map((category) => category.id)
+    if (categoryFilterReady) {
+      setCategoryFilter((previous) => keepKnownCategories(previous, categoryIds))
+      return
+    }
+    let stored: string | null = null
+    try { stored = window.localStorage.getItem(categoryFilterStorageKey) } catch { /* 読めなければ絞り込まない */ }
+    setCategoryFilter(readCategoryFilter(stored, oldGanttSettings, categoryIds))
+    setCategoryFilterReady(true)
+  }, [categories, categoryFilterReady, categoryFilterStorageKey, initialDataLoaded, oldGanttSettings])
+  useEffect(() => {
+    if (!categoryFilterReady) return
+    try { window.localStorage.setItem(categoryFilterStorageKey, JSON.stringify(borrowedFiltersRef.current?.categories ?? categoryFilter)) } catch { /* 覚えられなくても絞り込みは使える */ }
+  }, [categoryFilter, categoryFilterReady, categoryFilterStorageKey])
 
   // 以前の版で開いていたパネルを閉じて始めたときは、一覧が消えたと思われないよう一度だけ知らせる
   useEffect(() => {
@@ -1001,16 +1033,8 @@ export function App(): React.JSX.Element {
   // 報告タブは独自の担当絞り込みを持つので、ignoreAssignee で一覧の担当絞り込みを外して使う。
   const matchesListFilters = useCallback((todo: Todo, ignoreAssignee = false): boolean => {
     if (!showArchived && todo.status === 'archived') return false
-    if (selectedCategoryId && todo.category_id !== selectedCategoryId) return false
-    if (!ignoreAssignee && selectedAssigneeId !== null) {
-      if (selectedAssigneeId === '' && (todo.assignee_id !== null || (todo.co_assignees ?? []).length > 0)) return false
-      // 主担当またはサブ担当のどちらかに入っていれば表示する
-      if (
-        selectedAssigneeId !== '' &&
-        todo.assignee_id !== selectedAssigneeId &&
-        !(todo.co_assignees ?? []).some((coAssignee) => coAssignee.user_id === selectedAssigneeId)
-      ) return false
-    }
+    if (categoryFilter.length > 0 && !categoryFilter.includes(todo.category_id ?? '')) return false
+    if (!ignoreAssignee && !matchesAssigneeFilter(todo, assigneeFilter)) return false
 
     if (q) {
       const hit = todo.title.toLowerCase().includes(q)
@@ -1025,7 +1049,7 @@ export function App(): React.JSX.Element {
     }
 
     return true
-  }, [q, selectedAssigneeId, selectedCategoryId, showArchived, subTaskSearchTextByTodo])
+  }, [assigneeFilter, categoryFilter, q, showArchived, subTaskSearchTextByTodo])
 
   const compareTodos = useCallback((a: Todo, b: Todo): number => {
     if (a.status === 'archived' && b.status !== 'archived') return 1
@@ -1118,18 +1142,21 @@ export function App(): React.JSX.Element {
   const [reportFocusAssigneeId, setReportFocusAssigneeId] = useState<string | null>(null)
   // 定例の前日の通知から「まとめて報告」を開く合図（押すたびに変わる値）
   const [reportBatchRequest, setReportBatchRequest] = useState<number | null>(null)
-  // チームからほかの人のタスクをガントで見るときは、担当の絞り込みを一時的に借りる。
-  // ガントを離れたら元の絞り込みに戻す（以前は自分の計画の候補まで、その人のタスクに絞られたままだった）
-  const borrowedAssigneeRef = useRef<{ previous: string | null } | null>(null)
-  const borrowAssigneeFilter = useCallback((userId: string) => {
-    if (!borrowedAssigneeRef.current) borrowedAssigneeRef.current = { previous: selectedAssigneeIdRef.current }
-    setSelectedAssigneeId(userId)
-  }, [])
+  // チームからほかの人のタスクをガントで見るときは、その人だけに絞る。カテゴリと検索は外す（押した件数と、出る件数をそろえるため）。
+  // ガントを離れたら元の絞り込みに戻す
+  const borrowFiltersFor = (userId: string): void => {
+    borrowedFiltersRef.current ??= { assignee: assigneeFilter, categories: categoryFilter, query: searchQuery }
+    setAssigneeFilter([userId])
+    setCategoryFilter([])
+    setSearchQuery('')
+  }
   useEffect(() => {
-    if (activeView === 'gantt' || !borrowedAssigneeRef.current) return
-    const { previous } = borrowedAssigneeRef.current
-    borrowedAssigneeRef.current = null
-    setSelectedAssigneeId(previous)
+    if (activeView === 'gantt' || !borrowedFiltersRef.current) return
+    const previous = borrowedFiltersRef.current
+    borrowedFiltersRef.current = null
+    setAssigneeFilter(previous.assignee)
+    setCategoryFilter(previous.categories)
+    setSearchQuery(previous.query)
   }, [activeView])
   useEffect(() => {
     if (activeView !== 'gantt' && ganttInitialHealthFilter) setGanttInitialHealthFilter(null)
@@ -1142,9 +1169,11 @@ export function App(): React.JSX.Element {
   }, [activeView, ganttInitialHealthFilter, progressTimelineFocus, reportBatchRequest, reportFocusAssigneeId])
 
   // 上部のタブで画面を切り替える。表示中のタブをもう一度押しても、ほかの画面には移らない
-  const toggleCenterView = useCallback(async (view: CenterView) => {
+  // handOver は、開く画面へ一度だけ渡す値を入れる処理。画面と同時に変える（先に入れると、開く前に消える）
+  const toggleCenterView = useCallback(async (view: CenterView, handOver?: () => void) => {
     if (view === activeView) return
     if (!(await confirmLeaveDetail('別の画面へ移動しますか？'))) return
+    handOver?.()
     setDetailReturnView(null)
     setActiveView(view)
     setDetailPanelOpen(false)
@@ -1341,17 +1370,17 @@ export function App(): React.JSX.Element {
       run: () => {
         setSearchQuery('')
         setShowArchived(false)
-        setSelectedCategoryId((previous) => previous && previous !== first.category_id ? null : previous)
-        setSelectedAssigneeId(null)
+        setCategoryFilter((previous) => previous.includes(first.category_id ?? '') ? previous : [])
+        setAssigneeFilter(null)
         if (hiddenByLens) setScopeLens('personal')
         void openTodoDetailRef.current(first.id, 'title')
       }
     })
   }
 
-  // 新しいタスクの担当の初期値: 一覧を特定の人で絞っていればその人、未割り当てで絞っていれば未割り当て、それ以外は自分。
-  // 追加した直後に一覧から消えたように見えないようにする
-  const defaultNewTaskAssigneeId = selectedAssigneeId === null ? currentUser?.id ?? null : selectedAssigneeId === '' ? null : selectedAssigneeId
+  const defaultNewTaskAssigneeId = defaultAssigneeFor(assigneeFilter, currentUser?.id ?? null)
+  // 1つのカテゴリに絞っているときは、新しいタスクもそのカテゴリにする
+  const defaultNewTaskCategoryId = categoryFilter.length === 1 ? categoryFilter[0] || null : null
   const openQuickAdd = useCallback((defaults?: QuickAddDefaults): void => {
     setQuickAddDefaults(defaults ?? null)
     setShowQuickAdd(true)
@@ -1360,8 +1389,8 @@ export function App(): React.JSX.Element {
   // 一覧が空のときの「絞り込みを解除」。集計外を隠していてタスクが見えないこともあるので、それも戻す
   const clearListFilters = useCallback((): void => {
     setSearchQuery('')
-    setSelectedCategoryId(null)
-    setSelectedAssigneeId(null)
+    setCategoryFilter([])
+    setAssigneeFilter(null)
     setScopeLens('personal')
   }, [])
 
@@ -1582,22 +1611,22 @@ export function App(): React.JSX.Element {
     await loadTodos()
   }, [loadTodos, showToast])
 
-  const handleKanbanCreate = useCallback(async (title: string, status: Todo['status']) => {
+  const handleKanbanCreate = async (title: string, status: Todo['status']): Promise<void> => {
     const created = await window.api.todoCreate({
       title,
       status: status === 'archived' ? 'not_started' : status,
-      category_id: selectedCategoryId,
-      assignee_id: selectedAssigneeId === null ? currentUser?.id ?? null : selectedAssigneeId || null,
+      category_id: defaultNewTaskCategoryId,
+      assignee_id: defaultNewTaskAssigneeId,
       start_date: getTodayKey()
     })
     // 保存済みなら、一覧の読み直しだけが失敗しても再送を促さない。
     try {
       await loadTodos()
-      showToast(`「${created.title}」を追加しました`, 'success', { key: 'kanban-add' })
+      handleAdded([created])
     } catch {
       showToast(`「${created.title}」は追加済みです。一覧を再読み込みしてください`, 'error')
     }
-  }, [loadTodos, selectedCategoryId, selectedAssigneeId, currentUser, showToast])
+  }
 
   const handleCategoryAdd = useCallback(async (name: string, color: string, isPrivate: boolean) => {
     await window.api.categoryCreate(name, color, isPrivate)
@@ -1612,9 +1641,9 @@ export function App(): React.JSX.Element {
   const handleCategoryDelete = useCallback(async (id: string) => {
     await window.api.categoryDelete(id)
     await loadCategories()
-    if (selectedCategoryId === id) setSelectedCategoryId(null)
+    setCategoryFilter((previous) => previous.includes(id) ? previous.filter((value) => value !== id) : previous)
     await loadTodos()
-  }, [selectedCategoryId, loadCategories, loadTodos])
+  }, [loadCategories, loadTodos])
 
   const handleCategoryReorder = useCallback(async (orderedIds: string[]) => {
     await window.api.categoryReorder(orderedIds)
@@ -1646,8 +1675,8 @@ export function App(): React.JSX.Element {
 
   const applyTaskView = useCallback((view: SavedTaskView): void => {
     setSearchQuery(view.searchQuery)
-    setSelectedCategoryId(view.categoryId)
-    setSelectedAssigneeId(view.assigneeId)
+    setCategoryFilter(view.categoryId ? [view.categoryId] : [])
+    setAssigneeFilter(view.assigneeId === null ? null : [view.assigneeId])
     setShowArchived(view.showArchived)
     setSortField(view.sortField)
     setSortDir(view.sortDir)
@@ -1746,34 +1775,36 @@ export function App(): React.JSX.Element {
     { key: 'title', label: 'タイトル' }
   ]
 
-  const assigneeFilterValue = selectedAssigneeId === null ? '__all__' : selectedAssigneeId === '' ? '__none__' : selectedAssigneeId
-  const changeAssigneeFilter = useCallback((value: string): void => {
-    setSelectedAssigneeId(value === '__all__' ? null : value === '__none__' ? '' : value)
-  }, [])
-  const assigneeFilterOptions = useMemo<AssigneeFilterOption[]>(() => [
-    { value: '__all__', label: '全員' },
-    ...(currentUser ? [{ value: currentUser.id, label: `自分（${currentUser.display_name}）`, shortLabel: '自分' }] : []),
-    { value: '__none__', label: '未割り当て' },
-    ...users.filter((user) => user.id !== currentUser?.id).map((user) => ({ value: user.id, label: `${user.display_name}${user.is_active ? '' : '（無効）'}` }))
-  ], [currentUser, users])
-  // タスク一覧の絞り込みはガントやカンバンにも効くので、一覧を見ていなくても分かるよう各画面の見出しの横に出す。
-  // 報告タブは自前の担当絞り込みを使うので、一覧の担当絞り込みは出さない（効いていない）。
-  // 詳細・進捗・記録・チームの画面には一覧の絞り込みが効かないので出さない。
+  // 担当・カテゴリ・検索の絞り込みは、タスク一覧・ガント・カンバンで1つ。各画面の上の段に同じ部品を出す。
   // 絞り込みが変わったときだけ作り直す（毎回作るとガントなどが描き直される）
-  const { listFilters, categoryAndSearchFilters } = useMemo(() => {
-    const categoryAndSearchChips: ListFilterChip[] = [
-      ...(selectedCategoryId ? [{ key: 'category', label: `カテゴリ: ${categories.find((item) => item.id === selectedCategoryId)?.name ?? '不明'}`, clear: () => setSelectedCategoryId(null) }] : []),
+  const clearCategoryAndSearch = useCallback((): void => {
+    setCategoryFilter([])
+    setSearchQuery('')
+  }, [])
+  const taskFilters = useMemo<TaskFilterParts>(() => ({
+    assignee: multiUser ? <AssigneeFilterPicker value={assigneeFilter} users={users} currentUserId={currentUser?.id ?? null} onChange={setAssigneeFilter} /> : null,
+    fields: <TaskFilterFields query={searchQuery} onQueryChange={setSearchQuery} categories={categories} categoryIds={categoryFilter} onCategoryIdsChange={setCategoryFilter} />,
+    labels: [
+      ...categoryFilter.map((id) => id === '' ? 'カテゴリなし' : categories.find((item) => item.id === id)?.name ?? '不明なカテゴリ'),
+      ...(q ? [`「${searchQuery.trim()}」`] : [])
+    ],
+    clear: clearCategoryAndSearch
+  }), [assigneeFilter, categories, categoryFilter, clearCategoryAndSearch, currentUser?.id, multiUser, q, searchQuery, users])
+  // 概要の集計は1人か全員だけなので、2人以上を選んでいるあいだは全員として出す
+  const overviewAssigneeId = assigneeFilter?.length === 1 ? assigneeFilter[0] : null
+  // カテゴリと検索は集計に効かないので、概要には出さず、計測中のタスクを選ぶときにも使わない
+  const overviewTodos = useMemo(() => {
+    const assignee = overviewAssigneeId === null ? null : [overviewAssigneeId]
+    return lensTodos.filter((todo) => !todo.is_personal && !todo.legacy_excluded && matchesAssigneeFilter(todo, assignee))
+  }, [lensTodos, overviewAssigneeId])
+  // 報告タブは自前の担当の絞り込みを使うので、カテゴリと検索だけを見出しの横に出す
+  const reportListFilters = useMemo(() => {
+    const chips: ListFilterChip[] = [
+      ...categoryFilter.map((id) => ({ key: `category-${id}`, label: `カテゴリ: ${id === '' ? 'なし' : categories.find((item) => item.id === id)?.name ?? '不明'}`, clear: () => setCategoryFilter((previous) => previous.filter((value) => value !== id)) })),
       ...(q ? [{ key: 'search', label: `検索: ${searchQuery.trim()}`, clear: () => setSearchQuery('') }] : [])
     ]
-    return {
-      // 担当は、タスク一覧を閉じていても選べるよう、チームではいつも見出しの横に出す。
-      // 個人用で絞り込みがないときは null（見出しの横に何も出さない）
-      listFilters: multiUser || categoryAndSearchChips.length > 0
-        ? <ListFilterChips chips={categoryAndSearchChips} assignee={multiUser ? { value: assigneeFilterValue, options: assigneeFilterOptions, onChange: changeAssigneeFilter } : undefined} />
-        : null,
-      categoryAndSearchFilters: categoryAndSearchChips.length > 0 ? <ListFilterChips chips={categoryAndSearchChips} /> : null
-    }
-  }, [assigneeFilterOptions, assigneeFilterValue, categories, changeAssigneeFilter, multiUser, q, searchQuery, selectedCategoryId])
+    return chips.length > 0 ? <ListFilterChips chips={chips} /> : null
+  }, [categories, categoryFilter, q, searchQuery])
 
   if (isFirstLaunch === null) {
     return <div style={{ height: '100vh', background: 'var(--c-0a0f1a)' }} />
@@ -1787,30 +1818,6 @@ export function App(): React.JSX.Element {
     return (
       <div style={{ height: '100vh', overflow: 'hidden', background: 'var(--slate-900)', display: 'flex', flexDirection: 'column' }}>
         <div style={{ flexShrink: 0, padding: '10px 12px', borderBottom: '1px solid var(--slate-800)', background: 'var(--c-0b1220)', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-          <input
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="タスク検索"
-            style={{ minWidth: 200, flex: '1 1 220px', padding: '7px 9px', background: 'var(--slate-900)', border: `1px solid ${searchQuery ? 'var(--indigo-500)' : 'var(--slate-700)'}`, borderRadius: 7, color: 'var(--slate-200)', fontSize: 'var(--font-note)', outline: 'none' }}
-          />
-          {multiUser && (
-            <select
-              value={selectedAssigneeId === null ? '__all__' : selectedAssigneeId === '' ? '__none__' : selectedAssigneeId}
-              onChange={(e) => {
-                const v = e.target.value
-                setSelectedAssigneeId(v === '__all__' ? null : v === '__none__' ? '' : v)
-              }}
-              style={{ padding: '7px 9px', background: 'var(--slate-900)', border: `1px solid ${selectedAssigneeId !== null ? 'var(--indigo-500)' : 'var(--slate-700)'}`, borderRadius: 7, color: 'var(--slate-200)', fontSize: 'var(--font-note)', outline: 'none' }}
-            >
-              <option value="__all__">全員</option>
-              <option value="__none__">未割り当て</option>
-              {users.map((user) => (
-                <option key={user.id} value={user.id}>
-                  {user.display_name}{user.is_active ? '' : ' (無効)'}
-                </option>
-              ))}
-            </select>
-          )}
           <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
             {standaloneSortOptions.map(({ key, label }) => {
               const active = sortField === key
@@ -1850,9 +1857,12 @@ export function App(): React.JSX.Element {
             }}
             onUpdateTodo={handleUpdate}
             onReorderTodos={handleReorder}
-            groupByCategory={selectedCategoryId === null}
+            groupByCategory={categoryFilter.length !== 1}
             textScale={(Number.parseFloat(fontScale) || 100) / 100}
             onShowToast={showToast}
+            filters={taskFilters}
+            assigneeFilter={assigneeFilter}
+            onApplyAssignee={setAssigneeFilter}
             standalone
           />
         </div>
@@ -2013,7 +2023,7 @@ export function App(): React.JSX.Element {
       }
     })),
     ...(taskDetailShown ? [] : taskCommands),
-    ...(currentUser ? [{ key: 'mine', group: '操作' as const, label: '自分の担当だけを表示', keywords: '担当 絞り込み 自分', run: () => setSelectedAssigneeId(currentUser.id) }] : []),
+    ...(currentUser ? [{ key: 'mine', group: '操作' as const, label: '自分の担当だけを表示', keywords: '担当 絞り込み 自分', run: () => setAssigneeFilter([currentUser.id]) }] : []),
     { key: 'clear-filters', group: '操作', label: '一覧の絞り込みを解除', keywords: '絞り込み 解除 全員', run: clearListFilters },
     { key: 'pane-category', group: '操作', label: categoryPaneVisible ? 'カテゴリ一覧を隠す' : 'カテゴリ一覧を表示', keywords: 'パネル 表示', run: () => togglePane('category') },
     { key: 'pane-task', group: '操作', label: taskPaneVisible ? 'タスク一覧を隠す' : 'タスク一覧を表示', keywords: 'パネル 表示', run: () => togglePane('task') },
@@ -2117,8 +2127,8 @@ export function App(): React.JSX.Element {
         <nav aria-label="カテゴリ" style={{ width: paneWidths.category, flexShrink: 0, background: 'var(--c-0a0f1a)', borderRight: '1px solid var(--slate-800)', overflow: 'hidden', display: categoryPaneVisible ? 'block' : 'none' }}>
           <CategoryList
             categories={categories}
-            selectedId={selectedCategoryId}
-            onSelect={setSelectedCategoryId}
+            selectedIds={categoryFilter}
+            onSelect={(id) => setCategoryFilter(id === null ? [] : [id])}
             onAdd={handleCategoryAdd}
             onUpdate={handleCategoryUpdate}
             onDelete={handleCategoryDelete}
@@ -2149,35 +2159,16 @@ export function App(): React.JSX.Element {
                 boxSizing: 'border-box'
               }}
             />
-            {multiUser && (
-              <select
-                aria-label="一覧の担当"
-                title="一覧・ガント・カンバンを絞り込みます。報告の担当と進捗の投稿者は各画面で選びます"
-                value={assigneeFilterValue}
-                onChange={(e) => changeAssigneeFilter(e.target.value)}
-                style={{
-                  width: '100%',
-                  marginTop: 6,
-                  padding: '5px 8px',
-                  background: 'var(--slate-900)',
-                  border: `1px solid ${selectedAssigneeId !== null ? 'var(--indigo-500)' : 'var(--slate-800)'}`,
-                  borderRadius: 6,
-                  color: selectedAssigneeId !== null ? 'var(--slate-200)' : 'var(--slate-400)',
-                  fontSize: 'var(--font-note)',
-                  outline: 'none',
-                  boxSizing: 'border-box'
-                }}
-              >
-                {assigneeFilterOptions.map((option) => <option key={option.value} value={option.value}>一覧の担当: {option.label}</option>)}
-              </select>
-            )}
+            {multiUser && <div style={{ marginTop: 6 }}>{taskFilters.assignee}</div>}
             {savedTaskViews.length > 0 && <div style={{ display: 'flex', gap: 5, marginTop: 6, flexWrap: 'wrap' }}>
               <select defaultValue="" onChange={(event) => { const view = savedTaskViews.find((item) => item.name === event.target.value); if (view) applyTaskView(view); event.target.value = '' }} style={{ flex: 1, minWidth: 100, padding: '4px 6px', background: 'var(--slate-900)', color: 'var(--slate-400)', border: '1px solid var(--slate-700)', borderRadius: 6 }}><option value="">保存ビュー</option>{savedTaskViews.map((view) => <option key={view.name} value={view.name}>{view.name}</option>)}</select>
             </div>}
-            {(searchQuery || selectedCategoryId || showArchived) && (
+            {(searchQuery || categoryFilter.length > 0 || showArchived) && (
               <div aria-label="適用中の絞り込み" style={{ display: 'flex', gap: 4, marginTop: 6, flexWrap: 'wrap' }}>
                 {searchQuery && <button onClick={() => setSearchQuery('')} title="検索条件を解除" style={filterChipStyle}>検索: {searchQuery} ×</button>}
-                {selectedCategoryId && <button onClick={() => setSelectedCategoryId(null)} title="カテゴリ条件を解除" style={filterChipStyle}>カテゴリ: {categories.find((item) => item.id === selectedCategoryId)?.name ?? '不明'} ×</button>}
+                {categoryFilter.map((id) => (
+                  <button key={id} onClick={() => setCategoryFilter((previous) => previous.filter((value) => value !== id))} title="カテゴリ条件を解除" style={filterChipStyle}>カテゴリ: {id === '' ? 'なし' : categories.find((item) => item.id === id)?.name ?? '不明'} ×</button>
+                ))}
                 {showArchived && <button onClick={() => setShowArchived(false)} title="アーカイブ表示を解除" style={filterChipStyle}>アーカイブ ×</button>}
               </div>
             )}
@@ -2230,7 +2221,7 @@ export function App(): React.JSX.Element {
               timerStartTime={timerStartTime}
               isManualSort={isManualSort}
               searchQuery={q}
-              hasOtherFilters={selectedAssigneeId !== null || selectedCategoryId !== null || hiddenPrivateTodoIds.size > 0}
+              hasOtherFilters={assigneeFilter !== null || categoryFilter.length > 0 || hiddenPrivateTodoIds.size > 0}
               // 「まだタスクがありません」は、集計外を隠しているだけのときには出さない（隠す前のタスクで判定する）
               hasAnyTodos={todos.length > 0}
               dataLoading={!initialDataLoaded}
@@ -2264,18 +2255,18 @@ export function App(): React.JSX.Element {
             <div role="alert" style={{ margin: 24, padding: 20, border: '1px solid var(--red-500)', borderRadius: 12, background: 'var(--red-950)', color: 'var(--red-200)' }}>
               <strong>データを読み込めませんでした</strong>
               <div style={{ marginTop: 6, fontSize: 'var(--font-note)' }}>{initialLoadError}</div>
-              <button onClick={() => void loadInitialData().catch((error) => setInitialLoadError(error instanceof Error ? error.message : '再読み込みできませんでした'))} style={{ marginTop: 12, padding: '7px 12px', borderRadius: 7, border: '1px solid var(--red-500)', background: 'var(--red-900)', color: 'var(--white)', cursor: 'pointer' }}>再試行</button>
+              <button onClick={loadFirstData} style={{ marginTop: 12, padding: '7px 12px', borderRadius: 7, border: '1px solid var(--red-500)', background: 'var(--red-900)', color: 'var(--white)', cursor: 'pointer' }}>再試行</button>
             </div>
           ) : activeView === 'overview' ? (
             <OverviewDashboard
-              todos={filteredTodos.filter((todo) => !todo.is_personal && !todo.legacy_excluded)}
+              todos={overviewTodos}
               includePrivate
               users={users}
               dataRevision={overviewDataRevision}
-              selectedAssigneeId={selectedAssigneeId}
+              selectedAssigneeId={overviewAssigneeId}
               runningTodoId={runningTodoId}
               timerStartTime={timerStartTime}
-              listFilters={listFilters}
+              assigneePicker={multiUser ? <AssigneeFilterPicker single value={assigneeFilter} users={users} currentUserId={currentUser?.id ?? null} onChange={setAssigneeFilter} /> : null}
               onSelectTodo={openTodoDetail}
             />
           ) : activeView === 'gantt' ? (
@@ -2291,10 +2282,12 @@ export function App(): React.JSX.Element {
               focusTodoId={showDetailPanel ? selectedTodoId : null}
               onOpenSeparateWindow={handleOpenGanttWindow}
               onAddTodo={openQuickAdd}
-              listFilters={listFilters}
+              filters={taskFilters}
+              assigneeFilter={assigneeFilter}
+              onApplyAssignee={setAssigneeFilter}
               hasAnyTodos={todos.length > 0}
               dataLoading={!initialDataLoaded}
-              groupByCategory={selectedCategoryId === null}
+              groupByCategory={categoryFilter.length !== 1}
               textScale={(Number.parseFloat(fontScale) || 100) / 100}
               onShowToast={showToast}
               initialHealthFilter={ganttInitialHealthFilter}
@@ -2304,7 +2297,7 @@ export function App(): React.JSX.Element {
               todos={filteredTodos}
               categories={categories}
               runningTodoId={runningTodoId}
-              listFilters={listFilters}
+              filters={taskFilters}
               onSelectTodo={openTodoDetail}
               onChangeStatus={handleKanbanMove}
               onCreateInColumn={handleKanbanCreate}
@@ -2362,7 +2355,7 @@ export function App(): React.JSX.Element {
           ) : activeView === 'report' ? (
             <ReportView
               todos={reportTodos}
-              listFilters={categoryAndSearchFilters}
+              listFilters={reportListFilters}
               subTasks={allSubTasks}
               categories={categories}
               users={users}
@@ -2398,22 +2391,23 @@ export function App(): React.JSX.Element {
               todos={lensTodos.filter((todo) => !todo.is_personal && !todo.legacy_excluded)}
               onSelectTodo={openTodoDetail}
               onSelectMember={(userId) => {
-                borrowAssigneeFilter(userId)
-                toggleCenterView('gantt')
-                showToast(`${users.find((user) => user.id === userId)?.display_name ?? 'メンバー'}さんのタスクに絞り込みました。ガントを離れると元の絞り込みに戻ります`, 'info')
+                void toggleCenterView('gantt', () => {
+                  borrowFiltersFor(userId)
+                  showToast(`${users.find((user) => user.id === userId)?.display_name ?? 'メンバー'}さんのタスクに絞り込みました。ガントを離れると元の絞り込みに戻ります`, 'info')
+                })
               }}
               onSelectMemberMetric={(userId, metric) => {
                 const name = users.find((user) => user.id === userId)?.display_name ?? 'メンバー'
                 if (metric === 'unreported') {
                   // 報告タブはタスク一覧の担当の絞り込みを使わないので、報告タブの中でその人の「報告なし」だけを出す
-                  setReportFocusAssigneeId(userId)
-                  toggleCenterView('report')
+                  void toggleCenterView('report', () => setReportFocusAssigneeId(userId))
                   return
                 }
-                borrowAssigneeFilter(userId)
-                setGanttInitialHealthFilter(metric)
-                toggleCenterView('gantt')
-                showToast(`${name}さんの${metric === 'overdue' ? '期限超過' : '遅れている'}タスクを表示しています。ガントを離れると元の絞り込みに戻ります`, 'info')
+                void toggleCenterView('gantt', () => {
+                  borrowFiltersFor(userId)
+                  setGanttInitialHealthFilter(metric)
+                  showToast(`${name}さんの${metric === 'overdue' ? '期限超過' : '遅れている'}タスクを表示しています。ガントを離れると元の絞り込みに戻ります`, 'info')
+                })
               }}
             />
           ) : (
@@ -2455,7 +2449,7 @@ export function App(): React.JSX.Element {
           })}
           categories={categories}
           users={users}
-          defaultCategoryId={quickAddDefaults?.categoryId !== undefined ? quickAddDefaults.categoryId : selectedCategoryId}
+          defaultCategoryId={quickAddDefaults?.categoryId !== undefined ? quickAddDefaults.categoryId : defaultNewTaskCategoryId}
           defaultAssigneeId={quickAddDefaults?.assigneeId !== undefined ? quickAddDefaults.assigneeId : defaultNewTaskAssigneeId}
           defaultListMode={quickAddDefaults?.listMode ?? false}
           onAdd={handleAdd}

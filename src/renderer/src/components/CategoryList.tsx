@@ -5,7 +5,8 @@ import { confirmAction } from '../lib/confirm'
 
 interface Props {
   categories: Category[]
-  selectedId: string | null
+  /** 選んでいるカテゴリ。空ならすべて */
+  selectedIds: string[]
   onSelect: (id: string | null) => void
   onAdd: (name: string, color: string, isPrivate: boolean) => Promise<void>
   onUpdate: (id: string, name: string, color: string, description: string, isPrivate: boolean) => Promise<void>
@@ -15,7 +16,7 @@ interface Props {
 
 const COLORS = ['#6366f1', '#ec4899', '#f59e0b', '#10b981', '#3b82f6', '#ef4444', '#8b5cf6']
 
-export function CategoryList({ categories, selectedId, onSelect, onAdd, onUpdate, onDelete, onReorder }: Props): React.JSX.Element {
+export function CategoryList({ categories, selectedIds, onSelect, onAdd, onUpdate, onDelete, onReorder }: Props): React.JSX.Element {
   const [adding, setAdding] = useState(false)
   const [newName, setNewName] = useState('')
   const [newColor, setNewColor] = useState(COLORS[0])
@@ -90,7 +91,7 @@ export function CategoryList({ categories, selectedId, onSelect, onAdd, onUpdate
       <div style={{ flex: 1, overflowY: 'auto' }}>
         <button
           onClick={() => onSelect(null)}
-          style={itemStyle(selectedId === null)}
+          style={itemStyle(selectedIds.length === 0)}
         >
           <span style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--slate-500)', display: 'inline-block', marginRight: 8 }} />
           すべて
@@ -151,7 +152,7 @@ export function CategoryList({ categories, selectedId, onSelect, onAdd, onUpdate
               >
                 <button
                   onClick={() => onSelect(cat.id)}
-                  style={{ ...itemStyle(selectedId === cat.id), paddingRight: hoveredId === cat.id ? 60 : 12 }}
+                  style={{ ...itemStyle(selectedIds.includes(cat.id)), paddingRight: hoveredId === cat.id ? 60 : 12 }}
                 >
                   <span style={{ width: 6, height: 20, borderRadius: 2, background: 'var(--slate-700)', display: 'inline-block', marginRight: 6, flexShrink: 0, cursor: 'grab' }} />
                   <span style={{ width: 8, height: 8, borderRadius: '50%', background: cat.color, display: 'inline-block', marginRight: 8, flexShrink: 0 }} />
