@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react'
 import type { PublicUser } from '../types'
 import type { Tweet } from '../../../../server/src/shared/tweets'
+import { keepTyping, useComposerFocus } from '../hooks/useComposerFocus'
 import { useStoredDrafts } from '../hooks/useStoredDrafts'
 import { mainButtonStyle } from '../lib/buttonStyles'
 import { MentionTextarea } from './MentionTextarea'
@@ -23,7 +24,7 @@ export function TweetComposer({ avatar, users, draftKey, onPosted, onError }: Pr
   const [opened, setOpened] = useState(false)
   const [sending, setSending] = useState(false)
   const sendingRef = useRef(false)
-  const rootRef = useRef<HTMLDivElement>(null)
+  const { boxRef, inputRef, focusForSend } = useComposerFocus()
   const canSend = Boolean(draft.trim()) && !sending
   const open = opened || Boolean(draft)
 
@@ -31,13 +32,10 @@ export function TweetComposer({ avatar, users, draftKey, onPosted, onError }: Pr
     if (!draft.trim() || sendingRef.current) return
     sendingRef.current = true
     setSending(true)
-    const root = rootRef.current
-    const sentFromHere = root?.contains(document.activeElement)
+    focusForSend()
     try {
       const tweet = await window.api.tweetCreate(draft)
       setDrafts((previous) => previous.body === draft ? {} : previous)
-      // 「つぶやく」をキーボードで押すと、投稿のあとにボタンが消える。続けて書けるように入力欄へ戻す（別の所へ移っていたら動かさない）
-      if (sentFromHere && (document.activeElement === document.body || root?.contains(document.activeElement))) root?.querySelector('textarea')?.focus()
       setOpened(false)
       onPosted(tweet)
     } catch (error) {
@@ -50,10 +48,11 @@ export function TweetComposer({ avatar, users, draftKey, onPosted, onError }: Pr
   }
 
   return (
-    <div ref={rootRef} style={{ display: 'flex', gap: 12, padding: '12px 16px', borderBottom: '1px solid var(--slate-800)', background: 'var(--slate-900)' }}>
+    <div ref={boxRef} style={{ display: 'flex', gap: 12, padding: '12px 16px', borderBottom: '1px solid var(--slate-800)', background: 'var(--slate-900)' }}>
       {avatar}
       <div style={{ flex: 1, minWidth: 0 }}>
         <MentionTextarea
+          ref={inputRef}
           value={draft}
           onValueChange={(body) => setDrafts(body ? { body } : {})}
           users={users}
@@ -74,8 +73,7 @@ export function TweetComposer({ avatar, users, draftKey, onPosted, onError }: Pr
         {open && (
           <div style={{ marginTop: 6, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
             <span style={{ color: 'var(--text-subtle)', fontSize: 'var(--font-caption)' }}>報告には入りません</span>
-            {/* マウスで押したときは、フォーカスを入力欄に残す */}
-            <button onMouseDown={(event) => event.preventDefault()} onClick={() => void send()} disabled={!canSend} title="Ctrl+Enter でも投稿できます" style={mainButtonStyle(canSend)}>
+            <button onMouseDown={keepTyping} onClick={() => void send()} disabled={!canSend} title="Ctrl+Enter でも投稿できます" style={mainButtonStyle(canSend)}>
               {sending ? '投稿中…' : 'つぶやく'}
             </button>
           </div>

@@ -1,4 +1,4 @@
-import React, { useId, useMemo, useRef, useState } from 'react'
+import React, { forwardRef, useId, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import type { PublicUser } from '../types'
 import { MENTION_BEFORE, mentionsUser } from '../lib/progressActivity'
 
@@ -50,8 +50,9 @@ export function unresolvedMentions(body: string, users: PublicUser[]): string[] 
   return found
 }
 
-export function MentionTextarea({ value, onValueChange, users = [], onKeyDown, onBlur, style, ...rest }: Props): React.JSX.Element {
+export const MentionTextarea = forwardRef<HTMLTextAreaElement, Props>(function MentionTextarea({ value, onValueChange, users = [], onKeyDown, onBlur, style, ...rest }, ref) {
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  useImperativeHandle(ref, () => textareaRef.current!, [])
   const listId = useId()
   const [mention, setMention] = useState<MentionQuery | null>(null)
   const [activeIndex, setActiveIndex] = useState(0)
@@ -106,7 +107,7 @@ export function MentionTextarea({ value, onValueChange, users = [], onKeyDown, o
   }
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>): void => {
-    if (event.nativeEvent.isComposing) return
+    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || rest.readOnly) return
     if (open) {
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault()
@@ -185,7 +186,7 @@ export function MentionTextarea({ value, onValueChange, users = [], onKeyDown, o
       )}
     </span>
   )
-}
+})
 
 const listStyle: React.CSSProperties = {
   position: 'absolute',
