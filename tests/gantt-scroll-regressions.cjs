@@ -374,6 +374,40 @@ async function main() {
       assert.equal(await js('!!document.querySelector(".hakobi-head-popover:popover-open")'),true)
       debuggerClient.detach()
       await js('window.closePanel()');await settle()
+      // 変換のEnterは送らず、応答待ちに続けて書いた名前は同じ日程で1件ずつ送る。
+      await js(\`(() => {
+        window.sent = []
+        window.api.subtaskCreate = async (todo_id, input) => {
+          window.sent.push(input)
+          if (window.sent.length === 1) await new Promise(resolve => { window.releaseAdd = resolve })
+          return { ...input, todo_id, id:'added'+window.sent.length, done:0, progress:0, sort_order:window.sent.length }
+        }
+        document.querySelector('[data-gantt-todo-id=A] [aria-label$="にサブタスクを追加"]').click()
+      })()\`)
+      await until('document.activeElement.placeholder==="サブタスク名"', 'Focus missing in gantt add row')
+      await js(\`(() => {
+        window.field = document.activeElement
+        window.typeTitle = title => {
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(window.field, title)
+          window.field.dispatchEvent(new Event('input',{bubbles:true}))
+        }
+        window.addKey = (key='Enter', isComposing=false) => window.field.dispatchEvent(new KeyboardEvent('keydown',{key,isComposing,bubbles:true,cancelable:true}))
+        window.typeTitle('確認')
+      })()\`)
+      await js('window.addKey("Enter",true)')
+      assert.equal(await js('window.sent.length'),0)
+      await js('window.addKey()')
+      await until('window.sent.length===1 && window.field.value===""','First submit not queued')
+      await js('window.typeTitle("共有")')
+      await js('window.addKey()')
+      await js('window.releaseAdd()')
+      await until('window.sent.length===2 && document.querySelector(".gantt-add-fields").getAttribute("aria-busy")==="false"','Gantt queue not drained')
+      const submitted = await js('window.sent')
+      assert.deepEqual(submitted.map(item=>item.title), ['確認','共有'])
+      assert.equal(submitted[1].due_date,submitted[0].due_date)
+      assert.equal(await js('document.activeElement===window.field && window.field.value===""'),true)
+      await js('window.addKey("Escape")')
+      await until('!document.querySelector("[data-gantt-add]")','Gantt add row not closed')
       assert.deepEqual(await js('window.unhandled'),[])
       await js('window.unmount()')
       console.log('Gantt scroll regressions passed: column resize, forced colors, real bar resize, range shifts, refresh, window resize, zoom, display units, explicit today and saved viewport')

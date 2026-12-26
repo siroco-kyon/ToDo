@@ -4,11 +4,13 @@ import { GanttDependencyLines, type DependencyPath } from './GanttDependencyLine
 import { BatchPanel } from './BatchPanel'
 import { ProgressSlider } from './ProgressSlider'
 import { withSteps } from '../lib/stepCompletion'
+import { useSubtaskQueue } from '../hooks/useSubtaskQueue'
+import { FailedAdds } from './FailedAdds'
 import { StepButton, useSteps } from './WorkSteps'
 import { LineIcon } from './LineIcon'
 import { TaskStateIcon, taskStateColor } from './TaskStateIcon'
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { Category, CreateSubTaskInput, ProgressNote, PublicUser, SubTask, Todo, TodoDependency, TodoStatus, UpdateSubTaskInput, UpdateTodoInput } from '../types'
+import type { Category, ProgressNote, PublicUser, SubTask, Todo, TodoDependency, TodoStatus, UpdateSubTaskInput, UpdateTodoInput } from '../types'
 import { discussionBadgeStyle } from './ProgressNoteThread'
 import { HoldReviewDate } from './HoldReview'
 import { buildPreview } from '../lib/ganttPreview'
@@ -1072,7 +1074,9 @@ function GanttViewContent({
   const [collapsedCategoryKeys, setCollapsedCategoryKeys] = useState<CategoryFilterKey[]>([])
   const [addingSubTaskTodoId, setAddingSubTaskTodoId] = useState<string | null>(null)
   const [newSubTaskDraft, setNewSubTaskDraft] = useState<NewSubTaskDraft>({ title: '', startDate: '', dueDate: '' })
-  const [creatingSubTask, setCreatingSubTask] = useState(false)
+  const addTitleRef = useRef<HTMLInputElement>(null)
+  const addOpener = useRef<HTMLButtonElement | null>(null)
+  const [lastAdded, setLastAdded] = useState<string | null>(null)
   const [groupMode, setGroupMode] = useState<GroupMode>(initialSettings.groupMode)
   // 表示の切り替えでは絞り込み・日付・ユーザーが調整した列幅に触れない。
   const layout = { timeScale, zoom, groupMode, showSubtasks, showScheduleSignals, visibleLeftColumns }
@@ -1440,10 +1444,10 @@ function GanttViewContent({
   }, [categories, visibleTodos])
 
   useEffect(() => {
-    if (!addingSubTaskTodoId || todos.some((todo) => todo.id === addingSubTaskTodoId)) return
+    if (!addingSubTaskTodoId || visibleTodos.some((todo) => todo.id === addingSubTaskTodoId)) return
     setAddingSubTaskTodoId(null)
     setNewSubTaskDraft({ title: '', startDate: '', dueDate: '' })
-  }, [addingSubTaskTodoId, todos])
+  }, [addingSubTaskTodoId, visibleTodos])
 
   useEffect(() => {
     const handleResize = (): void => {
@@ -2810,6 +2814,49 @@ function GanttViewContent({
     ))
   }, [])
 
+  // 追加後も見ている日付を保つため、上下だけ送る。
+  const revealAddRow = useCallback((): void => {
+    const box = scrollRef.current
+    const row = addTitleRef.current?.closest('[data-gantt-add]')
+    if (!box || !row) return
+    const top = box.getBoundingClientRect().top
+    const rect = row.getBoundingClientRect()
+    const below = rect.bottom - top - box.clientHeight
+    const above = rect.top - top - 48 - SUBTASK_ROW_HEIGHT
+    if (below > 0) box.scrollTop += Math.ceil(below)
+    else if (above < 0) box.scrollTop += Math.floor(above)
+  }, [])
+  useLayoutEffect(() => {
+    if (!addingSubTaskTodoId) return
+    addTitleRef.current?.focus({ preventScroll: true })
+    revealAddRow()
+  }, [addingSubTaskTodoId, revealAddRow])
+  useLayoutEffect(() => {
+    if (lastAdded && document.activeElement === addTitleRef.current) revealAddRow()
+  }, [lastAdded, revealAddRow, subTasks])
+
+  const { enqueue, pending: creatingSubTask, failures, dismissFailure } = useSubtaskQueue(addingSubTaskTodoId ?? '', async (created) => {
+    setSubTasks((previous) => previous.some((item) => item.id === created.id) ? previous : [...previous, created])
+    setLastAdded(created.id)
+    setDependencyFeedback('サブタスクを追加しました。')
+    const todo = todoById.get(created.todo_id)
+    if (!todo) return
+    const start = created.start_date?.slice(0, 10)
+    // 期限はDBが延長する。開始日を早める場合だけ、親を読み直して更新する。
+    const earlier = start && (!todo.start_date || start < todo.start_date.slice(0, 10))
+    if (!earlier && !created.parent_due_date_extended_to) return
+    try {
+      const rows = await window.api.todoGetAll()
+      const current = rows.find((row) => row.id === todo.id)
+      if (start && current && (!current.start_date || start < current.start_date.slice(0, 10))) {
+        await onUpdateTodo(todo.id, { start_date: start })
+        ensureRangeIncludesTodos([todo.id], await window.api.todoGetAll())
+      } else ensureRangeIncludesTodos([todo.id], rows)
+    } catch {
+      reportProblem('サブタスクは追加済みです。親タスクの日程を確認してください。')
+    }
+  }, reportProblem)
+
   const beginAddSubTask = useCallback((todo: Todo, todoBar: TodoBar | null): void => {
     if (creatingSubTask || isReorderMode) return
 
@@ -2817,20 +2864,30 @@ function GanttViewContent({
     setEditingSubTaskCell(null)
     setShowSubtasks(true)
     setCollapsedTodoIds((previous) => previous.filter((id) => id !== todo.id))
+    if (addingSubTaskTodoId === todo.id) {
+      addTitleRef.current?.focus({ preventScroll: true })
+      revealAddRow()
+      return
+    }
+    if (newSubTaskDraft.title.trim() || failures.length) {
+      reportProblem('入力中のサブタスクを追加するか、欄を閉じてください。')
+      return
+    }
+    addOpener.current = document.activeElement instanceof HTMLButtonElement ? document.activeElement : null
     setAddingSubTaskTodoId(todo.id)
     const dueDate = todoBar?.endDate ?? todoBar?.startDate ?? todayKey
     // 親の期限が過ぎているときは、開始日も期限に合わせる（今日のままだと、開始日が期限より後になって追加できない）
     setNewSubTaskDraft({ title: '', startDate: dueDate < todayKey ? dueDate : todayKey, dueDate })
-  }, [creatingSubTask, isReorderMode, todayKey])
+  }, [addingSubTaskTodoId, creatingSubTask, failures.length, isReorderMode, newSubTaskDraft.title, reportProblem, revealAddRow, todayKey])
 
-  const cancelAddSubTask = useCallback((): void => {
+  const cancelAddSubTask = (): void => {
+    if (creatingSubTask || failures.length) return
+    addOpener.current?.focus()
     setAddingSubTaskTodoId(null)
     setNewSubTaskDraft({ title: '', startDate: '', dueDate: '' })
-  }, [])
+  }
 
-  const commitNewSubTask = useCallback(async (todo: Todo): Promise<void> => {
-    if (creatingSubTask) return
-
+  const commitNewSubTask = (): void => {
     const title = newSubTaskDraft.title.trim()
     if (!title) {
       reportProblem('サブタスク名を入力してください。')
@@ -2841,38 +2898,14 @@ function GanttViewContent({
       return
     }
 
-    const payload: CreateSubTaskInput = {
+    enqueue([{
       title,
       start_date: newSubTaskDraft.startDate || null,
       due_date: newSubTaskDraft.dueDate || null
-    }
-
-    setCreatingSubTask(true)
-    try {
-      const created = await window.api.subtaskCreate(todo.id, payload)
-      setSubTasks((previous) => [...previous, created])
-      setAddingSubTaskTodoId(null)
-      setNewSubTaskDraft({ title: '', startDate: '', dueDate: '' })
-      setDependencyFeedback('サブタスクを追加しました。')
-
-      const createdStart = created.start_date?.slice(0, 10) ?? null
-      const createdDue = created.due_date?.slice(0, 10) ?? null
-      const todoStart = todo.start_date?.slice(0, 10) ?? null
-      const todoDue = todo.due_date?.slice(0, 10) ?? null
-      const todoUpdate: UpdateTodoInput = {}
-      if (createdStart && (!todoStart || createdStart < todoStart)) todoUpdate.start_date = createdStart
-      if (!todo.list_mode && createdDue && (!todoDue || createdDue > todoDue)) todoUpdate.due_date = createdDue
-      if (Object.keys(todoUpdate).length > 0) {
-        await onUpdateTodo(todo.id, todoUpdate)
-        const latestTodos = await window.api.todoGetAll()
-        ensureRangeIncludesTodos([todo.id], latestTodos)
-      }
-    } catch (error) {
-      reportProblem(error instanceof Error ? error.message : 'サブタスクを追加できませんでした。')
-    } finally {
-      setCreatingSubTask(false)
-    }
-  }, [creatingSubTask, ensureRangeIncludesTodos, newSubTaskDraft, onUpdateTodo, reportProblem])
+    }])
+    setNewSubTaskDraft((previous) => ({ ...previous, title: '' }))
+    addTitleRef.current?.focus({ preventScroll: true })
+  }
 
   const captureBaseline = useCallback((): void => {
     // 絞り込みで隠れているタスクの予定も残す（あとで絞り込みを変えても見比べられるように）
@@ -3638,6 +3671,16 @@ function GanttViewContent({
 
   return (
     <div className="tarbo-gantt" style={{ height: '100%', overflow: 'auto', padding: '0 10px 10px', display: 'flex', flexDirection: 'column', gap: 8, position: 'relative', background: GANTT_SURFACE, color: GANTT_TEXT }}>
+      <FailedAdds failures={failures} onDismiss={dismissFailure} onRestore={(input) => {
+        if (!addTitleRef.current || newSubTaskDraft.title.trim()) {
+          reportProblem('追加欄を表示し、名前を空にしてから戻してください。')
+          return false
+        }
+        setNewSubTaskDraft({ title: input.title, startDate: input.start_date ?? '', dueDate: input.due_date ?? '' })
+        addTitleRef.current.focus({ preventScroll: true })
+        revealAddRow()
+        return true
+      }} />
       {inbox&&<FlowPanel title="自分の回答待ち" close={()=>setInbox(false)}>
         <p>一覧の絞り込みに関係なく、回答を依頼されたタスクを表示します。</p>
         {waitingForMe.map(t=><div key={t.id} className="flow-item">
@@ -4831,7 +4874,7 @@ function GanttViewContent({
                       const draftEndIndex = draftBar ? clamp(diffUnits(draftBar.endDate, timelineStart, timeScale), 0, totalUnits - 1) : 0
 
                       return (
-                        <div style={{ display: 'flex', minHeight: SUBTASK_ADD_ROW_HEIGHT, borderTop: `1px solid ${GANTT_LINE}` }}>
+                        <div data-gantt-add="" style={{ display: 'flex', minHeight: SUBTASK_ADD_ROW_HEIGHT, borderTop: `1px solid ${GANTT_LINE}` }}>
                           <div
                             style={{
                               position: 'sticky',
@@ -4843,52 +4886,55 @@ function GanttViewContent({
                               background: GANTT_SURFACE_DARK,
                               borderRight: `1px solid ${GANTT_LINE}`,
                               borderLeft: `3px solid ${sectionStripeColor}`,
-                              padding: '8px 10px 8px 29px'
+                              padding: '4px 8px'
                             }}
                           >
-                            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(120px, 1fr) 116px 116px auto auto', gap: 8, alignItems: 'center', height: '100%' }}>
+                            <div
+                              className="gantt-add-fields"
+                              aria-busy={creatingSubTask}
+                              onKeyDown={(event) => {
+                                if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || !(event.target instanceof HTMLInputElement)) return
+                                if (event.key === 'Escape') {
+                                  event.preventDefault()
+                                  event.stopPropagation()
+                                  cancelAddSubTask()
+                                } else if (event.key === 'Enter') {
+                                  event.preventDefault()
+                                  if (!event.repeat) commitNewSubTask()
+                                }
+                              }}
+                            >
                               <input
-                                autoFocus
+                                ref={addTitleRef}
+                                aria-label="追加するサブタスク名"
+                                title="Enterで続けて追加・Escで閉じる"
                                 value={newSubTaskDraft.title}
                                 onChange={(event) => setNewSubTaskDraft((previous) => ({ ...previous, title: event.target.value }))}
-                                onKeyDown={(event) => {
-                                  if (event.key === 'Enter') {
-                                    event.preventDefault()
-                                    void commitNewSubTask(group.todo)
-                                  } else if (event.key === 'Escape') {
-                                    event.preventDefault()
-                                    cancelAddSubTask()
-                                  }
-                                }}
                                 placeholder="サブタスク名"
-                                style={{ ...tableInputStyle, height: 32, fontSize: 'var(--font-control)' }}
+                                style={{ ...tableInputStyle, height: 28, fontSize: 'var(--font-note)' }}
                               />
                               <input
                                 type="date"
+                                aria-label="追加するサブタスクの開始日"
                                 value={newSubTaskDraft.startDate}
                                 onChange={(event) => setNewSubTaskDraft((previous) => ({ ...previous, startDate: event.target.value }))}
-                                style={{ ...tableInputStyle, height: 32 }}
+                                style={{ ...tableInputStyle, height: 27 }}
                               />
                               <input
                                 type="date"
+                                aria-label="追加するサブタスクの期限"
                                 value={newSubTaskDraft.dueDate}
                                 onChange={(event) => setNewSubTaskDraft((previous) => ({ ...previous, dueDate: event.target.value }))}
-                                style={{ ...tableInputStyle, height: 32 }}
+                                style={{ ...tableInputStyle, height: 27 }}
                               />
                               <button
-                                onClick={() => void commitNewSubTask(group.todo)}
-                                disabled={creatingSubTask}
-                                style={inlineConfirmButtonStyle(creatingSubTask)}
-                              >
-                                追加
-                              </button>
+                                onClick={commitNewSubTask} disabled={!newSubTaskDraft.title.trim()}
+                                aria-label="このサブタスクを追加" title="追加（Enter）"
+                              ><LineIcon name="plus" /></button>
                               <button
-                                onClick={cancelAddSubTask}
-                                disabled={creatingSubTask}
-                                style={inlineCancelButtonStyle(creatingSubTask)}
-                              >
-                                取消
-                              </button>
+                                onClick={cancelAddSubTask} disabled={creatingSubTask || failures.length > 0}
+                                aria-label="サブタスクの追加を閉じる" title="閉じる（Esc）"
+                              ><LineIcon name="close" /></button>
                             </div>
                           </div>
                           <div style={rowTimelineStyle(SUBTASK_ADD_ROW_HEIGHT, unitWidth, timelineWidth, nonWorkingBackground, GANTT_SUBTASK_SURFACE)} onPointerDown={beginPan}>
@@ -5156,36 +5202,6 @@ function categoryCollapseButtonStyle(collapsed: boolean): React.CSSProperties {
     flexShrink: 0,
     fontSize: 'var(--font-caption)',
     lineHeight: 1
-  }
-}
-
-function inlineConfirmButtonStyle(disabled: boolean): React.CSSProperties {
-  return {
-    height: 32,
-    padding: '0 11px',
-    borderRadius: 8,
-    border: '1px solid var(--green-500)',
-    background: disabled ? 'var(--emerald-900)' : 'var(--emerald-700)',
-    color: 'var(--on-fill-green-100)',
-    cursor: disabled ? 'not-allowed' : 'pointer',
-    fontSize: 'var(--font-caption)',
-    fontWeight: 800,
-    whiteSpace: 'nowrap'
-  }
-}
-
-function inlineCancelButtonStyle(disabled: boolean): React.CSSProperties {
-  return {
-    height: 32,
-    padding: '0 11px',
-    borderRadius: 8,
-    border: `1px solid ${GANTT_LINE}`,
-    background: GANTT_SURFACE_PRESSED,
-    color: disabled ? 'var(--slate-500)' : GANTT_MUTED,
-    cursor: disabled ? 'not-allowed' : 'pointer',
-    fontSize: 'var(--font-caption)',
-    fontWeight: 800,
-    whiteSpace: 'nowrap'
   }
 }
 
