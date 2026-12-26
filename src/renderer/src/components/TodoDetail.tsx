@@ -1824,7 +1824,7 @@ export function TodoDetail({
             </button>
           )}
           {!editing && !isDone && !isArchived && !narrowHeader && (
-            <button onClick={() => void onAddToTodayPlan(todo.id)} disabled={isInTodayPlan} title="「計画」タブの今日の予定に入れます" style={isInTodayPlan ? { ...plainButtonStyle, color: 'var(--slate-500)' } : plainButtonStyle}>
+            <button onClick={() => void onAddToTodayPlan(todo.id)} disabled={isInTodayPlan} title="「今日」のタブの予定に入れます" style={isInTodayPlan ? { ...plainButtonStyle, color: 'var(--slate-500)' } : plainButtonStyle}>
               {isInTodayPlan ? '今日の予定に入っています' : '今日の予定に入れる'}
             </button>
           )}

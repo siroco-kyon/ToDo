@@ -7,7 +7,7 @@ import { QuickCheckItem } from './TodoChecklist'
 
 // 「今日やること」: 自分の ToDoリストの、繰り返しの項目と、開始日が来たか期限が今日までのやることを、リストごとに並べてその場でチェックする。
 // 区分け（今日やる／今週の分／今月の分）の中は、どのリストの項目か分かるように、カテゴリとリスト名の小見出しでまとめる。
-// ToDo タブで使う。
+// 計画の一覧と「ToDoリスト」の画面で使う。
 
 interface ItemsProps {
   renderSteps?: (todo: Todo, item: SubTask) => React.ReactNode

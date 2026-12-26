@@ -929,7 +929,7 @@ export function PlanView({
             ref={timelineRef}
             role="group"
             tabIndex={-1}
-            aria-label="計画の時間割"
+            aria-label="予定の時間割"
             onMouseMove={(event) => {
               if (!placementDraft || interaction) return
 

@@ -8,6 +8,7 @@ import { LegacyDraftRecoveryModal } from './LegacyDraftRecoveryModal'
 import { FONT_PRESETS, FONT_SCALE_PRESETS } from '../lib/fontSettings'
 import { todoRecurrenceLabel } from '../lib/recurrence'
 import { handleTablistKeyDown } from '../lib/tablistKeys'
+import { parseStartView, START_VIEW_KEY, START_VIEWS, VIEW_LABELS, type StartView } from '../lib/viewTabs'
 import { WorkHoursSettings } from './WorkHoursSettings'
 
 interface Props {
@@ -544,9 +545,17 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
         </section>}
 
         <section>
+          <h3 style={sectionHead}>起動したときに開く画面</h3>
+          <p style={{ fontSize: '0.75rem', color: 'var(--text-subtle)', margin: '6px 0 12px' }}>
+            HAKOBI を開いたときに、最初に出す画面です。この端末だけに覚えます。
+          </p>
+          <StartViewSetting />
+        </section>
+
+        <section>
           <h3 style={sectionHead}>勤務時間</h3>
           <p style={{ fontSize: '0.75rem', color: 'var(--text-subtle)', margin: '6px 0 12px' }}>
-            「計画」に出る「空き」（あとどれだけ予定を入れられるか）を数えるのに使います。
+            「今日の予定」に出る「空き」（あとどれだけ予定を入れられるか）を数えるのに使います。
           </p>
           <WorkHoursSettings onShowToast={onShowToast} />
         </section>
@@ -592,12 +601,7 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
                 key={mode}
                 onClick={() => { void handleThemeSelect(mode) }}
                 aria-pressed={themeMode === mode}
-                style={{
-                  ...secondaryBtn,
-                  border: `1px solid ${themeMode === mode ? 'var(--blue-600)' : 'var(--slate-700)'}`,
-                  background: themeMode === mode ? 'var(--blue-700)' : 'var(--slate-700)',
-                  color: themeMode === mode ? 'var(--on-fill-blue-50)' : 'var(--slate-300)'
-                }}
+                style={choiceBtn(themeMode === mode)}
               >
                 {THEME_LABELS[mode]}
               </button>
@@ -616,13 +620,8 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
               <button
                 key={preset.value}
                 onClick={() => { void handleFontSelect(preset.value) }}
-                style={{
-                  ...secondaryBtn,
-                  fontFamily: preset.value,
-                  border: `1px solid ${fontFamily === preset.value ? 'var(--blue-600)' : 'var(--slate-700)'}`,
-                  background: fontFamily === preset.value ? 'var(--blue-700)' : 'var(--slate-700)',
-                  color: fontFamily === preset.value ? 'var(--on-fill-blue-50)' : 'var(--slate-300)'
-                }}
+                aria-pressed={fontFamily === preset.value}
+                style={{ ...choiceBtn(fontFamily === preset.value), fontFamily: preset.value }}
               >
                 {preset.label}
               </button>
@@ -642,12 +641,7 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
                 key={preset.value}
                 aria-pressed={fontScale === preset.value}
                 onClick={() => { void handleFontScaleSelect(preset.value) }}
-                style={{
-                  ...secondaryBtn,
-                  border: `1px solid ${fontScale === preset.value ? 'var(--blue-600)' : 'var(--slate-700)'}`,
-                  background: fontScale === preset.value ? 'var(--blue-700)' : 'var(--slate-700)',
-                  color: fontScale === preset.value ? 'var(--on-fill-blue-50)' : 'var(--slate-300)'
-                }}
+                style={choiceBtn(fontScale === preset.value)}
               >
                 {preset.label}
               </button>
@@ -1000,6 +994,39 @@ const secondaryBtn: React.CSSProperties = {
   padding: '7px 14px', background: 'var(--slate-700)', border: 'none',
   borderRadius: 7, color: 'var(--slate-400)', cursor: 'pointer', fontSize: '0.85rem',
   whiteSpace: 'nowrap'
+}
+
+/** 並んだ中から1つを選ぶボタン */
+const choiceBtn = (selected: boolean): React.CSSProperties => ({
+  ...secondaryBtn,
+  border: `1px solid ${selected ? 'var(--blue-600)' : 'var(--slate-700)'}`,
+  background: selected ? 'var(--blue-700)' : 'var(--slate-700)',
+  color: selected ? 'var(--on-fill-blue-50)' : 'var(--slate-300)'
+})
+
+/** 起動したときに開く画面。URL に画面の指定がないときに使う */
+function StartViewSetting(): React.JSX.Element {
+  const [startView, setStartView] = useState<StartView>(() => {
+    try { return parseStartView(window.localStorage.getItem(START_VIEW_KEY)) } catch { return parseStartView(null) }
+  })
+  const [failed, setFailed] = useState(false)
+  const choose = (view: StartView): void => {
+    try {
+      window.localStorage.setItem(START_VIEW_KEY, view)
+      setStartView(view)
+      setFailed(false)
+    } catch { setFailed(true) }
+  }
+  return (
+    <>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        {START_VIEWS.map((view) => (
+          <button key={view} onClick={() => choose(view)} aria-pressed={startView === view} style={choiceBtn(startView === view)}>{VIEW_LABELS[view]}</button>
+        ))}
+      </div>
+      {failed && <p role="alert" style={{ fontSize: '0.75rem', color: 'var(--red-300)', margin: '8px 0 0' }}>この端末に保存できませんでした</p>}
+    </>
+  )
 }
 
 const linkBtn: React.CSSProperties = {

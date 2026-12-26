@@ -1,19 +1,34 @@
 import React, { useEffect, useRef } from 'react'
 import { useDialogFocus } from '../hooks/useDialogFocus'
+import { mainButtonStyle, plainButtonStyle } from '../lib/buttonStyles'
 import type { ViewTab } from '../lib/viewTabs'
+
+export interface MovedPlace {
+  before: string
+  now: string
+  action?: { label: string; run: () => void }
+}
 
 interface Props {
   /** チームで使っている（サーバー版）か。報告タブの説明を変える */
   multiUser: boolean
   /** 上に並んでいるタブ */
   tabs: ViewTab[]
+  /** 前の版から使っている人に見せる、場所が変わったもの */
+  moved: MovedPlace[]
   onOpenReport: () => void
   onClose: () => void
 }
 
-// はじめて使う人への案内。毎日することを3つの手順にまとめ、上部のタブの名前を一言で説明する。
-// 初めて開いたときに知らせから開けるほか、右上のメニュー・Ctrl+K からいつでも開ける
-export function GettingStartedModal({ multiUser, tabs, onOpenReport, onClose }: Props): React.JSX.Element {
+const sectionTitleStyle: React.CSSProperties = { margin: '0 0 8px', fontSize: 'var(--font-control)', color: 'var(--slate-100)' }
+const listStyle: React.CSSProperties = { margin: 0, display: 'grid', gridTemplateColumns: 'max-content 1fr', gap: '6px 14px', fontSize: 'var(--font-note)', lineHeight: 1.6 }
+const nameStyle: React.CSSProperties = { color: 'var(--slate-100)', fontWeight: 600 }
+const textStyle: React.CSSProperties = { margin: 0, color: 'var(--slate-300)' }
+
+// 使い方の案内。毎日することを3つの手順にまとめ、上部のタブの名前を一言で説明する。
+// 前の版から使っている人には、場所が変わったものを先に見せる。
+// 知らせから開けるほか、右上のメニュー・Ctrl+K からいつでも開ける
+export function GettingStartedModal({ multiUser, tabs, moved, onOpenReport, onClose }: Props): React.JSX.Element {
   const dialogRef = useRef<HTMLDivElement>(null)
   useDialogFocus(dialogRef)
 
@@ -45,6 +60,7 @@ export function GettingStartedModal({ multiUser, tabs, onOpenReport, onClose }: 
         : '上の「報告」タブで、期間中の進捗ログや変化をまとめて見られます。'
     }
   ]
+  const changed = moved.length > 0
   return (
     <div style={{ position: 'fixed', inset: 0, zIndex: 1000, background: 'color-mix(in srgb, var(--slate-950) 60%, transparent)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }} onMouseDown={onClose}>
       <div
@@ -53,41 +69,61 @@ export function GettingStartedModal({ multiUser, tabs, onOpenReport, onClose }: 
         aria-modal="true"
         aria-labelledby="getting-started-title"
         onMouseDown={(event) => event.stopPropagation()}
-        style={{ width: 'min(36rem, calc(100vw - 32px))', maxHeight: 'calc(100vh - 32px)', overflowY: 'auto', background: 'var(--slate-800)', border: '1px solid var(--slate-700)', borderRadius: 14, padding: '20px 24px', boxShadow: '0 24px 64px rgba(0,0,0,0.5)', display: 'flex', flexDirection: 'column', gap: 16 }}
+        style={{ width: `min(${changed ? 42 : 36}rem, calc(100vw - 32px))`, maxHeight: 'calc(100vh - 32px)', overflowY: 'auto', background: 'var(--slate-800)', border: '1px solid var(--slate-700)', borderRadius: 14, padding: '20px 24px', boxShadow: '0 24px 64px rgba(0,0,0,0.5)', display: 'flex', flexDirection: 'column', gap: 18 }}
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-          <h2 id="getting-started-title" style={{ margin: 0, fontSize: '1.1rem', color: 'var(--slate-100)' }}>はじめに: 毎日することは3つです</h2>
-          <button onClick={onClose} aria-label="閉じる" title="閉じる（Esc）" style={{ minWidth: '1.9rem', minHeight: '1.9rem', border: '1px solid var(--slate-700)', borderRadius: 8, background: 'transparent', color: 'var(--slate-300)', cursor: 'pointer', fontSize: '1rem' }}>×</button>
+          <h2 id="getting-started-title" style={{ margin: 0, fontSize: 'var(--font-heading)', color: 'var(--slate-100)' }}>{changed ? '使い方' : 'はじめに: 毎日することは3つです'}</h2>
+          <button onClick={onClose} aria-label="閉じる" title="閉じる（Esc）" style={{ ...plainButtonStyle, padding: 0, minWidth: '1.9rem', minHeight: '1.9rem', color: 'var(--slate-300)' }}>×</button>
         </div>
 
-        <ol style={{ margin: 0, padding: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 12 }}>
-          {steps.map((step, index) => (
-            <li key={step.title} style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
-              <span aria-hidden="true" style={{ flexShrink: 0, width: '1.8rem', height: '1.8rem', borderRadius: '50%', background: 'var(--blue-700)', color: 'var(--on-fill-blue-50)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800 }}>{index + 1}</span>
-              <div>
-                <div style={{ fontSize: '0.95rem', fontWeight: 700, color: 'var(--slate-100)' }}>{step.title}</div>
-                <div style={{ marginTop: 4, fontSize: '0.84rem', color: 'var(--slate-300)', lineHeight: 1.7 }}>{step.body}</div>
-              </div>
-            </li>
-          ))}
-        </ol>
+        {changed && (
+          <section aria-labelledby="getting-started-moved">
+            <h3 id="getting-started-moved" style={sectionTitleStyle}>場所が変わったもの</h3>
+            <dl style={listStyle}>
+              {moved.map((place) => (
+                <React.Fragment key={place.before}>
+                  <dt style={nameStyle}>{place.before}</dt>
+                  <dd style={textStyle}>
+                    {place.now}
+                    {place.action && <button type="button" onClick={() => { place.action?.run(); onClose() }} style={{ ...plainButtonStyle, marginLeft: 8, padding: '2px 10px', fontSize: 'var(--font-note)' }}>{place.action.label}</button>}
+                  </dd>
+                </React.Fragment>
+              ))}
+            </dl>
+          </section>
+        )}
 
-        <section aria-labelledby="getting-started-tabs" style={{ borderTop: '1px solid var(--slate-700)', paddingTop: 12 }}>
-          <h3 id="getting-started-tabs" style={{ margin: '0 0 8px', fontSize: '0.84rem', color: 'var(--slate-300)' }}>上のタブの使いみち</h3>
-          <dl style={{ margin: 0, display: 'grid', gridTemplateColumns: 'max-content 1fr', gap: '4px 12px', fontSize: '0.8rem' }}>
+        <section aria-label="毎日すること">
+          {changed && <h3 style={{ ...sectionTitleStyle, marginBottom: 12 }}>毎日すること</h3>}
+          <ol style={{ margin: 0, padding: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 12 }}>
+            {steps.map((step, index) => (
+              <li key={step.title} style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
+                <span aria-hidden="true" style={{ flexShrink: 0, width: '1.7rem', height: '1.7rem', borderRadius: '50%', border: '1px solid var(--blue-600)', color: 'var(--blue-200)', fontSize: 'var(--font-control)', fontWeight: 700, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>{index + 1}</span>
+                <div>
+                  <div style={{ fontSize: 'var(--font-control)', fontWeight: 700, color: 'var(--slate-100)' }}>{step.title}</div>
+                  <div style={{ marginTop: 3, fontSize: 'var(--font-note)', color: 'var(--slate-300)', lineHeight: 1.7 }}>{step.body}</div>
+                </div>
+              </li>
+            ))}
+          </ol>
+        </section>
+
+        <section aria-labelledby="getting-started-tabs" style={{ borderTop: '1px solid var(--slate-700)', paddingTop: 14 }}>
+          <h3 id="getting-started-tabs" style={sectionTitleStyle}>上のタブの使いみち</h3>
+          <dl style={listStyle}>
             {tabs.map((tab) => (
               <React.Fragment key={tab.key}>
-                <dt style={{ color: 'var(--slate-100)', fontWeight: 700 }}>{tab.label}</dt>
-                <dd style={{ margin: 0, color: 'var(--slate-400)' }}>{tab.description}</dd>
+                <dt style={nameStyle}>{tab.label}</dt>
+                <dd style={textStyle}>{tab.description}</dd>
               </React.Fragment>
             ))}
           </dl>
         </section>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <span style={{ fontSize: '0.74rem', color: 'var(--text-subtle)' }}>この案内は、右上のメニューの「使い方」からいつでも開けます</span>
-          <button onClick={() => { onOpenReport(); onClose() }} style={{ marginLeft: 'auto', padding: '7px 12px', borderRadius: 8, border: '1px solid var(--slate-600)', background: 'var(--slate-700)', color: 'var(--slate-100)', cursor: 'pointer', fontWeight: 700 }}>報告タブを開く</button>
-          <button onClick={onClose} style={{ padding: '7px 14px', borderRadius: 8, border: '1px solid var(--blue-600)', background: 'var(--blue-700)', color: 'var(--on-fill-blue-50)', cursor: 'pointer', fontWeight: 700 }}>はじめる</button>
+          <span style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>この案内は、右上のメニューの「使い方」からいつでも開けます</span>
+          <button onClick={() => { onOpenReport(); onClose() }} style={{ ...plainButtonStyle, marginLeft: 'auto' }}>報告タブを開く</button>
+          <button onClick={onClose} style={mainButtonStyle()}>{changed ? '閉じる' : 'はじめる'}</button>
         </div>
       </div>
     </div>

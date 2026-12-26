@@ -579,7 +579,7 @@ const tabBadgeStyle: React.CSSProperties = {
   verticalAlign: 'middle'
 }
 
-// ToDo タブの残り。新着のような赤ではなく、落ち着いた色にする
+// ToDoリストの今日の残り。新着のような赤ではなく、落ち着いた色にする
 const todoBadgeStyle: React.CSSProperties = {
   ...tabBadgeStyle,
   background: 'var(--indigo-700)',

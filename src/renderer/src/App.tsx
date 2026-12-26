@@ -26,6 +26,7 @@ import { ListFilterChips, type ListFilterChip } from './components/ListFilterChi
 import { TaskFilterFields, type TaskFilterParts } from './components/TaskFilterBar'
 import { ViewHeader } from './components/ViewHeader'
 import { ViewSwitch } from './components/ViewSwitch'
+import type { MovedPlace } from './components/GettingStartedModal'
 import { keepKnownCategories, readCategoryFilter } from './lib/categoryFilter'
 import { GANTT_VIEW_SETTINGS_STORAGE_KEY } from './lib/scheduleHealth'
 import { defaultAssigneeFor, keepKnownAssignees, matchesAssigneeFilter, parseAssigneeFilter, serializeAssigneeFilter, type AssigneeFilterValue } from './lib/assigneeFilter'
@@ -171,8 +172,8 @@ const MIN_WIDTH_BESIDE_DETAIL = 560
 const GANTT_COMFORT_WIDTH = 640
 /** まとめる前のタブの並びに戻しているか（端末ごと） */
 const CLASSIC_TABS_KEY = 'hakobi-classic-tabs'
-/** タブをまとめたことを知らせたか（端末ごと） */
-const TABS_NOTICE_KEY = 'hakobi-tabs-notice'
+/** 場所が変わったことを知らせたか（端末ごと）。moved は前の版から使っている人、new ははじめての人 */
+const MOVED_NOTICE_KEY = 'hakobi-tabs-notice'
 
 function readLocal(key: string): string | null {
   try { return window.localStorage.getItem(key) } catch { return null }
@@ -304,9 +305,6 @@ export function App(): React.JSX.Element {
     try { return window.localStorage.getItem(key) } catch { return null }
   }))
   const [paneLayouts, setPaneLayouts] = useState<PaneLayouts>(initialPanes.layouts)
-  const previousPaneLayoutsRef = useRef(initialPanes.previous)
-  const hadTodayRailRef = useRef(initialPanes.hadTodayRail)
-  const toggleCenterViewRef = useRef<(view: CenterView) => void>(() => undefined)
   const openTodoDetailRef = useRef<(id: string, focus?: TaskDetailFocusTarget) => Promise<void>>(async () => undefined)
   const paneScreen = paneScreenFor(viewportWidth)
   const { category: showCategoryPane, task: showTaskPane } = paneLayouts[paneScreen].other
@@ -895,45 +893,27 @@ export function App(): React.JSX.Element {
     try { window.localStorage.setItem(categoryFilterStorageKey, JSON.stringify(borrowedFiltersRef.current?.categories ?? categoryFilter)) } catch { /* 覚えられなくても絞り込みは使える */ }
   }, [categoryFilter, categoryFilterReady, categoryFilterStorageKey])
 
-  // 以前の版で開いていたパネルを閉じて始めたときは、一覧が消えたと思われないよう一度だけ知らせる
-  useEffect(() => {
-    const previous = previousPaneLayoutsRef.current
-    if (!previous || !initialDataLoaded || isFirstLaunch !== false || isStandaloneGanttWindow || isStandaloneTaskReportWindow) return
-    previousPaneLayoutsRef.current = null
-    showToast('画面を広く使えるように、左の一覧を閉じました。上の「表示」から開けます', 'info', {
-      label: '前の表示に戻す',
-      run: () => setPaneLayouts(previous)
-    })
-  }, [initialDataLoaded, isFirstLaunch, isStandaloneGanttWindow, isStandaloneTaskReportWindow, showToast])
-
-  // 右の「今日の予定」を開いて使っていた人には、なくなったことと今の見方を一度だけ知らせる（開閉を保存し直すので、次からは出ない）
-  useEffect(() => {
-    if (!hadTodayRailRef.current || !initialDataLoaded || isFirstLaunch !== false || isStandaloneGanttWindow || isStandaloneTaskReportWindow) return
-    hadTodayRailRef.current = false
-    showToast('右の「今日の予定」はなくなりました。今日の予定は「今日」タブで見られます', 'info', {
-      label: '今日の予定を開く',
-      run: () => toggleCenterViewRef.current('plan')
-    })
-  }, [initialDataLoaded, isFirstLaunch, isStandaloneGanttWindow, isStandaloneTaskReportWindow, showToast])
-
-  // はじめて使う人には使い方を、前から使っている人にはタブの場所が変わったことを、一度だけ知らせる
+  // はじめて使う人には使い方を、前の版から使っている人には場所が変わったことを、1つの知らせで一度だけ伝える
   const gettingStartedKey = `hakobi-getting-started:${currentUser?.id ?? 'local'}`
   const hasTeam = users.length > 0
   useEffect(() => {
     if (!initialDataLoaded || isFirstLaunch !== false || isStandaloneGanttWindow || isStandaloneTaskReportWindow) return
     const timer = window.setTimeout(() => {
-      let message: string
-      try {
-        if (!window.localStorage.getItem(gettingStartedKey)) message = 'はじめての方へ: 毎日することを3つの手順にまとめました'
-        else if (!window.localStorage.getItem(TABS_NOTICE_KEY)) message = `上のタブを5つにまとめました。計画・ToDo・記録は「今日」${hasTeam ? '、チームは「報告」' : ''}の中にあります`
-        else return
-        window.localStorage.setItem(gettingStartedKey, '1')
-        window.localStorage.setItem(TABS_NOTICE_KEY, '1')
-      } catch { return }
-      showToast(message, 'info', { label: '使い方を見る', run: () => setShowGettingStarted(true) })
+      const told = readLocal(MOVED_NOTICE_KEY)
+      const guided = readLocal(gettingStartedKey)
+      if (told && guided) return
+      const moved = !told && (guided !== null || initialPanes.previous !== null || initialPanes.hadTodayRail)
+      writeLocal(gettingStartedKey, '1')
+      if (!told) writeLocal(MOVED_NOTICE_KEY, moved ? 'moved' : 'new')
+      // 覚えられない端末では、開くたびに出てしまうので出さない
+      if (!readLocal(gettingStartedKey)) return
+      showToast(moved
+        ? `画面の場所が変わりました。計画・ToDo・記録は「今日」${hasTeam ? '、チームは「報告」' : ''}の中にあります`
+        : 'はじめての方へ: 毎日することを3つの手順にまとめました',
+      'info', { label: moved ? '変わった場所を見る' : '使い方を見る', run: () => setShowGettingStarted(true) })
     }, 1200)
     return () => window.clearTimeout(timer)
-  }, [gettingStartedKey, hasTeam, initialDataLoaded, isFirstLaunch, isStandaloneGanttWindow, isStandaloneTaskReportWindow, showToast])
+  }, [gettingStartedKey, hasTeam, initialDataLoaded, initialPanes, isFirstLaunch, isStandaloneGanttWindow, isStandaloneTaskReportWindow, showToast])
 
   // 詳細を開いたタスクを覚え、Ctrl+K の「最近開いたタスク」に出す
   const recentKey = recentTasksKey(currentUser?.id)
@@ -1106,7 +1086,7 @@ export function App(): React.JSX.Element {
   const sortedLensTodos = useMemo(() => lensTodos.slice().sort(compareTodos), [compareTodos, lensTodos])
   // ToDoリスト（中の項目をチェックして使うタスク）の項目の進み具合。一覧・カンバンのバッジに使う
   const checklistSummaries = useMemo(() => buildChecklistSummaries(todos, allSubTasks), [allSubTasks, todos])
-  // ToDoリストの項目（リストごと・並び順どおり）と、自分の「今日やること」。ToDoリストを使う人だけに ToDo タブ・右の「今日のToDo」を出す
+  // ToDoリストの項目（リストごと・並び順どおり）と、自分の「今日やること」。上のタブと切り替えに出す件数も、ここから数える
   const listItemsByTodo = useMemo(
     () => groupListItems(new Set(todos.filter((todo) => todo.list_mode).map((todo) => todo.id)), allSubTasks),
     [allSubTasks, todos]
@@ -1195,7 +1175,6 @@ export function App(): React.JSX.Element {
     setActiveView(view)
     setDetailPanelOpen(false)
   }, [activeView, confirmLeaveDetail])
-  toggleCenterViewRef.current = toggleCenterView
 
   const tabs = useMemo(() => viewTabs(multiUser, classicTabs), [classicTabs, multiUser])
   // タブごとに、最後に見ていた中の画面へ戻れるようにする（起動しているあいだだけ覚える）
@@ -1207,6 +1186,17 @@ export function App(): React.JSX.Element {
   const openTab = (tab: ViewTab): void => {
     if (!tab.views.includes(activeView)) void toggleCenterView(viewToOpen(tab, lastTabViewsRef.current))
   }
+  /** 使い方の案内で、前の版から使っている人に見せる */
+  const movedPlaces: MovedPlace[] = classicTabs || readLocal(MOVED_NOTICE_KEY) !== 'moved' ? [] : [
+    { before: '「計画」「ToDo」「記録」のタブ', now: '「今日」のタブの中です。左上の「予定」「ToDoリスト」「作業時間」で切り替えます' },
+    ...(multiUser ? [{ before: '「チーム」のタブ', now: '「報告」のタブの中の「メンバー」です' }] : []),
+    { before: '右の「今日の予定」', now: '「今日」のタブの「予定」です' },
+    {
+      before: '左のカテゴリとタスクの一覧',
+      now: '画面を広く使えるように、閉じて始まります。上の「表示」から開けます',
+      action: initialPanes.previous ? { label: '前と同じように開く', run: () => setPaneLayouts(initialPanes.previous!) } : undefined
+    }
+  ]
   const toggleClassicTabs = (): void => {
     writeLocal(CLASSIC_TABS_KEY, classicTabs ? '0' : '1')
     setClassicTabs(!classicTabs)
@@ -1456,7 +1446,7 @@ export function App(): React.JSX.Element {
       : `依存関係で、後続の${moved.length}件（「${first.title}」${owner}ほか）の日程も動きました`, 'success', { key: SCHEDULE_TOAST_KEY })
   }, [todos, showToast])
 
-  // ToDoリストの項目のチェック（右パネル・一覧の展開・ToDo タブ）。すぐ画面に反映し、失敗したら戻す
+  // ToDoリストの項目のチェック（詳細・一覧の展開・「ToDoリスト」の画面）。すぐ画面に反映し、失敗したら戻す
   const [pendingListItemIds, setPendingListItemIds] = useState<Set<string>>(() => new Set())
   const handleToggleListItem = useCallback((item: SubTask): void => {
     if (pendingListItemIds.has(item.id)) return
@@ -1479,7 +1469,7 @@ export function App(): React.JSX.Element {
       }))
   }, [pendingListItemIds, showToast])
 
-  // ToDo タブで名前だけで ToDoリストを作る。担当は自分、今日から使い始める
+  // 「ToDoリスト」の画面で、名前だけで ToDoリストを作る。担当は自分、今日から使い始める
   const handleCreateList = useCallback(async (title: string, personal: boolean): Promise<boolean> => {
     try {
       const created = await window.api.todoCreate({
@@ -1499,7 +1489,7 @@ export function App(): React.JSX.Element {
     }
   }, [currentUser, loadTodos, multiUser, showToast])
 
-  // ToDo タブのチェックリストからの変更を、全体のサブタスクに反映する
+  // 「ToDoリスト」の画面のチェックリストからの変更を、全体のサブタスクに反映する
   const handleListItemsChange = useCallback((todoId: string, update: (previous: SubTask[]) => SubTask[]): void => {
     setAllSubTasks((previous) => {
       const mine = previous.filter((subTask) => subTask.todo_id === todoId).sort((a, b) => a.sort_order - b.sort_order)
@@ -1720,7 +1710,7 @@ export function App(): React.JSX.Element {
     if (planDate === getTodayKey()) await loadTodayPlan()
   }, [loadSelectedPlan, loadTodayPlan, planDate])
 
-  // 計画タブからの追加は同じタスクを何度でも置けるようにする（詳細画面の「今日の予定に入れる」は従来通り1件だけ）
+  // 計画の画面からの追加は同じタスクを何度でも置けるようにする（詳細画面の「今日の予定に入れる」は従来通り1件だけ）
   const handleSelectedPlanAdd = useCallback(async (todoId: string, options?: AddDailyPlanItemOptions): Promise<DailyPlanItem> => {
     const item = await window.api.dailyPlanAdd(planDate, todoId, { allowDuplicate: true, ...options })
     await refreshSelectedPlan()
@@ -2524,6 +2514,7 @@ export function App(): React.JSX.Element {
           <GettingStartedModal
             multiUser={multiUser}
             tabs={tabs}
+            moved={movedPlaces}
             onOpenReport={() => toggleCenterView('report')}
             onClose={() => setShowGettingStarted(false)}
           />

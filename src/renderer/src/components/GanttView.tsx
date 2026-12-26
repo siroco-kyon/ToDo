@@ -760,7 +760,7 @@ function getScheduleHealth(todo: Todo, todoBar: TodoBar | null, todayKey: string
     return { status: 'future', expectedProgress, delta, behindDays, label: '開始前', accent: 'var(--slate-500)', background: 'var(--slate-900)', text: 'var(--slate-300)' }
   }
 
-  // 遅れは、開始日と期限があり、保留中でないタスクだけ（報告タブ・チームタブと同じ。lib/scheduleHealth の isScheduleTracked）
+  // 遅れは、開始日と期限があり、保留中でないタスクだけ（報告・メンバーと同じ。lib/scheduleHealth の isScheduleTracked）
   if (isScheduleTracked(todo) && isBehindSchedule(expectedProgress, progress, behindDays, options.behindThresholdDays)) {
     return { status: 'behind', expectedProgress, delta, behindDays, label: behindDaysLabel(behindDays), shortLabel: behindDays < 1 ? '遅れ' : `${Math.round(behindDays)}日遅れ`, accent: 'var(--amber-500)', background: 'var(--amber-950)', text: 'var(--amber-200)' }
   }
@@ -906,7 +906,7 @@ function buildTodoBarTooltip(options: {
   const lines = todo.list_mode
     ? [
       todo.title,
-      'ToDoリスト。項目は詳細か ToDo タブでチェックします',
+      'ToDoリスト。項目は詳細か「今日」のタブでチェックします',
       `担当: ${assignees.length > 0 ? assignees.join('、') : '未割り当て'}${options.checklistText ? ` ・ ${options.checklistText}` : ''}`,
       todo.status === 'done'
         ? `期間: ${shortDateLabel(bar.startDate)} → ${shortDateLabel(bar.endDate)}（終えたリスト）`

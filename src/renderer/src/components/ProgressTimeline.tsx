@@ -313,7 +313,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
       setNotes(loaded.map(normalizeNote))
     } catch (error) {
       if (seq !== loadSeqRef.current) return
-      onShowToast(error instanceof Error ? error.message : '進捗タイムラインを読み込めませんでした', 'error')
+      onShowToast(error instanceof Error ? error.message : '進捗を読み込めませんでした', 'error')
       if (mode === 'initial') setNotes([])
     } finally {
       if (mode === 'initial') setLoading(false)

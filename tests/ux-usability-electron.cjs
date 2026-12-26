@@ -20,6 +20,15 @@ async function runElectron() {
     throw new Error(label + ': ' + (await js('document.body.innerText')).slice(0, 1400))
   }
   const click = text => js('Array.from(document.querySelectorAll("button")).find(b=>b.textContent===' + JSON.stringify(text) + ').click()')
+  const openTab = label => js('Array.from(document.querySelectorAll("[role=tab]")).find(t=>t.textContent.trim().startsWith('+JSON.stringify(label)+')).click();void 0')
+  // タブの中の切り替え（予定・ToDoリスト・作業時間、報告・メンバー）
+  const switchTo = label => js('Array.from(document.querySelectorAll(".hakobi-view-switch button")).find(b=>b.textContent.startsWith('+JSON.stringify(label)+')).click();void 0')
+  // 上の段のボタンから開く枠（表示設定・期間・担当など）
+  const openHead = async name => {
+    await js('document.querySelector(".hakobi-view-header .hakobi-head-button[aria-label^=\\"'+name+'\\"]").click();void 0')
+    await until('Boolean(document.querySelector(".hakobi-head-popover:popover-open"))', name+' opens')
+  }
+  const closeHead = () => js('document.querySelector(".hakobi-head-popover:popover-open").hidePopover();void 0')
   try {
     await app.whenReady()
     main = new BrowserWindow({ show: false, width: 1024, height: 768, webPreferences: { offscreen: true, backgroundThrottling: false, sandbox: true, contextIsolation: true } })
@@ -29,11 +38,12 @@ async function runElectron() {
     await until('Boolean(window.api)&&document.body.innerText.includes("ガント")', 'App ready')
     // 左右のパネルは閉じて始める。初めての端末では「閉じた」という知らせも出さない
     const taskListOpen = 'getComputedStyle(document.getElementById("hakobi-task-list")).display!=="none"'
-    const paneNotice = 'Array.from(document.querySelectorAll("[data-toast]")).some(t=>t.textContent.includes("左の一覧を閉じました"))'
+    const movedNotice = 'Array.from(document.querySelectorAll("[data-toast]")).some(t=>t.textContent.includes("画面の場所が変わりました"))'
     await until('Boolean(document.getElementById("hakobi-task-list"))&&Boolean(document.querySelector(".hakobi-view-header [aria-label^=担当]"))','Gantt starts with the assignee filter')
     assert.equal(await js(taskListOpen),false,'Task list starts closed')
     assert.equal(await js('Boolean(document.getElementById("hakobi-side-panel"))'),false,'Side panel starts closed')
-    assert.equal(await js(paneNotice),false,'New devices get no migration notice')
+    await until('Array.from(document.querySelectorAll("[data-toast]")).some(t=>t.textContent.includes("はじめての方へ"))','New devices get the guide')
+    assert.equal(await js(movedNotice),false,'New devices get no migration notice')
     const task = await js('window.api.todoCreate({title:"UX保存テスト",recurrence:"yearly",start_date:"2026-10-19",due_date:"2026-10-20"})')
     await main.loadURL(fixture.origin+'/?view=detail&task='+task.id)
     await until('Array.from(document.querySelectorAll("h2")).some(e=>e.textContent==="UX保存テスト")', 'Detail ready')
@@ -99,19 +109,19 @@ async function runElectron() {
     await main.loadURL(fixture.origin+'/?view=report')
     // 初めて開いたときは「気になる順」。行を押すと、その場でカードが開き、もう一度押すと閉じる
     await until('Boolean(document.querySelector(".hakobi-report-row"))||Array.from(document.querySelectorAll("main section h2 button")).length>0','Attention order ready')
-    // 狭い窓では並びの切り替えが畳まれているので、開いてから確かめる（終わったら畳んで戻す）
-    const toggleReportHeader = () => js('(()=>{const b=Array.from(document.querySelectorAll("button[aria-expanded]")).find(b=>b.textContent.includes("変える ▾")||b.textContent.includes("期間・表示を閉じる"));if(b)b.click();return Boolean(b)})()')
-    const headerFolded = await js('!document.querySelector("[aria-label=並び]")')
-    if (headerFolded) { await toggleReportHeader(); await until('Boolean(document.querySelector("[aria-label=並び]"))','Report order visible') }
+    await openHead('表示設定')
     assert.equal(await js('document.querySelector("[aria-label=並び] [aria-pressed=true]").textContent'),'気になる順')
+    await closeHead()
+    await until('!document.querySelector("[aria-label=並び]")','Report settings close')
     await js('Array.from(document.querySelectorAll("main section h2 button[aria-expanded=false]")).forEach(b=>b.click());void 0')
     await until('Boolean(document.querySelector(".hakobi-report-row button[aria-expanded=false]"))','Attention rows visible')
     await js('document.querySelector(".hakobi-report-row button[aria-expanded]").click();void 0')
     await until('Boolean(document.querySelector("main article article"))','Row opens the full card')
     await js('document.querySelector(".hakobi-report-row button[aria-expanded=true]").click();void 0')
     await until('!document.querySelector("main article article")','Row closes')
+    await openHead('表示設定')
     await click('担当者順')
-    if (headerFolded) await toggleReportHeader()
+    await closeHead()
     await until('Boolean(document.querySelector("nav[aria-label=担当者へ移動] select"))','Report navigation ready')
     // 定例モード: 開いただけでは始まらない。始めると全員で1つの記録になり、終えると次回の「前回から」と宿題になる
     const openMeeting = () => js('Array.from(document.querySelectorAll("[data-meeting-open]")).find(e=>!e.disabled).click()')
@@ -163,32 +173,45 @@ async function runElectron() {
     await inMeeting('閉じる')
     await setReportDue(null)
     await js('window.api.meetingGetOverview().then(({homework})=>window.api.todoArchive(homework[0].todo_id))')
+    // 期間は1つのボタンから選ぶ。日付の欄は、開いたときだけ出る。Esc で閉じると、開いたボタンへ戻る
     assert.equal(await js('document.querySelectorAll("input[aria-label^=報告期間の]").length'),0,'Custom dates collapsed by default')
-    // 狭い本文（1024px で一覧を出しているとき）は期間などの切り替えが畳まれている。開いてから確かめる
-    if (await js('Boolean(Array.from(document.querySelectorAll("button[aria-expanded=false]")).find(b=>b.textContent.includes("変える")))')) {
-      await js('Array.from(document.querySelectorAll("button[aria-expanded=false]")).find(b=>b.textContent.includes("変える")).click();void 0')
-      await until('Array.from(document.querySelectorAll("button")).some(b=>b.textContent==="日付を指定")','Report header expanded')
-    }
-    await click('日付を指定')
+    await openHead('報告期間')
     assert.equal(await js('document.querySelectorAll("input[aria-label^=報告期間の]").length'),2)
-    await click('日付を指定')
-    assert.equal(await js('document.querySelectorAll("input[aria-label^=報告期間の]").length'),0)
+    await js('document.querySelector("input[aria-label=報告期間の開始日]").dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true,cancelable:true}));void 0')
+    await until('document.querySelectorAll("input[aria-label^=報告期間の]").length===0','Period closes with Escape')
+    assert.equal(await js('document.activeElement.getAttribute("aria-label").startsWith("報告期間")'),true,'Closing the period returns the focus')
     await js('(()=>{const select=document.querySelector("nav[aria-label=担当者へ移動] select");select.value="group:";select.dispatchEvent(new Event("change",{bubbles:true}));})()')
     await until('document.activeElement?.tagName==="SECTION"','Jump also supports unassigned group')
     await js('window.originalRange=window.api.progressNoteGetByRange;window.api.progressNoteGetByRange=async()=>{throw new Error("UX期間取得失敗")};void 0')
+    await openHead('報告期間')
     await click('先週')
     await until('document.body.innerText.includes("UX期間取得失敗")','Report failure')
     assert.equal(await js('document.querySelectorAll("main article").length'),0,'Previous period cards must be hidden')
     await js('window.api.progressNoteGetByRange=window.originalRange;void 0')
     await click('再試行')
     await until('document.querySelectorAll("main article").length>0&&!document.body.innerText.includes("UX期間取得失敗")','Report retry')
-    await js('window.originalTeam=window.api.teamGetDashboard;window.api.teamGetDashboard=async()=>{throw new Error("UXチーム取得失敗")};Array.from(document.querySelectorAll("[role=tab]")).find(e=>e.textContent==="チーム").click();void 0')
+    await js('window.originalTeam=window.api.teamGetDashboard;window.api.teamGetDashboard=async()=>{throw new Error("UXチーム取得失敗")};void 0')
+    await switchTo('メンバー')
     await until('document.body.innerText.includes("UXチーム取得失敗")','Team initial failure')
     assert.equal(await js('document.body.innerText.includes("メンバーがいません")'),false,'Failed load is not empty data')
     assert.equal(await js('document.body.innerText.includes("期限超過のタスクはありません")'),false,'Failed load is not zero overdue')
     await js('window.api.teamGetDashboard=window.originalTeam;void 0')
     await click('再試行')
     await until('document.body.innerText.includes("メンバーの負荷")&&!document.body.innerText.includes("UXチーム取得失敗")','Team retry')
+    // 切り替えると画面ごと入れ替わるが、押した名前にフォーカスが残る。タブを押すと、最後に見ていた画面に戻る
+    const switched = 'document.activeElement?.closest(".hakobi-view-switch")?document.activeElement.textContent:null'
+    assert.equal(await js('Array.from(document.querySelectorAll("[role=tab]")).map(t=>t.textContent.replace(/[0-9]+$/,"")).join("・")'),'ガント・カンバン・今日・進捗・報告')
+    await js('document.querySelector(".hakobi-view-switch button").focus();void 0')
+    await switchTo('報告')
+    await until('Boolean(document.querySelector("[data-report-scroll]"))&&('+switched+')==="報告"','The switch keeps the focus on the report')
+    await switchTo('メンバー')
+    await until('('+switched+')==="メンバー"','The switch keeps the focus on the members')
+    await openTab('カンバン')
+    await until('!document.querySelector(".hakobi-view-switch")&&Boolean(document.querySelector("button[aria-label=未着手にタスクを追加]"))','A tab with one screen has no switch')
+    await openTab('報告')
+    await until('document.body.innerText.includes("メンバーの負荷")','The tab returns to its last screen')
+    assert.equal(await js(switched),null,'Opening by the tab does not steal the focus')
+    assert.equal(await js('document.querySelector("[role=tab][aria-selected=true]").textContent'),'報告')
     await main.loadURL(fixture.origin+'/?view=progress')
     await until('Boolean(document.querySelector("main details summary"))','Timeline ready')
     await js('document.querySelector("main details summary").click();(()=>{const s=document.querySelector("select[aria-label=進捗を書くタスク]");s.value=s.querySelectorAll("option")[1].value;s.dispatchEvent(new Event("change",{bubbles:true}));})();void 0')
@@ -216,8 +239,15 @@ async function runElectron() {
     await click('つぶやく')
     await until('Boolean(document.querySelector("main article")?.innerText.includes("散歩が気持ちいい"))&&'+tweetBox+'.value===""','Tweet appears first')
     // 隠すと、つぶやく欄ごと消える。隠していても、返信の通知から開いたときはその返信が見える
-    const tweetToggle = 'Array.from(document.querySelectorAll("main label")).find(e=>e.textContent.trim()==="つぶやきも表示").querySelector("input")'
-    await js(tweetToggle+'.click();void 0')
+    const setTweets = async shown => {
+      await openHead('表示設定')
+      const box = 'Array.from(document.querySelectorAll(".hakobi-head-popover:popover-open label")).find(e=>e.textContent.trim()==="つぶやきも表示する").querySelector("input")'
+      const before = await js(box+'.checked')
+      if (shown !== undefined && before !== shown) await js(box+'.click();void 0')
+      await closeHead()
+      return before
+    }
+    await setTweets(false)
     await until('!'+tweetBox+'&&!document.querySelector("main").innerText.includes("散歩が気持ちいい")','Hidden tweets leave no box behind')
     const tweet = await js('(async()=>{await window.api.userCreate({username:"ux_member",display_name:"UX同僚",password:'+JSON.stringify(fixture.password)+',role:"member"});return (await window.api.tweetGetTimeline("2000-01-01","2100-12-31"))[0]})()')
     const post = (route, body, cookie) => fetch(fixture.origin+'/api'+route,{method:'POST',headers:{'Content-Type':'application/json',...(cookie?{Cookie:cookie}:{})},body:JSON.stringify(body)})
@@ -229,20 +259,20 @@ async function runElectron() {
     const replyNotice = 'Array.from(document.querySelectorAll("button")).find(b=>b.textContent.includes("つぶやきに返信がありました"))'
     await until('Boolean('+replyNotice+')','Reply notification listed')
     await js(replyNotice+'.click();void 0')
-    await until('document.querySelector("main").innerText.includes("わたしも歩きます")&&'+tweetToggle+'.checked','Notification opens the reply')
+    await until('document.querySelector("main").innerText.includes("わたしも歩きます")','Notification opens the reply')
+    assert.equal(await setTweets(),true,'Opening a notification shows the tweets')
     assert.equal(await js('Object.keys(localStorage).some(key=>key.startsWith("progressTimeline.showTweets:")&&localStorage.getItem(key)==="0")'),true,'Opening a notification keeps the setting')
     // 通知から開いた場所は、進捗タブを離れたら忘れる。隠す設定は、戻っても再読み込みしても保たれる
-    const openTab = (label) => js('Array.from(document.querySelectorAll("[role=tab]")).find(t=>t.textContent.trim().startsWith('+JSON.stringify(label)+')).click();void 0')
     await openTab('カンバン')
     await until('!document.querySelector("main article")&&Boolean(document.querySelector("button[aria-label=未着手にタスクを追加]"))','Left the progress tab')
     await openTab('進捗')
     await until('Boolean(document.querySelector("main details textarea"))','Progress tab again')
     await delay(200)
-    assert.equal(await js(tweetToggle+'.checked'),false,'Returning does not reopen the notification')
+    assert.equal(await setTweets(),false,'Returning does not reopen the notification')
     await main.loadURL(fixture.origin+'/?view=progress')
-    await until('Boolean(document.querySelector("main details textarea"))&&!'+tweetToggle+'.checked','The hidden setting survives a reload')
+    await until('Boolean(document.querySelector("main details textarea"))','Progress after a reload')
+    assert.equal(await setTweets(true),false,'The hidden setting survives a reload')
     // 広げた欄はフォーカスが外れても縮まない（下のボタンがずれて、1回目のクリックが届かなくなるため）
-    await js(tweetToggle+'.click();void 0')
     await until('Boolean('+tweetBox+')','The box is back')
     // 見えない窓ではフォーカスの出来事が起きないので、直接送る
     await js(tweetBox+'.dispatchEvent(new FocusEvent("focusin",{bubbles:true}));void 0')
@@ -388,7 +418,7 @@ async function runElectron() {
     await until('!'+blockOf('UXキー配置')+'&&document.activeElement?.getAttribute("aria-label")==="「UXキー配置」を時間割に置く"','Focus moves to the clock of the same item in the list')
     // さらに狭い画面では、一覧の下に時間割が続く
     main.setSize(760, 768)
-    await until('(()=>{const list=document.querySelector("section[aria-label=今日の予定]").getBoundingClientRect(),table=document.querySelector("[aria-label=計画の時間割]").getBoundingClientRect();return table.left<list.right&&Math.abs(table.right-list.right)<40})()','Timeline goes below the list')
+    await until('(()=>{const list=document.querySelector("section[aria-label=今日の予定]").getBoundingClientRect(),table=document.querySelector("[aria-label=予定の時間割]").getBoundingClientRect();return table.left<list.right&&Math.abs(table.right-list.right)<40})()','Timeline goes below the list')
     main.setSize(1024, 768)
     // 一覧で Tab が止まる行は1つだけ（ほかの行へは ↑↓）
     await main.loadURL(fixture.origin+'/?view=detail')
@@ -458,16 +488,16 @@ async function runElectron() {
     await until('Array.from(document.querySelectorAll("h2")).some(e=>e.textContent==="UX保存済み")','Detail for palette')
     const taskPalette = await openPalette()
     assert.deepEqual(taskPalette.slice(0,3),['「UX保存済み」の進捗ログを書く','「UX保存済み」を完了にする','「UX保存済み」の計測を始める'],'Open task actions come first')
-    assert.ok(taskPalette.indexOf('概要を開く')>taskPalette.indexOf('記録を開く'),'Overview is the last screen')
+    assert.ok(taskPalette.indexOf('概要を開く')>taskPalette.indexOf('作業時間を開く'),'Overview is the last screen')
     await main.loadURL(fixture.origin+'/?view=kanban')
     await until('Boolean(document.querySelector("button[aria-label=未着手にタスクを追加]"))','Kanban for palette')
     assert.equal((await openPalette())[0],'UX保存済み','Recently opened task comes first elsewhere')
     // 計画の繰り越しは、前日ではなく直前に予定のあった日から（月曜→金曜）。アーカイブしたタスクは持ってこない
     await js('(async()=>{const me=(await window.api.authGetCurrentUser()).id;for(const title of ["UX金曜の残り","UX片づけた仕事"]){const t=await window.api.todoCreate({title,assignee_id:me});await window.api.dailyPlanAdd("2030-03-01",t.id,{scheduled_start:"10:00",estimated_minutes:45});await window.api.dailyPlanAdd("2030-03-01",t.id,{allowDuplicate:true,scheduled_start:"14:00"});if(title==="UX片づけた仕事")await window.api.todoArchive(t.id)}})()')
     await main.loadURL(fixture.origin+'/?view=plan')
-    await until('Boolean(document.querySelector("input[aria-label=計画の日付]"))','Plan date')
-    await js('(()=>{const i=document.querySelector("input[aria-label=計画の日付]");Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(i,"2030-03-04");i.dispatchEvent(new Event("input",{bubbles:true}));i.dispatchEvent(new Event("change",{bubbles:true}))})()')
-    await until('document.querySelector("input[aria-label=計画の日付]")?.value==="2030-03-04"&&!document.querySelector("main [aria-busy=true]")','Monday plan')
+    await until('Boolean(document.querySelector("input[aria-label=予定の日付]"))','Plan date')
+    await js('(()=>{const i=document.querySelector("input[aria-label=予定の日付]");Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(i,"2030-03-04");i.dispatchEvent(new Event("input",{bubbles:true}));i.dispatchEvent(new Event("change",{bubbles:true}))})()')
+    await until('document.querySelector("input[aria-label=予定の日付]")?.value==="2030-03-04"&&!document.querySelector("main [aria-busy=true]")','Monday plan')
     await until('Boolean(document.querySelector("section[aria-label=前回の残り]"))','Leftovers of Friday')
     assert.deepEqual(await js('Array.from(document.querySelectorAll("section[aria-label=前回の残り] [data-open-task]")).map(b=>b.textContent)'),['UX金曜の残り'],'Archived task is not a leftover')
     const pressUndo = (text) => js('Array.from(document.querySelectorAll("[data-toast]")).find(t=>t.textContent.includes('+JSON.stringify(text)+')).querySelector("button").click();void 0')
@@ -481,7 +511,7 @@ async function runElectron() {
     assert.deepEqual(await planOn('2030-03-04','i.title'),[],'Undo removes everything that was carried over')
     // 「＋」で入れると、行が消えても次の行の「＋」にフォーカスが残る。続けて押せて、「元に戻す」で外せる
     await js('(async()=>{const me=(await window.api.authGetCurrentUser()).id;for(const title of ["UX候補A","UX候補B"])await window.api.todoCreate({title,assignee_id:me,due_date:"2030-03-05"})})()')
-    const setPlanDate = (date) => js('(()=>{const i=document.querySelector("input[aria-label=計画の日付]");Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(i,'+JSON.stringify(date)+');i.dispatchEvent(new Event("input",{bubbles:true}));i.dispatchEvent(new Event("change",{bubbles:true}))})()')
+    const setPlanDate = (date) => js('(()=>{const i=document.querySelector("input[aria-label=予定の日付]");Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(i,'+JSON.stringify(date)+');i.dispatchEvent(new Event("input",{bubbles:true}));i.dispatchEvent(new Event("change",{bubbles:true}))})()')
     await setPlanDate('2030-03-05')
     const dueAdds = 'Array.from(document.querySelectorAll("section[aria-label=この日が期限] [data-action=add]"))'
     await until(dueAdds+'.length===2','Tasks due on the day')
@@ -506,10 +536,10 @@ async function runElectron() {
     assert.deepEqual(await js('window.clicks'),[['remove',1],['remove',2]],'The second click lands on the row that moved up')
     assert.deepEqual(await planOn('2030-03-05','i.title'),[secondDue],'and is ignored')
     // 別の日へ移ってからでも「元に戻す」を押せて、開いている日の表示は変わらず、並びも元に戻る。日付を動かしてもフォーカスは残る
-    const loaded = (date) => until('document.querySelector("input[aria-label=計画の日付]").value==='+JSON.stringify(date)+'&&Boolean(document.querySelector("section[aria-label=この日の予定]"))','Plan of '+date)
-    await js('(()=>{const b=Array.from(document.querySelectorAll("main header button")).find(b=>b.textContent==="翌日 →");b.focus();b.click()})()')
+    const loaded = (date) => until('document.querySelector("input[aria-label=予定の日付]").value==='+JSON.stringify(date)+'&&Boolean(document.querySelector("section[aria-label=この日の予定]"))','Plan of '+date)
+    await js('(()=>{const b=Array.from(document.querySelectorAll("main header button")).find(b=>b.getAttribute("aria-label")==="次の日へ");b.focus();b.click()})()')
     await loaded('2030-03-06')
-    assert.equal(await js('document.activeElement.textContent'),'翌日 →','The day button keeps the focus')
+    assert.equal(await js('document.activeElement.getAttribute("aria-label")'),'次の日へ','The day button keeps the focus')
     await pressUndo('「'+firstDue+'」を予定から外しました')
     await until(toastShown('「'+firstDue+'」を予定に戻しました'),'Undo from another day')
     assert.deepEqual(await js(titles),[],'The items of the previous day do not show up')
@@ -519,9 +549,9 @@ async function runElectron() {
     await js('window.api.dailyPlanGetByDate("2030-03-05").then(items=>Promise.all(items.map(i=>window.api.dailyPlanDelete(i.id))))')
     await until(dueAdds+'.length===2','Back in the list')
     // 行を時間割へドラッグすると、置き先の見本が出て、放した時刻に入る
-    await js('(()=>{const row='+dueAdds+'[0].closest(".hakobi-agenda-row"),table=document.querySelector("[aria-label=計画の時間割]"),data=new DataTransfer(),box=table.getBoundingClientRect();const at=(type,el)=>el.dispatchEvent(new DragEvent(type,{bubbles:true,cancelable:true,dataTransfer:data,clientX:box.left+20,clientY:box.top+1.8*60*9}));window.dragAt=at;at("dragstart",row);at("dragover",table);window.dragRow=row})()')
-    await until('document.querySelector("[aria-label=計画の時間割]").textContent.includes('+JSON.stringify(firstDue)+')','Drop preview while dragging')
-    await js('(()=>{const table=document.querySelector("[aria-label=計画の時間割]");window.dragAt("drop",table);window.dragAt("dragend",window.dragRow)})()')
+    await js('(()=>{const row='+dueAdds+'[0].closest(".hakobi-agenda-row"),table=document.querySelector("[aria-label=予定の時間割]"),data=new DataTransfer(),box=table.getBoundingClientRect();const at=(type,el)=>el.dispatchEvent(new DragEvent(type,{bubbles:true,cancelable:true,dataTransfer:data,clientX:box.left+20,clientY:box.top+1.8*60*9}));window.dragAt=at;at("dragstart",row);at("dragover",table);window.dragRow=row})()')
+    await until('document.querySelector("[aria-label=予定の時間割]").textContent.includes('+JSON.stringify(firstDue)+')','Drop preview while dragging')
+    await js('(()=>{const table=document.querySelector("[aria-label=予定の時間割]");window.dragAt("drop",table);window.dragAt("dragend",window.dragRow)})()')
     await until(dueAdds+'.length===1','Dropped task moves into the plan')
     assert.deepEqual(await planOn('2030-03-05','[i.title,i.scheduled_start,i.estimated_minutes]'),[[firstDue,'09:00',60]],'Dropped at 9:00')
     await js('window.api.dailyPlanGetByDate("2030-03-05").then(items=>window.api.dailyPlanDelete(items[0].id))')
@@ -553,11 +583,11 @@ async function runElectron() {
     assert.equal(await js('document.querySelector("[data-agenda-item] [data-action=remove]").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",repeat:true,bubbles:true,cancelable:true}))'),false,'Holding Enter does not repeat')
     // 右のパネルを開いて上下の並びに変わっても、時間割は作り直されず、送った位置も残る
     main.setSize(1280, 768)
-    await until('(()=>{const l=document.querySelector(".hakobi-agenda").getBoundingClientRect(),t=document.querySelector("[aria-label=計画の時間割]").getBoundingClientRect();return t.left>l.right})()','Side by side')
+    await until('(()=>{const l=document.querySelector(".hakobi-agenda").getBoundingClientRect(),t=document.querySelector("[aria-label=予定の時間割]").getBoundingClientRect();return t.left>l.right})()','Side by side')
     await delay(400)
-    const scroller = 'document.querySelector("[aria-label=計画の時間割]").parentElement.parentElement'
+    const scroller = 'document.querySelector("[aria-label=予定の時間割]").parentElement.parentElement'
     await js('window.keptTimeline='+scroller+';window.keptTimeline.scrollTop=700;Array.from(document.querySelectorAll("[data-agenda-item] [data-open-task]"))[1].click();void 0')
-    await until('Boolean(document.getElementById("hakobi-side-panel"))&&(()=>{const l=document.querySelector(".hakobi-agenda").getBoundingClientRect(),t=document.querySelector("[aria-label=計画の時間割]").getBoundingClientRect();return t.left<l.right})()','The panel stacks the list and the timeline')
+    await until('Boolean(document.getElementById("hakobi-side-panel"))&&(()=>{const l=document.querySelector(".hakobi-agenda").getBoundingClientRect(),t=document.querySelector("[aria-label=予定の時間割]").getBoundingClientRect();return t.left<l.right})()','The panel stacks the list and the timeline')
     assert.deepEqual(await js('[window.keptTimeline==='+scroller+',window.keptTimeline.scrollTop]'),[true,700],'The timeline stays where it was')
     await js('document.querySelector("#hakobi-side-panel").dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));void 0')
     await until('!document.getElementById("hakobi-side-panel")','Panel closed')
@@ -570,14 +600,14 @@ async function runElectron() {
     await js('window.api.settingsSet("workHours",JSON.stringify({from:"10:00",to:"12:00",breakFrom:"12:00",breakTo:"12:00"})).then(()=>window.dispatchEvent(new Event("workHours")))')
     await until('document.querySelector("main header").textContent.includes("空き 30分")','Work hours changed')
     await js('window.api.settingsSet("workHours","")')
-    assert.equal(await js('Boolean(document.querySelector("[aria-label=計画の時間割]"))'),true)
+    assert.equal(await js('Boolean(document.querySelector("[aria-label=予定の時間割]"))'),true)
     await click('時間割を閉じる')
-    await until('!document.querySelector("[aria-label=計画の時間割]")','Timeline closed')
+    await until('!document.querySelector("[aria-label=予定の時間割]")','Timeline closed')
     await main.loadURL(fixture.origin+'/?view=plan')
     await until('Boolean(document.querySelector("section[aria-label=今日の予定]"))','Plan again')
-    assert.equal(await js('Boolean(document.querySelector("[aria-label=計画の時間割]"))'),false,'Timeline stays closed')
+    assert.equal(await js('Boolean(document.querySelector("[aria-label=予定の時間割]"))'),false,'Timeline stays closed')
     await click('時間割を開く')
-    await until('Boolean(document.querySelector("[aria-label=計画の時間割]"))','Timeline opens again')
+    await until('Boolean(document.querySelector("[aria-label=予定の時間割]"))','Timeline opens again')
     // 月・年表示でも時間軸がガントの幅いっぱいに並ぶ／Ctrl+K から表示を切り替えられる／表示設定は Esc で閉じる
     await main.loadURL(fixture.origin+'/?view=gantt')
     await until('Array.from(document.querySelectorAll("button")).some(b=>b.textContent==="表示設定")','Gantt ready for scale')
@@ -712,7 +742,6 @@ async function runElectron() {
       await until('Boolean(document.querySelector("[role=menu] [role=menuitemcheckbox]"))','Display menu')
       return js('Array.from(document.querySelectorAll("[role=menu] [role=menuitemcheckbox]")).map(e=>e.textContent)')
     }
-    // 右の「今日の予定」はなくした。開いて使っていた人には一度だけ知らせる
     main.setSize(1200, 850)
     await main.loadURL(fixture.origin+'/?view=gantt')
     await until('window.innerWidth<1280&&Boolean(document.querySelector(".hakobi-view-header [aria-label^=担当]"))','Narrow gantt ready')
@@ -720,32 +749,45 @@ async function runElectron() {
     const menuItems = await displayMenu()
     assert.ok(menuItems.some(text => text.includes('タスク一覧')))
     assert.equal(menuItems.some(text => text.includes('今日の予定')),false,'Display menu has only the left panes')
-    const railNotice = 'Array.from(document.querySelectorAll("[data-toast]")).some(t=>t.textContent.includes("右の「今日の予定」はなくなりました"))'
-    await js('(()=>{const k="hakobi-pane-visibility";const v=JSON.parse(localStorage.getItem(k));v.normal.gantt.side=true;localStorage.setItem(k,JSON.stringify(v))})()')
-    await main.loadURL(fixture.origin+'/?view=gantt')
-    await until(railNotice,'People who kept the today panel open are told once')
-    assert.equal(await js('Boolean(document.getElementById("hakobi-side-panel"))'),false,'The today panel is gone')
-    await main.loadURL(fixture.origin+'/?view=gantt')
-    await until('Boolean(document.querySelector(".hakobi-view-header [aria-label^=担当]"))','Gantt ready again')
-    await delay(300)
-    assert.equal(await js(railNotice),false,'The today panel notice is not repeated')
     // 担当は、一覧を閉じていてもガントの見出しで選べ、覚える
     await js('document.querySelector(".hakobi-view-header [aria-label^=担当]").click();void 0')
     await until('Boolean(document.querySelector(".hakobi-head-popover:popover-open"))','Assignee list opens')
     await js('Array.from(document.querySelectorAll(".hakobi-head-popover:popover-open button")).find(b=>b.textContent==="全員").click();void 0')
     await until('!document.querySelector(".hakobi-head-popover:popover-open")','Choosing one name closes the list')
     await until('Object.keys(localStorage).some(key=>key.startsWith("hakobi-list-assignee:")&&localStorage.getItem(key)==="__all__")','Assignee filter remembered')
-    // 以前の版で開いていた人には一度だけ知らせ、「前の表示に戻す」で開き直せる
+    // 以前の版から使っている人には、場所が変わったことを1つの知らせで一度だけ伝える。閉じた一覧は、その案内から開き直せる
     main.setSize(1440, 900)
-    await js('localStorage.removeItem("hakobi-pane-visibility");["show-category-pane","show-task-pane","show-plan-rail"].forEach(key=>localStorage.setItem(key,"true"));void 0')
+    await js('localStorage.removeItem("hakobi-pane-visibility");localStorage.removeItem("hakobi-tabs-notice");["show-category-pane","show-task-pane","show-plan-rail"].forEach(key=>localStorage.setItem(key,"true"));void 0')
     await main.loadURL(fixture.origin+'/?view=kanban')
-    await until(paneNotice,'Existing users are told once')
+    await until(movedNotice,'Existing users are told once')
+    assert.equal(await js('document.querySelectorAll("[data-toast]").length'),1,'One notice for everything that moved')
     assert.equal(await js(taskListOpen),false,'Existing users also start closed')
-    await click('前の表示に戻す')
-    await until(taskListOpen,'Previous panels restored')
+    await click('変わった場所を見る')
+    await until('Boolean(document.getElementById("getting-started-moved"))','Moved places listed')
+    await click('前と同じように開く')
+    await until(taskListOpen+'&&!document.getElementById("getting-started-title")','Previous panels restored')
     await main.loadURL(fixture.origin+'/?view=kanban')
     await until('window.innerWidth<1600&&Boolean(document.querySelector("button[aria-label=未着手にタスクを追加]"))&&'+taskListOpen,'Restored panels remembered')
-    assert.equal(await js(paneNotice),false,'The notice is not repeated')
+    await delay(1500)
+    assert.equal(await js(movedNotice),false,'The notice is not repeated')
+    // しばらくのあいだ、メニューから前のタブの並びに戻せる。起動したときに開く画面は設定で選べる
+    const accountItem = async label => {
+      await js('document.querySelector("[data-toolbar-menu=account]").click();void 0')
+      await until('Boolean(document.querySelector("[role=menu]"))','Account menu')
+      await js('Array.from(document.querySelectorAll("[role=menu] [role^=menuitem]")).find(e=>e.textContent.includes('+JSON.stringify(label)+')).click();void 0')
+    }
+    const tabNames = 'Array.from(document.querySelectorAll("[role=tab]")).map(t=>t.textContent.replace(/[0-9]+$/,"")).join("・")'
+    await accountItem('前のタブの並びに戻す')
+    await until(tabNames+'==="ガント・カンバン・チーム・進捗・報告・計画・ToDo・記録"','Previous tabs')
+    await openTab('ToDo')
+    await until('new URLSearchParams(location.search).get("view")==="todo"&&!document.querySelector(".hakobi-view-switch")','Each screen has its own tab')
+    await accountItem('前のタブの並びに戻す')
+    await until(tabNames+'==="ガント・カンバン・今日・進捗・報告"&&Boolean(document.querySelector(".hakobi-view-switch"))','Merged tabs again')
+    await accountItem('設定')
+    await until('Boolean(document.querySelector("[role=dialog][aria-label=設定]"))','Settings')
+    await js('Array.from(document.querySelectorAll("[role=dialog][aria-label=設定] section")).find(s=>s.querySelector("h3")?.textContent==="起動したときに開く画面").querySelectorAll("button")[1].click();void 0')
+    await main.loadURL(fixture.origin+'/')
+    await until('new URLSearchParams(location.search).get("view")==="plan"&&Boolean(document.querySelector("section[aria-label=今日の予定]"))','The chosen screen opens first')
     console.log('HAKOBI UX checks passed: visible save, Ctrl+Enter, yearly preserved, record error/retry/order, column add failure/retention/single request/retry/focus, radio arrows, narrow plan menu, collapsible unscheduled, inline title error, keyboard plan placement, list roving tab, large-font list width and tab hint, recurring undo cleanup, empty title reason, overlapping block titles, gantt fill/scale event/settings escape, gantt row arrows, app confirm dialog')
     main.destroy(); app.exit(0)
   } catch(error) {

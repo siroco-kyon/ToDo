@@ -42,7 +42,7 @@ interface Props {
   items: SubTask[]
   users: PublicUser[]
   disabled?: boolean
-  /** ToDo タブのように見出しを外に出すときは、見出しと説明を省く */
+  /** 「ToDoリスト」の画面のように見出しを外に出すときは、見出しと説明を省く */
   compact?: boolean
   /** 項目を追加する名前の欄（詳細の画面が、離れた所からここへ移るときに使う） */
   addInputRef?: React.RefObject<HTMLTextAreaElement>
@@ -610,7 +610,7 @@ function ItemRow({ steps, item, todayKey, draggable, disabled, onToggle, onEdit 
 }
 
 /**
- * ほかの画面（右の「今日のToDo」・タスク一覧の展開）で使う、チェックだけできる小さな行。
+ * ほかの画面（計画の「今日のToDo」・タスク一覧の展開）で使う、チェックだけできる小さな行。
  * 名前を押すと、その ToDoリストの詳細を開く。
  */
 export function QuickCheckItem({ steps, item, pending, todayKey, listTitle, showAssignee = false, onToggle, onOpen }: {
