@@ -91,13 +91,10 @@ function noteReplyButtonId(noteId: string): string {
 
 const kindLabel = (note: TimelineItem): string => isTweet(note) ? 'つぶやき' : '進捗ログ'
 
-function compareNewest(a: TimelineItem, b: TimelineItem): number {
-  return b.last_activity_at.localeCompare(a.last_activity_at)
-    || b.created_at.localeCompare(a.created_at)
-    || a.id.localeCompare(b.id)
-}
-
-function sortNotes(notes: TimelineItem[], mode: SortMode): TimelineItem[] {
+function sortNotes(notes: TimelineItem[], mode: SortMode, held?: ReadonlyMap<string, string>): TimelineItem[] {
+  const time = (item: TimelineItem): string => held?.get(item.id) ?? item.last_activity_at
+  const compareNewest = (a: TimelineItem, b: TimelineItem): number =>
+    time(b).localeCompare(time(a)) || b.created_at.localeCompare(a.created_at) || a.id.localeCompare(b.id)
   const sorted = notes.slice()
   // つぶやきはタスクもカテゴリもないので、タスク別・カテゴリ別では最後にまとめる
   const tweetsLast = (a: TimelineItem, b: TimelineItem): number => Number(isTweet(a)) - Number(isTweet(b))
@@ -251,6 +248,9 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
   const [pendingReplies, setPendingReplies] = useState(new Set<string>())
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null)
   const [commentDrafts, setCommentDrafts] = useStoredDrafts(replyStorageKey(userId))
+  // 自分の返信で読んでいる投稿が先頭へ動かないよう、更新・並べ替えまでは返信前の時刻で並べる
+  const [replyOrder, setReplyOrder] = useState<ReadonlyMap<string, string>>(() => new Map())
+  useEffect(() => { setReplyOrder(new Map()) }, [sortMode, selectedAuthorId, range.from, range.to, timelineFilter, userId])
   const [commentingOnNoteId, setCommentingOnNoteId] = useState<string | null>(null)
   const [replyingToCommentId, setReplyingToCommentId] = useState<string | null>(null)
   const [editingCommentId, setEditingCommentId] = useState<string | null>(null)
@@ -489,20 +489,29 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
     const body = (commentDrafts[key] ?? '').trim()
     if (!body || pendingRepliesRef.current.has(key)) return
 
+    const editor = document.getElementById('reply-editor-' + key)
+    editor?.querySelector('textarea')?.focus({ preventScroll: true })
+    setReplyOrder((order) => order.has(note.id) ? order : new Map(order).set(note.id, note.last_activity_at))
     pendingRepliesRef.current.add(key)
     setPendingReplies(new Set(pendingRepliesRef.current))
     try {
       const updated = await timelineApi.reply(note, body, parentCommentId)
       setNotes((previous) => patchNote(previous, updated))
       setCommentDrafts((previous) => changeReplyDraft(previous, key, '', commentDrafts[key]))
-      if (parentCommentId) setReplyingToCommentId(null)
-      else setCommentingOnNoteId(null)
-      // 新しい順では返信した投稿が先頭へ移るので、見失わないようにその投稿へ移る。
-      // フォーカスもその投稿の「返信」へ戻す（入力欄が消えて、ページの先頭へ飛ばないように）
-      setFocusedNoteId(note.id)
+      // 送信を待つ間にほかの欄へ移っていたら、入力先を変えない
+      if (editor?.contains(document.activeElement)) {
+        const target = parentCommentId ? 'reply-to-' + parentCommentId : noteReplyButtonId(note.id)
+        document.getElementById(target)?.focus({ preventScroll: true })
+      }
+      if (parentCommentId) setReplyingToCommentId((id) => id === parentCommentId ? null : id)
+      else setCommentingOnNoteId((id) => id === note.id ? null : id)
       onShowToast('返信を送信しました')
-      window.setTimeout(() => document.getElementById(noteReplyButtonId(note.id))?.focus({ preventScroll: true }), 0)
     } catch (error) {
+      if (!replyOrder.has(note.id)) setReplyOrder((order) => {
+        const next = new Map(order)
+        next.delete(note.id)
+        return next
+      })
       onShowToast(error instanceof Error ? error.message : '返信を追加できませんでした', 'error')
     } finally {
       pendingRepliesRef.current.delete(key)
@@ -539,9 +548,9 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
         isInRange(getDateKeyFromIso(note.last_activity_at), range) &&
         (note.todo_id === null || !hiddenTodoIds.has(note.todo_id)) && (!selectedAuthorId || note.user_id === selectedAuthorId)
       ),
-      sortMode
+      sortMode, replyOrder
     ),
-    [notes, hiddenTodoIds, selectedAuthorId, sortMode, range]
+    [notes, hiddenTodoIds, selectedAuthorId, sortMode, range, replyOrder]
   )
   const totalComments = visibleNotes.reduce((sum, note) => sum + countComments(note.comments ?? []), 0)
 
@@ -578,7 +587,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
   const shownNotes = visibleNotes.filter((note) => matchesTimelineFilter(note, effectiveFilter))
   // 並び順に合わせた区切りの見出し（時間順なら日付、それ以外はタスク・カテゴリ・投稿者）
   const groupHeadingOf = (note: TimelineItem): string => {
-    if (sortMode === 'newest' || sortMode === 'oldest') return dayHeading(getDateKeyFromIso(note.last_activity_at))
+    if (sortMode === 'newest' || sortMode === 'oldest') return dayHeading(getDateKeyFromIso(replyOrder.get(note.id) ?? note.last_activity_at))
     if (sortMode === 'todo') return note.todo_title ?? 'つぶやき'
     if (sortMode === 'category') return isTweet(note) ? 'つぶやき' : note.category_name ?? '未分類'
     return getAuthorName(note.author_name)
@@ -601,18 +610,23 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
       : 'この投稿に返信を書く'
 
     return (
-      <div style={composerRowStyle(parentComment ? 1 : 0)}>
+      <div id={'reply-editor-' + key} style={composerRowStyle(parentComment ? 1 : 0)}>
         <Avatar name={currentAuthorName} color={currentAuthorColor} size={30} />
         <div style={{ flex: 1, minWidth: 0 }}>
           <MentionTextarea
             value={value}
-            disabled={sending}
+            readOnly={sending}
             onValueChange={(next) => setCommentDrafts((previous) => changeReplyDraft(previous, key, next))}
             users={mentionCandidates}
             onKeyDown={(event) => {
               if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
                 event.preventDefault()
                 void handleCreateComment(note, parentComment?.id ?? null)
+              } else if (event.key === 'Escape') {
+                event.preventDefault()
+                event.stopPropagation()
+                onCancel?.()
+                document.getElementById(parentComment ? 'reply-to-' + parentComment.id : noteReplyButtonId(note.id))?.focus({ preventScroll: true })
               }
             }}
             placeholder={placeholder}
@@ -680,7 +694,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
           {!editingThisComment && (
             <div style={commentActionRowStyle}>
               <ReactionBar reactions={comment.reactions} onToggle={(emoji) => void handleToggleReaction(note, comment.id, emoji)} />
-              <button onClick={() => setReplyingToCommentId(comment.id)} aria-label={`${authorName}さんの返信に返信する`} style={inlineActionStyle}>返信</button>
+              <button id={'reply-to-' + comment.id} onClick={() => setReplyingToCommentId(comment.id)} aria-label={`${authorName}さんの返信に返信する`} style={inlineActionStyle}>返信</button>
               {replies.length > 0 && <span style={actionMetaStyle}>返信 {countComments(replies)}件</span>}
               {canModifyComment(comment) && (
                 <>
@@ -704,7 +718,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
 
   return (
     <div style={{ height: '100%', overflow: 'hidden', display: 'flex', flexDirection: 'column', background: 'var(--slate-900)' }}>
-      <ViewHeader name="進捗" end={<button type="button" className="hakobi-head-button" onClick={() => void load()}>更新</button>}>
+      <ViewHeader name="進捗" end={<button type="button" className="hakobi-head-button" onClick={() => { setReplyOrder(new Map()); void load() }}>更新</button>}>
         {users.length > 0 && (
           <AssigneeFilterPicker
             caption="投稿者"

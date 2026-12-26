@@ -3,6 +3,10 @@ import type { Todo } from '../types'
 import { formatShortDate } from './dueDate'
 
 export function taskOptionLabel(todo: Pick<Todo, 'title' | 'due_date' | 'status'>): string {
+  return `${todo.title}（${taskScheduleLabel(todo)}）`
+}
+
+export function taskScheduleLabel(todo: Pick<Todo, 'due_date' | 'status'>): string {
   const due = todo.due_date ? `期限 ${formatShortDate(todo.due_date)}` : '期限なし'
-  return todo.status === 'done' ? `${todo.title}（完了・${due}）` : `${todo.title}（${due}）`
+  return todo.status === 'done' ? `完了・${due}` : due
 }

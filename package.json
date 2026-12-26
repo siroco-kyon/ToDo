@@ -6,7 +6,7 @@
   "author": "",
   "private": true,
   "scripts": {
-    "test:ux": "node tests/pane-visibility.cjs && node tests/list-filters.cjs && node tests/typed-date.cjs && node tests/view-tabs.cjs && node tests/task-sequence.cjs && node tests/plan-agenda.cjs && node tests/ux-usability-electron.cjs",
+    "test:ux": "node tests/pane-visibility.cjs && node tests/list-filters.cjs && node tests/typed-date.cjs && node tests/view-tabs.cjs && node tests/task-sequence.cjs && node tests/task-editor-storage.cjs && node tests/plan-agenda.cjs && node tests/ux-usability-electron.cjs",
     "test:installer": "node tests/hakobi-installer.cjs",
     "test:gantt-scroll": "node tests/gantt-scroll-regressions.cjs",
     "test:flow": "npm --prefix server run test:flow",
