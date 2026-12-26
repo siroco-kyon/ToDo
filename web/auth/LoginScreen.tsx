@@ -115,13 +115,13 @@ const styles: Record<string, React.CSSProperties> = {
   },
   brand: { display: 'flex', alignItems: 'center', gap: 12, marginBottom: 4 },
   logo: { display: 'flex', alignItems: 'center', justifyContent: 'center' },
-  title: { fontSize: '1.25rem', fontWeight: 750, letterSpacing: '0.12em', color: 'var(--slate-100)' },
-  subtitle: { fontSize: '0.82rem', color: 'var(--slate-400)', marginTop: 2 },
+  title: { fontSize: 'var(--font-heading)', fontWeight: 750, letterSpacing: '0.12em', color: 'var(--slate-100)' },
+  subtitle: { fontSize: 'var(--font-note)', color: 'var(--slate-400)', marginTop: 2 },
   label: {
     display: 'flex',
     flexDirection: 'column',
     gap: 6,
-    fontSize: '0.8rem',
+    fontSize: 'var(--font-note)',
     color: 'var(--slate-300)',
     fontWeight: 600
   },
@@ -131,7 +131,7 @@ const styles: Record<string, React.CSSProperties> = {
     border: '1px solid var(--slate-700)',
     background: 'var(--slate-900)',
     color: 'var(--slate-200)',
-    fontSize: '0.95rem',
+    fontSize: 'var(--font-title)',
     outline: 'none'
   },
   error: {
@@ -140,7 +140,7 @@ const styles: Record<string, React.CSSProperties> = {
     border: '1px solid var(--red-900)',
     background: 'var(--red-950)',
     color: 'var(--red-200)',
-    fontSize: '0.82rem'
+    fontSize: 'var(--font-note)'
   },
   button: {
     marginTop: 4,
@@ -149,10 +149,10 @@ const styles: Record<string, React.CSSProperties> = {
     border: 'none',
     background: 'var(--teal-400)',
     color: 'var(--slate-900)',
-    fontSize: '0.95rem',
+    fontSize: 'var(--font-title)',
     fontWeight: 700,
     cursor: 'pointer'
   },
-  hint: { fontSize: '0.74rem', color: 'var(--text-subtle)', lineHeight: 1.6, marginTop: 4 },
-  link: { fontSize: '0.78rem', color: 'var(--teal-300)', alignSelf: 'flex-start' }
+  hint: { fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', lineHeight: 1.6, marginTop: 4 },
+  link: { fontSize: 'var(--font-caption)', color: 'var(--teal-300)', alignSelf: 'flex-start' }
 }

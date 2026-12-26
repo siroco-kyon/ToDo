@@ -22,14 +22,18 @@ app.whenReady().then(async()=>{
   results.images=await js(`[...document.images].filter(x=>x.getAttribute('src')).every(x=>x.complete&&x.naturalWidth>0)`)
   results.links=await js(`[...document.querySelectorAll('a[href^="#"]')].every(a=>document.getElementById(a.getAttribute('href').slice(1)))`)
   await shot('desktop-hero')
+  results.guideDate=await js(`document.querySelector('.top small').textContent.includes('2026.12.26')`)
   results.desktopNoOverflow=await js('document.documentElement.scrollWidth<=innerWidth')
   for(const id of ['features','solo','move','team','setup','desktop-build','server-build','care','trouble','check']){
-    await js(`document.documentElement.style.scrollBehavior='auto';document.getElementById('${id}').scrollIntoView()`)
+    await js(`document.documentElement.style.scrollBehavior='auto';document.getElementById('${id}').scrollIntoView({behavior:'instant'})`)
     await shot('desktop-'+id)
   }
+  results.featureVisible=await js(`(()=>{const el=document.getElementById('features');el.scrollIntoView({behavior:'instant'});return el.getBoundingClientRect().top<innerHeight/2})()`)
   results.routes=await js(`(()=>{document.querySelector('[data-route="host"]').click();return document.getElementById('route-next').getAttribute('href')==='#setup'})()`)
   results.featureTour=await js(`document.querySelectorAll('#features .feature-card').length===8`)
   results.screenshotCount=await js(`document.querySelectorAll('figure img').length`)
+  results.allScreens=results.screenshotCount===13 && await js(`[...document.querySelectorAll('figure img')].every(img=>img.src.startsWith('data:image/png;base64,')&&img.alt.trim()&&img.naturalWidth>0)`)
+  results.tabGuide=await js(`['ガント','カンバン','今日','進捗','報告','ToDoリスト','作業時間','メンバー'].every(label=>document.getElementById('features').innerText.includes(label))`)
   results.cases=await js(`(()=>{document.querySelector('[data-case="discussion"]').click();return !document.querySelector('[data-panel="discussion"]').hidden&&document.querySelector('[data-panel="team"]').hidden})()`)
   results.zoom=await js(`(()=>{document.querySelector('[data-zoom]').click();const open=document.getElementById('zoom').open;document.getElementById('zoom-close').click();return open&&!document.getElementById('zoom').open})()`)
   results.commands=await js(String.raw`(()=>{const d=document.getElementById('workdir'),i=document.getElementById('serverip');d.value='D:\\Team Work\\HAKOBI';i.value='10.0.0.25';d.dispatchEvent(new Event('input'));i.dispatchEvent(new Event('input'));return document.getElementById('cmd-server').textContent.includes("Set-Location -LiteralPath 'D:\\Team Work\\HAKOBI'")&&document.querySelector('.generated-url').textContent==='http://10.0.0.25:4577'})()`)
@@ -41,7 +45,7 @@ app.whenReady().then(async()=>{
   await js('document.getElementById("reset").click()')
   win.setContentSize(1024,900);await js('scrollTo(0,0)');await shot('compact-hero')
   results.compactPcNoOverflow=await js('document.documentElement.scrollWidth<=innerWidth')
-  for(const id of ['move','team','settings-helper','server-build']){await js(`document.getElementById('${id}').scrollIntoView()`);await shot('compact-'+id)}
+  for(const id of ['move','team','settings-helper','server-build']){await js(`document.getElementById('${id}').scrollIntoView({behavior:'instant'})`);await shot('compact-'+id)}
   win.setContentSize(1280,900);win.webContents.setZoomFactor(1.25)
   await js("document.getElementById('settings-helper').scrollIntoView()")
   await shot('pc-zoom-125')

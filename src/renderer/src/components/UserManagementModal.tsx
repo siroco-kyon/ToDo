@@ -1,3 +1,4 @@
+import { LineIcon } from './LineIcon'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { DesktopDownloadStats } from './DesktopDownloadStats'
 import { useDialogFocus } from '../hooks/useDialogFocus'
@@ -208,14 +209,14 @@ export function UserManagementModal({ currentUserId, onClose, onShowToast, onCha
       onClick={(e) => e.target === e.currentTarget && !actionPending.current && onClose()}
     >
       <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="ユーザー管理" style={{
-        background: 'var(--slate-800)', borderRadius: 14, padding: 28, width: 600,
+        background: 'var(--slate-800)', borderRadius: 14, padding: 24, width: 'min(40rem, 94vw)',
         maxHeight: '88vh', overflowY: 'auto',
         boxShadow: '0 24px 64px rgba(0,0,0,0.6)', border: '1px solid var(--slate-700)',
         display: 'flex', flexDirection: 'column', gap: 24
       }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <h2 style={{ fontSize: '1.1rem', color: 'var(--slate-200)', margin: 0 }}>👤 ユーザー管理</h2>
-          <button onClick={onClose} style={closeBtnStyle}>×</button>
+          <h2 style={{ fontSize: 'var(--font-title)', color: 'var(--slate-200)', margin: 0 }}>ユーザー管理</h2>
+          <button onClick={onClose} aria-label="閉じる" title="閉じる（Esc）" style={closeBtnStyle}><LineIcon name="close" /></button>
         </div>
 
         <DesktopDownloadStats />
@@ -224,7 +225,7 @@ export function UserManagementModal({ currentUserId, onClose, onShowToast, onCha
         <section>
           <h3 style={sectionHead}>メンバー（{users.length}人）</h3>
           {loading ? (
-            <div style={{ color: 'var(--text-subtle)', fontSize: '0.84rem', padding: '12px 0' }}>読み込み中…</div>
+            <div style={{ color: 'var(--text-subtle)', fontSize: 'var(--font-note)', padding: '12px 0' }}>読み込み中…</div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 10 }}>
               {users.map((user) => {
@@ -235,7 +236,7 @@ export function UserManagementModal({ currentUserId, onClose, onShowToast, onCha
                 const rowBusy = busyId !== null
                 return (
                   <div key={user.id} style={{
-                    border: `1px solid ${isEditing ? 'var(--indigo-500)' : 'var(--slate-700)'}`,
+                    border: `1px solid ${isEditing || isPwd ? 'var(--indigo-500)' : 'transparent'}`,
                     borderRadius: 10, background: 'var(--slate-900)', padding: '10px 12px',
                     opacity: inactive && !isEditing ? 0.6 : 1
                   }}>
@@ -243,14 +244,14 @@ export function UserManagementModal({ currentUserId, onClose, onShowToast, onCha
                       <span style={{ width: 12, height: 12, borderRadius: '50%', background: user.color, flexShrink: 0 }} />
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                          <span style={{ fontSize: '0.9rem', color: 'var(--slate-200)', fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          <span style={{ fontSize: 'var(--font-control)', color: 'var(--slate-200)', fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                             {user.display_name}
                           </span>
                           <span style={roleBadge(user.role)}>{roleLabel(user.role)}</span>
                           {isSelf && <span style={selfBadge}>自分</span>}
                           {inactive && <span style={inactiveBadge}>無効</span>}
                         </div>
-                        <div style={{ fontSize: '0.72rem', color: 'var(--text-subtle)', marginTop: 2 }}>@{user.username}</div>
+                        <div style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', marginTop: 2 }}>@{user.username}</div>
                       </div>
                       {!isEditing && (
                         <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
@@ -401,55 +402,55 @@ function ColorSwatches({ value, onChange }: { value: string; onChange: (color: s
 }
 
 const sectionHead: React.CSSProperties = {
-  fontSize: '0.72rem', color: 'var(--text-subtle)', textTransform: 'uppercase',
-  letterSpacing: '0.08em', fontWeight: 'bold', margin: 0
+  fontSize: 'var(--font-control)', color: 'var(--slate-200)',
+  fontWeight: 700, margin: 0
 }
 
 const fieldLabel: React.CSSProperties = {
-  fontSize: '0.74rem', color: 'var(--slate-400)', display: 'block', marginBottom: 4
+  fontSize: 'var(--font-caption)', color: 'var(--slate-400)', display: 'block', marginBottom: 4
 }
 
 const inputStyle: React.CSSProperties = {
   width: '100%', boxSizing: 'border-box', padding: '7px 10px',
   background: 'var(--slate-900)', border: '1px solid var(--slate-700)', borderRadius: 7,
-  color: 'var(--slate-200)', fontSize: '0.85rem', outline: 'none'
+  color: 'var(--slate-200)', fontSize: 'var(--font-control)', outline: 'none'
 }
 
 const closeBtnStyle: React.CSSProperties = {
   background: 'none', border: 'none', color: 'var(--text-subtle)',
-  cursor: 'pointer', fontSize: '1.2rem', padding: '2px 6px'
+  cursor: 'pointer', padding: 8
 }
 
 const primaryBtn: React.CSSProperties = {
   padding: '7px 16px', background: 'var(--indigo-500)', border: 'none',
-  borderRadius: 7, color: 'var(--on-fill-white)', cursor: 'pointer', fontSize: '0.85rem', fontWeight: 'bold', whiteSpace: 'nowrap'
+  borderRadius: 7, color: 'var(--on-fill-white)', cursor: 'pointer', fontSize: 'var(--font-control)', fontWeight: 'bold', whiteSpace: 'nowrap'
 }
 
 const secondaryBtn: React.CSSProperties = {
   padding: '7px 14px', background: 'var(--slate-700)', border: 'none',
-  borderRadius: 7, color: 'var(--slate-300)', cursor: 'pointer', fontSize: '0.85rem', whiteSpace: 'nowrap'
+  borderRadius: 7, color: 'var(--slate-300)', cursor: 'pointer', fontSize: 'var(--font-control)', whiteSpace: 'nowrap'
 }
 
 const ghostBtn: React.CSSProperties = {
   padding: '5px 10px', background: 'transparent', border: '1px solid var(--slate-700)',
-  borderRadius: 6, color: 'var(--slate-400)', cursor: 'pointer', fontSize: '0.76rem', whiteSpace: 'nowrap'
+  borderRadius: 6, color: 'var(--slate-400)', cursor: 'pointer', fontSize: 'var(--font-caption)', whiteSpace: 'nowrap'
 }
 
 function roleBadge(role: UserRole): React.CSSProperties {
   const admin = role === 'admin'
   return {
-    fontSize: '0.64rem', fontWeight: 700, padding: '1px 7px', borderRadius: 99,
+    fontSize: 'var(--font-caption)', fontWeight: 700, padding: '1px 7px', borderRadius: 99,
     background: admin ? 'color-mix(in srgb, var(--violet-600) 18.8%, transparent)' : 'color-mix(in srgb, var(--slate-700) 25.1%, transparent)', color: admin ? 'var(--violet-300)' : 'var(--slate-400)'
   }
 }
 
 const selfBadge: React.CSSProperties = {
-  fontSize: '0.64rem', fontWeight: 700, padding: '1px 7px', borderRadius: 99,
+  fontSize: 'var(--font-caption)', fontWeight: 700, padding: '1px 7px', borderRadius: 99,
   background: 'color-mix(in srgb, var(--blue-700) 18.8%, transparent)', color: 'var(--blue-300)'
 }
 
 const inactiveBadge: React.CSSProperties = {
-  fontSize: '0.64rem', fontWeight: 700, padding: '1px 7px', borderRadius: 99,
+  fontSize: 'var(--font-caption)', fontWeight: 700, padding: '1px 7px', borderRadius: 99,
   background: 'color-mix(in srgb, var(--red-900) 25.1%, transparent)', color: 'var(--red-300)'
 }
 
@@ -468,8 +469,8 @@ function DeleteMemberConfirmation({ preview, busy, onCancel, onDelete }: {
     <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1100 }}>
       <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="delete-member-heading" style={{ background: 'var(--slate-800)', border: '1px solid var(--red-500)', borderRadius: 14, padding: 28, width: 480, maxWidth: '90vw', maxHeight: '88vh', overflowY: 'auto', color: 'var(--slate-200)', lineHeight: 1.6 }}>
         <h2 id="delete-member-heading" style={{ margin: '0 0 14px' }}>メンバーの削除を確認</h2>
-        <div style={{ fontSize: '1.2rem', fontWeight: 700, overflowWrap: 'anywhere' }}>{user.display_name}</div>
-        <div style={{ color: 'var(--slate-300)', fontSize: '1rem', marginTop: 6, overflowWrap: 'anywhere' }}>ログインID: {user.username}</div>
+        <div style={{ fontSize: 'var(--font-heading)', fontWeight: 700, overflowWrap: 'anywhere' }}>{user.display_name}</div>
+        <div style={{ color: 'var(--slate-300)', fontSize: 'var(--font-title)', marginTop: 6, overflowWrap: 'anywhere' }}>ログインID: {user.username}</div>
         <p style={{ margin: '14px 0' }}>担当タスク {preview.taskCount}件・サブタスク {preview.subtaskCount}件を未割り当てにします。共同担当のタスク {preview.coAssignedTaskCount}件からも外します。</p>
         {Boolean(preview.personalTaskCount) && <p>自分だけのタスク {preview.personalTaskCount}件は、管理者だけが閲覧できます。</p>}
         <p style={{ margin: '14px 0' }}>削除後はログインできなくなり、接続中のセッションを終了します。計測中の作業は停止してログを保存します。</p>

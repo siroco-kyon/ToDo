@@ -189,7 +189,7 @@ export function ProgressSlider({
         </div>
       </div>
       {showValue && (
-        <span style={{ fontSize: height >= 8 ? '0.86rem' : '0.72rem', color: dragging ? 'var(--blue-300)' : 'var(--slate-100)', fontWeight: 800, minWidth: valueMinWidth, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+        <span style={{ fontSize: height >= 8 ? 'var(--font-control)' : 'var(--font-caption)', color: dragging ? 'var(--blue-300)' : 'var(--slate-100)', fontWeight: 800, minWidth: valueMinWidth, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
           {shown}%
         </span>
       )}

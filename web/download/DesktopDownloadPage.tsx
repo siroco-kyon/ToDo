@@ -181,16 +181,16 @@ const styles: Record<string, React.CSSProperties> = {
     boxSizing: 'border-box'
   },
   brand: { display: 'flex', alignItems: 'center', gap: 12, marginBottom: 4 },
-  title: { fontSize: '1.15rem', fontWeight: 750, color: '#f1f5f9', letterSpacing: '0.04em' },
-  subtitle: { fontSize: '0.82rem', color: '#94a3b8', marginTop: 4, lineHeight: 1.5 },
-  message: { fontSize: '0.9rem', color: '#cbd5e1', lineHeight: 1.7 },
+  title: { fontSize: 'var(--font-heading)', fontWeight: 750, color: '#f1f5f9', letterSpacing: '0.04em' },
+  subtitle: { fontSize: 'var(--font-note)', color: '#94a3b8', marginTop: 4, lineHeight: 1.5 },
+  message: { fontSize: 'var(--font-control)', color: '#cbd5e1', lineHeight: 1.7 },
   adminNote: {
     padding: '10px 12px',
     borderRadius: 10,
     border: '1px solid #78350f',
     background: '#1c1408',
     color: '#fcd34d',
-    fontSize: '0.8rem',
+    fontSize: 'var(--font-note)',
     lineHeight: 1.6,
     overflowWrap: 'anywhere'
   },
@@ -200,7 +200,7 @@ const styles: Record<string, React.CSSProperties> = {
     border: '1px solid #7f1d1d',
     background: '#450a0a',
     color: '#fecaca',
-    fontSize: '0.85rem'
+    fontSize: 'var(--font-control)'
   },
   facts: {
     display: 'grid',
@@ -208,7 +208,7 @@ const styles: Record<string, React.CSSProperties> = {
     columnGap: 16,
     rowGap: 10,
     margin: 0,
-    fontSize: '0.85rem'
+    fontSize: 'var(--font-control)'
   },
   term: { color: '#94a3b8', fontWeight: 600 },
   value: { margin: 0, color: '#e2e8f0', minWidth: 0 },
@@ -220,18 +220,18 @@ const styles: Record<string, React.CSSProperties> = {
     background: '#0f172a',
     color: '#cbd5e1',
     fontFamily: 'Consolas, Menlo, Monaco, monospace',
-    fontSize: '0.78rem',
+    fontSize: 'var(--font-caption)',
     userSelect: 'all',
     wordBreak: 'break-all'
   },
-  note: { fontSize: '0.74rem', color: '#64748b', marginTop: 4, lineHeight: 1.5 },
+  note: { fontSize: 'var(--font-caption)', color: '#64748b', marginTop: 4, lineHeight: 1.5 },
   button: {
     display: 'block',
     padding: '11px 12px',
     borderRadius: 10,
     background: '#2dd4bf',
     color: '#0f172a',
-    fontSize: '0.95rem',
+    fontSize: 'var(--font-title)',
     fontWeight: 700,
     textAlign: 'center',
     textDecoration: 'none'
@@ -242,12 +242,12 @@ const styles: Record<string, React.CSSProperties> = {
     border: '1px solid #334155',
     background: '#1e293b',
     color: '#e2e8f0',
-    fontSize: '0.9rem',
+    fontSize: 'var(--font-control)',
     cursor: 'pointer',
     alignSelf: 'flex-start'
   },
-  heading: { fontSize: '0.9rem', color: '#e2e8f0', fontWeight: 700, marginBottom: 8 },
+  heading: { fontSize: 'var(--font-control)', color: '#e2e8f0', fontWeight: 700, marginBottom: 8 },
   steps: { paddingLeft: '1.4em', display: 'flex', flexDirection: 'column', gap: 8 },
-  step: { fontSize: '0.82rem', color: '#cbd5e1', lineHeight: 1.7 },
-  link: { fontSize: '0.8rem', color: '#5eead4', marginTop: 4 }
+  step: { fontSize: 'var(--font-note)', color: '#cbd5e1', lineHeight: 1.7 },
+  link: { fontSize: 'var(--font-note)', color: '#5eead4', marginTop: 4 }
 }

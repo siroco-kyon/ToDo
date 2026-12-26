@@ -25,7 +25,7 @@
 }
 .hakobi-flow header {
   margin: 0 0 12px;
-  font-size: 1rem;
+  font-size: var(--font-title);
 }
 .hakobi-flow :is(button, input:not([type='checkbox']), select, textarea),
 .flow-chip {

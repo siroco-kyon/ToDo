@@ -268,7 +268,7 @@ function DeadlineRow({ item, accent, label, onSelectTodo }: { item: TeamDeadline
         {item.category_name && <span style={{ color: dataInk(item.category_color ?? 'var(--indigo-300)') }}>{item.category_name}</span>}
         <span>{item.progress}%</span>
         <span style={{ marginLeft: 'auto' }}>
-          <AssigneeChip name={item.assignee_name} color={item.assignee_color} fontSize={0.68} />
+          <AssigneeChip name={item.assignee_name} color={item.assignee_color} />
         </span>
       </div>
     </div>

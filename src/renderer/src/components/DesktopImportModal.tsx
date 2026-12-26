@@ -68,11 +68,11 @@ export function DesktopImportModal({ users, onClose, onShowToast }: Props): Reac
         display: 'flex', flexDirection: 'column', gap: 18
       }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <h2 style={{ fontSize: '1.1rem', color: 'var(--slate-200)', margin: 0 }}>💾 デスクトップDBの取り込み</h2>
-          <button onClick={onClose} style={{ background: 'none', border: 'none', color: 'var(--text-subtle)', cursor: 'pointer', fontSize: '1.2rem', padding: '2px 6px' }}>×</button>
+          <h2 style={{ fontSize: 'var(--font-title)', color: 'var(--slate-200)', margin: 0 }}>💾 デスクトップDBの取り込み</h2>
+          <button onClick={onClose} style={{ background: 'none', border: 'none', color: 'var(--text-subtle)', cursor: 'pointer', fontSize: 'var(--font-heading)', padding: '2px 6px' }}>×</button>
         </div>
 
-        <div style={{ fontSize: '0.8rem', color: 'var(--slate-400)', lineHeight: 1.6 }}>
+        <div style={{ fontSize: 'var(--font-note)', color: 'var(--slate-400)', lineHeight: 1.6 }}>
           デスクトップ版（1人用）の <code style={{ color: 'var(--slate-300)' }}>todo.db</code> を、担当者を指定してこのサーバーに取り込みます。
           同じファイルを再度取り込んでも二重登録はされません。まず「ドライラン」で件数を確認してから実行するのがおすすめです。
           進捗・返信・リアクション・変更履歴の投稿者も、指定したメンバーとして引き継ぎます。
@@ -86,7 +86,7 @@ export function DesktopImportModal({ users, onClose, onShowToast }: Props): Reac
             onChange={(event) => { setFile(event.target.files?.[0] ?? null); setResult(null) }}
             style={{ ...inputStyle, padding: 8 }}
           />
-          {file && <div style={{ marginTop: 4, fontSize: '0.74rem', color: 'var(--text-subtle)' }}>{file.name}（{Math.max(1, Math.round(file.size / 1024))} KB）</div>}
+          {file && <div style={{ marginTop: 4, fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>{file.name}（{Math.max(1, Math.round(file.size / 1024))} KB）</div>}
         </div>
 
         <div>
@@ -110,10 +110,10 @@ export function DesktopImportModal({ users, onClose, onShowToast }: Props): Reac
 
         {result && (
           <div style={{ background: 'var(--slate-900)', borderRadius: 10, padding: 14, border: '1px solid var(--slate-700)' }}>
-            <div style={{ fontSize: '0.82rem', fontWeight: 700, color: result.dryRun ? 'var(--amber-400)' : 'var(--green-400)', marginBottom: 8 }}>
+            <div style={{ fontSize: 'var(--font-note)', fontWeight: 700, color: result.dryRun ? 'var(--amber-400)' : 'var(--green-400)', marginBottom: 8 }}>
               {result.dryRun ? 'ドライラン結果（未保存）' : '取り込み完了'}
             </div>
-            <table style={{ fontSize: '0.8rem', color: 'var(--slate-300)', borderCollapse: 'collapse' }}>
+            <table style={{ fontSize: 'var(--font-note)', color: 'var(--slate-300)', borderCollapse: 'collapse' }}>
               <tbody>
                 <ResultRow label="カテゴリ" value={result.categories} note="（新規追加分のみ）" />
                 <ResultRow label="タスク" value={result.todos} />
@@ -130,12 +130,12 @@ export function DesktopImportModal({ users, onClose, onShowToast }: Props): Reac
               </tbody>
             </table>
             {!!result.categoryConflicts?.length && (
-              <p role="alert" style={{ margin: '10px 0 0', fontSize: '0.76rem', color: 'var(--amber-400)' }}>
+              <p role="alert" style={{ margin: '10px 0 0', fontSize: 'var(--font-caption)', color: 'var(--amber-400)' }}>
                 次の同名カテゴリは集計除外の設定が異なるため、サーバー側の設定を維持します：{result.categoryConflicts.join('、')}
               </p>
             )}
             {result.dryRun && (
-              <div style={{ marginTop: 8, fontSize: '0.76rem', color: 'var(--slate-400)' }}>
+              <div style={{ marginTop: 8, fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>
                 問題なければ「取り込みを実行」を押してください。
               </div>
             )}
@@ -151,23 +151,23 @@ function ResultRow({ label, value, note }: { label: string; value: number; note?
     <tr>
       <td style={{ padding: '2px 16px 2px 0', color: 'var(--slate-400)' }}>{label}</td>
       <td style={{ padding: '2px 0', textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{value} 件</td>
-      <td style={{ padding: '2px 0 2px 8px', color: 'var(--text-subtle)', fontSize: '0.72rem' }}>{note ?? ''}</td>
+      <td style={{ padding: '2px 0 2px 8px', color: 'var(--text-subtle)', fontSize: 'var(--font-caption)' }}>{note ?? ''}</td>
     </tr>
   )
 }
 
 const labelStyle: React.CSSProperties = {
-  display: 'block', fontSize: '0.74rem', color: 'var(--slate-400)', marginBottom: 6
+  display: 'block', fontSize: 'var(--font-caption)', color: 'var(--slate-400)', marginBottom: 6
 }
 
 const inputStyle: React.CSSProperties = {
   width: '100%', padding: '8px 10px', background: 'var(--slate-900)', border: '1px solid var(--slate-700)',
-  borderRadius: 7, color: 'var(--slate-200)', fontSize: '0.85rem', outline: 'none', boxSizing: 'border-box'
+  borderRadius: 7, color: 'var(--slate-200)', fontSize: 'var(--font-control)', outline: 'none', boxSizing: 'border-box'
 }
 
 function btn(background: string, color: string): React.CSSProperties {
   return {
     padding: '8px 16px', background, border: 'none', borderRadius: 8,
-    color, cursor: 'pointer', fontSize: '0.84rem', fontWeight: 'bold', whiteSpace: 'nowrap'
+    color, cursor: 'pointer', fontSize: 'var(--font-note)', fontWeight: 'bold', whiteSpace: 'nowrap'
   }
 }

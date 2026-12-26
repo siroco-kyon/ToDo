@@ -73,7 +73,7 @@ function helperButtonStyle(disabled: boolean): React.CSSProperties {
     background: 'transparent',
     color: disabled ? 'var(--slate-500)' : 'var(--slate-300)',
     cursor: disabled ? 'default' : 'pointer',
-    fontSize: '0.75rem',
+    fontSize: 'var(--font-caption)',
     fontWeight: 600,
     whiteSpace: 'nowrap'
   }

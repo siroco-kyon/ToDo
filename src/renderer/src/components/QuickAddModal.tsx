@@ -40,14 +40,14 @@ const selectStyle: React.CSSProperties = {
   border: '1px solid var(--slate-700)',
   borderRadius: 8,
   color: 'var(--slate-200)',
-  fontSize: '0.9rem',
+  fontSize: 'var(--font-control)',
   boxSizing: 'border-box'
 }
 
 const labelStyle: React.CSSProperties = {
   display: 'block',
   marginBottom: 4,
-  fontSize: '0.75rem',
+  fontSize: 'var(--font-caption)',
   color: 'var(--slate-400)'
 }
 
@@ -420,7 +420,7 @@ export function QuickAddModal({
           border: '1px solid var(--slate-700)'
         }}
       >
-        <h2 id="quick-add-title" style={{ margin: '0 0 14px', fontSize: '1.08rem', color: 'var(--slate-200)' }}>
+        <h2 id="quick-add-title" style={{ margin: '0 0 14px', fontSize: 'var(--font-title)', color: 'var(--slate-200)' }}>
           {mail ? 'メールや選択文から1件追加' : appending ? 'ToDoリストに追加' : 'タスクを追加'}
         </h2>
 
@@ -521,7 +521,7 @@ export function QuickAddModal({
               aria-invalid={titleMissing || undefined}
               aria-describedby={[titleMissing ? 'quick-add-title-error' : '', submitError ? 'quick-add-submit-error' : ''].filter(Boolean).join(' ') || undefined}
               rows={titles.length > 1 ? Math.min(6, titles.length + 1) : 2}
-              style={{ ...selectStyle, fontSize: '1rem', resize: 'vertical', lineHeight: 1.5 }}
+              style={{ ...selectStyle, fontSize: 'var(--font-title)', resize: 'vertical', lineHeight: 1.5 }}
             />
             {titleMissing && <div id="quick-add-title-error" role="alert" style={{ marginTop: 4, fontSize: 'var(--font-control)', color: 'var(--red-300)', fontWeight: 600 }}>{nameLabel}を入力してください</div>}
             {submitError && <div id="quick-add-submit-error" role="alert" style={{ marginTop: 8, padding: '10px 12px', borderRadius: 8, border: '1px solid var(--red-500)', background: 'var(--red-950)', color: 'var(--red-200)', fontSize: 'var(--font-control)', lineHeight: 1.6 }}>
@@ -529,7 +529,7 @@ export function QuickAddModal({
               {title.trim() && <div>入力は残っています。追加先で保存状況を確認してから「追加」で再試行できます。</div>}
             </div>}
             {!appending && !mail && restoredDraft && (
-              <div role="status" style={{ marginTop: 4, display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.72rem', color: 'var(--amber-300)' }}>
+              <div role="status" style={{ marginTop: 4, display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--font-caption)', color: 'var(--amber-300)' }}>
                 前回の書きかけを戻しました
                 <button
                   type="button"
@@ -543,13 +543,13 @@ export function QuickAddModal({
                     try { window.localStorage.removeItem(draftKey) } catch { /* 消せなくても入力欄は空にする */ }
                     inputRef.current?.focus()
                   }}
-                  style={{ ...presetButtonStyle(false), padding: '2px 8px', fontSize: '0.72rem' }}
+                  style={{ ...presetButtonStyle(false), padding: '2px 8px', fontSize: 'var(--font-caption)' }}
                 >
                   消して新しく書く
                 </button>
               </div>
             )}
-            <div style={{ marginTop: 4, fontSize: '0.7rem', color: 'var(--text-subtle)' }}>
+            <div style={{ marginTop: 4, fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>
               {mail ? 'Enter で1件追加。貼り付けた内容は下書きに残りません。' : 'Enter で追加・Shift+Enter で改行。複数行は1行ずつ追加します。'}
               {titles.length > 1 && (
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
@@ -612,7 +612,7 @@ export function QuickAddModal({
             </label>
             {!listMode && <p style={{ marginTop: 6, fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', lineHeight: 1.6 }}>タスクは、開始日・期限・進捗で管理する仕事です。毎日の確認事項をまとめたいときは「ToDoリスト」を選びます。</p>}
             {listMode && (
-              <div style={{ marginTop: 4, fontSize: '0.7rem', color: 'var(--indigo-300)', lineHeight: 1.5 }}>
+              <div style={{ marginTop: 4, fontSize: 'var(--font-caption)', color: 'var(--indigo-300)', lineHeight: 1.5 }}>
                 毎日・毎週のチェックや細かいやることをまとめるリストです。期限は「なし」のままでも、決めても使えます。作ったあと、詳細か「ToDoリスト」の画面で項目を追加します。項目ごとに「毎日・平日・毎週・毎月・毎年」を選ぶと、決めた日が来るたびに未チェックに戻ります。
               </div>
             )}
@@ -632,7 +632,7 @@ export function QuickAddModal({
                 aria-label="期限"
                 value={dueDate}
                 onChange={(event) => setDueDate(event.target.value)}
-                style={{ ...selectStyle, width: 'auto', flex: '1 1 140px', padding: '6px 10px', fontSize: '0.84rem' }}
+                style={{ ...selectStyle, width: 'auto', flex: '1 1 140px', padding: '6px 10px', fontSize: 'var(--font-note)' }}
               />
             </div>
           </div>
@@ -674,7 +674,7 @@ export function QuickAddModal({
               )}
             </div>
             {!startDate && !dueDate && !listMode && (
-              <div style={{ marginTop: 4, fontSize: '0.7rem', color: 'var(--amber-400)' }}>
+              <div style={{ marginTop: 4, fontSize: 'var(--font-caption)', color: 'var(--amber-400)' }}>
                 開始日も期限もないタスクは、ガントでは下の「未配置タスク」に表示されます。
               </div>
             )}
@@ -684,7 +684,7 @@ export function QuickAddModal({
             type="button"
             onClick={() => setShowDetails((previous) => !previous)}
             aria-expanded={showDetails}
-            style={{ alignSelf: 'flex-start', background: 'none', border: 'none', padding: 0, color: 'var(--blue-300)', cursor: 'pointer', fontSize: '0.8rem', fontWeight: 700 }}
+            style={{ alignSelf: 'flex-start', background: 'none', border: 'none', padding: 0, color: 'var(--blue-300)', cursor: 'pointer', fontSize: 'var(--font-note)', fontWeight: 700 }}
           >
             {showDetails ? '▾ 詳しい設定を閉じる' : '▸ 詳しく設定（説明・メモ・状態・優先度・繰り返し）'}
           </button>
@@ -749,7 +749,7 @@ export function QuickAddModal({
                     {TODO_RECURRENCE_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
                   </select>
                   {recurrence && (
-                    <div style={{ marginTop: 4, fontSize: '0.72rem', color: 'var(--slate-400)', lineHeight: 1.5 }}>
+                    <div style={{ marginTop: 4, fontSize: 'var(--font-caption)', color: 'var(--slate-400)', lineHeight: 1.5 }}>
                       {todoRecurrenceLabel({ recurrence, start_date: startDate || null, due_date: dueDate || null })}。{dueDate || startDate ? '完了にすると、次回分を作ります' : '日付がないので、次回分も日付なしで作ります'}
                     </div>
                   )}
@@ -759,13 +759,13 @@ export function QuickAddModal({
           )}
 
           {isDateRangeInvalid && (
-            <div role="alert" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: '0.76rem', color: 'var(--red-300)' }}>
+            <div role="alert" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 'var(--font-caption)', color: 'var(--red-300)' }}>
               <span>期限 {formatShortDate(dueDate)} が、開始日 {formatShortDate(startDate)} より前になっています。</span>
               <button type="button" onClick={() => setStartDate(dueDate)} style={presetButtonStyle(false)}>開始日を期限と同じ日にする</button>
             </div>
           )}
           {!isDateRangeInvalid && dueDate && dueDate < toDateKey(new Date()) && (
-            <div role="status" style={{ fontSize: '0.76rem', color: 'var(--amber-300)' }}>
+            <div role="status" style={{ fontSize: 'var(--font-caption)', color: 'var(--amber-300)' }}>
               期限 {formatShortDate(dueDate)} は過ぎた日付です（このまま追加すると「期限超過」になります）
             </div>
           )}
@@ -773,7 +773,7 @@ export function QuickAddModal({
           </>}
           {/* 「詳しく設定」を開いて小窓が長くなっても、追加・キャンセルは下に見えたままにする */}
           <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', alignItems: 'center', marginTop: 2, flexWrap: 'wrap', position: 'sticky', bottom: -20, margin: '2px -20px -20px', padding: '10px 20px 16px', background: 'var(--slate-800)', borderTop: '1px solid var(--slate-700)', borderRadius: '0 0 12px 12px', zIndex: 1 }}>
-            <label style={{ marginRight: 'auto', display: 'flex', alignItems: 'center', gap: 6, color: 'var(--slate-400)', fontSize: '0.78rem', cursor: 'pointer' }}>
+            <label style={{ marginRight: 'auto', display: 'flex', alignItems: 'center', gap: 6, color: 'var(--slate-400)', fontSize: 'var(--font-caption)', cursor: 'pointer' }}>
               <input type="checkbox" checked={keepOpen} onChange={(event) => {
                 setKeepOpen(event.target.checked)
                 try { window.localStorage.setItem('quick-add-keep-open', event.target.checked ? '1' : '0') } catch { /* 覚えられなくてもよい */ }
@@ -833,7 +833,7 @@ function presetButtonStyle(active: boolean): React.CSSProperties {
     background: active ? 'var(--blue-900)' : 'var(--slate-900)',
     color: active ? 'var(--blue-100)' : 'var(--slate-400)',
     cursor: 'pointer',
-    fontSize: '0.78rem',
+    fontSize: 'var(--font-caption)',
     fontWeight: 700,
     whiteSpace: 'nowrap'
   }

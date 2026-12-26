@@ -124,7 +124,7 @@ function Splash({ children }: { children: React.ReactNode }): React.JSX.Element 
         justifyContent: 'center',
         background: 'var(--slate-900)',
         color: 'var(--slate-400)',
-        fontSize: '0.95rem',
+        fontSize: 'var(--font-title)',
         gap: 8
       }}
     >
@@ -139,6 +139,6 @@ const retryButton: React.CSSProperties = {
   border: '1px solid var(--slate-700)',
   background: 'var(--slate-800)',
   color: 'var(--slate-200)',
-  fontSize: '0.9rem',
+  fontSize: 'var(--font-control)',
   cursor: 'pointer'
 }

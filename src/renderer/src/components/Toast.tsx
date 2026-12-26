@@ -125,13 +125,13 @@ function ToastItem({ toast, onRemove }: { toast: ToastMessage; onRemove: (id: nu
       background: toast.type === 'success' ? 'var(--green-800)' : toast.type === 'info' ? 'var(--slate-800)' : 'var(--red-900)',
       border: `1px solid ${toast.type === 'success' ? 'var(--green-400)' : toast.type === 'info' ? 'var(--slate-600)' : 'var(--red-500)'}`,
       // 案内（info）は灰色の地なので、文字もテーマに合わせる（ライトでは濃い文字）
-      borderRadius: 8, color: toast.type === 'info' ? 'var(--slate-100)' : 'var(--white)', fontSize: '0.9rem',
+      borderRadius: 8, color: toast.type === 'info' ? 'var(--slate-100)' : 'var(--white)', fontSize: 'var(--font-control)',
       boxShadow: '0 4px 12px rgba(0,0,0,0.4)',
       pointerEvents: 'auto', userSelect: 'none'
     }}>
       <span style={{ flex: '1 1 auto', minWidth: 0 }}>{toast.type === 'success' ? '✓ ' : toast.type === 'info' ? 'ⓘ ' : '✗ '}{toast.message}</span>
       {toast.actionLabel && toast.onAction && <button onClick={() => { toast.onAction?.(); removeAndReturn() }} style={{ marginLeft: 12, flexShrink: 0, whiteSpace: 'nowrap', border: '1px solid currentColor', borderRadius: 6, background: 'transparent', color: 'inherit', cursor: 'pointer', padding: '3px 7px' }}>{toast.actionLabel}</button>}
-      <button onClick={removeAndReturn} aria-label="この知らせを閉じる" style={{ marginLeft: 8, flexShrink: 0, minWidth: '1.75rem', minHeight: '1.75rem', border: 0, borderRadius: 6, background: 'transparent', color: 'inherit', cursor: 'pointer', fontSize: '1rem' }}>×</button>
+      <button onClick={removeAndReturn} aria-label="この知らせを閉じる" style={{ marginLeft: 8, flexShrink: 0, minWidth: '1.75rem', minHeight: '1.75rem', border: 0, borderRadius: 6, background: 'transparent', color: 'inherit', cursor: 'pointer', fontSize: 'var(--font-title)' }}>×</button>
     </div>
   )
 }

@@ -204,11 +204,11 @@ export function CalendarView({ todos, onSelectTodo }: Props): React.JSX.Element 
       <div style={{ flex: 1, overflowY: 'auto', padding: 16, display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <button onClick={prevMonth} style={navBtn}>‹</button>
-          <h2 style={{ flex: 1, textAlign: 'center', fontSize: '1rem', color: 'var(--slate-200)' }}>
+          <h2 style={{ flex: 1, textAlign: 'center', fontSize: 'var(--font-title)', color: 'var(--slate-200)' }}>
             {year}年{month + 1}月
           </h2>
           <button onClick={nextMonth} style={navBtn}>›</button>
-          <button onClick={goToday} style={{ ...navBtn, fontSize: '0.78rem', padding: '4px 10px' }}>今日</button>
+          <button onClick={goToday} style={{ ...navBtn, fontSize: 'var(--font-caption)', padding: '4px 10px' }}>今日</button>
         </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 3 }}>
@@ -217,7 +217,7 @@ export function CalendarView({ todos, onSelectTodo }: Props): React.JSX.Element 
               key={d}
               style={{
                 textAlign: 'center',
-                fontSize: '0.72rem',
+                fontSize: 'var(--font-caption)',
                 fontWeight: 'bold',
                 padding: '4px 0',
                 color: i === 0 ? 'var(--red-500)' : i === 6 ? 'var(--blue-400)' : 'var(--slate-500)'
@@ -261,7 +261,7 @@ export function CalendarView({ todos, onSelectTodo }: Props): React.JSX.Element 
               >
                 <div
                   style={{
-                    fontSize: '0.72rem',
+                    fontSize: 'var(--font-caption)',
                     textAlign: 'right',
                     marginBottom: 1,
                     color: isSelected ? 'var(--indigo-400)' : isToday ? 'var(--indigo-400)' : dayOfWeek === 0 ? 'var(--red-500)' : dayOfWeek === 6 ? 'var(--blue-400)' : 'var(--slate-600)',
@@ -287,7 +287,7 @@ export function CalendarView({ todos, onSelectTodo }: Props): React.JSX.Element 
                         borderRadius: 3,
                         padding: '2px 4px',
                         cursor: 'pointer',
-                        fontSize: '0.65rem',
+                        fontSize: 'var(--font-caption)',
                         color: tone.color,
                         textAlign: 'left',
                         width: '100%',
@@ -306,7 +306,7 @@ export function CalendarView({ todos, onSelectTodo }: Props): React.JSX.Element 
                 })}
 
                 {hiddenCount > 0 && (
-                  <div style={{ fontSize: '0.62rem', color: 'var(--text-subtle)', padding: '0 2px' }}>
+                  <div style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', padding: '0 2px' }}>
                     +{hiddenCount} 件
                   </div>
                 )}
@@ -315,7 +315,7 @@ export function CalendarView({ todos, onSelectTodo }: Props): React.JSX.Element 
           })}
         </div>
 
-        <div style={{ display: 'flex', gap: 14, fontSize: '0.68rem', color: 'var(--text-subtle)', paddingTop: 4, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: 14, fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', paddingTop: 4, flexWrap: 'wrap' }}>
           <span style={{ color: 'var(--red-500)' }}>■ 期限切れ</span>
           <span style={{ color: 'var(--orange-500)' }}>■ 今日まで</span>
           <span style={{ color: 'var(--amber-500)' }}>■ 3日以内</span>
@@ -341,21 +341,21 @@ export function CalendarView({ todos, onSelectTodo }: Props): React.JSX.Element 
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <span style={{ fontSize: '0.82rem', color: 'var(--slate-200)', fontWeight: 'bold' }}>{selectedDate}</span>
+            <span style={{ fontSize: 'var(--font-note)', color: 'var(--slate-200)', fontWeight: 'bold' }}>{selectedDate}</span>
             <button
               onClick={() => setSelectedDate(null)}
-              style={{ marginLeft: 'auto', background: 'none', border: 'none', color: 'var(--text-subtle)', cursor: 'pointer', fontSize: '1rem', padding: '0 2px' }}
+              style={{ marginLeft: 'auto', background: 'none', border: 'none', color: 'var(--text-subtle)', cursor: 'pointer', fontSize: 'var(--font-title)', padding: '0 2px' }}
             >
               ×
             </button>
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <div style={{ fontSize: '0.72rem', color: 'var(--text-subtle)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+            <div style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
               期限アイテム
             </div>
             {selectedDueItems.length === 0 ? (
-              <div style={{ color: 'var(--text-subtle)', fontSize: '0.82rem' }}>この日の期限アイテムはありません</div>
+              <div style={{ color: 'var(--text-subtle)', fontSize: 'var(--font-note)' }}>この日の期限アイテムはありません</div>
             ) : (
               selectedDueItems.map((item) => {
                 const tone = getItemTone(item)
@@ -373,10 +373,10 @@ export function CalendarView({ todos, onSelectTodo }: Props): React.JSX.Element 
                     }}
                   >
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 3 }}>
-                      <span style={{ fontSize: '0.65rem', color: item.kind === 'subtask' ? 'var(--slate-400)' : 'var(--slate-300)' }}>
+                      <span style={{ fontSize: 'var(--font-caption)', color: item.kind === 'subtask' ? 'var(--slate-400)' : 'var(--slate-300)' }}>
                         {item.kind === 'todo' ? 'TASK' : 'SUB'}
                       </span>
-                      <span style={{ fontSize: '0.7rem', color: tone.color, marginLeft: 'auto' }}>
+                      <span style={{ fontSize: 'var(--font-caption)', color: tone.color, marginLeft: 'auto' }}>
                         {item.kind === 'todo'
                           ? item.status === 'done' ? '完了' : '未完了'
                           : item.done ? '完了' : '未完了'}
@@ -384,7 +384,7 @@ export function CalendarView({ todos, onSelectTodo }: Props): React.JSX.Element 
                     </div>
                     <div
                       style={{
-                        fontSize: '0.8rem',
+                        fontSize: 'var(--font-note)',
                         color: 'var(--slate-200)',
                         textDecoration: item.kind === 'todo'
                           ? item.status === 'done' ? 'line-through' : 'none'
@@ -394,7 +394,7 @@ export function CalendarView({ todos, onSelectTodo }: Props): React.JSX.Element 
                       {item.kind === 'todo' ? item.title : item.title}
                     </div>
                     {item.kind === 'subtask' && (
-                      <div style={{ fontSize: '0.68rem', color: 'var(--text-subtle)', marginTop: 3 }}>
+                      <div style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', marginTop: 3 }}>
                         親タスク: {item.parentTitle}
                       </div>
                     )}
@@ -405,17 +405,17 @@ export function CalendarView({ todos, onSelectTodo }: Props): React.JSX.Element 
           </div>
 
           <div style={{ borderTop: '1px solid var(--slate-800)', paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div style={{ fontSize: '0.72rem', color: 'var(--text-subtle)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+            <div style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
               作業ログ
             </div>
 
             {loadingLogs ? (
-              <div style={{ color: 'var(--text-subtle)', fontSize: '0.82rem' }}>読み込み中…</div>
+              <div style={{ color: 'var(--text-subtle)', fontSize: 'var(--font-note)' }}>読み込み中…</div>
             ) : logs.length === 0 ? (
-              <div style={{ color: 'var(--text-subtle)', fontSize: '0.82rem' }}>この日の作業ログはありません</div>
+              <div style={{ color: 'var(--text-subtle)', fontSize: 'var(--font-note)' }}>この日の作業ログはありません</div>
             ) : (
               <>
-                <div style={{ fontSize: '0.72rem', color: 'var(--green-400)', background: 'color-mix(in srgb, var(--green-400) 8.2%, transparent)', borderRadius: 6, padding: '4px 10px', textAlign: 'center' }}>
+                <div style={{ fontSize: 'var(--font-caption)', color: 'var(--green-400)', background: 'color-mix(in srgb, var(--green-400) 8.2%, transparent)', borderRadius: 6, padding: '4px 10px', textAlign: 'center' }}>
                   合計 {totalMins}分
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -429,24 +429,24 @@ export function CalendarView({ todos, onSelectTodo }: Props): React.JSX.Element 
                         borderLeft: `3px solid ${log.category_color ?? 'var(--indigo-500)'}`
                       }}
                     >
-                      <div style={{ fontSize: '0.78rem', color: 'var(--slate-200)', marginBottom: 3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      <div style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-200)', marginBottom: 3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                         {log.title}
                       </div>
                       {log.category_name && (
-                        <div style={{ fontSize: '0.65rem', color: dataInk(log.category_color ?? 'var(--indigo-500)'), marginBottom: 3 }}>
+                        <div style={{ fontSize: 'var(--font-caption)', color: dataInk(log.category_color ?? 'var(--indigo-500)'), marginBottom: 3 }}>
                           {log.category_name}
                         </div>
                       )}
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                        <span style={{ fontSize: '0.7rem', color: 'var(--slate-400)' }}>
+                        <span style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>
                           {fmt(log.start_time)} ～ {fmt(log.end_time)}
                         </span>
-                        <span style={{ fontSize: '0.7rem', color: 'var(--green-400)', marginLeft: 'auto' }}>
+                        <span style={{ fontSize: 'var(--font-caption)', color: 'var(--green-400)', marginLeft: 'auto' }}>
                           {Math.round(log.duration_seconds / 60)}分
                         </span>
                       </div>
                       {log.note && (
-                        <div style={{ fontSize: '0.68rem', color: 'var(--text-subtle)', marginTop: 3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        <div style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', marginTop: 3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                           — {log.note}
                         </div>
                       )}
@@ -468,7 +468,7 @@ const navBtn: React.CSSProperties = {
   borderRadius: 6,
   color: 'var(--slate-400)',
   cursor: 'pointer',
-  fontSize: '1.1rem',
+  fontSize: 'var(--font-title)',
   padding: '4px 12px',
   lineHeight: 1
 }

@@ -1,3 +1,7 @@
+.hakobi-toolbar-action:is(:hover, :focus-visible) {
+  background: var(--slate-800) !important;
+}
+
 /* 上部バーのメニュー（表示・ユーザー）。項目はマウスを乗せたとき・キーボードで選んだときに明るくする */
 .hakobi-toolbar-menu-item {
   display: flex;
@@ -9,7 +13,7 @@
   border-radius: 6px;
   background: transparent;
   color: var(--slate-200);
-  font-size: 0.8rem;
+  font-size: var(--font-note);
   font-weight: 600;
   text-align: left;
   cursor: pointer;
@@ -40,7 +44,7 @@
   position: absolute; top: 1px; bottom: 1px; z-index: 1; width: 28px;
   display: flex; align-items: center; justify-content: center;
   border: none; cursor: pointer; padding: 0;
-  color: var(--slate-200); font-size: 1.1rem; font-weight: 700;
+  color: var(--slate-200); font-size: var(--font-title); font-weight: 700;
 }
 .hakobi-tabs-scroll-left { left: 1px; border-radius: 10px 0 0 10px; background: linear-gradient(to right, var(--gray-900) 55%, transparent); }
 .hakobi-tabs-scroll-right { right: 1px; border-radius: 0 10px 10px 0; background: linear-gradient(to left, var(--gray-900) 55%, transparent); }
@@ -76,7 +80,7 @@
   border-radius: 8px;
   background: var(--slate-900);
   color: var(--slate-100);
-  font-size: 0.85rem;
+  font-size: var(--font-control);
   font-weight: 700;
   cursor: pointer;
 }

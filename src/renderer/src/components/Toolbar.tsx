@@ -1,3 +1,4 @@
+import { LineIcon } from './LineIcon'
 import React, { useEffect, useId, useRef, useState } from 'react'
 import type { PublicUser } from '../types'
 import { RunningTimerDisplay } from './TimerDisplay'
@@ -318,9 +319,9 @@ export function Toolbar({
         )}
 
         {onOpenCommandPalette && (
-          <button onClick={onOpenCommandPalette} title="タスクや画面を検索して移動します（Ctrl+K）" aria-label="移動・検索（Ctrl+K）" aria-keyshortcuts="Control+K" style={menuButtonStyle(false)}>
-            🔍<span className="hakobi-toolbar-roomy-only"> 移動・検索</span><span className="hakobi-toolbar-search-label">検索</span>
-            <span aria-hidden="true" className="hakobi-toolbar-wide-only" style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)', border: '1px solid var(--slate-700)', borderRadius: 4, padding: '0 4px' }}>Ctrl+K</span>
+          <button onClick={onOpenCommandPalette} title="タスクや画面を検索して移動します（Ctrl+K）" aria-label="移動・検索（Ctrl+K）" aria-keyshortcuts="Control+K" className="hakobi-toolbar-action" style={menuButtonStyle(false)}>
+            <LineIcon name="search" size="0.95rem" /><span className="hakobi-toolbar-roomy-only"> 移動・検索</span><span className="hakobi-toolbar-search-label">検索</span>
+            <span aria-hidden="true" className="hakobi-toolbar-wide-only" style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)', fontWeight: 500 }}>Ctrl+K</span>
           </button>
         )}
 
@@ -338,7 +339,7 @@ export function Toolbar({
             onClick={onOpenNotifications}
             aria-haspopup="dialog"
             aria-label={notificationUnreadCount > 0 ? `通知（未読 ${notificationUnreadCount}件）` : '通知'}
-            style={notificationButtonStyle(notificationUnreadCount > 0)}
+            className="hakobi-toolbar-action" style={notificationButtonStyle(notificationUnreadCount > 0)}
           >
             通知
             {notificationUnreadCount > 0 && (
@@ -430,10 +431,10 @@ function ToolbarMenu({ menuKey, label, buttonContent, title, sections, footer, a
         aria-label={label}
         title={title}
         onClick={() => setOpen((previous) => !previous)}
-        style={menuButtonStyle(open)}
+        className="hakobi-toolbar-action" style={menuButtonStyle(open)}
       >
         {buttonContent}
-        <span aria-hidden="true" style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', marginLeft: 2 }}>▼</span>
+        <LineIcon name="down" size="0.75rem" />
       </button>
       {open && (
         <div
@@ -506,7 +507,7 @@ function menuButtonStyle(open: boolean): React.CSSProperties {
     minHeight: 32,
     padding: '6px 10px',
     background: open ? 'var(--slate-800)' : 'transparent',
-    border: `1px solid ${open ? 'var(--slate-600)' : 'var(--slate-700)'}`,
+    border: '1px solid transparent',
     borderRadius: 8,
     color: 'var(--slate-200)',
     cursor: 'pointer',
@@ -529,21 +530,7 @@ const stateChipStyle: React.CSSProperties = {
 }
 
 function notificationButtonStyle(active: boolean): React.CSSProperties {
-  return {
-    display: 'inline-flex',
-    alignItems: 'center',
-    gap: 6,
-    minHeight: 32,
-    padding: '6px 10px',
-    background: 'transparent',
-    border: '1px solid var(--slate-700)',
-    borderRadius: 8,
-    color: active ? 'var(--slate-100)' : 'var(--slate-300)',
-    cursor: 'pointer',
-    fontSize: 'var(--font-caption)',
-    fontWeight: 700,
-    whiteSpace: 'nowrap'
-  }
+  return { ...menuButtonStyle(false), color: active ? 'var(--slate-100)' : 'var(--slate-300)' }
 }
 
 const notificationBadgeStyle: React.CSSProperties = {

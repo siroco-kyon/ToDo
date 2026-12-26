@@ -181,14 +181,14 @@ const headerStyle: React.CSSProperties = {
 
 const titleStyle: React.CSSProperties = {
   margin: 0,
-  fontSize: '1rem',
+  fontSize: 'var(--font-title)',
   color: 'var(--slate-200)',
   lineHeight: 1.2
 }
 
 const subtitleStyle: React.CSSProperties = {
   marginTop: 3,
-  fontSize: '0.74rem',
+  fontSize: 'var(--font-caption)',
   color: 'var(--slate-400)'
 }
 
@@ -204,7 +204,7 @@ const emptyStyle: React.CSSProperties = {
   padding: '28px 12px',
   color: 'var(--text-subtle)',
   textAlign: 'center',
-  fontSize: '0.86rem'
+  fontSize: 'var(--font-control)'
 }
 
 function itemStyle(unread: boolean): React.CSSProperties {
@@ -230,7 +230,7 @@ const itemHeaderStyle: React.CSSProperties = {
 
 const itemTitleStyle: React.CSSProperties = {
   color: 'var(--slate-200)',
-  fontSize: '0.84rem',
+  fontSize: 'var(--font-note)',
   fontWeight: 700,
   overflow: 'hidden',
   textOverflow: 'ellipsis',
@@ -248,7 +248,7 @@ const unreadDotStyle: React.CSSProperties = {
 
 const itemBodyStyle: React.CSSProperties = {
   marginTop: 5,
-  fontSize: '0.8rem',
+  fontSize: 'var(--font-note)',
   color: 'var(--slate-400)',
   lineHeight: 1.45
 }
@@ -259,7 +259,7 @@ const metaStyle: React.CSSProperties = {
   justifyContent: 'space-between',
   gap: 8,
   color: 'var(--text-subtle)',
-  fontSize: '0.72rem'
+  fontSize: 'var(--font-caption)'
 }
 
 const closeButtonStyle: React.CSSProperties = { ...plainButtonStyle, padding: '2px 11px', fontSize: 'var(--font-heading)', lineHeight: 1 }

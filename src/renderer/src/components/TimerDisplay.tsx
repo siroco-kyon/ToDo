@@ -21,7 +21,7 @@ export function TimerDisplay({ elapsedSeconds, isRunning }: Props): React.JSX.El
       data-running={isRunning}
       style={{
         fontFamily: 'monospace',
-        fontSize: '1.1em',
+        fontSize: 'var(--font-title)',
         color: isRunning ? 'var(--green-400)' : 'var(--slate-400)',
         fontWeight: isRunning ? 'bold' : 'normal'
       }}

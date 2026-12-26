@@ -13,5 +13,5 @@ export function LinkedText({ text }: { text: string }): React.JSX.Element {
 export function TextLinks({ text }: { text: string }): React.JSX.Element | null {
   const urls = [...new Set(splitLinks(text).flatMap((part) => part.url ? [part.url] : []))]
   if (!urls.length) return null
-  return <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: '0.8rem' }} aria-label="本文のリンク">{urls.map((url) => <Link key={url} url={url} />)}</div>
+  return <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 'var(--font-note)' }} aria-label="本文のリンク">{urls.map((url) => <Link key={url} url={url} />)}</div>
 }

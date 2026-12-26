@@ -23,9 +23,9 @@ export function DesktopDownloadStats(): React.JSX.Element {
   }, [revision])
 
   return (
-    <section aria-label="デスクトップ版の配布状況" style={{ fontSize: '0.84rem', color: 'var(--slate-300)' }}>
+    <section aria-label="デスクトップ版の配布状況" style={{ fontSize: 'var(--font-note)', color: 'var(--slate-300)' }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-        <h3 style={{ margin: 0, fontSize: '0.9rem', color: 'var(--slate-200)' }}>デスクトップ版の配布状況</h3>
+        <h3 style={{ margin: 0, fontSize: 'var(--font-control)', color: 'var(--slate-200)' }}>デスクトップ版の配布状況</h3>
         <button type="button" disabled={loading} onClick={() => setRevision((value) => value + 1)}
           style={{ padding: '4px 10px', borderRadius: 6, border: '1px solid var(--slate-600)', background: 'var(--slate-700)', color: 'var(--slate-200)', cursor: loading ? 'default' : 'pointer' }}>
           {error ? '再試行' : '更新'}
@@ -46,7 +46,7 @@ export function DesktopDownloadStats(): React.JSX.Element {
             </table>
           )}
       </div>
-      <p style={{ margin: '10px 0 0', color: 'var(--text-subtle)', fontSize: '0.76rem', lineHeight: 1.6 }}>
+      <p style={{ margin: '10px 0 0', color: 'var(--text-subtle)', fontSize: 'var(--font-caption)', lineHeight: 1.6 }}>
         計測開始後に、サーバーからファイル全体を送信できた回数です。取り直しも含みます。途中再開・送信失敗は含まず、インストール台数とは異なります。
       </p>
     </section>

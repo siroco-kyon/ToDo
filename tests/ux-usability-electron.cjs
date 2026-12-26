@@ -786,6 +786,13 @@ async function runElectron() {
     await until(tabNames+'==="ガント・カンバン・今日・進捗・報告"&&Boolean(document.querySelector(".hakobi-view-switch"))','Merged tabs again')
     await accountItem('設定')
     await until('Boolean(document.querySelector("[role=dialog][aria-label=設定]"))','Settings')
+    // 設定の見出しと説明が、テーマの文字サイズに追従しているかを実際の描画で確認する。
+    assert.equal(await js(`(()=>{
+      const dialog=document.querySelector('[role=dialog][aria-label=設定]')
+      const unit=parseFloat(getComputedStyle(document.documentElement).fontSize)
+      return [['h2',16],['h3',14],['section p',12]].every(([selector,size])=>
+        Math.abs(parseFloat(getComputedStyle(dialog.querySelector(selector)).fontSize)-unit*size/16)<0.02)
+    })()`),true,'Settings typography follows the selected scale')
     await js('Array.from(document.querySelectorAll("[role=dialog][aria-label=設定] section")).find(s=>s.querySelector("h3")?.textContent==="起動したときに開く画面").querySelectorAll("button")[1].click();void 0')
     await main.loadURL(fixture.origin+'/')
     await until('new URLSearchParams(location.search).get("view")==="plan"&&Boolean(document.querySelector("section[aria-label=今日の予定]"))','The chosen screen opens first')
