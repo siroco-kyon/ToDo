@@ -3,6 +3,7 @@ import type { Step, StepAction } from '../../../../server/src/shared/steps'
 import type { SubTask, Todo } from '../types'
 import { toDateKey } from '../lib/dueDate'
 import { isPlannable } from '../lib/planAgenda'
+import { revealAboveAddBar } from '../lib/addBar'
 import { useDraftGuard } from '../hooks/useDraftGuard'
 import { FlowPanel } from './FlowPanel'
 
@@ -108,10 +109,18 @@ function StepPanel({ todo, sub, childrenList, store, close }: Display & { close:
   const [name, setName] = useState('')
   const [ready, setReady] = useState(false)
   const addRef = useRef<HTMLTextAreaElement>(null)
+  const barRef = useRef<HTMLDivElement>(null)
+  const lastRef = useRef<HTMLDivElement>(null)
+  const additions = useRef<string[][]>([])
+  const [adding, setAdding] = useState(false)
+  const locked = busy || adding || !!store.error
   const today = toDateKey(new Date())
   const [remove, setRemove] = useState('')
   const completed = items.filter((s) => s.done).length
-  useDraftGuard(Boolean(draft.trim()) || (editing !== null && editing.title !== items.find((s) => s.id === editing.id)?.title))
+  useEffect(() => {
+    if (document.activeElement === addRef.current) revealAboveAddBar(lastRef.current, barRef.current)
+  }, [items.length])
+  useDraftGuard(adding || Boolean(draft.trim()) || (editing !== null && editing.title !== items.find((s) => s.id === editing.id)?.title))
   useEffect(() => {
     window.api
       .settingsGet(templateKey)
@@ -138,17 +147,17 @@ function StepPanel({ todo, sub, childrenList, store, close }: Display & { close:
       setBusy(false)
     }
   }
+  async function send(action: StepAction, expected: Step[]): Promise<Step[]> {
+    const updated = await window.api.stepsEdit({ todo: todo.id, sub: sub ?? null, expected: JSON.stringify(expected), action })
+    store.accept(todo.id, updated)
+    return updated
+  }
   async function run(action: StepAction): Promise<void> {
-    if (busy) return
+    if (locked) return
     setBusy(true)
     setError('')
     try {
-      const updated = await window.api.stepsEdit({ todo: todo.id, sub: sub ?? null, expected: JSON.stringify(all), action })
-      store.accept(todo.id, updated)
-      if (action.kind === 'add') {
-        setDraft('')
-        requestAnimationFrame(() => addRef.current?.focus())
-      }
+      await send(action, all)
       if (action.kind === 'demote') close()
       setEditing(null)
       setRemove('')
@@ -159,25 +168,41 @@ function StepPanel({ todo, sub, childrenList, store, close }: Display & { close:
       setBusy(false)
     }
   }
-  const add = (): void => {
-    if (draft.trim())
-      void run({
-        kind: 'add',
-        titles: draft
-          .split(/\r?\n/)
-          .map((t) => t.trim())
-          .filter(Boolean)
-      })
+  // 追加は応答を待たずに次を入力できる。競合の確認には直前の保存結果を使う
+  async function add(): Promise<void> {
+    const titles = draft.split(/\r?\n/).map((t) => t.trim()).filter(Boolean)
+    if (!titles.length || busy || store.error) return
+    setDraft('')
+    addRef.current?.focus({ preventScroll: true })
+    additions.current.push(titles)
+    if (additions.current.length > 1) return
+    setAdding(true)
+    setError('')
+    setRemove('')
+    let expected = all
+    try {
+      while (additions.current.length) {
+        expected = await send({ kind: 'add', titles: additions.current[0] }, expected)
+        additions.current.shift()
+      }
+    } catch (e) {
+      const unsaved = additions.current.splice(0).flat()
+      setDraft((next) => [...unsaved, next].filter(Boolean).join('\n'))
+      store.reload()
+      setError(e instanceof Error ? e.message : '保存できませんでした')
+    } finally {
+      setAdding(false)
+    }
   }
   return (
     <FlowPanel
       title={'チェックリスト　' + (child?.title ?? todo.title)}
       close={() => {
-        if (!busy) close()
+        if (!busy && !adding) close()
       }}
     >
-      {(error || store.error) && <p role="alert">{error || store.error}</p>}
-      <fieldset aria-busy={busy} disabled={busy || !!store.error}>
+      {recovered && (error || store.error) && <p role="alert">{error || store.error}</p>}
+      <fieldset className="hakobi-add-area" aria-busy={busy || adding} disabled={locked}>
         <div className="flow-row">
           <strong>
             {completed}/{items.length} 完了
@@ -213,6 +238,7 @@ function StepPanel({ todo, sub, childrenList, store, close }: Display & { close:
         {items.map((s, i) => (
           <div
             className="flow-item"
+            ref={i === items.length - 1 ? lastRef : undefined}
             key={s.id}
             draggable={!editing}
             onDragStart={(e) => {
@@ -304,29 +330,38 @@ function StepPanel({ todo, sub, childrenList, store, close }: Display & { close:
             )}
           </div>
         ))}
-        {!recovered && (
-          <>
+      </fieldset>
+      {!recovered && (
+        <div className="hakobi-add-bar flow-step-add" ref={barRef}>
+          {(error || store.error) && <div role="alert">{error || store.error}</div>}
+          <div className="flow-row">
             <textarea
               ref={addRef}
               autoFocus={!items.length}
               aria-label="チェック項目を追加"
-              rows={2}
-              placeholder="項目を入力してEnterで追加・複数行の貼り付けもできます"
+              rows={Math.min(5, draft.split('\n').length)}
+              placeholder="＋ チェック項目を追加"
+              title="Enterで追加・Shift+Enterで改行（複数行は1行ずつ追加します）"
+              disabled={busy || !!store.error}
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) {
                   e.preventDefault()
-                  add()
+                  if (!e.repeat) void add()
                 }
               }}
             />
-            <div className="flow-row">
-              <button className="primary" disabled={!draft.trim()} onClick={add}>
-                {busy ? '保存中…' : '追加'}
-              </button>
-              {completed < items.length && <button onClick={() => void run({ kind: 'finish' })}>まとめて完了</button>}
-            </div>
+            <button className="primary" disabled={busy || !!store.error || !draft.trim()} aria-busy={adding} onClick={() => void add()}>
+              追加
+            </button>
+          </div>
+        </div>
+      )}
+      <fieldset aria-busy={busy || adding} disabled={locked}>
+        {!recovered && (
+          <>
+            {completed < items.length && <button onClick={() => void run({ kind: 'finish' })}>まとめて完了</button>}
             <details>
               <summary>自分のテンプレート</summary>
               {templates.map((t, i) => (

@@ -77,6 +77,18 @@
   resize: vertical;
   box-sizing: border-box;
 }
+.hakobi-flow .flow-step-add {
+  /* ダイアログの下の余白まで覆い、後ろの行を見せない */
+  bottom: -16px;
+  padding-bottom: 16px;
+  margin-top: 4px;
+}
+.flow-step-add .flow-row {
+  margin: 0;
+}
+.flow-step-add textarea {
+  flex: 1;
+}
 .hakobi-flow [role='alert'],
 .flow-error {
   color: var(--red-300);
