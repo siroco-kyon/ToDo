@@ -11,7 +11,8 @@ import { isAddressedToUser, isUnseen, noteHasUnseen, readProgressSeenAt, writePr
 import { serverNow } from '../lib/serverClock'
 import { NoteMenu, discussionBadgeStyle } from './ProgressNoteThread'
 import { fromTweet, isTweet, loadTimeline, readShowTweets, timelineApi, writeShowTweets, type TimelineItem } from '../lib/timelineItems'
-import { readStoredDrafts, tweetDraftKey, useStoredDrafts } from '../hooks/useStoredDrafts'
+import { ProgressEditor } from './ProgressEditor'
+import { changeReplyDraft, replyDraftKey, replyStorageKey, readStoredDrafts, tweetDraftKey, useStoredDrafts } from '../hooks/useStoredDrafts'
 import { dataInk } from '../lib/theme'
 import { taskOptionLabel } from '../lib/taskLabel'
 import { AssigneeFilterPicker } from './AssigneeFilterPicker'
@@ -190,16 +191,12 @@ function flattenReplies(comments: ProgressNoteComment[] = []): ProgressNoteComme
   return comments.flatMap((comment) => [comment, ...flattenReplies(comment.replies ?? [])])
 }
 
-function getAuthorName(authorName: string | null, fallback = 'Desktop'): string {
+function getAuthorName(authorName: string | null, fallback = '自分'): string {
   return authorName?.trim() || fallback
 }
 
 function getInitial(name: string): string {
   return name.trim().slice(0, 1).toUpperCase() || 'D'
-}
-
-function draftKey(noteId: string, parentCommentId: string | null): string {
-  return parentCommentId ? `reply:${parentCommentId}` : `note:${noteId}`
 }
 
 function noteElementId(id: string): string {
@@ -253,12 +250,10 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
   const pendingRepliesRef = useRef(new Set<string>())
   const [pendingReplies, setPendingReplies] = useState(new Set<string>())
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null)
-  const [editingNoteDraft, setEditingNoteDraft] = useState('')
-  const [commentDrafts, setCommentDrafts] = useStoredDrafts(`progress-timeline-comment-drafts${draftSuffix}`)
+  const [commentDrafts, setCommentDrafts] = useStoredDrafts(replyStorageKey(userId))
   const [commentingOnNoteId, setCommentingOnNoteId] = useState<string | null>(null)
   const [replyingToCommentId, setReplyingToCommentId] = useState<string | null>(null)
   const [editingCommentId, setEditingCommentId] = useState<string | null>(null)
-  const [editingCommentDraft, setEditingCommentDraft] = useState('')
   const noteDraft = selectedTodoId ? noteDrafts[selectedTodoId] ?? '' : ''
   const setNoteDraft = (value: string, todoId = selectedTodoId): void => {
     if (!todoId) return
@@ -435,15 +430,14 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
     }
   }
 
-  const handleUpdateNote = async (note: TimelineItem): Promise<void> => {
-    const body = editingNoteDraft.trim()
-    if (!body) return
+  const handleUpdateNote = async (note: TimelineItem, body: string): Promise<boolean> => {
     try {
       const updated = await timelineApi.update(note, body)
       setNotes((previous) => patchNote(previous, updated))
-      setEditingNoteId(null)
+      return true
     } catch (error) {
       onShowToast(error instanceof Error ? error.message : `${kindLabel(note)}を更新できませんでした`, 'error')
+      return false
     }
   }
 
@@ -491,7 +485,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
   }
 
   const handleCreateComment = async (note: TimelineItem, parentCommentId: string | null = null): Promise<void> => {
-    const key = draftKey(note.id, parentCommentId)
+    const key = replyDraftKey(note.id, parentCommentId)
     const body = (commentDrafts[key] ?? '').trim()
     if (!body || pendingRepliesRef.current.has(key)) return
 
@@ -500,7 +494,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
     try {
       const updated = await timelineApi.reply(note, body, parentCommentId)
       setNotes((previous) => patchNote(previous, updated))
-      setCommentDrafts((previous) => ({ ...previous, [key]: '' }))
+      setCommentDrafts((previous) => changeReplyDraft(previous, key, '', commentDrafts[key]))
       if (parentCommentId) setReplyingToCommentId(null)
       else setCommentingOnNoteId(null)
       // 新しい順では返信した投稿が先頭へ移るので、見失わないようにその投稿へ移る。
@@ -516,15 +510,14 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
     }
   }
 
-  const handleUpdateComment = async (note: TimelineItem, commentId: string): Promise<void> => {
-    const body = editingCommentDraft.trim()
-    if (!body) return
+  const handleUpdateComment = async (note: TimelineItem, commentId: string, body: string): Promise<boolean> => {
     try {
       const updated = await timelineApi.updateReply(note, commentId, body)
       setNotes((previous) => patchNote(previous, updated))
-      setEditingCommentId(null)
+      return true
     } catch (error) {
       onShowToast(error instanceof Error ? error.message : '返信を更新できませんでした', 'error')
+      return false
     }
   }
 
@@ -600,7 +593,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
   const currentAuthorColor = currentUser?.color ?? 'var(--indigo-500)'
 
   const renderComposer = (note: TimelineItem, parentComment: ProgressNoteComment | null, onCancel?: () => void): React.JSX.Element => {
-    const key = draftKey(note.id, parentComment?.id ?? null)
+    const key = replyDraftKey(note.id, parentComment?.id ?? null)
     const value = commentDrafts[key] ?? ''
     const sending = pendingReplies.has(key)
     const placeholder = parentComment
@@ -614,7 +607,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
           <MentionTextarea
             value={value}
             disabled={sending}
-            onValueChange={(next) => setCommentDrafts((previous) => ({ ...previous, [key]: next }))}
+            onValueChange={(next) => setCommentDrafts((previous) => changeReplyDraft(previous, key, next))}
             users={mentionCandidates}
             onKeyDown={(event) => {
               if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
@@ -631,7 +624,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
           <div style={{ marginTop: 6, display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
             {onCancel && (
               <button disabled={sending} onClick={onCancel} style={ghostButtonStyle}>
-                取消
+                閉じる
               </button>
             )}
             <button
@@ -673,20 +666,13 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
             {userId && isUnseen(comment, userId, seenBefore) && <span style={newBadgeStyle}>新着</span>}
           </div>
 
-          {editingThisComment ? (
-            <div style={{ marginTop: 7, display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <textarea
-                value={editingCommentDraft}
-                onChange={(event) => setEditingCommentDraft(event.target.value)}
-                rows={3}
-                autoFocus
-                style={{ ...inputStyle, resize: 'vertical', lineHeight: 1.5 }}
-              />
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
-                <button onClick={() => setEditingCommentId(null)} style={ghostButtonStyle}>キャンセル</button>
-                <button onClick={() => void handleUpdateComment(note, comment.id)} disabled={!editingCommentDraft.trim()} style={pillButtonStyle(Boolean(editingCommentDraft.trim()))}>保存</button>
-              </div>
-            </div>
+          {editingThisComment && canModifyComment(comment) ? (
+            <ProgressEditor
+              userId={userId} kind={isTweet(note) ? 'tweet-reply' : 'comment'} id={comment.id}
+              original={comment.body} users={mentionCandidates} label="返信を編集"
+              onSave={(body) => handleUpdateComment(note, comment.id, body)}
+              onClose={() => setEditingCommentId((id) => id === comment.id ? null : id)}
+            />
           ) : (
             <div style={commentBodyStyle}><LinkedText text={comment.body} /></div>
           )}
@@ -698,7 +684,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
               {replies.length > 0 && <span style={actionMetaStyle}>返信 {countComments(replies)}件</span>}
               {canModifyComment(comment) && (
                 <>
-                  <button onClick={() => { setEditingCommentId(comment.id); setEditingCommentDraft(comment.body) }} style={inlineActionStyle}>編集</button>
+                  <button onClick={() => setEditingCommentId(comment.id)} style={inlineActionStyle}>編集</button>
                   <button onClick={() => void handleDeleteComment(note, comment.id)} style={inlineActionStyle}>削除</button>
                 </>
               )}
@@ -909,14 +895,13 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
                     </div>
                   )}
 
-                  {editingNote ? (
-                    <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                      <textarea value={editingNoteDraft} onChange={(event) => setEditingNoteDraft(event.target.value)} rows={4} autoFocus style={{ ...inputStyle, resize: 'vertical', lineHeight: 1.5 }} />
-                      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
-                        <button onClick={() => setEditingNoteId(null)} style={ghostButtonStyle}>キャンセル</button>
-                        <button onClick={() => void handleUpdateNote(note)} disabled={!editingNoteDraft.trim()} style={pillButtonStyle(Boolean(editingNoteDraft.trim()))}>保存</button>
-                      </div>
-                    </div>
+                  {editingNote && canModifyNote(note) ? (
+                    <ProgressEditor
+                      userId={userId} kind={isTweet(note) ? 'tweet' : 'note'} id={note.id}
+                      original={note.body} users={mentionCandidates} label={kindLabel(note) + 'を編集'}
+                      onSave={(body) => handleUpdateNote(note, body)}
+                      onClose={() => setEditingNoteId((id) => id === note.id ? null : id)}
+                    />
                   ) : (
                     <div style={postBodyStyle}><LinkedText text={note.body} /></div>
                   )}
@@ -935,7 +920,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
                           }]),
                           ...(canModifyNote(note)
                             ? [
-                                { label: '編集', onSelect: () => { setEditingNoteId(note.id); setEditingNoteDraft(note.body) } },
+                                { label: '編集', onSelect: () => setEditingNoteId(note.id) },
                                 { label: '削除', onSelect: () => void handleDeleteNote(note), danger: true }
                               ]
                             : [])

@@ -10,7 +10,9 @@
 - つぶやき（タスクに付かない投稿）は進捗ログと表を分ける（`Tweets`・`TweetReactions`）。進捗ログの表に混ぜると、`todo_id` で結ぶ報告・集計の SQL をすべて直すことになり、直し忘れると報告に出てしまうため。保存は `server/src/shared/tweets.ts` で両モード共通、返信も同じ表の1件（`thread_id` が元のつぶやき）。画面では `lib/timelineItems.ts` が進捗ログと同じ形にそろえ、つぶやきは `todo_id` が null になる
 - つぶやきは、初めは投稿しただけでは誰にも知らせない（通知の「新しいつぶやき」を受け取ると選んだ人だけに届く）。知らせるのは返信・リアクション・「@名前」で、通知は `tweet_id` を持つ（返信の通知は返信の ID）。元のつぶやきを消すと通知も消える。「自分の担当タスク」「要相談」「まだ反応なし」の件数には入れない
 - 「つぶやきも表示」（`progressTimeline.showTweets:<userId>`）をオフにすると、つぶやく欄と、上部タブの新着の件数からも外れる。個人用の DB をチームへ取り込むとき、つぶやきは取り込まない（自分だけの場所に書いた文がチームに見えてしまうため）
-- 「@名前」の判定はサーバーの `server/src/mention.ts` と画面の `lib/progressActivity.ts`（`mentionsUser`・`MENTION_BEFORE`）で同じ規則にする（片方だけ直さない）。入力欄の候補は `MentionTextarea`
+- 「@名前」「＠名前」は画面の `lib/progressActivity.ts` とサーバーの `server/src/mention.ts` から `server/src/shared/mention.ts` の共通判定を使う。入力欄の候補は `MentionTextarea`
+- 返信の書きかけは利用者・返信先ごとに `useStoredDrafts` で持ち、進捗・報告・詳細で共有する。送信できたときだけ同じ文を片付ける。
+- 本文や返信の編集、報告の「進捗を報告」「メモ」は同じウィンドウの `sessionStorage` に利用者ごとに残す。閉じる・Esc・タブ移動で残り、保存・投稿・明示的な破棄で消える。編集中の元の文が別の人に変更された場合、現在の文を見てから編集を続ける。
 - 報告のリマインド（サーバー版だけ）は、設定 `reportMeetingWeekday`（管理者が設定画面で選ぶ。未設定なら出さない）の前日17時以降に、直近7日に進捗ログもメモの更新もない担当タスクがある人へ1日1回 `report_reminder` の通知を出す（`server/src/db/notifications.ts` の `ensureReportReminder`。1分ごとの点検と通知の取得時に確かめる）
 - 進捗ログ・返信のリアクションは `ReactionBar`（`LikeButton.tsx`）。👍 は常に出し、🎉 👀 🙏 は「☺＋」から。サーバー・デスクトップの DB は任意の絵文字を受け付ける
 - 報告タブの並びは「気になる順」「担当者順」「カテゴリ順」（`report.groupMode`。選んだことがない人は気になる順、個人用は担当者順なし）。気になる順の区分は `lib/reportAttention.ts` で決め、1件は最初に当たった1つの区分だけに入れる（相談 → 期限超過 → 遅れ → 報告なし → 保留中 → 順調 → これから → 完了 → 日付なし・ToDoリスト）

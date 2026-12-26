@@ -59,7 +59,8 @@ import type {
 } from '../types'
 import { dataInk } from '../lib/theme'
 import { confirmAction } from '../lib/confirm'
-import { useTextDraft } from '../hooks/useTextDraft'
+import { useSessionDraft } from '../hooks/useSessionDraft'
+import { DiscardDraft, DraftConflict } from './ProgressEditor'
 import { useEditorFocus } from '../hooks/useEditorFocus'
 import { DateInput, stopAtUnfinishedDate } from './DateInput'
 import { mainButtonStyle } from '../lib/buttonStyles'
@@ -1579,6 +1580,7 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
   }, [load, onShowToast, onUpdateTodo])
 
   const actions = useMemo<ReportCardActions>(() => ({
+    userId: currentUser?.id ?? null,
     canModifyNote,
     onCreateNote: createNote,
     onUpdateNote: updateNote,
@@ -2134,6 +2136,7 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
 }
 
 interface ReportCardActions {
+  userId: string | null
   canModifyNote: (note: ProgressNote) => boolean
   onCreateNote: (todo: Todo, body: string, needsDiscussion: boolean) => Promise<boolean>
   onUpdateNote: (noteId: string, body: string) => Promise<boolean>
@@ -2159,6 +2162,7 @@ interface ReportCardActions {
 function InteractiveNote({ note, actions, showTask = false }: { note: ProgressNote; actions: ReportCardActions; showTask?: boolean }): React.JSX.Element {
   return (
     <ProgressNoteThread
+      userId={actions.userId}
       note={note}
       showTask={showTask}
       onSelectTodo={actions.onSelectTodo}
@@ -2572,8 +2576,8 @@ function ReportTaskCard({
   const noteComposer = useComposerFocus()
   const postingRef = useRef(false)
   const [composerOpen, setComposerOpen] = useState(false)
-  const [draft, setDraft] = useState('')
-  const [draftNeedsDiscussion, setDraftNeedsDiscussion] = useState(false)
+  const reportDraft = useSessionDraft(actions.userId, 'report', todo.id)
+  const { text: draft, change: setDraft, discussion: draftNeedsDiscussion } = reportDraft
   const [posting, setPosting] = useState(false)
   const [editingSchedule, setEditingSchedule] = useState(false)
   const [startDraft, setStartDraft] = useState('')
@@ -2582,9 +2586,9 @@ function ReportTaskCard({
   const [scheduleError, setScheduleError] = useState('')
   const { inputRef: scheduleStartInputRef, buttonRef: scheduleButtonRef } = useEditorFocus(editingSchedule)
   const [editingMemo, setEditingMemo] = useState(false)
-  const { draft: memoDraft, base: memoBase, setDraft: setMemoDraft, load: loadMemoDraft, sync: syncMemoDraft } = useTextDraft()
+  const memoEditor = useSessionDraft(actions.userId, 'memo', todo.id, todo.memo ?? '')
+  const { text: memoDraft, base: memoBase, change: setMemoDraft } = memoEditor
   // 欄を開いただけで書いていないうちは、タスクの詳細などで書き換わったメモに入れ替える
-  useEffect(() => { if (editingMemo) syncMemoDraft(todo.memo ?? '') }, [editingMemo, memoBase, memoDraft, syncMemoDraft, todo.memo])
   const [saving, setSaving] = useState(false)
   const tone = freshnessTone(freshness)
   const dueColor = todo.status === 'done' ? '' : getDueDateColor(todo.due_date)
@@ -2595,7 +2599,7 @@ function ReportTaskCard({
   const progressDelta = todo.list_mode ? null : progressDeltaText(row, row.todo.progress)
   const dueChange = dueChangeText(row)
   const canPost = !posting && cleanProgressNote(draft).length > 0
-  const memoChanged = memoDraft !== memoBase
+  const memoChanged = memoEditor.dirty && !memoEditor.conflict
 
   const submitNote = async (): Promise<void> => {
     if (!canPost || postingRef.current) return
@@ -2604,8 +2608,7 @@ function ReportTaskCard({
     setPosting(true)
     try {
       if (await actions.onCreateNote(todo, cleanProgressNote(draft), draftNeedsDiscussion)) {
-        setDraft('')
-        setDraftNeedsDiscussion(false)
+        reportDraft.clear()
       }
     } finally {
       postingRef.current = false
@@ -2648,17 +2651,19 @@ function ReportTaskCard({
   }
 
   const openMemoEditor = (): void => {
-    loadMemoDraft(todo.memo ?? '')
     setEditingMemo(true)
   }
 
   const saveMemo = async (): Promise<void> => {
-    if (saving) return
+    if (saving || memoEditor.conflict) return
     if (!memoChanged) {
       setEditingMemo(false)
       return
     }
-    if (await updateField({ memo: memoDraft, expected_values: { memo: memoBase } }, 'メモを保存しました')) setEditingMemo(false)
+    if (await updateField({ memo: memoDraft, expected_values: { memo: memoBase } }, 'メモを保存しました')) {
+      memoEditor.clear()
+      setEditingMemo(false)
+    }
   }
 
   return (
@@ -2842,10 +2847,10 @@ function ReportTaskCard({
           )}
           <div style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
             {!memo && !editingMemo && (
-              <button onClick={openMemoEditor} style={reportButtonStyle(false)}>＋ メモを書く</button>
+              <button onClick={openMemoEditor} style={reportButtonStyle(false)}>{memoEditor.dirty ? 'メモの続き' : '＋ メモを書く'}</button>
             )}
             {!composerOpen && (
-              <button onClick={() => setComposerOpen(true)} style={reportButtonStyle(isMine)}>＋ 進捗を報告</button>
+              <button onClick={() => setComposerOpen(true)} style={reportButtonStyle(isMine)}>{reportDraft.dirty ? '報告の続き' : '＋ 進捗を報告'}</button>
             )}
             <button
               onClick={() => actions.onHideTodo(todo)}
@@ -2870,7 +2875,7 @@ function ReportTaskCard({
                 if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
                   event.preventDefault()
                   void submitNote()
-                }
+                } else if (event.key === 'Escape') { event.preventDefault(); setComposerOpen(false) }
               }}
               placeholder="今週やったこと・次にやること・困っていることなど（@で名前を呼ぶと通知・Ctrl+Enterで投稿）"
               rows={3}
@@ -2878,7 +2883,7 @@ function ReportTaskCard({
               aria-label="進捗ログ"
               style={{ ...inputStyle, width: '100%', resize: 'vertical', lineHeight: 1.55, minHeight: 72 }}
             />
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 6 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 6 }}>
               <ProgressNoteHelpers
                 draft={draft}
                 disabled={posting}
@@ -2887,10 +2892,11 @@ function ReportTaskCard({
                 onInsert={setDraft}
               />
               <label style={{ ...checkboxLabelStyle, marginRight: 'auto', color: draftNeedsDiscussion ? 'var(--c-d6b38a)' : 'var(--slate-400)' }}>
-                <input type="checkbox" disabled={posting} checked={draftNeedsDiscussion} onChange={(event) => setDraftNeedsDiscussion(event.target.checked)} style={{ accentColor: 'var(--indigo-500)' }} />
+                <input type="checkbox" disabled={posting} checked={draftNeedsDiscussion} onChange={(event) => reportDraft.change(draft, event.target.checked)} style={{ accentColor: 'var(--indigo-500)' }} />
                 要相談として投稿（定例で話したいこと）
               </label>
-              <button disabled={posting} onClick={() => { setComposerOpen(false); setDraft(''); setDraftNeedsDiscussion(false) }} style={secondaryButtonStyle}>キャンセル</button>
+              {reportDraft.dirty && <DiscardDraft disabled={posting} onDiscard={() => { reportDraft.clear(); setComposerOpen(false) }} />}
+              <button disabled={posting} onClick={() => setComposerOpen(false)} style={secondaryButtonStyle}>閉じる</button>
               <button onMouseDown={keepTyping} onClick={() => void submitNote()} disabled={!canPost} style={primaryButtonStyle(canPost)}>
                 {posting ? '投稿中…' : '投稿'}
               </button>
@@ -2901,10 +2907,15 @@ function ReportTaskCard({
         {editingMemo ? (
           <div style={{ background: 'var(--gray-900)', border: '1px solid var(--slate-700)', borderRadius: 10, padding: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
             <div style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>メモ（現状・次にやること・引き継ぎなど。上書き保存）</div>
+            {memoEditor.conflict && <DraftConflict original={todo.memo ?? ''} onAccept={memoEditor.acceptBase} />}
             <textarea
+              data-writing=""
+              readOnly={saving}
               value={memoDraft}
               onChange={(event) => setMemoDraft(event.target.value)}
               onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+                if (event.key === 'Escape') { event.preventDefault(); setEditingMemo(false) }
                 if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
                   event.preventDefault()
                   void saveMemo()
@@ -2917,9 +2928,10 @@ function ReportTaskCard({
             />
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               <span style={{ fontSize: 'var(--font-caption)', color: memoChanged ? 'var(--blue-300)' : 'var(--text-subtle)', flex: 1 }}>
-                {memoChanged ? '未保存の変更があります（Ctrl+Enterで保存）' : '変更なし'}
+                {memoEditor.conflict ? '書きかけあり' : memoChanged ? '未保存（Ctrl+Enterで保存）' : '変更なし'}
               </span>
-              <button onClick={() => setEditingMemo(false)} style={secondaryButtonStyle}>キャンセル</button>
+              {memoEditor.dirty && <DiscardDraft disabled={saving} onDiscard={() => { memoEditor.clear(); setEditingMemo(false) }} />}
+              <button disabled={saving} onClick={() => setEditingMemo(false)} style={secondaryButtonStyle}>閉じる</button>
               <button onClick={() => void saveMemo()} disabled={saving || !memoChanged} style={primaryButtonStyle(!saving && memoChanged)}>
                 {saving ? '保存中…' : 'メモを保存'}
               </button>
@@ -2929,7 +2941,7 @@ function ReportTaskCard({
           <div style={{ background: 'var(--gray-900)', border: '1px dashed var(--slate-700)', borderRadius: 10, padding: '8px 11px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 3 }}>
               <span style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>メモ{lastMemoAt ? `（更新 ${formatDateTime(lastMemoAt)}）` : ''}</span>
-              <button onClick={openMemoEditor} style={{ ...inlineActionStyle, marginLeft: 'auto' }}>編集</button>
+              <button onClick={openMemoEditor} style={{ ...inlineActionStyle, marginLeft: 'auto' }}>{memoEditor.dirty ? 'メモの続き' : '編集'}</button>
             </div>
             <div style={{ fontSize: 'var(--font-note)', color: 'var(--slate-300)', whiteSpace: 'pre-wrap', wordBreak: 'break-word', lineHeight: 1.55 }}>
               <LinkedText text={memo} />

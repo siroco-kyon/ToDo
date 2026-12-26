@@ -1,3 +1,4 @@
+import { containsMention } from '../../../../server/src/shared/mention'
 import type { ProgressNoteComment, PublicUser } from '../types'
 import type { TimelineItem } from './timelineItems'
 
@@ -62,22 +63,11 @@ export function countUnseenActivity(notes: TimelineItem[], userId: string, seenA
   return count
 }
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-}
+export { MENTION_BEFORE } from '../../../../server/src/shared/mention'
 
-// 「@名前」の判定（サーバーの server/src/mention.ts と同じ規則）。
-// 「@」の前は行頭か、メールアドレスの一部にならない文字。名前の後ろは区切り・敬称・助詞
-export const MENTION_BEFORE = '(?:^|[^A-Za-z0-9_.+\\-])'
-const MENTION_AFTER = '(?=$|[\\s.,!?、。！？:：;；()（）「」『』・]|さん|さま|様|くん|君|ちゃん|氏|殿|へ|に|が|は|の|と|も|や)'
-
-/** 本文で「@名前」と呼ばれているか（サーバーのメンション通知と同じ条件） */
+/** 本文で名前を呼ばれているか（サーバーのメンション通知と同じ条件） */
 export function mentionsUser(body: string, user: Pick<PublicUser, 'display_name' | 'username'>): boolean {
-  return [user.display_name, user.username].some((name) => {
-    const escaped = escapeRegExp(name.trim())
-    if (!escaped) return false
-    return new RegExp(`${MENTION_BEFORE}@${escaped}${MENTION_AFTER}`, 'iu').test(body)
-  })
+  return containsMention(body, user.display_name) || containsMention(body, user.username)
 }
 
 /**

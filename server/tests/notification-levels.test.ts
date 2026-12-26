@@ -68,6 +68,7 @@ test('通知は種類ごとに、なし・一覧・ポップアップを選べ�
       }
       const reply = `/progress-notes/${note.id}/comments`
       assert.deepEqual(await received({ progress_reply: 'list', mention: 'popup' }, reply, '@aoi 確認をお願いします'), [['mention', true]], '返信が一覧だけでも、呼ばれたらポップアップを出す')
+      assert.deepEqual(await received({ progress_reply: 'list', mention: 'popup' }, reply, '＠aoi 確認をお願いします'), [['mention', true]], '返信が一覧だけでも、呼ばれたらポップアップを出す')
       assert.deepEqual(await received({ mention: 'list' }, reply, '@aoi 確認をお願いします'), [['progress_reply', false]])
       assert.deepEqual(await received({ progress_reply: 'off' }, reply, '@aoi 確認をお願いします'), [['mention', false]])
       assert.deepEqual(await received({ progress_reply: 'popup' }, `/todos/${task.id}/progress-notes`, '@aoi 印刷に回しました'), [['progress_reply', true]], '更新通知がポップアップなら、名前を呼ばれた投稿でも出す')
