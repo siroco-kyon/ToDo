@@ -227,7 +227,7 @@ function TodoItem({
                 background: todo.status === 'done' ? 'var(--green-400)' : 'transparent',
                 display: 'flex', alignItems: 'center', justifyContent: 'center'
               }}>
-                {todo.status === 'done' && <span style={{ fontSize: 9, color: 'var(--slate-900)', fontWeight: 'bold' }}>✓</span>}
+                {todo.status === 'done' && <span style={{ fontSize: 'var(--font-check)', color: 'var(--slate-900)', fontWeight: 'bold' }}>✓</span>}
               </span>
             </button>
           ) : (

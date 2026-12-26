@@ -12,11 +12,10 @@ source = (ROOT / 'guide.template.html').read_text(encoding='utf-8')
 def replace_image(match):
     name = match.group(1)
     path = ROOT / 'assets' / (name + '.png')
-    if not path.exists(): path = REPO / 'docs/hakobi-showcase/assets' / (name + '.png')
     labels = {'gantt-wide':'ガントの画面例', 'team-focus':'メンバーごとの担当状況',
-              'discussion':'仕事の相談と返信', 'meeting-focus':'定例で決めた対応と期限',
-              'tour-plan':'時間帯に並べた今日の計画', 'tour-kanban':'状態別に並べたカンバン',
-              'tour-timer':'タスク詳細の計測時間と進捗', 'tour-record':'計測した作業時間の記録',
+              'discussion':'仕事の相談と返信', 'meeting-focus':'定例で決めた対応と担当者のメモ',
+              'tour-plan':'「今日」の予定と時間割', 'tour-kanban':'状態別に並べたカンバン',
+              'tour-timer':'タスク詳細の計測時間と進捗', 'tour-record':'「今日」の作業時間と停止メモ',
               'tour-checklist':'中の項目をチェックするToDoリスト',
               'tour-dependencies':'先行・後続のタスクをつなぐ依存関係',
               'report-focus':'期間と担当を選び、文章をコピーする報告画面',

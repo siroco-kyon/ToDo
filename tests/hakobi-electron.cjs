@@ -507,7 +507,7 @@ async function run() {
   await main.webContents.executeJavaScript("Array.from(document.querySelectorAll('[aria-label=旧版の下書きを復元] button')).find((button) => button.textContent.startsWith('選択した')).click()")
   await until(main, 'localStorage.getItem(' + JSON.stringify(recoveredKey) + ') === "以前のWeb版で書いた未投稿の文章" && localStorage.getItem(' + JSON.stringify(legacyKey) + ') === null', 'Selected legacy draft did not move to the current account')
   await main.webContents.executeJavaScript("document.querySelector('[aria-label=旧版の下書きを復元] button[aria-label=閉じる]').click()")
-  await main.webContents.executeJavaScript("Array.from(document.querySelectorAll('[role=dialog][aria-label=設定] button')).find((button) => button.textContent === '×').click()")
+  await main.webContents.executeJavaScript("document.querySelector('[role=dialog][aria-label=設定] button[aria-label=設定を閉じる]').click()")
 
   const previousClipboard = { text: clipboard.readText(), html: clipboard.readHTML(), rtf: clipboard.readRTF() }
   const previousImage = clipboard.readImage()

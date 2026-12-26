@@ -1,3 +1,4 @@
+import { LineIcon } from './LineIcon'
 import { LinkedText } from './LinkedText'
 import React, { useCallback, useEffect, useMemo, useState, useRef } from 'react'
 import { useDialogFocus } from '../hooks/useDialogFocus'
@@ -584,12 +585,12 @@ export function ProgressReportModal({ users, onClose, onShowToast, selfOnly = fa
       }}>
         {/* 見出しはスクロールしても上に残す（長いレポートを読み進めても、閉じる・コピーを押せるように） */}
         <div style={{ position: 'sticky', top: -28, zIndex: 2, margin: '-28px -28px 0', padding: '18px 28px 12px', background: 'var(--slate-800)', borderBottom: '1px solid var(--slate-700)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-          <h2 style={{ fontSize: '1.1rem', color: 'var(--slate-200)', margin: 0 }}>
-            {selfOnly ? '📊 自分の進捗レポート' : '📊 進捗レポート'}
+          <h2 style={{ fontSize: 'var(--font-title)', color: 'var(--slate-200)', margin: 0 }}>
+            {selfOnly ? '自分の進捗レポート' : '進捗レポート'}
           </h2>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            {digest && <button onClick={() => void handleCopyMarkdown()} style={copyBtn}>📋 Markdownをコピー</button>}
-            <button onClick={onClose} aria-label="閉じる" title="閉じる（Esc）" style={closeBtnStyle}>×</button>
+            {digest && <button onClick={() => void handleCopyMarkdown()} style={copyBtn}><LineIcon name="copy" size="0.875rem" />Markdownをコピー</button>}
+            <button onClick={onClose} aria-label="閉じる" title="閉じる（Esc）" style={closeBtnStyle}><LineIcon name="close" /></button>
           </div>
         </div>
 
@@ -611,7 +612,7 @@ export function ProgressReportModal({ users, onClose, onShowToast, selfOnly = fa
         </section>
 
         {canIncludePersonal && (
-          <label style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, color: 'var(--slate-300)', fontSize: '0.82rem' }}>
+          <label style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, color: 'var(--slate-300)', fontSize: 'var(--font-note)' }}>
             <input type="checkbox" checked={includePersonal} onChange={(event) => togglePersonal(event.target.checked)} />
             {selfOnly ? '自分だけのタスクも含める' : 'メンバーの「自分だけ」タスクも含める'}
             <span style={{ color: 'var(--text-subtle)' }}>このレポートの集計だけに反映します</span>
@@ -644,7 +645,7 @@ export function ProgressReportModal({ users, onClose, onShowToast, selfOnly = fa
                       border: `1px solid ${selected ? user.color : 'var(--slate-700)'}`,
                       background: selected ? `color-mix(in srgb, ${user.color} 14.9%, transparent)` : 'var(--slate-900)',
                       color: selected ? 'var(--slate-200)' : 'var(--text-subtle)',
-                      fontSize: '0.82rem', opacity: inactive ? 0.6 : 1
+                      fontSize: 'var(--font-note)', opacity: inactive ? 0.6 : 1
                     }}
                   >
                     <span style={{ width: 10, height: 10, borderRadius: '50%', background: user.color, flexShrink: 0 }} />
@@ -661,14 +662,9 @@ export function ProgressReportModal({ users, onClose, onShowToast, selfOnly = fa
             {loading ? '集計中…' : digest ? '集計し直す' : '集計する'}
           </button>
           {digestAt && !loading && (
-            <span role="status" style={{ alignSelf: 'center', fontSize: '0.74rem', color: 'var(--text-subtle)' }}>
+            <span role="status" style={{ alignSelf: 'center', fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>
               {digestAt.getHours()}:{String(digestAt.getMinutes()).padStart(2, '0')} に集計しました
             </span>
-          )}
-          {digest && (
-            <button onClick={() => void handleCopyMarkdown()} style={copyBtn}>
-              📋 Markdownをコピー
-            </button>
           )}
         </div>
 
@@ -676,9 +672,9 @@ export function ProgressReportModal({ users, onClose, onShowToast, selfOnly = fa
         {digest && (
           <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-              <h3 style={sectionHead}>タスク別レポート（集計したメンバーのタスク・一覧の表示順）</h3>
+              <h3 style={sectionHead} title="集計したメンバーのタスクを一覧の順に表示します">タスク別レポート</h3>
               <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-                <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.76rem', color: 'var(--slate-400)', cursor: 'pointer' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 'var(--font-caption)', color: 'var(--slate-400)', cursor: 'pointer' }}>
                   <input
                     type="checkbox"
                     checked={showOnlyActiveTasks}
@@ -689,20 +685,20 @@ export function ProgressReportModal({ users, onClose, onShowToast, selfOnly = fa
                 </label>
                 {!reportIncludesPersonal && (
                   <button onClick={() => void handleOpenTaskReportWindow()} style={copyBtn}>
-                    🗔 別ウィンドウで開く
+                    <LineIcon name="newWindow" size="0.875rem" />別ウィンドウで開く
                   </button>
                 )}
               </div>
             </div>
             {authorFiltered && (
-              <div style={{ color: 'var(--text-subtle)', fontSize: '0.76rem' }}>
+              <div style={{ color: 'var(--text-subtle)', fontSize: 'var(--font-caption)' }}>
                 {selfOnly
                   ? '自分が書いた進捗ログ・返信だけを載せています（副担当など他の人のログは含みません）。'
                   : '選択したメンバーが書いた進捗ログ・返信だけを載せています。'}
               </div>
             )}
             {displayedTaskReport.length === 0 ? (
-              <div style={{ color: 'var(--text-subtle)', fontSize: '0.84rem' }}>
+              <div style={{ color: 'var(--text-subtle)', fontSize: 'var(--font-note)' }}>
                 {showOnlyActiveTasks
                   ? selfOnly && authorFiltered
                     ? 'この期間に自分が書いた進捗ログがあるタスクはありません。'
@@ -733,10 +729,10 @@ export function ProgressReportModal({ users, onClose, onShowToast, selfOnly = fa
         <section style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <h3 style={sectionHead}>メンバー別の活動集計</h3>
           {loading && !digest && (
-            <div style={{ color: 'var(--text-subtle)', fontSize: '0.84rem' }}>読み込み中…</div>
+            <div style={{ color: 'var(--text-subtle)', fontSize: 'var(--font-note)' }}>読み込み中…</div>
           )}
           {digest && digest.users.length === 0 && (
-            <div style={{ color: 'var(--text-subtle)', fontSize: '0.84rem' }}>対象メンバーがいません。</div>
+            <div style={{ color: 'var(--text-subtle)', fontSize: 'var(--font-note)' }}>対象メンバーがいません。</div>
           )}
           {digest && digest.users.map((user) => (
             <UserDigestCard key={user.user_id ?? user.display_name} user={user} />
@@ -752,11 +748,11 @@ export function TaskReportCard({ row }: { row: TaskReportRow }): React.JSX.Eleme
   const assignees = formatAssignees(todo)
   const dueColor = getDueDateColor(todo.due_date)
   return (
-    <div style={{ border: '1px solid var(--slate-700)', borderRadius: 10, background: 'var(--slate-900)', padding: '10px 12px' }}>
+    <div style={{ borderRadius: 8, background: 'var(--slate-900)', padding: '10px 12px' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-        <span style={{ fontSize: '0.88rem', color: 'var(--slate-200)', fontWeight: 700 }}>{todo.title}</span>
+        <span style={{ fontSize: 'var(--font-control)', color: 'var(--slate-200)', fontWeight: 700 }}>{todo.title}</span>
         {todo.priority >= 4 && (
-          <span style={{ fontSize: '0.68rem', color: todo.priority === 5 ? 'var(--red-500)' : 'var(--amber-500)', fontWeight: 700 }}>
+          <span style={{ fontSize: 'var(--font-caption)', color: todo.priority === 5 ? 'var(--red-500)' : 'var(--amber-500)', fontWeight: 700 }}>
             {'!'.repeat(todo.priority - 3)}
           </span>
         )}
@@ -766,15 +762,15 @@ export function TaskReportCard({ row }: { row: TaskReportRow }): React.JSX.Eleme
         </span>
       </div>
       {assignees && (
-        <div style={{ fontSize: '0.74rem', color: 'var(--blue-300)', marginTop: 4 }}>{assignees}</div>
+        <div style={{ fontSize: 'var(--font-caption)', color: 'var(--blue-300)', marginTop: 4 }}>{assignees}</div>
       )}
       {todo.memo && (
-        <div style={{ fontSize: '0.8rem', color: 'var(--slate-400)', marginTop: 6, whiteSpace: 'pre-wrap' }}><LinkedText text={todo.memo} /></div>
+        <div style={{ fontSize: 'var(--font-note)', color: 'var(--slate-400)', marginTop: 6, whiteSpace: 'pre-wrap' }}><LinkedText text={todo.memo} /></div>
       )}
       {subTasks.length > 0 && (
         <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 3 }}>
           {subTasks.map((sub) => (
-            <div key={sub.id} style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: '0.78rem' }}>
+            <div key={sub.id} style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 'var(--font-caption)' }}>
               <span style={{ color: sub.done ? 'var(--green-500)' : 'var(--slate-600)', flexShrink: 0 }}>{sub.done ? '✓' : '○'}</span>
               <span style={{ color: sub.done ? 'var(--text-subtle)' : 'var(--slate-300)', textDecoration: sub.done ? 'line-through' : 'none', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1, minWidth: 0 }}>
                 {sub.title}
@@ -786,15 +782,15 @@ export function TaskReportCard({ row }: { row: TaskReportRow }): React.JSX.Eleme
       )}
       <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
         {notes.length === 0 ? (
-          <div style={{ color: 'var(--text-subtle)', fontSize: '0.78rem' }}>進捗記録なし</div>
+          <div style={{ color: 'var(--text-subtle)', fontSize: 'var(--font-caption)' }}>進捗記録なし</div>
         ) : (
           notes.map((note) => (
             <div key={note.id} style={{ background: 'var(--slate-800)', borderRadius: 8, padding: '7px 9px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: '0.72rem', color: 'var(--text-subtle)', marginBottom: 3 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', marginBottom: 3 }}>
                 <span>{formatDateTime(note.created_at)}</span>
                 <span style={{ color: 'var(--blue-300)' }}>{note.author_name ?? '不明'}</span>
               </div>
-              <div style={{ fontSize: '0.82rem', color: 'var(--slate-300)', whiteSpace: 'pre-wrap' }}><LinkedText text={note.body} /></div>
+              <div style={{ fontSize: 'var(--font-note)', color: 'var(--slate-300)', whiteSpace: 'pre-wrap' }}><LinkedText text={note.body} /></div>
               {note.comments.length > 0 && (
                 <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 4 }}>
                   <CommentThread comments={note.comments} depth={0} />
@@ -812,7 +808,7 @@ function CommentThread({ comments, depth }: { comments: ProgressNoteComment[]; d
   return (
     <>
       {comments.map((comment) => (
-        <div key={comment.id} style={{ marginLeft: depth * 16, fontSize: '0.78rem', color: 'var(--slate-300)' }}>
+        <div key={comment.id} style={{ marginLeft: depth * 16, fontSize: 'var(--font-caption)', color: 'var(--slate-300)' }}>
           <span style={{ color: 'var(--violet-400)' }}>↳ {comment.author_name ?? '不明'}: </span>
           <LinkedText text={comment.body} />
           {comment.replies.length > 0 && <CommentThread comments={comment.replies} depth={depth + 1} />}
@@ -835,10 +831,10 @@ function UserDigestCard({ user }: { user: ProgressDigestUser }): React.JSX.Eleme
     user.work_minutes > 0
 
   return (
-    <div style={{ border: '1px solid var(--slate-700)', borderRadius: 12, background: 'var(--slate-900)', padding: 16 }}>
+    <div style={{ borderRadius: 8, background: 'var(--slate-900)', padding: 16 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
         <span style={{ width: 12, height: 12, borderRadius: '50%', background: user.color, flexShrink: 0 }} />
-        <span style={{ fontSize: '0.95rem', color: 'var(--slate-200)', fontWeight: 700 }}>{user.display_name}</span>
+        <span style={{ fontSize: 'var(--font-title)', color: 'var(--slate-200)', fontWeight: 700 }}>{user.display_name}</span>
         <div style={{ display: 'flex', gap: 6, marginLeft: 'auto', flexWrap: 'wrap' }}>
           <span style={statBadge} title="この期間に追加したタスクの数">追加 {user.added_todos.length}</span>
           <span style={statBadge}>完了 {user.completed_todos.length}</span>
@@ -851,7 +847,7 @@ function UserDigestCard({ user }: { user: ProgressDigestUser }): React.JSX.Eleme
       </div>
 
       {!hasActivity ? (
-        <div style={{ color: 'var(--text-subtle)', fontSize: '0.8rem', marginTop: 10 }}>この期間の活動はありません。</div>
+        <div style={{ color: 'var(--text-subtle)', fontSize: 'var(--font-note)', marginTop: 10 }}>この期間の活動はありません。</div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14, marginTop: 14 }}>
           {user.added_todos.length > 0 && (
@@ -866,7 +862,7 @@ function UserDigestCard({ user }: { user: ProgressDigestUser }): React.JSX.Eleme
                     {todo.category_name && (
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
                         <span style={{ width: 8, height: 8, borderRadius: '50%', background: todo.category_color ?? 'var(--slate-500)' }} />
-                        <span style={{ fontSize: '0.72rem', color: 'var(--slate-400)' }}>{todo.category_name}</span>
+                        <span style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>{todo.category_name}</span>
                       </span>
                     )}
                     <span style={rowTitle}>{todo.title}</span>
@@ -889,7 +885,7 @@ function UserDigestCard({ user }: { user: ProgressDigestUser }): React.JSX.Eleme
                     {todo.category_name && (
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
                         <span style={{ width: 8, height: 8, borderRadius: '50%', background: todo.category_color ?? 'var(--slate-500)' }} />
-                        <span style={{ fontSize: '0.72rem', color: 'var(--slate-400)' }}>{todo.category_name}</span>
+                        <span style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>{todo.category_name}</span>
                       </span>
                     )}
                     <span style={rowTitle}>{todo.title}</span>
@@ -906,10 +902,10 @@ function UserDigestCard({ user }: { user: ProgressDigestUser }): React.JSX.Eleme
               <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
                 {user.added_subtasks.map((sub) => (
                   <div key={sub.id} style={rowStyle}>
-                    <span style={{ color: sub.done ? 'var(--green-500)' : 'var(--slate-600)', fontSize: '0.82rem', flexShrink: 0 }}>
+                    <span style={{ color: sub.done ? 'var(--green-500)' : 'var(--slate-600)', fontSize: 'var(--font-note)', flexShrink: 0 }}>
                       {sub.done ? '✓' : '○'}
                     </span>
-                    <span style={{ fontSize: '0.74rem', color: 'var(--text-subtle)', flexShrink: 0, maxWidth: 160, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    <span style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', flexShrink: 0, maxWidth: 160, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                       {sub.todo_title}
                     </span>
                     <span style={{ color: 'var(--text-subtle)', flexShrink: 0 }}>›</span>
@@ -931,12 +927,12 @@ function UserDigestCard({ user }: { user: ProgressDigestUser }): React.JSX.Eleme
                       {group.category_name && (
                         <span style={{ width: 8, height: 8, borderRadius: '50%', background: group.category_color ?? 'var(--slate-500)' }} />
                       )}
-                      <span style={{ fontSize: '0.78rem', color: 'var(--blue-300)', fontWeight: 700 }}>{group.todo_title}</span>
-                      {group.category_name && <span style={{ fontSize: '0.68rem', color: 'var(--text-subtle)' }}>{group.category_name}</span>}
+                      <span style={{ fontSize: 'var(--font-caption)', color: 'var(--blue-300)', fontWeight: 700 }}>{group.todo_title}</span>
+                      {group.category_name && <span style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>{group.category_name}</span>}
                     </div>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
                       {group.events.map((event) => (
-                        <div key={event.id} style={{ display: 'flex', alignItems: 'flex-start', gap: 7, fontSize: '0.78rem', lineHeight: 1.45 }}>
+                        <div key={event.id} style={{ display: 'flex', alignItems: 'flex-start', gap: 7, fontSize: 'var(--font-caption)', lineHeight: 1.45 }}>
                           <span style={{ color: 'var(--text-subtle)', flexShrink: 0 }}>{formatDateTime(event.created_at)}</span>
                           <span style={{ color: event.kind === 'change' ? 'var(--amber-400)' : 'var(--green-400)', flexShrink: 0 }}>
                             {event.kind === 'change' ? '変更' : '進捗'}
@@ -960,15 +956,15 @@ function UserDigestCard({ user }: { user: ProgressDigestUser }): React.JSX.Eleme
                 {user.comments.map((comment) => (
                   <div key={comment.id} style={{ background: 'var(--slate-800)', borderRadius: 8, padding: '8px 10px' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4, flexWrap: 'wrap' }}>
-                      <span style={{ fontSize: '0.7rem', color: comment.parent_comment_id ? 'var(--violet-400)' : 'var(--sky-400)', fontWeight: 800 }}>
+                      <span style={{ fontSize: 'var(--font-caption)', color: comment.parent_comment_id ? 'var(--violet-400)' : 'var(--sky-400)', fontWeight: 800 }}>
                         {comment.parent_comment_id ? '返信' : 'コメント'}
                       </span>
-                      <span style={{ fontSize: '0.74rem', color: 'var(--blue-300)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 360 }}>
+                      <span style={{ fontSize: 'var(--font-caption)', color: 'var(--blue-300)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 360 }}>
                         {comment.todo_title}
                       </span>
-                      <span style={{ fontSize: '0.7rem', color: 'var(--text-subtle)' }}>{formatDateTime(comment.created_at)}</span>
+                      <span style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>{formatDateTime(comment.created_at)}</span>
                     </div>
-                    <div style={{ fontSize: '0.82rem', color: 'var(--slate-300)', lineHeight: 1.5, whiteSpace: 'pre-wrap' }}><LinkedText text={comment.body} /></div>
+                    <div style={{ fontSize: 'var(--font-note)', color: 'var(--slate-300)', lineHeight: 1.5, whiteSpace: 'pre-wrap' }}><LinkedText text={comment.body} /></div>
                   </div>
                 ))}
               </div>
@@ -981,53 +977,54 @@ function UserDigestCard({ user }: { user: ProgressDigestUser }): React.JSX.Eleme
 }
 
 const sectionHead: React.CSSProperties = {
-  fontSize: '0.72rem', color: 'var(--text-subtle)', textTransform: 'uppercase',
-  letterSpacing: '0.08em', fontWeight: 'bold', margin: 0
+  fontSize: 'var(--font-control)', color: 'var(--slate-200)',
+  fontWeight: 700, margin: 0
 }
 
 const closeBtnStyle: React.CSSProperties = {
   background: 'none', border: 'none', color: 'var(--text-subtle)',
-  cursor: 'pointer', fontSize: '1.2rem', padding: '2px 6px'
+  cursor: 'pointer', padding: 8
 }
 
 const primaryBtn: React.CSSProperties = {
   padding: '8px 18px', background: 'var(--indigo-500)', border: 'none',
-  borderRadius: 8, color: 'var(--on-fill-white)', cursor: 'pointer', fontSize: '0.85rem',
+  borderRadius: 8, color: 'var(--on-fill-white)', cursor: 'pointer', fontSize: 'var(--font-control)',
   fontWeight: 'bold', whiteSpace: 'nowrap', alignSelf: 'flex-start'
 }
 
 const copyBtn: React.CSSProperties = {
+  display: 'inline-flex', alignItems: 'center', gap: 6,
   padding: '8px 18px', background: 'var(--slate-700)', border: 'none',
-  borderRadius: 8, color: 'var(--slate-300)', cursor: 'pointer', fontSize: '0.85rem',
+  borderRadius: 8, color: 'var(--slate-300)', cursor: 'pointer', fontSize: 'var(--font-control)',
   fontWeight: 'bold', whiteSpace: 'nowrap'
 }
 
 const presetBtn: React.CSSProperties = {
   padding: '5px 11px', background: 'var(--slate-700)', border: 'none',
-  borderRadius: 6, color: 'var(--slate-300)', cursor: 'pointer', fontSize: '0.78rem', whiteSpace: 'nowrap'
+  borderRadius: 6, color: 'var(--slate-300)', cursor: 'pointer', fontSize: 'var(--font-caption)', whiteSpace: 'nowrap'
 }
 
 const linkBtn: React.CSSProperties = {
   background: 'none', border: 'none', color: 'var(--indigo-400)',
-  cursor: 'pointer', fontSize: '0.76rem', padding: 0
+  cursor: 'pointer', fontSize: 'var(--font-caption)', padding: 0
 }
 
 const dateInputStyle: React.CSSProperties = {
   padding: '6px 10px', background: 'var(--slate-900)', border: '1px solid var(--slate-700)',
-  borderRadius: 7, color: 'var(--slate-200)', fontSize: '0.85rem', outline: 'none', colorScheme: 'var(--native-scheme)'
+  borderRadius: 7, color: 'var(--slate-200)', fontSize: 'var(--font-control)', outline: 'none', colorScheme: 'var(--native-scheme)'
 }
 
 const statBadge: React.CSSProperties = {
-  fontSize: '0.7rem', color: 'var(--slate-300)', background: 'var(--slate-800)',
+  fontSize: 'var(--font-caption)', color: 'var(--slate-300)', background: 'var(--slate-800)',
   border: '1px solid var(--slate-700)', borderRadius: 6, padding: '2px 8px', whiteSpace: 'nowrap'
 }
 
 const groupLabel: React.CSSProperties = {
-  fontSize: '0.72rem', color: 'var(--slate-400)', fontWeight: 700, marginBottom: 6
+  fontSize: 'var(--font-caption)', color: 'var(--slate-400)', fontWeight: 700, marginBottom: 6
 }
 
 const rowStyle: React.CSSProperties = {
-  display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.82rem'
+  display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--font-note)'
 }
 
 const rowTitle: React.CSSProperties = {
@@ -1035,9 +1032,9 @@ const rowTitle: React.CSSProperties = {
 }
 
 const rowMeta: React.CSSProperties = {
-  fontSize: '0.72rem', color: 'var(--text-subtle)', whiteSpace: 'nowrap', flexShrink: 0
+  fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', whiteSpace: 'nowrap', flexShrink: 0
 }
 
 const statusPill: React.CSSProperties = {
-  fontSize: '0.68rem', fontWeight: 700, padding: '1px 7px', borderRadius: 99, flexShrink: 0
+  fontSize: 'var(--font-caption)', fontWeight: 700, padding: '1px 7px', borderRadius: 99, flexShrink: 0
 }

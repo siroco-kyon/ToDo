@@ -38,7 +38,7 @@ function ConfirmDialog({ request, onDone }: { request: ConfirmRequest; onDone: (
         }}
         style={{ width: 'min(440px, 100%)', background: 'var(--slate-900)', border: '1px solid var(--slate-700)', borderRadius: 12, boxShadow: '0 24px 60px color-mix(in srgb, var(--slate-950) 60%, transparent)', padding: '18px 20px 16px' }}
       >
-        <div id={`confirm-title-${request.id}`} style={{ fontSize: '0.95rem', fontWeight: 700, color: 'var(--slate-100)', lineHeight: 1.5, overflowWrap: 'anywhere' }}>{title}</div>
+        <div id={`confirm-title-${request.id}`} style={{ fontSize: 'var(--font-title)', fontWeight: 700, color: 'var(--slate-100)', lineHeight: 1.5, overflowWrap: 'anywhere' }}>{title}</div>
         {rest.length > 0 && (
           <div id={`confirm-body-${request.id}`} style={{ marginTop: 6, fontSize: 'var(--font-control)', color: 'var(--slate-300)', lineHeight: 1.6 }}>
             {rest.map((line, index) => <div key={index}>{line}</div>)}

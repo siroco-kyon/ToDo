@@ -1,50 +1,91 @@
 {
-  "date": "2026-10-21",
+  "date": "2026-12-26",
+  "team": [
+    "gantt-wide",
+    "tour-kanban",
+    "tour-plan",
+    "tour-checklist",
+    "tour-timer",
+    "tour-dependencies",
+    "tour-record",
+    "team-focus",
+    "discussion",
+    "report-focus",
+    "meeting-focus"
+  ],
   "viewport": [
+    1280,
+    800
+  ],
+  "regions": {
+    "gantt-wide": [
+      0,
+      0,
+      1280,
+      490
+    ],
+    "tour-checklist": [
+      0,
+      0,
+      660,
+      630
+    ],
+    "tour-record": [
+      0,
+      0,
+      1280,
+      300
+    ],
+    "tour-timer": [
+      868,
+      369,
+      390,
+      271
+    ],
+    "tour-dependencies": [
+      868,
+      458,
+      390,
+      315
+    ],
+    "team-focus": [
+      0,
+      0,
+      1280,
+      665
+    ],
+    "report-focus": [
+      0,
+      0,
+      1280,
+      630
+    ],
+    "discussion": [
+      0,
+      0,
+      1280,
+      620
+    ],
+    "personal-gantt-focus": [
+      0,
+      0,
+      1440,
+      320
+    ]
+  },
+  "fictional": true,
+  "timerDemoMinutes": 35,
+  "personal": [
+    "personal-gantt-focus",
+    "personal-launcher"
+  ],
+  "personalDate": "2026-12-26",
+  "personalViewport": [
     1440,
     960
   ],
-  "theme": "light",
-  "fontScale": "120%",
-  "fictional": true,
-  "sourceCommit": "30d44bba0090b6c574790c21319fc17ef85ff42e",
-  "crops": {
-    "tour-plan": [
-      510,
-      70,
-      1415,
-      950
-    ],
-    "tour-kanban": [
-      502,
-      70,
-      1430,
-      820
-    ],
-    "tour-timer": [
-      512,
-      396,
-      1408,
-      605
-    ],
-    "tour-record": [
-      510,
-      70,
-      1428,
-      430
-    ],
-    "tour-checklist": [
-      510,
-      70,
-      1428,
-      725
-    ],
-    "tour-dependencies": [
-      510,
-      548,
-      1408,
-      805
-    ]
-  },
-  "timer_demo": "The disposable running clock was set 35 minutes earlier to demonstrate timer and log UI. No real work duration is claimed."
+  "launcherViewport": [
+    1050,
+    760
+  ]
 }

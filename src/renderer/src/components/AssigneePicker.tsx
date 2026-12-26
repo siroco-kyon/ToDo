@@ -10,7 +10,7 @@ const baseSelectStyle: React.CSSProperties = {
   border: '1px solid var(--slate-700)',
   borderRadius: 8,
   color: 'var(--slate-200)',
-  fontSize: '0.9rem',
+  fontSize: 'var(--font-control)',
   boxSizing: 'border-box'
 }
 
@@ -59,11 +59,10 @@ export function AssigneePicker({
 interface ChipProps {
   name: string | null
   color: string | null
-  fontSize?: number
 }
 
 /** Read-only colored badge with the assignee's initial and name. Renders nothing when unassigned. */
-export function AssigneeChip({ name, color, fontSize = 0.72 }: ChipProps): React.JSX.Element | null {
+export function AssigneeChip({ name, color }: ChipProps): React.JSX.Element | null {
   if (!name) return null
   const dotColor = color ?? 'var(--slate-500)'
 
@@ -78,7 +77,7 @@ export function AssigneeChip({ name, color, fontSize = 0.72 }: ChipProps): React
         background: `color-mix(in srgb, ${dotColor} 12.2%, transparent)`,
         border: `1px solid color-mix(in srgb, ${dotColor} 33.3%, transparent)`,
         color: 'var(--slate-200)',
-        fontSize: `${fontSize}rem`,
+        fontSize: 'var(--font-caption)',
         lineHeight: 1.6,
         maxWidth: 140,
         overflow: 'hidden'
@@ -110,7 +109,7 @@ function avatarStyle(color: string): React.CSSProperties {
     background: color,
     color: inkOnData(color),
     fontWeight: 800,
-    fontSize: '0.62rem',
+    fontSize: 'var(--font-caption)',
     display: 'inline-flex',
     alignItems: 'center',
     justifyContent: 'center',

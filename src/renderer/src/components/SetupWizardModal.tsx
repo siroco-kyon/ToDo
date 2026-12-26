@@ -44,11 +44,11 @@ export function SetupWizardModal({ onComplete }: Props): React.JSX.Element {
       }}>
         {/* ヘッダー */}
         <div>
-          <div style={{ fontSize: '1.6rem', marginBottom: 8 }}>📋</div>
-          <h1 style={{ fontSize: '1.3rem', color: 'var(--slate-200)', marginBottom: 6 }}>
+          <div style={{ fontSize: 'var(--font-heading)', marginBottom: 8 }}>📋</div>
+          <h1 style={{ fontSize: 'var(--font-heading)', color: 'var(--slate-200)', marginBottom: 6 }}>
             HAKOBIへようこそ
           </h1>
-          <p style={{ fontSize: '0.85rem', color: 'var(--text-subtle)', lineHeight: 1.6 }}>
+          <p style={{ fontSize: 'var(--font-control)', color: 'var(--text-subtle)', lineHeight: 1.6 }}>
             データベースの保存場所を選択してください。<br />
             後から設定で変更することもできます。
           </p>
@@ -56,14 +56,14 @@ export function SetupWizardModal({ onComplete }: Props): React.JSX.Element {
 
         {/* 保存場所選択 */}
         <div>
-          <div style={{ fontSize: '0.75rem', color: 'var(--text-subtle)', marginBottom: 8, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+          <div style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', marginBottom: 8, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
             データ保存場所
           </div>
 
           <div style={{
             background: 'var(--slate-900)', border: `1px solid ${selectedDir ? 'var(--indigo-500)' : 'var(--slate-700)'}`,
             borderRadius: 8, padding: '10px 14px',
-            fontSize: '0.82rem', color: selectedDir ? 'var(--indigo-300)' : 'var(--slate-400)',
+            fontSize: 'var(--font-note)', color: selectedDir ? 'var(--indigo-300)' : 'var(--slate-400)',
             fontFamily: 'monospace', wordBreak: 'break-all', marginBottom: 10,
             minHeight: 40, display: 'flex', alignItems: 'center'
           }}>
@@ -71,7 +71,7 @@ export function SetupWizardModal({ onComplete }: Props): React.JSX.Element {
           </div>
 
           {!selectedDir && (
-            <p style={{ fontSize: '0.75rem', color: 'var(--text-subtle)', marginBottom: 10 }}>
+            <p style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', marginBottom: 10 }}>
               ↑ デフォルトの保存場所（変更しない場合はこのまま）
             </p>
           )}
@@ -81,7 +81,7 @@ export function SetupWizardModal({ onComplete }: Props): React.JSX.Element {
             style={{
               padding: '8px 16px', background: 'var(--slate-700)', border: 'none',
               borderRadius: 8, color: 'var(--slate-400)', cursor: 'pointer',
-              fontSize: '0.85rem', whiteSpace: 'nowrap'
+              fontSize: 'var(--font-control)', whiteSpace: 'nowrap'
             }}
           >
             📁 別のフォルダを選択…
@@ -95,7 +95,7 @@ export function SetupWizardModal({ onComplete }: Props): React.JSX.Element {
           style={{
             padding: '12px 24px', background: loading ? 'var(--slate-700)' : 'var(--indigo-500)',
             border: 'none', borderRadius: 10, color: loading ? 'var(--slate-500)' : 'var(--on-fill-white)',
-            cursor: loading ? 'not-allowed' : 'pointer', fontSize: '1rem',
+            cursor: loading ? 'not-allowed' : 'pointer', fontSize: 'var(--font-title)',
             fontWeight: 'bold', transition: 'background 0.2s'
           }}
         >

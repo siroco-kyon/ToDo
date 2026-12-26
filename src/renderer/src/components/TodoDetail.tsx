@@ -1691,11 +1691,11 @@ export function TodoDetail({
             <SectionHeading title="依存関係" summary="前後のタスク" detail="先行タスクが終わってから、このタスクを始めます。待機日数を増やすと、先行タスクの完了後に間を空けられます。" />
             <div style={{ background: 'var(--slate-800)', borderRadius: 10, padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
               {/* 右の列（狭いとき）は2段に折り返す */}<div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                <select aria-label="依存の向き" value={dependencyDraft.mode} onChange={(event) => setDependencyDraft((previous) => ({ ...previous, mode: event.target.value as 'predecessor' | 'successor', relatedTodoId: '' }))} style={{ ...inputStyle, flex: '1 1 130px', width: 'auto', minWidth: 0 }}>
-                  <option value="predecessor">先行タスクを追加</option>
-                  <option value="successor">後続タスクを追加</option>
+                <select aria-label="依存の向き" value={dependencyDraft.mode} onChange={(event) => setDependencyDraft((previous) => ({ ...previous, mode: event.target.value as 'predecessor' | 'successor', relatedTodoId: '' }))} style={{ ...inputStyle, flex: '0 0 auto', width: 'auto', maxWidth: '100%' }}>
+                  <option value="predecessor">先行タスク</option>
+                  <option value="successor">後続タスク</option>
                 </select>
-                <select aria-label="依存させるタスク" value={dependencyDraft.relatedTodoId} onChange={(event) => setDependencyDraft((previous) => ({ ...previous, relatedTodoId: event.target.value }))} style={{ ...inputStyle, flex: '2 1 170px', width: 'auto', minWidth: 0 }}>
+                <select aria-label="依存させるタスク" value={dependencyDraft.relatedTodoId} onChange={(event) => setDependencyDraft((previous) => ({ ...previous, relatedTodoId: event.target.value }))} style={{ ...inputStyle, flex: '1 1 11rem', width: 'auto', minWidth: 0 }}>
                   <option value="">タスクを選択</option>
                   {dependencyCandidates.filter((candidate) => candidate.status !== 'done').map((candidate) => <option key={candidate.id} value={candidate.id}>{taskOptionLabel(candidate)}</option>)}
                   {dependencyCandidates.some((candidate) => candidate.status === 'done') && (
@@ -2412,7 +2412,7 @@ function ReadonlySubTaskItem({ subTask, users, steps, onToggle, onSave, onDelete
         <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '2px 10px', paddingLeft: 24, fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>
           {assigneeName && (
             <button type="button" onClick={() => startEditing('assignee')} title={`担当: ${assigneeName}（押すと変えられます）`} style={subTaskTextButtonStyle}>
-              <AssigneeChip name={assigneeName} color={subTask.assignee_color ?? null} fontSize={0.66} />
+              <AssigneeChip name={assigneeName} color={subTask.assignee_color ?? null} />
             </button>
           )}
           {dates && (

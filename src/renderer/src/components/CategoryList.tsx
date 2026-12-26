@@ -84,7 +84,7 @@ export function CategoryList({ categories, selectedIds, onSelect, onAdd, onUpdat
       style={{ height: '100%', display: 'flex', flexDirection: 'column' }}
       onDragEnd={() => { setDraggedId(null); setDragOverId(null); dragging.current = false }}
     >
-      <div style={{ padding: '16px 12px 8px', fontSize: '0.75rem', color: 'var(--slate-400)', letterSpacing: '0.05em', textTransform: 'uppercase' }}>
+      <div style={{ padding: '16px 12px 8px', fontSize: 'var(--font-caption)', color: 'var(--slate-400)', letterSpacing: '0.05em', textTransform: 'uppercase' }}>
         カテゴリ
       </div>
 
@@ -162,7 +162,7 @@ export function CategoryList({ categories, selectedIds, onSelect, onAdd, onUpdat
                 </button>
                 {cat.description && hoveredId !== cat.id && (
                   <div style={{
-                    fontSize: '0.75rem', color: 'var(--slate-400)', padding: '0 12px 4px 34px',
+                    fontSize: 'var(--font-caption)', color: 'var(--slate-400)', padding: '0 12px 4px 34px',
                     overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                     lineHeight: 1.4
                   }}>
@@ -233,7 +233,7 @@ export function CategoryList({ categories, selectedIds, onSelect, onAdd, onUpdat
             width: 'calc(100% - 16px)', margin: '8px', padding: '7px',
             background: 'var(--slate-800)', border: '1px dashed var(--slate-700)',
             borderRadius: 6, color: 'var(--indigo-300)', cursor: 'pointer',
-            fontSize: '0.85rem', fontWeight: 'bold'
+            fontSize: 'var(--font-control)', fontWeight: 'bold'
           }}
         >
           + カテゴリ追加
@@ -248,14 +248,14 @@ function itemStyle(active: boolean): React.CSSProperties {
     display: 'flex', alignItems: 'center', width: '100%', padding: '8px 12px',
     background: active ? 'var(--slate-800)' : 'transparent', border: 'none', borderRadius: 6,
     color: active ? 'var(--slate-200)' : 'var(--slate-400)', cursor: 'pointer', textAlign: 'left',
-    fontSize: '0.9rem', transition: 'background 0.15s'
+    fontSize: 'var(--font-control)', transition: 'background 0.15s'
   }
 }
 
 function iconBtn(bg: string, color: string): React.CSSProperties {
   return {
     background: bg, border: 'none', borderRadius: 4,
-    color, cursor: 'pointer', fontSize: '0.7rem',
+    color, cursor: 'pointer', fontSize: 'var(--font-caption)',
     padding: '2px 5px', lineHeight: 1
   }
 }
@@ -263,12 +263,12 @@ function iconBtn(bg: string, color: string): React.CSSProperties {
 const inputStyle: React.CSSProperties = {
   width: '100%', padding: '6px 8px', background: 'var(--slate-900)',
   border: '1px solid var(--slate-700)', borderRadius: 6, color: 'var(--slate-200)',
-  fontSize: '0.85rem', outline: 'none', marginBottom: 4, boxSizing: 'border-box'
+  fontSize: 'var(--font-control)', outline: 'none', marginBottom: 4, boxSizing: 'border-box'
 }
 
 function btnStyle(bg: string): React.CSSProperties {
   return {
     flex: 1, padding: '4px 8px', background: bg, border: 'none',
-    borderRadius: 6, color: textOnFill(bg), cursor: 'pointer', fontSize: '0.8rem'
+    borderRadius: 6, color: textOnFill(bg), cursor: 'pointer', fontSize: 'var(--font-note)'
   }
 }

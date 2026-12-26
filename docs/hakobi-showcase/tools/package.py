@@ -27,7 +27,7 @@ with ZipFile(ROOT / 'HAKOBI_紹介セット.zip', 'w', ZIP_DEFLATED) as archive:
         '試用の準備を相談する方には「導入を担当する方へ.md」と、起動・運用ガイドを渡してください。\n'
         '個人用・チーム参加・準備の詳しい操作は「HAKOBI_はじめ方ガイド.html」を開いてください。\n'
         'PDF内のガイドリンクは、ZIPをすべて展開し、同じフォルダに置いて使います。\n'
-        '起動・運用ガイドは2026年10月22日時点のリポジトリから同封しています。\n')
+        '現行の操作とタブの位置は、同封の「HAKOBI_はじめ方ガイド.html」でご確認ください。\n')
     for name, file in files.items():
         archive.write(file, name)
 print(ROOT / 'HAKOBI_紹介セット.zip')

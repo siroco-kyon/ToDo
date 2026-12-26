@@ -138,17 +138,17 @@ export function CommandPalette({ commands, todos, recentTasksKey, openTodoId, on
           aria-activedescendant={items[activeIndex] ? `hakobi-palette-item-${activeIndex}` : undefined}
           aria-label="タスク名・画面・操作を探す"
           placeholder="タスク名・画面・操作を入力（↑↓で選び Enter）"
-          style={{ width: '100%', padding: '14px 16px', background: 'transparent', border: 'none', borderBottom: '1px solid var(--slate-800)', color: 'var(--slate-200)', fontSize: '0.95rem', outline: 'none', boxSizing: 'border-box' }}
+          style={{ width: '100%', padding: '14px 16px', background: 'transparent', border: 'none', borderBottom: '1px solid var(--slate-800)', color: 'var(--slate-200)', fontSize: 'var(--font-title)', outline: 'none', boxSizing: 'border-box' }}
         />
         <div ref={listRef} id="hakobi-command-palette-list" role="listbox" aria-label="候補" style={{ maxHeight: '52vh', overflowY: 'auto', padding: 6 }}>
-          {items.length === 0 && <div style={{ padding: '12px 10px', color: 'var(--slate-400)', fontSize: '0.85rem' }}>当てはまるものはありません</div>}
+          {items.length === 0 && <div style={{ padding: '12px 10px', color: 'var(--slate-400)', fontSize: 'var(--font-control)' }}>当てはまるものはありません</div>}
           {items.map((item, index) => {
             const showGroup = item.group !== lastGroup
             lastGroup = item.group
             const active = index === activeIndex
             return (
               <React.Fragment key={item.key}>
-                {showGroup && <div style={{ padding: '8px 10px 4px', fontSize: '0.72rem', fontWeight: 700, color: 'var(--slate-400)' }}>{item.group}</div>}
+                {showGroup && <div style={{ padding: '8px 10px 4px', fontSize: 'var(--font-caption)', fontWeight: 700, color: 'var(--slate-400)' }}>{item.group}</div>}
                 <div
                   id={`hakobi-palette-item-${index}`}
                   data-index={index}
@@ -158,14 +158,14 @@ export function CommandPalette({ commands, todos, recentTasksKey, openTodoId, on
                   onMouseDown={(event) => { event.preventDefault(); choose(item) }}
                   style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: 4, padding: '8px 10px', borderRadius: 8, cursor: 'pointer', background: active ? 'var(--slate-800)' : 'transparent' }}
                 >
-                  <span style={{ color: 'var(--slate-200)', fontSize: '0.88rem', overflowWrap: 'anywhere', minWidth: 0 }}>{item.label}</span>
+                  <span style={{ color: 'var(--slate-200)', fontSize: 'var(--font-control)', overflowWrap: 'anywhere', minWidth: 0 }}>{item.label}</span>
                   {item.detail && <span style={{ color: 'var(--slate-400)', fontSize: 'var(--font-caption)', overflowWrap: 'anywhere' }}>{item.detail}</span>}
                 </div>
               </React.Fragment>
             )
           })}
         </div>
-        <div style={{ padding: '8px 14px', borderTop: '1px solid var(--slate-800)', color: 'var(--slate-400)', fontSize: '0.72rem' }}>
+        <div style={{ padding: '8px 14px', borderTop: '1px solid var(--slate-800)', color: 'var(--slate-400)', fontSize: 'var(--font-caption)' }}>
           ↑↓ で選ぶ・Enter で開く・Esc で閉じる
         </div>
       </div>

@@ -117,15 +117,15 @@ const styles: Record<string, React.CSSProperties> = {
     gap: 6,
     boxSizing: 'border-box'
   },
-  title: { fontSize: '0.85rem', fontWeight: 700, color: 'var(--slate-200)', lineHeight: 1.5 },
-  detail: { fontSize: '0.75rem', color: 'var(--slate-400)' },
+  title: { fontSize: 'var(--font-control)', fontWeight: 700, color: 'var(--slate-200)', lineHeight: 1.5 },
+  detail: { fontSize: 'var(--font-caption)', color: 'var(--slate-400)' },
   actions: { display: 'flex', gap: 8, marginTop: 6, flexWrap: 'wrap' },
   primary: {
     padding: '6px 12px',
     borderRadius: 7,
     background: 'var(--teal-400)',
     color: 'var(--slate-900)',
-    fontSize: '0.8rem',
+    fontSize: 'var(--font-note)',
     fontWeight: 700,
     textDecoration: 'none',
     whiteSpace: 'nowrap'
@@ -136,7 +136,7 @@ const styles: Record<string, React.CSSProperties> = {
     border: 'none',
     background: 'var(--slate-700)',
     color: 'var(--slate-300)',
-    fontSize: '0.8rem',
+    fontSize: 'var(--font-note)',
     cursor: 'pointer',
     whiteSpace: 'nowrap'
   }

@@ -354,7 +354,7 @@ function DoneButton({ todo, onToggle }: { todo: Todo; onToggle: () => void }): R
   return (
     <button type="button" data-action="done" onClick={onToggle} title={done ? '完了を取り消す' : '完了にする'} aria-label={done ? `「${todo.title}」の完了を取り消す` : `「${todo.title}」を完了にする`}
       style={{ ...leadStyle, padding: 0, border: 'none', borderRadius: '50%', background: 'transparent', cursor: 'pointer' }}>
-      <span aria-hidden="true" style={{ width: 17, height: 17, boxSizing: 'border-box', borderRadius: '50%', border: `2px solid ${done ? 'var(--green-400)' : 'var(--slate-500)'}`, background: done ? 'var(--green-400)' : 'transparent', color: 'var(--slate-900)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 9, fontWeight: 700 }}>{done && '✓'}</span>
+      <span aria-hidden="true" style={{ width: 17, height: 17, boxSizing: 'border-box', borderRadius: '50%', border: `2px solid ${done ? 'var(--green-400)' : 'var(--slate-500)'}`, background: done ? 'var(--green-400)' : 'transparent', color: 'var(--slate-900)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 'var(--font-check)', fontWeight: 700 }}>{done && '✓'}</span>
     </button>
   )
 }

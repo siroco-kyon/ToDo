@@ -114,7 +114,7 @@ function FailureScreen({ title, message, detail }: { title: string; message: str
           {title}
         </div>
         <div style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div style={{ fontSize: '0.95rem', lineHeight: 1.6 }}>{message}</div>
+          <div style={{ fontSize: 'var(--font-title)', lineHeight: 1.6 }}>{message}</div>
           {detail && (
             <pre
               style={{
@@ -127,7 +127,7 @@ function FailureScreen({ title, message, detail }: { title: string; message: str
                 overflow: 'auto',
                 whiteSpace: 'pre-wrap',
                 wordBreak: 'break-word',
-                fontSize: '0.78rem',
+                fontSize: 'var(--font-caption)',
                 lineHeight: 1.5
               }}
             >

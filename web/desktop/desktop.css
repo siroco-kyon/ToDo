@@ -1,8 +1,14 @@
-.hakobi-desktop { box-sizing: border-box; min-height: 100vh; padding: 12px 16px; background: var(--c-102034); color: var(--c-e9f1f7); font-family: 'Yu Gothic UI', 'Segoe UI', sans-serif; font-size: 13px; }
+/* 固定サイズのタイマー窓に収める補足と計測時間 */
+.hakobi-desktop {
+  --font-widget-small: 11px;
+  --font-timer: 30px;
+  --font-timer-compact: 21px;
+}
+.hakobi-desktop { box-sizing: border-box; min-height: 100vh; padding: 12px 16px; background: var(--c-102034); color: var(--c-e9f1f7); font-family: 'Yu Gothic UI', 'Segoe UI', sans-serif; font-size: var(--font-note); }
 .hakobi-desktop *, .hakobi-desktop *::before, .hakobi-desktop *::after { box-sizing: border-box; }
 .hakobi-desktop header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.hakobi-desktop .brand { color: var(--c-e9f1f7); font-weight: 800; letter-spacing: .12em; font-size: 12px; display: flex; min-width: 0; align-items: center; }
-.hakobi-desktop .group { color: var(--c-9ab1c5); font-weight: 400; letter-spacing: normal; margin-left: 8px; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hakobi-desktop .brand { color: var(--c-e9f1f7); font-weight: 800; letter-spacing: .12em; font-size: var(--font-caption); display: flex; min-width: 0; align-items: center; }
+.hakobi-desktop .group { color: var(--c-9ab1c5); font-weight: 400; letter-spacing: normal; margin-left: 8px; font-size: var(--font-widget-small); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hakobi-desktop .window-actions { flex-shrink: 0; }
 .hakobi-desktop button { padding: 6px 10px; border: 1px solid var(--c-36516a); border-radius: 7px; background: var(--c-1c334a); color: var(--c-e9f1f7); cursor: pointer; font: inherit; white-space: nowrap; }
 .hakobi-desktop button:hover:not(:disabled) { background: var(--c-28465e); border-color: var(--c-5d8499); }
@@ -16,49 +22,49 @@
 .hakobi-desktop.timer-window .brand { flex: 1; }
 .hakobi-desktop .task-title { margin-top: 13px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hakobi-desktop .timer-row { display: flex; justify-content: space-between; align-items: center; margin: 8px 0 12px; }
-.hakobi-desktop .elapsed { font-variant-numeric: tabular-nums; font-size: 30px; letter-spacing: .04em; line-height: 1.2; }
-.hakobi-desktop .connection { font-size: 11px; color: var(--c-f0ba70); }
+.hakobi-desktop .elapsed { font-variant-numeric: tabular-nums; font-size: var(--font-timer); letter-spacing: .04em; line-height: 1.2; }
+.hakobi-desktop .connection { font-size: var(--font-widget-small); color: var(--c-f0ba70); }
 .hakobi-desktop .connection.online { color: var(--c-5bddc4); }
 .hakobi-desktop .primary-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .hakobi-desktop .away-question { margin-top: 10px; }
 .hakobi-desktop .away-question p { margin: 0 0 10px; line-height: 1.5; }
-.hakobi-desktop .away-question .primary-actions button { padding: 6px 9px; font-size: 12px; }
+.hakobi-desktop .away-question .primary-actions button { padding: 6px 9px; font-size: var(--font-caption); }
 .hakobi-desktop.compact .away-question { margin-top: 2px; }
-.hakobi-desktop.compact .away-question p { margin-bottom: 6px; font-size: 12px; }
-.hakobi-desktop .message { color: var(--c-9ab1c5); margin-top: 10px; line-height: 1.5; font-size: 11px; overflow-wrap: anywhere; }
+.hakobi-desktop.compact .away-question p { margin-bottom: 6px; font-size: var(--font-caption); }
+.hakobi-desktop .message { color: var(--c-9ab1c5); margin-top: 10px; line-height: 1.5; font-size: var(--font-widget-small); overflow-wrap: anywhere; }
 .hakobi-desktop .message.error { color: var(--c-ffb7aa); }
 .hakobi-desktop .message.success { color: var(--c-91dbc8); }
 .hakobi-desktop.compact { padding: 5px 12px; }
 .hakobi-desktop.compact header { margin-bottom: 4px; }
 .hakobi-desktop.compact .compact-task-title { margin: 3px 0 4px; line-height: 18px; }
 .hakobi-desktop .compact-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.hakobi-desktop .compact-row .elapsed { font-size: 21px; margin-right: auto; }
+.hakobi-desktop .compact-row .elapsed { font-size: var(--font-timer-compact); margin-right: auto; }
 .hakobi-desktop .compact-row button { padding-left: 9px; padding-right: 9px; white-space: nowrap; }
 .hakobi-desktop .compact-row button.stop:not(:disabled) { border-color: var(--red-700); color: var(--red-200); }
 .hakobi-desktop .status-dot { width: 7px; height: 7px; flex-shrink: 0; border-radius: 50%; background: var(--c-f0ba70); }
 .hakobi-desktop .status-dot.online { background: var(--c-5bddc4); }
 .hakobi-desktop.progress-window { padding: 18px 22px; height: 100vh; overflow-y: auto; }
-.hakobi-desktop h1 { font-size: 22px; margin: 12px 0 4px; }
+.hakobi-desktop h1 { font-size: var(--font-heading); margin: 12px 0 4px; }
 .hakobi-desktop .title-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .hakobi-desktop .mode-switch { display: flex; flex-shrink: 0; margin-top: 8px; }
 .hakobi-desktop .mode-switch button { padding: 5px 12px; }
 .hakobi-desktop .mode-switch button:first-child { border-radius: 7px 0 0 7px; }
 .hakobi-desktop .mode-switch button:last-child { border-radius: 0 7px 7px 0; margin-left: -1px; }
 .hakobi-desktop .mode-switch button[aria-pressed=true] { position: relative; }
-.hakobi-desktop .hint { color: var(--c-9ab1c5); font-size: 12px; margin-bottom: 8px; }
-.hakobi-desktop label { display: block; font-size: 12px; color: var(--c-b9cbdb); margin: 14px 0 7px; }
+.hakobi-desktop .hint { color: var(--c-9ab1c5); font-size: var(--font-caption); margin-bottom: 8px; }
+.hakobi-desktop label { display: block; font-size: var(--font-caption); color: var(--c-b9cbdb); margin: 14px 0 7px; }
 .hakobi-desktop select, .hakobi-desktop textarea { width: 100%; color: var(--c-e9f1f7); background: var(--c-0b1829); border: 1px solid var(--c-36516a); border-radius: 8px; font: inherit; padding: 10px; }
 .hakobi-desktop textarea { height: 145px; min-height: 110px; resize: vertical; line-height: 1.7; }
-.hakobi-desktop .submission-info { display: flex; justify-content: space-between; gap: 8px; color: var(--c-9ab1c5); font-size: 11px; margin: 8px 0 18px; }
+.hakobi-desktop .submission-info { display: flex; justify-content: space-between; gap: 8px; color: var(--c-9ab1c5); font-size: var(--font-widget-small); margin: 8px 0 18px; }
 .hakobi-desktop .draft-tools { display: flex; gap: 7px; flex-wrap: wrap; }
-.hakobi-desktop .draft-tools button { font-size: 11px; padding: 5px 8px; }
+.hakobi-desktop .draft-tools button { font-size: var(--font-widget-small); padding: 5px 8px; }
 .hakobi-desktop .secondary-tools { margin-top: 12px; }
 .hakobi-desktop .draft-list, .hakobi-desktop .draft-transfer { padding: 10px; margin-top: 10px; border: 1px solid var(--c-36516a); border-radius: 8px; background: var(--c-0b1829); }
 .hakobi-desktop .draft-list ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; max-height: 200px; overflow-y: auto; }
 .hakobi-desktop .draft-list button { display: grid; gap: 4px; width: 100%; text-align: left; white-space: normal; }
-.hakobi-desktop .draft-list span { color: var(--c-f0ba70); font-size: 11px; }
+.hakobi-desktop .draft-list span { color: var(--c-f0ba70); font-size: var(--font-widget-small); }
 .hakobi-desktop .draft-list small { color: var(--c-9ab1c5); overflow-wrap: anywhere; }
-.hakobi-desktop .draft-warning { color: var(--c-f0ba70); font-size: 11px; line-height: 1.5; margin: 7px 0; }
+.hakobi-desktop .draft-warning { color: var(--c-f0ba70); font-size: var(--font-widget-small); line-height: 1.5; margin: 7px 0; }
 .hakobi-desktop .draft-transfer label { margin-top: 0; }
 .hakobi-desktop .draft-transfer pre { max-height: 140px; overflow-y: auto; padding: 8px; border: 1px solid var(--c-36516a); border-radius: 5px; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
 .hakobi-desktop .draft-transfer button { margin-top: 10px; }

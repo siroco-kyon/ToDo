@@ -114,7 +114,7 @@ function SummaryCard({
 }: {
   label: string
   value: string
-  detail: string
+  detail?: string
   tone: string
   /** 数字の意味（ツールチップ） */
   description?: string
@@ -123,22 +123,19 @@ function SummaryCard({
     <div
       title={description}
       style={{
-        background: 'var(--gray-900)',
-        border: '1px solid var(--gray-800)',
-        borderRadius: 14,
         padding: '14px 16px',
         minWidth: 0
       }}
     >
-      <div style={{ fontSize: '0.72rem', color: 'var(--text-subtle)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+      <div style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
         {label}
       </div>
-      <div style={{ fontSize: '1.5rem', color: tone, fontWeight: 700, marginTop: 8 }}>
+      <div style={{ fontSize: 'var(--font-heading)', color: tone, fontWeight: 700, marginTop: 8 }}>
         {value}
       </div>
-      <div style={{ fontSize: '0.78rem', color: 'var(--slate-400)', marginTop: 6 }}>
+      {detail && <div style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)', marginTop: 6 }}>
         {detail}
-      </div>
+      </div>}
     </div>
   )
 }
@@ -156,18 +153,17 @@ function Section({
     <section
       style={{
         background: 'var(--gray-900)',
-        border: '1px solid var(--gray-800)',
-        borderRadius: 16,
+        borderRadius: 10,
         padding: 16,
         minWidth: 0
       }}
     >
       <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 12, marginBottom: 12, flexWrap: 'wrap' }}>
-        <div style={{ fontSize: '0.95rem', color: 'var(--gray-200)', fontWeight: 700 }}>
+        <div style={{ fontSize: 'var(--font-title)', color: 'var(--gray-200)', fontWeight: 700 }}>
           {title}
         </div>
         {subtitle && (
-          <div style={{ fontSize: '0.76rem', color: 'var(--text-subtle)' }}>
+          <div style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>
             {subtitle}
           </div>
         )}
@@ -184,7 +180,6 @@ function CategoryRow({ category }: { category: OverviewCategoryStat }): React.JS
     <div
       style={{
         background: 'var(--slate-900)',
-        border: '1px solid var(--slate-800)',
         borderRadius: 12,
         padding: '12px 14px'
       }}
@@ -200,10 +195,10 @@ function CategoryRow({ category }: { category: OverviewCategoryStat }): React.JS
           }}
         />
         <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ fontSize: '0.88rem', color: 'var(--gray-200)', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          <div style={{ fontSize: 'var(--font-control)', color: 'var(--gray-200)', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             {category.categoryName}
           </div>
-          <div style={{ fontSize: '0.74rem', color: 'var(--text-subtle)', marginTop: 2 }}>
+          <div style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', marginTop: 2 }}>
             {category.doneTasks}/{category.totalTasks}件 完了
             {'  ・  '}
             未完了 {category.activeTasks}件
@@ -211,10 +206,10 @@ function CategoryRow({ category }: { category: OverviewCategoryStat }): React.JS
           </div>
         </div>
         <div style={{ textAlign: 'right', flexShrink: 0 }}>
-          <div style={{ fontSize: '0.92rem', color: 'var(--slate-50)', fontWeight: 700 }}>
+          <div style={{ fontSize: 'var(--font-control)', color: 'var(--slate-50)', fontWeight: 700 }}>
             {category.completionScore}%
           </div>
-          <div style={{ fontSize: '0.7rem', color: 'var(--text-subtle)' }}>
+          <div style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>
             平均 {category.avgActiveProgress}%
           </div>
         </div>
@@ -246,27 +241,27 @@ function AssigneeLabels({
 }): React.JSX.Element {
   const names = [assigneeName, ...coAssignees.map((item) => item.display_name)].filter((name): name is string => Boolean(name))
   if (names.length === 0) {
-    return <span style={{ fontSize: '0.72rem', color: 'var(--text-subtle)' }}>{label ? `${label}: ` : ''}未割り当て</span>
+    return <span style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>{label ? `${label}: ` : ''}未割り当て</span>
   }
 
   const visibleCoAssignees = coAssignees.slice(0, assigneeName ? 1 : 2)
   const hiddenCount = coAssignees.length - visibleCoAssignees.length
   return (
     <span title={names.join('、')} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexWrap: 'wrap', minWidth: 0 }}>
-      {label && <span style={{ fontSize: '0.68rem', color: 'var(--text-subtle)' }}>{label}:</span>}
+      {label && <span style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>{label}:</span>}
       {assigneeName && (
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: '0.72rem', color: 'var(--slate-300)' }}>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 'var(--font-caption)', color: 'var(--slate-300)' }}>
           <span style={{ width: 7, height: 7, borderRadius: '50%', background: assigneeColor ?? 'var(--slate-500)' }} />
           {assigneeName}
         </span>
       )}
       {visibleCoAssignees.map((item) => (
-        <span key={item.user_id} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: '0.68rem', color: 'var(--slate-400)', background: 'var(--slate-800)', borderRadius: 999, padding: '1px 6px' }}>
+        <span key={item.user_id} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 'var(--font-caption)', color: 'var(--slate-400)', background: 'var(--slate-800)', borderRadius: 999, padding: '1px 6px' }}>
           <span style={{ width: 6, height: 6, borderRadius: '50%', background: item.color }} />
           {item.display_name}
         </span>
       ))}
-      {hiddenCount > 0 && <span style={{ fontSize: '0.68rem', color: 'var(--text-subtle)' }}>+{hiddenCount}</span>}
+      {hiddenCount > 0 && <span style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>+{hiddenCount}</span>}
     </span>
   )
 }
@@ -328,28 +323,28 @@ function MemberActivityCard({
   ]
 
   return (
-    <article style={{ background: 'var(--slate-900)', border: '1px solid var(--slate-800)', borderRadius: 12, padding: 14, minWidth: 0 }}>
+    <article style={{ background: 'var(--slate-900)', borderRadius: 8, padding: 14, minWidth: 0 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
         <span style={{ width: 10, height: 10, borderRadius: '50%', background: user.color, flexShrink: 0 }} />
-        <strong style={{ color: 'var(--slate-200)', fontSize: '0.88rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{user.display_name}</strong>
-        <span style={{ marginLeft: 'auto', color: activityCount > 0 ? 'var(--green-300)' : 'var(--text-subtle)', fontSize: '0.7rem' }}>
+        <strong style={{ color: 'var(--slate-200)', fontSize: 'var(--font-control)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{user.display_name}</strong>
+        <span style={{ marginLeft: 'auto', color: activityCount > 0 ? 'var(--green-300)' : 'var(--text-subtle)', fontSize: 'var(--font-caption)' }}>
           {activityCount > 0 ? '活動あり' : '活動なし'}
         </span>
       </div>
       <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginTop: 10 }}>
-        {badges.map((badge) => <span key={badge} style={{ background: 'var(--slate-800)', color: 'var(--slate-400)', borderRadius: 999, padding: '2px 7px', fontSize: '0.66rem' }}>{badge}</span>)}
+        {badges.map((badge) => <span key={badge} style={{ color: 'var(--slate-400)', marginRight: 8, fontSize: 'var(--font-caption)' }}>{badge}</span>)}
       </div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 12 }}>
-        <div style={{ fontSize: '0.72rem', color: 'var(--slate-400)', fontWeight: 700 }}>進捗ログ（{notes.length}件）</div>
+        <div style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)', fontWeight: 700 }}>進捗ログ（{notes.length}件）</div>
         {notes.length === 0 ? (
-          <span style={{ color: 'var(--text-subtle)', fontSize: '0.74rem' }}>この期間の進捗ログはありません。</span>
+          <span style={{ color: 'var(--text-subtle)', fontSize: 'var(--font-caption)' }}>この期間の進捗ログはありません。</span>
         ) : notes.map((item) => {
           const note = notesById.get(item.id)
           return note ? (
             <ProgressNoteThread key={item.id} note={note} showTask onSelectTodo={onSelectTodo} />
           ) : (
-            <div key={item.id} style={{ background: 'var(--gray-900)', border: '1px solid var(--gray-800)', borderRadius: 10, padding: '9px 11px', fontSize: '0.8rem' }}>
-              <div style={{ color: 'var(--text-subtle)', fontSize: '0.72rem' }}>{formatShortDateTime(item.created_at)} ・ {item.todo_title}</div>
+            <div key={item.id} style={{ background: 'var(--gray-900)', borderRadius: 8, padding: '9px 11px', fontSize: 'var(--font-note)' }}>
+              <div style={{ color: 'var(--text-subtle)', fontSize: 'var(--font-caption)' }}>{formatShortDateTime(item.created_at)} ・ {item.todo_title}</div>
               <div style={{ marginTop: 4, color: 'var(--slate-200)', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{item.body}</div>
             </div>
           )
@@ -357,20 +352,20 @@ function MemberActivityCard({
       </div>
       {orphanComments.length > 0 && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 12 }}>
-          <div style={{ fontSize: '0.72rem', color: 'var(--slate-400)', fontWeight: 700 }}>ほかの進捗ログへの返信（{orphanComments.length}件）</div>
+          <div style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)', fontWeight: 700 }}>ほかの進捗ログへの返信（{orphanComments.length}件）</div>
           {orphanComments.map((comment) => (
             <div key={comment.id} style={{ borderLeft: '2px solid color-mix(in srgb, var(--violet-400) 40%, transparent)', paddingLeft: 9 }}>
-              <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap', fontSize: '0.72rem' }}>
+              <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap', fontSize: 'var(--font-caption)' }}>
                 <span style={{ color: 'var(--text-subtle)' }}>{formatShortDateTime(comment.created_at)}</span>
                 <button
                   data-open-task={comment.todo_id}
                   onClick={() => onSelectTodo(comment.todo_id)}
-                  style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: 'var(--blue-300)', fontSize: '0.72rem', fontWeight: 700 }}
+                  style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: 'var(--blue-300)', fontSize: 'var(--font-caption)', fontWeight: 700 }}
                 >
                   {comment.todo_title}
                 </button>
               </div>
-              <div style={{ marginTop: 2, fontSize: '0.8rem', color: 'var(--slate-300)', whiteSpace: 'pre-wrap', wordBreak: 'break-word', lineHeight: 1.55 }}>
+              <div style={{ marginTop: 2, fontSize: 'var(--font-note)', color: 'var(--slate-300)', whiteSpace: 'pre-wrap', wordBreak: 'break-word', lineHeight: 1.55 }}>
                 <LinkedText text={comment.body} />
               </div>
             </div>
@@ -378,11 +373,11 @@ function MemberActivityCard({
         </div>
       )}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 7, marginTop: 12 }}>
-        <div style={{ fontSize: '0.72rem', color: 'var(--slate-400)', fontWeight: 700 }}>その他の活動（直近）</div>
+        <div style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)', fontWeight: 700 }}>その他の活動（直近）</div>
         {recent.length === 0 ? (
-          <span style={{ color: 'var(--text-subtle)', fontSize: '0.74rem' }}>この期間のその他の活動はありません。</span>
+          <span style={{ color: 'var(--text-subtle)', fontSize: 'var(--font-caption)' }}>この期間のその他の活動はありません。</span>
         ) : recent.map((item) => (
-          <div key={item.id} style={{ display: 'grid', gridTemplateColumns: 'auto minmax(0, 1fr)', gap: '2px 8px', fontSize: '0.72rem' }}>
+          <div key={item.id} style={{ display: 'grid', gridTemplateColumns: 'auto minmax(0, 1fr)', gap: '2px 8px', fontSize: 'var(--font-caption)' }}>
             <span style={{ color: 'var(--violet-400)' }}>{item.kind}</span>
             <span style={{ color: 'var(--slate-300)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.todoTitle}</span>
             <span style={{ color: 'var(--text-subtle)' }}>{formatDateTime(item.at)}</span>
@@ -410,7 +405,6 @@ function TaskRow({
       style={{
         width: '100%',
         background: 'var(--slate-900)',
-        border: '1px solid var(--slate-800)',
         borderRadius: 12,
         padding: '12px 14px',
         cursor: 'pointer',
@@ -420,7 +414,7 @@ function TaskRow({
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
         <span
           style={{
-            fontSize: '0.68rem',
+            fontSize: 'var(--font-caption)',
             color: tone.color,
             background: tone.background,
             border: `1px solid ${tone.border}`,
@@ -434,7 +428,7 @@ function TaskRow({
         {item.categoryName && (
           <span
             style={{
-              fontSize: '0.68rem',
+              fontSize: 'var(--font-caption)',
               color: dataInk(item.categoryColor ?? 'var(--indigo-300)'),
               background: `color-mix(in srgb, ${item.categoryColor ?? 'var(--indigo-500)'} 12.5%, transparent)`,
               borderRadius: 999,
@@ -445,12 +439,12 @@ function TaskRow({
             {item.categoryName}
           </span>
         )}
-        <span style={{ marginLeft: 'auto', fontSize: '0.72rem', color: 'var(--amber-400)' }}>
+        <span style={{ marginLeft: 'auto', fontSize: 'var(--font-caption)', color: 'var(--amber-400)' }}>
           優先度 {item.priority}
         </span>
       </div>
 
-      <div style={{ marginTop: 10, fontSize: '0.9rem', color: 'var(--gray-200)', fontWeight: 600, lineHeight: 1.45 }}>
+      <div style={{ marginTop: 10, fontSize: 'var(--font-control)', color: 'var(--gray-200)', fontWeight: 600, lineHeight: 1.45 }}>
         {item.title}
       </div>
 
@@ -459,18 +453,18 @@ function TaskRow({
       </div>
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginTop: 10 }}>
-        <span style={{ fontSize: '0.75rem', color: 'var(--blue-300)' }}>
+        <span style={{ fontSize: 'var(--font-caption)', color: 'var(--blue-300)' }}>
           {formatDueLabel(item.dueDate)}
         </span>
-        <span style={{ fontSize: '0.75rem', color: 'var(--green-300)' }}>
+        <span style={{ fontSize: 'var(--font-caption)', color: 'var(--green-300)' }}>
           進捗 {item.progress}%
         </span>
         {item.subTaskTotal > 0 && (
-          <span style={{ fontSize: '0.75rem', color: 'var(--slate-300)' }}>
+          <span style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-300)' }}>
             サブタスク {item.subTaskDone}/{item.subTaskTotal}
           </span>
         )}
-        <span style={{ fontSize: '0.75rem', color: 'var(--text-subtle)', marginLeft: 'auto' }}>
+        <span style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', marginLeft: 'auto' }}>
           {formatIdleLabel(item.updatedAt)}
         </span>
       </div>
@@ -495,7 +489,7 @@ function TaskList({
     <Section title={title} subtitle={subtitle}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         {items.length === 0 ? (
-          <div style={{ color: 'var(--text-subtle)', fontSize: '0.82rem', padding: '8px 2px' }}>
+          <div style={{ color: 'var(--text-subtle)', fontSize: 'var(--font-note)', padding: '8px 2px' }}>
             {emptyLabel}
           </div>
         ) : (
@@ -522,7 +516,6 @@ function CompletedSubTaskRow({
       style={{
         width: '100%',
         background: 'var(--slate-900)',
-        border: '1px solid var(--slate-800)',
         borderRadius: 12,
         padding: '12px 14px',
         cursor: 'pointer',
@@ -532,7 +525,7 @@ function CompletedSubTaskRow({
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
         <span
           style={{
-            fontSize: '0.68rem',
+            fontSize: 'var(--font-caption)',
             color: 'var(--green-300)',
             background: 'var(--green-950)',
             border: '1px solid var(--green-800)',
@@ -545,7 +538,7 @@ function CompletedSubTaskRow({
         {item.category_name && (
           <span
             style={{
-              fontSize: '0.68rem',
+              fontSize: 'var(--font-caption)',
               color: dataInk(item.category_color ?? 'var(--indigo-300)'),
               background: `color-mix(in srgb, ${item.category_color ?? 'var(--indigo-500)'} 12.5%, transparent)`,
               borderRadius: 999,
@@ -555,15 +548,15 @@ function CompletedSubTaskRow({
             {item.category_name}
           </span>
         )}
-        <span style={{ marginLeft: 'auto', fontSize: '0.72rem', color: 'var(--text-subtle)' }}>
+        <span style={{ marginLeft: 'auto', fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>
           {formatDateTime(item.completed_at)}
         </span>
       </div>
 
-      <div style={{ marginTop: 10, fontSize: '0.9rem', color: 'var(--gray-200)', fontWeight: 600, lineHeight: 1.45 }}>
+      <div style={{ marginTop: 10, fontSize: 'var(--font-control)', color: 'var(--gray-200)', fontWeight: 600, lineHeight: 1.45 }}>
         {item.title}
       </div>
-      <div style={{ marginTop: 6, fontSize: '0.74rem', color: 'var(--slate-400)' }}>
+      <div style={{ marginTop: 6, fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>
         親タスク: {item.todo_title}
       </div>
       <div style={{ marginTop: 7, display: 'flex', gap: 12, flexWrap: 'wrap' }}>
@@ -664,20 +657,20 @@ export function OverviewDashboard({
       </ViewHeader>
       <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: 20 }}>
       {loading && !data ? (
-        <div style={{ color: 'var(--text-subtle)', fontSize: '0.9rem', paddingTop: 24 }}>
+        <div style={{ color: 'var(--text-subtle)', fontSize: 'var(--font-control)', paddingTop: 24 }}>
           ダッシュボードを読み込み中...
         </div>
       ) : null}
 
       {!loading && !data ? (
-        <div style={{ color: 'var(--red-300)', fontSize: '0.9rem', paddingTop: 24 }}>
+        <div style={{ color: 'var(--red-300)', fontSize: 'var(--font-control)', paddingTop: 24 }}>
           ダッシュボードの読み込みに失敗しました。
         </div>
       ) : null}
 
       {data && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 12 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(10rem, 100%), 1fr))', background: 'var(--gray-900)', borderRadius: 10 }}>
             <SummaryCard
               label="完了率"
               value={`${data.summary.completionRate}%`}
@@ -695,7 +688,7 @@ export function OverviewDashboard({
               // 数えているのは完了していないタスク（未着手・進行中・保留中）。カンバンの「進行中」の列と混同しないように「未完了」と書く
               label="未完了"
               value={`${data.summary.activeTasks}`}
-              detail="完了していないタスク（未着手・進行中・保留中）"
+              detail="未着手・進行中・保留中"
               tone="var(--slate-50)"
             />
             <SummaryCard
@@ -707,28 +700,26 @@ export function OverviewDashboard({
             <SummaryCard
               label="今日の作業"
               value={formatMinutes(data.summary.todayMinutes)}
-              detail="今日の記録時間"
               tone="var(--amber-400)"
             />
             <SummaryCard
-              label="今週完了サブタスク"
+              label="今週完了したサブタスク"
               value={`${data.summary.completedSubTasksThisWeek}件`}
-              detail="今週完了したサブタスク数"
               tone="var(--emerald-400)"
             />
           </div>
 
           <Section title={selectedAssigneeId === null ? 'メンバーそれぞれの活動' : `${scopeLabel}の活動`} subtitle={`${data.activityFrom}〜${data.activityTo}・作業 ${formatMinutes(activityWorkMinutes)} / ${activityLogCount}回 記録`}>
             {selectedAssigneeId === '' ? (
-              <div style={{ color: 'var(--text-subtle)', fontSize: '0.82rem', padding: '8px 2px' }}>
+              <div style={{ color: 'var(--text-subtle)', fontSize: 'var(--font-note)', padding: '8px 2px' }}>
                 未割り当てタスクには、メンバーに紐づく活動集計はありません。
               </div>
             ) : data.memberActivity.length === 0 ? (
-              <div style={{ color: 'var(--text-subtle)', fontSize: '0.82rem', padding: '8px 2px' }}>
+              <div style={{ color: 'var(--text-subtle)', fontSize: 'var(--font-note)', padding: '8px 2px' }}>
                 この期間に表示できるメンバー活動はありません。
               </div>
             ) : (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 10, alignItems: 'start' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(320px, 100%), 1fr))', gap: 10, alignItems: 'start' }}>
                 {data.memberActivity.map((user) => (
                   <MemberActivityCard
                     key={user.user_id ?? 'desktop'}
@@ -745,7 +736,7 @@ export function OverviewDashboard({
           <Section title="今週完了したサブタスク" subtitle={`${data.completedSubTasks.length}件を表示`}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               {data.completedSubTasks.length === 0 ? (
-                <div style={{ color: 'var(--text-subtle)', fontSize: '0.82rem', padding: '8px 2px' }}>
+                <div style={{ color: 'var(--text-subtle)', fontSize: 'var(--font-note)', padding: '8px 2px' }}>
                   今週完了したサブタスクはありません。
                 </div>
               ) : (
@@ -756,7 +747,7 @@ export function OverviewDashboard({
             </div>
           </Section>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.5fr) minmax(320px, 1fr)', gap: 16, alignItems: 'start' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(26rem, 100%), 1fr))', gap: 16, alignItems: 'start' }}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}>
               <Section title="カテゴリ進捗" subtitle={`${data.categories.length}カテゴリ`}>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -766,7 +757,7 @@ export function OverviewDashboard({
                 </div>
               </Section>
 
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 16 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(260px, 100%), 1fr))', gap: 16 }}>
                 <TaskList
                   title="期限が今日"
                   subtitle="期限が今日のタスク"
@@ -793,7 +784,6 @@ export function OverviewDashboard({
                     style={{
                       width: '100%',
                       background: 'var(--slate-900)',
-                      border: '1px solid var(--slate-800)',
                       borderRadius: 14,
                       padding: '14px 16px',
                       cursor: 'pointer',
@@ -801,13 +791,13 @@ export function OverviewDashboard({
                     }}
                   >
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <span style={{ fontSize: '0.72rem', color: 'var(--green-400)', background: 'var(--green-950)', borderRadius: 999, padding: '2px 8px' }}>
+                      <span style={{ fontSize: 'var(--font-caption)', color: 'var(--green-400)', background: 'var(--green-950)', borderRadius: 999, padding: '2px 8px' }}>
                         計測中
                       </span>
                       {runningTodo.category_name && (
                         <span
                           style={{
-                            fontSize: '0.68rem',
+                            fontSize: 'var(--font-caption)',
                             color: dataInk(runningTodo.category_color ?? 'var(--indigo-300)'),
                             background: `color-mix(in srgb, ${runningTodo.category_color ?? 'var(--indigo-500)'} 12.5%, transparent)`,
                             borderRadius: 999,
@@ -818,15 +808,15 @@ export function OverviewDashboard({
                         </span>
                       )}
                     </div>
-                    <div style={{ marginTop: 10, fontSize: '0.92rem', color: 'var(--slate-50)', fontWeight: 600 }}>
+                    <div style={{ marginTop: 10, fontSize: 'var(--font-control)', color: 'var(--slate-50)', fontWeight: 600 }}>
                       {runningTodo.title}
                     </div>
-                    <div style={{ marginTop: 10, fontSize: '1.3rem', color: 'var(--green-400)', fontWeight: 700 }}>
+                    <div style={{ marginTop: 10, fontSize: 'var(--font-heading)', color: 'var(--green-400)', fontWeight: 700 }}>
                       <RunningElapsed startTime={timerStartTime} />
                     </div>
                   </button>
                 ) : (
-                  <div style={{ color: 'var(--text-subtle)', fontSize: '0.82rem', padding: '8px 2px' }}>
+                  <div style={{ color: 'var(--text-subtle)', fontSize: 'var(--font-note)', padding: '8px 2px' }}>
                     どれかのタスクでタイマーを始めると、ここに表示されます。
                   </div>
                 )}

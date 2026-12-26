@@ -1,3 +1,4 @@
+import { LineIcon } from './LineIcon'
 import React, { useState, useEffect, useRef } from 'react'
 import { useDialogFocus } from '../hooks/useDialogFocus'
 import { toCsv, downloadCsv, dateStamp } from '../lib/csv'
@@ -98,13 +99,14 @@ type SettingsTab = 'personal' | 'team' | 'data'
 
 function settingsTabStyle(active: boolean): React.CSSProperties {
   return {
-    padding: '6px 14px',
-    borderRadius: 999,
-    border: `1px solid ${active ? 'var(--indigo-500)' : 'var(--slate-700)'}`,
-    background: active ? 'var(--indigo-900)' : 'transparent',
-    color: active ? 'var(--indigo-100)' : 'var(--slate-400)',
+    padding: '7px 12px',
+    borderRadius: 6,
+    border: 'none',
+    background: 'transparent',
+    boxShadow: active ? 'inset 0 -2px var(--blue-400)' : undefined,
+    color: active ? 'var(--slate-50)' : 'var(--slate-300)',
     cursor: 'pointer',
-    fontSize: '0.82rem',
+    fontSize: 'var(--font-note)',
     fontWeight: active ? 700 : 500
   }
 }
@@ -432,22 +434,22 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
   const desktopReleaseSection = (offerDesktopApp || showReleaseAdmin) ? (<section>
       <h3 style={sectionHead}>デスクトップ版（Windows）</h3>
       {offerDesktopApp && offeredRelease && <>
-        <p style={{ fontSize: '0.8rem', color: 'var(--slate-400)', margin: '8px 0 12px', lineHeight: 1.6 }}>タイマーや通知が使えるデスクトップ版を配布しています（最新 {offeredRelease.version}）。</p>
+        <p style={{ fontSize: 'var(--font-note)', color: 'var(--slate-400)', margin: '8px 0 12px', lineHeight: 1.6 }}>タイマーや通知が使えるデスクトップ版を配布しています（最新 {offeredRelease.version}）。</p>
         <a href={desktopDownloadPageUrl()} target="_blank" rel="noopener noreferrer" style={linkBtn}>ダウンロードページを開く</a>
       </>}
       {showReleaseAdmin && (offeredRelease ? <>
-        <p style={{ fontSize: '0.75rem', color: 'var(--text-subtle)', margin: offerDesktopApp ? '14px 0 4px' : '8px 0 4px' }}>メンバーに案内するダウンロードページ（管理者のみ表示）</p>
+        <p style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', margin: offerDesktopApp ? '14px 0 4px' : '8px 0 4px' }}>メンバーに案内するダウンロードページ（管理者のみ表示）</p>
         <div style={pathBox}>{desktopDownloadPageUrl()}</div>
-        {isLoopbackOrigin(window.location.origin) && <p style={{ fontSize: '0.72rem', color: 'var(--amber-400)', marginTop: 6, lineHeight: 1.6 }}>
+        {isLoopbackOrigin(window.location.origin) && <p style={{ fontSize: 'var(--font-caption)', color: 'var(--amber-400)', marginTop: 6, lineHeight: 1.6 }}>
           このPC（サーバー）から開いているため、ほかのPCではこのURLを使えません。メンバーには {`http://<サーバーのIPアドレス>:${window.location.port || '80'}/download`} を案内してください。
         </p>}
-      </> : <div style={{ fontSize: '0.8rem', color: 'var(--slate-400)', marginTop: 8, lineHeight: 1.6 }}>
+      </> : <div style={{ fontSize: 'var(--font-note)', color: 'var(--slate-400)', marginTop: 8, lineHeight: 1.6 }}>
         <p>配布中のインストーラーはありません。</p>
         {/* 配布フォルダのパスなどは、困ったときだけ開く */}
         <details style={{ marginTop: 4 }}>
           <summary style={detailsSummary}>詳しく</summary>
-          {desktopRelease?.reason && <p style={{ fontSize: '0.75rem', color: 'var(--amber-400)', overflowWrap: 'anywhere' }}>{desktopRelease.reason}</p>}
-          <p style={{ fontSize: '0.75rem', color: 'var(--text-subtle)' }}><code style={codeStyle}>npm run publish:desktop</code> で公開できます。</p>
+          {desktopRelease?.reason && <p style={{ fontSize: 'var(--font-caption)', color: 'var(--amber-400)', overflowWrap: 'anywhere' }}>{desktopRelease.reason}</p>}
+          <p style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}><code style={codeStyle}>npm run publish:desktop</code> で公開できます。</p>
         </details>
       </div>)}
     </section>) : null
@@ -477,19 +479,19 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
       onClick={(e) => e.target === e.currentTarget && onClose()}
     >
       <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="設定" style={{
-        background: 'var(--slate-800)', borderRadius: 14, padding: 28, width: 560,
+        background: 'var(--slate-800)', borderRadius: 14, padding: 24, width: 'min(36rem, 94vw)',
         maxHeight: '85vh', overflowY: 'auto',
         boxShadow: '0 24px 64px rgba(0,0,0,0.6)', border: '1px solid var(--slate-700)',
         display: 'flex', flexDirection: 'column', gap: 28
       }}>
         {/* ヘッダー */}
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <h2 style={{ fontSize: '1.1rem', color: 'var(--slate-200)' }}>⚙ 設定</h2>
-          <button onClick={onClose} aria-label="設定を閉じる" title="閉じる（Esc）" style={closeBtnStyle}>×</button>
+          <h2 style={{ fontSize: 'var(--font-title)', color: 'var(--slate-200)' }}>設定</h2>
+          <button onClick={onClose} aria-label="設定を閉じる" title="閉じる（Esc）" style={closeBtnStyle}><LineIcon name="close" /></button>
         </div>
 
         {/* 個人／チーム管理（管理者だけ）／データ */}
-        <div role="tablist" aria-label="設定の分類" onKeyDown={(event) => handleTablistKeyDown(event, true)} style={{ display: 'flex', gap: 6, marginTop: -12, borderBottom: '1px solid var(--slate-700)', paddingBottom: 10 }}>
+        <div role="tablist" aria-label="設定の分類" onKeyDown={(event) => handleTablistKeyDown(event, true)} style={{ display: 'flex', gap: 6, marginTop: -12, flexWrap: 'wrap' }}>
           {settingsTabs.map((item) => (
             <button key={item.key} type="button" role="tab" aria-selected={settingsTab === item.key} tabIndex={settingsTab === item.key ? 0 : -1} onClick={() => setSettingsTab(item.key)} style={settingsTabStyle(settingsTab === item.key)}>
               {item.label}
@@ -500,11 +502,11 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
         {settingsTab === 'personal' && <>
         {desktopContext && <section>
           <h3 style={sectionHead}>HAKOBI デスクトップ</h3>
-          <p style={{ fontSize: '0.8rem', color: 'var(--slate-300)', margin: '10px 0 4px' }}>{desktopContext.groupName}</p>
-          <p style={{ fontSize: '0.72rem', color: 'var(--slate-400)', marginBottom: 12, overflowWrap: 'anywhere' }}>{desktopContext.serverUrl}</p>
-          <p style={{ fontSize: '0.75rem', color: 'var(--slate-400)', marginBottom: newerRelease ? 6 : 12 }}>このPCのバージョン: {desktopContext.appVersion ?? '1.0.4 以前'}</p>
+          <p style={{ fontSize: 'var(--font-note)', color: 'var(--slate-300)', margin: '10px 0 4px' }}>{desktopContext.groupName}</p>
+          <p style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)', marginBottom: 12, overflowWrap: 'anywhere' }}>{desktopContext.serverUrl}</p>
+          <p style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)', marginBottom: newerRelease ? 6 : 12 }}>このPCのバージョン: {desktopContext.appVersion ?? '1.0.4 以前'}</p>
           {newerRelease && <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
-            <span style={{ fontSize: '0.78rem', color: 'var(--amber-400)' }}>新しいバージョン {newerRelease.version} を配布しています。</span>
+            <span style={{ fontSize: 'var(--font-caption)', color: 'var(--amber-400)' }}>新しいバージョン {newerRelease.version} を配布しています。</span>
             <a href={desktopDownloadPageUrl()} target="_blank" rel="noopener noreferrer" style={linkBtn}>ダウンロードページを開く</a>
           </div>}
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -512,8 +514,8 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
             <button disabled={desktopContext.serverVersion < 1} onClick={() => void window.desktop?.openTimer()} style={secondaryBtn}>右下タイマーを表示</button>
             <button disabled={desktopContext.serverVersion < 1} onClick={() => void window.desktop?.openQuickProgress()} style={secondaryBtn}>進捗・つぶやきをすぐ書く</button>
           </div>
-          {desktopContext.serverVersion < 1 && <p style={{ fontSize: '0.75rem', color: 'var(--amber-400)', marginTop: 8 }}>タイマーとクイック投稿を使うにはサーバー版を更新してください。</p>}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 14, fontSize: '0.8rem', color: 'var(--slate-300)' }}>
+          {desktopContext.serverVersion < 1 && <p style={{ fontSize: 'var(--font-caption)', color: 'var(--amber-400)', marginTop: 8 }}>タイマーとクイック投稿を使うにはサーバー版を更新してください。</p>}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 14, fontSize: 'var(--font-note)', color: 'var(--slate-300)' }}>
             {([
               ['launchAtLogin', 'PCの起動時に始める（メイン画面は出さず、トレイで待ちます）'],
               ['showTimer', '起動時に右下タイマーを表示'],
@@ -533,29 +535,29 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
               </select>
             </label>}
           </div>
-          <p style={{ fontSize: '0.72rem', color: 'var(--slate-400)', marginTop: 12 }}>接続先・タイマー・通知・グローバルショートカットの設定は、このPCだけに保存されます。</p>
+          <p style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)', marginTop: 12 }}>接続先・タイマー・通知・グローバルショートカットの設定は、このPCだけに保存されます。</p>
         </section>}
 
         {onNotificationSettings && <section>
           <h3 style={sectionHead}>通知</h3>
-          <p style={{ fontSize: '0.75rem', color: 'var(--text-subtle)', margin: '6px 0 12px' }}>
-            種類ごとに、一覧だけ・ポップアップも・受け取らない を選べます。
+          <p style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', margin: '6px 0 12px' }}>
+            種類ごとに通知方法を選べます。
           </p>
           <button onClick={onNotificationSettings} style={secondaryBtn}>通知の受け取り方を決める</button>
         </section>}
 
         <section>
           <h3 style={sectionHead}>起動したときに開く画面</h3>
-          <p style={{ fontSize: '0.75rem', color: 'var(--text-subtle)', margin: '6px 0 12px' }}>
-            HAKOBI を開いたときに、最初に出す画面です。この端末だけに覚えます。
+          <p style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', margin: '6px 0 12px' }}>
+            この端末にだけ保存します。
           </p>
           <StartViewSetting />
         </section>
 
         <section>
           <h3 style={sectionHead}>勤務時間</h3>
-          <p style={{ fontSize: '0.75rem', color: 'var(--text-subtle)', margin: '6px 0 12px' }}>
-            「今日の予定」に出る「空き」（あとどれだけ予定を入れられるか）を数えるのに使います。
+          <p style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', margin: '6px 0 12px' }}>
+            今日の予定の「空き」を計算する時間帯です。
           </p>
           <WorkHoursSettings onShowToast={onShowToast} />
         </section>
@@ -571,7 +573,7 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
             <input type="password" autoComplete="current-password" aria-label="今のパスワード" placeholder="今のパスワード" value={passwordForm.current} onChange={(event) => updatePasswordForm({ current: event.target.value })} style={passwordInput} />
             <input type="password" autoComplete="new-password" aria-label="新しいパスワード" placeholder={`新しいパスワード（${MIN_PASSWORD_LENGTH}文字以上）`} value={passwordForm.next} onChange={(event) => updatePasswordForm({ next: event.target.value })} style={passwordInput} />
             <input type="password" autoComplete="new-password" aria-label="新しいパスワード（確認）" placeholder="新しいパスワード（確認）" value={passwordForm.confirm} onChange={(event) => updatePasswordForm({ confirm: event.target.value })} style={passwordInput} />
-            {passwordError && <p role="alert" style={{ fontSize: '0.75rem', color: 'var(--red-300)', margin: 0 }}>{passwordError}</p>}
+            {passwordError && <p role="alert" style={{ fontSize: 'var(--font-caption)', color: 'var(--red-300)', margin: 0 }}>{passwordError}</p>}
             <button type="submit" disabled={savingPassword || !passwordForm.current || !passwordForm.next || !passwordForm.confirm} style={{ ...primaryBtn, alignSelf: 'flex-start', opacity: savingPassword || !passwordForm.current || !passwordForm.next || !passwordForm.confirm ? 0.5 : 1 }}>
               {savingPassword ? '変更中…' : 'パスワードを変える'}
             </button>
@@ -582,17 +584,17 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
         {onMySummary && (
           <section>
             <h3 style={sectionHead}>自分の進捗レポート</h3>
-            <p style={{ fontSize: '0.75rem', color: 'var(--text-subtle)', margin: '6px 0 12px' }}>
+            <p style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', margin: '6px 0 12px' }}>
               期間を指定して、追加タスク・タスク変更・進捗ログ・作業時間を振り返ります。タスク別のMarkdownをコピーして日報・週報に貼れます。
             </p>
-            <button onClick={onMySummary} style={secondaryBtn}>📊 自分の進捗レポートを開く</button>
+            <button onClick={onMySummary} style={secondaryBtn}>自分の進捗レポートを開く</button>
           </section>
         )}
 
         {/* ─── 1. キーボードショートカット ─── */}
         <section>
           <h3 style={sectionHead}>表示テーマ</h3>
-          <p style={{ fontSize: '0.75rem', color: 'var(--text-subtle)', margin: '6px 0 12px' }}>
+          <p style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', margin: '6px 0 12px' }}>
             アプリの色をライト／ダークで切り替えます。「OS に合わせる」は Windows の設定に合わせて切り替わります。
           </p>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -612,7 +614,7 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
         {/* ─── フォント ─── */}
         <section>
           <h3 style={sectionHead}>フォント</h3>
-          <p style={{ fontSize: '0.75rem', color: 'var(--text-subtle)', margin: '6px 0 12px' }}>
+          <p style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', margin: '6px 0 12px' }}>
             アプリ全体の表示フォントを切り替えます。
           </p>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -632,7 +634,7 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
         {/* ─── 文字サイズ ─── */}
         <section>
           <h3 style={sectionHead}>文字サイズ</h3>
-          <p style={{ fontSize: '0.75rem', color: 'var(--text-subtle)', margin: '6px 0 12px' }}>
+          <p style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', margin: '6px 0 12px' }}>
             アプリ全体の文字サイズを切り替えます。
           </p>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -651,7 +653,7 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
 
         {(!serverManaged || window.desktop) && <section>
           <h3 style={sectionHead}>キーボードショートカット</h3>
-          <p style={{ fontSize: '0.75rem', color: 'var(--text-subtle)', margin: '6px 0 12px' }}>
+          <p style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', margin: '6px 0 12px' }}>
             キーをクリックして新しいキーを押すと変更できます。Escでキャンセル。<br/>
             グローバルショートカットは、アプリを隠したり最小化したりしていても使えます。
           </p>
@@ -674,8 +676,8 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
                 border: `1px solid ${s.editing ? 'var(--indigo-500)' : 'transparent'}`
               }}>
                 <div>
-                  <div style={{ fontSize: '0.88rem', color: 'var(--slate-200)' }}>{s.label}</div>
-                  <div style={{ fontSize: '0.72rem', color: 'var(--text-subtle)', marginTop: 2 }}>グローバル</div>
+                  <div style={{ fontSize: 'var(--font-control)', color: 'var(--slate-200)' }}>{s.label}</div>
+                  <div style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', marginTop: 2 }}>グローバル</div>
                 </div>
                 <button
                   onClick={() => s.editing ? cancelEdit() : startEdit(i)}
@@ -685,7 +687,7 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
                     border: `1px solid ${s.editing ? 'var(--indigo-500)' : 'var(--slate-700)'}`,
                     borderRadius: 6, padding: '4px 12px', cursor: 'pointer',
                     color: s.editing ? 'var(--indigo-300)' : 'var(--slate-200)',
-                    fontFamily: 'monospace', fontSize: '0.85rem', whiteSpace: 'nowrap',
+                    fontFamily: 'monospace', fontSize: 'var(--font-control)', whiteSpace: 'nowrap',
                     minWidth: 160, textAlign: 'center'
                   }}
                 >
@@ -698,8 +700,8 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
               padding: '10px 12px'
             }}>
               <div>
-                <div style={{ fontSize: '0.88rem', color: 'var(--slate-200)' }}>モーダルを閉じる</div>
-                <div style={{ fontSize: '0.72rem', color: 'var(--text-subtle)', marginTop: 2 }}>アプリ内</div>
+                <div style={{ fontSize: 'var(--font-control)', color: 'var(--slate-200)' }}>モーダルを閉じる</div>
+                <div style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', marginTop: 2 }}>アプリ内</div>
               </div>
               <kbd style={kbdStyle}>Esc</kbd>
             </div>
@@ -718,7 +720,7 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
               />
             )}
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <button onClick={handlePickIcon} style={primaryBtn}>📁 画像を選択… (PNG/JPG/ICO)</button>
+              <button onClick={handlePickIcon} style={primaryBtn}>画像を選択（PNG・JPG・ICO）</button>
               <button onClick={handleResetIcon} style={secondaryBtn}>デフォルトに戻す</button>
             </div>
           </div>
@@ -727,11 +729,11 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
         {/* ─── 3. 通知 ─── */}
         {!serverManaged && <section>
           <h3 style={sectionHead}>期限通知</h3>
-          <p style={{ fontSize: '0.75rem', color: 'var(--text-subtle)', margin: '6px 0 12px' }}>
+          <p style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', margin: '6px 0 12px' }}>
             起動時・1時間ごとに期限が近いタスクを通知します。-1で通知しない。
           </p>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-            <label style={{ fontSize: '0.78rem', color: 'var(--slate-400)', whiteSpace: 'nowrap' }}>何日前から通知</label>
+            <label style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)', whiteSpace: 'nowrap' }}>何日前から通知</label>
             <input
               type="number"
               min={-1}
@@ -748,7 +750,7 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
               style={secondaryBtn}
             >保存</button>
           </div>
-          <p style={{ fontSize: '0.72rem', color: 'var(--text-subtle)', marginTop: 4 }}>0 = 当日のみ　1 = 前日から　-1 = 通知しない</p>
+          <p style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', marginTop: 4 }}>0 = 当日のみ　1 = 前日から　-1 = 通知しない</p>
         </section>}
         </>}
 
@@ -757,26 +759,26 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
         {canManageUsers && onManageUsers && (
           <section>
             <h3 style={sectionHead}>管理者</h3>
-            <p style={{ fontSize: '0.75rem', color: 'var(--text-subtle)', margin: '6px 0 12px' }}>
+            <p style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', margin: '6px 0 12px' }}>
               メンバーの追加・編集・削除、権限の変更、パスワードの再設定ができます。
             </p>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <button onClick={onManageUsers} style={primaryBtn}>👤 ユーザー管理を開く</button>
+              <button onClick={onManageUsers} style={primaryBtn}>ユーザー管理を開く</button>
               {onProgressReport && (
-                <button onClick={onProgressReport} style={secondaryBtn}>📊 進捗レポートを開く</button>
+                <button onClick={onProgressReport} style={secondaryBtn}>進捗レポートを開く</button>
               )}
               {onDesktopImport && (
-                <button onClick={onDesktopImport} style={secondaryBtn}>💾 デスクトップDBを取り込む</button>
+                <button onClick={onDesktopImport} style={secondaryBtn}>デスクトップDBを取り込む</button>
               )}
             </div>
             {serverManaged && (
-              <label style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 12, fontSize: '0.8rem', color: 'var(--slate-300)' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 12, fontSize: 'var(--font-note)', color: 'var(--slate-300)' }}>
                 定例の曜日
                 <select value={meetingWeekday} onChange={(event) => changeMeetingWeekday(event.target.value)} aria-label="定例の曜日" style={{ padding: '5px 8px', borderRadius: 6, border: '1px solid var(--slate-700)', background: 'var(--slate-900)', color: 'var(--slate-200)' }}>
                   <option value="">決めない（リマインドしない）</option>
                   {[1, 2, 3, 4, 5, 6, 0].map((day) => <option key={day} value={String(day)}>{MEETING_WEEKDAYS[day]}曜日</option>)}
                 </select>
-                <span style={{ fontSize: '0.75rem', color: 'var(--slate-400)' }}>前日の17時に、直近7日に報告がない担当タスクがある人へ通知します</span>
+                <span style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>前日の17時に、直近7日に報告がない担当タスクがある人へ通知します</span>
               </label>
             )}
           </section>
@@ -784,23 +786,23 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
 
         {serverManaged && <section>
           <h3 style={sectionHead}>バックアップ</h3>
-          <p style={{ fontSize: '0.75rem', color: 'var(--slate-400)', margin: '6px 0 12px', lineHeight: 1.6 }}>
+          <p style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)', margin: '6px 0 12px', lineHeight: 1.6 }}>
             今のデータ（タスク・進捗ログ・作業記録・アカウントなど全部）を1つのファイルに保存します。
           </p>
           {backupInfo ? <>
-            <a href={backupInfo.downloadUrl} download style={linkBtn}>💾 今のデータをダウンロード</a>
-            <p style={{ fontSize: '0.75rem', color: 'var(--slate-400)', marginTop: 12, lineHeight: 1.6 }}>
+            <a href={backupInfo.downloadUrl} download style={linkBtn}>今のデータをダウンロード</a>
+            <p style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)', marginTop: 12, lineHeight: 1.6 }}>
               {backupInfo.keep > 0
                 ? `サーバーは毎日1回、自動でバックアップを取り、${backupInfo.keep}日分を残します。${backupInfo.latestAt ? `いちばん新しいもの: ${formatLocal(backupInfo.latestAt)}（${backupInfo.count}件）` : 'まだ自動のバックアップはありません。'}`
                 : '自動のバックアップは止めています（サーバーの設定 TODO_BACKUP_KEEP=0）。'}
             </p>
             <details style={{ marginTop: 6 }}>
               <summary style={detailsSummary}>詳しく</summary>
-              <p style={{ fontSize: '0.75rem', color: 'var(--text-subtle)', margin: '8px 0 4px' }}>自動のバックアップの置き場所（サーバーのフォルダ）</p>
+              <p style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', margin: '8px 0 4px' }}>自動のバックアップの置き場所（サーバーのフォルダ）</p>
               <div style={pathBox}>{backupInfo.directory}</div>
-              <p style={{ fontSize: '0.75rem', color: 'var(--text-subtle)', marginTop: 8, lineHeight: 1.6 }}>戻すときは、サーバーを止めてから DB を差し替えます。手順は docs/HAKOBI.md の「バックアップから戻す」にあります。</p>
+              <p style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', marginTop: 8, lineHeight: 1.6 }}>戻すときは、サーバーを止めてから DB を差し替えます。手順は docs/HAKOBI.md の「バックアップから戻す」にあります。</p>
             </details>
-          </> : <p style={{ fontSize: '0.8rem', color: backupError ? 'var(--red-300)' : 'var(--slate-400)' }}>{backupError ?? '読み込み中…'}</p>}
+          </> : <p style={{ fontSize: 'var(--font-note)', color: backupError ? 'var(--red-300)' : 'var(--slate-400)' }}>{backupError ?? '読み込み中…'}</p>}
         </section>}
 
         {desktopReleaseSection}
@@ -810,27 +812,27 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
         {/* ─── データのエクスポート ─── */}
         <section>
           <h3 style={sectionHead}>データのエクスポート</h3>
-          <p style={{ fontSize: '0.75rem', color: 'var(--text-subtle)', margin: '6px 0 12px' }}>
+          <p style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', margin: '6px 0 12px' }}>
             CSV（UTF-8 BOM付き・Excel対応）でダウンロードします。
           </p>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <button onClick={() => void exportCsv('todos')} disabled={exporting} style={secondaryBtn}>📋 タスクCSV</button>
-            <button onClick={() => void exportCsv('subtasks')} disabled={exporting} style={secondaryBtn}>📑 サブタスクCSV</button>
+            <button onClick={() => void exportCsv('todos')} disabled={exporting} style={secondaryBtn}>タスクCSV</button>
+            <button onClick={() => void exportCsv('subtasks')} disabled={exporting} style={secondaryBtn}>サブタスクCSV</button>
             <button onClick={() => void exportCsv('worklogs')} disabled={exporting} style={secondaryBtn}>⏱ 作業ログCSV</button>
           </div>
-          <p style={{ fontSize: '0.75rem', color: 'var(--text-subtle)', margin: '14px 0 12px' }}>
+          <p style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', margin: '14px 0 12px' }}>
             Markdown形式でタスク一覧を出力します（クリップボードへのコピーは Ctrl+Alt+E でも可能）。
           </p>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <button onClick={() => void onExportClipboard()} style={secondaryBtn}>📝 Markdownをコピー</button>
-            <button onClick={() => void onExportFile()} style={secondaryBtn}>💾 Markdownを書き出し</button>
+            <button onClick={() => void onExportClipboard()} style={secondaryBtn}>Markdownをコピー</button>
+            <button onClick={() => void onExportFile()} style={secondaryBtn}>Markdownを書き出し</button>
           </div>
         </section>
 
         {/* ─── 4. Markdownテンプレート ─── */}
         <section>
           <h3 style={sectionHead}>Markdownテンプレート</h3>
-          <p style={{ fontSize: '0.75rem', color: 'var(--text-subtle)', margin: '6px 0 14px' }}>
+          <p style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', margin: '6px 0 14px' }}>
             Markdownエクスポートの出力形式を変更します。変数: <code style={codeStyle}>{'{{date}}'}</code> <code style={codeStyle}>{'{{title}}'}</code> <code style={codeStyle}>{'{{category}}'}</code> <code style={codeStyle}>{'{{task_min}}'}</code> <code style={codeStyle}>{'{{start}}'}</code> <code style={codeStyle}>{'{{end}}'}</code> <code style={codeStyle}>{'{{min}}'}</code> <code style={codeStyle}>{'{{note}}'}</code> <code style={codeStyle}>{'{{total_min}}'}</code>
           </p>
           {(
@@ -842,7 +844,7 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
             ] as { key: keyof MdTemplates; label: string; hint: string }[]
           ).map(({ key, label, hint }) => (
             <div key={key} style={{ marginBottom: 14 }}>
-              <label htmlFor={`settings-${key}`} style={{ fontSize: '0.78rem', color: 'var(--slate-400)', display: 'block', marginBottom: 2 }}>
+              <label htmlFor={`settings-${key}`} style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)', display: 'block', marginBottom: 2 }}>
                 {label} <span style={{ color: 'var(--text-subtle)', fontWeight: 'normal' }}>— {hint}</span>
               </label>
               <div style={{ display: 'flex', gap: 8 }}>
@@ -872,7 +874,7 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
           <h3 style={sectionHead}>データ保持期間</h3>
           <div style={{ display: 'flex', gap: 20, marginTop: 12 }}>
             <div style={{ flex: 1 }}>
-              <label style={{ fontSize: '0.78rem', color: 'var(--slate-400)', display: 'block', marginBottom: 4 }}>
+              <label style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)', display: 'block', marginBottom: 4 }}>
                 アーカイブ保持（日数）
               </label>
               <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
@@ -891,10 +893,10 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
                   style={secondaryBtn}
                 >保存</button>
               </div>
-              <p style={{ fontSize: '0.72rem', color: 'var(--text-subtle)', marginTop: 4 }}>0 = 自動削除しない</p>
+              <p style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', marginTop: 4 }}>0 = 自動削除しない</p>
             </div>
             <div style={{ flex: 1 }}>
-              <label style={{ fontSize: '0.78rem', color: 'var(--slate-400)', display: 'block', marginBottom: 4 }}>
+              <label style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)', display: 'block', marginBottom: 4 }}>
                 作業ログ保持（日数）
               </label>
               <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
@@ -913,7 +915,7 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
                   style={secondaryBtn}
                 >保存</button>
               </div>
-              <p style={{ fontSize: '0.72rem', color: 'var(--text-subtle)', marginTop: 4 }}>0 = 無期限保持</p>
+              <p style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', marginTop: 4 }}>0 = 無期限保持</p>
             </div>
           </div>
         </section>}
@@ -921,15 +923,15 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
         {/* ─── 5. データ保存場所 ─── */}
         {!serverManaged && <section>
           <h3 style={sectionHead}>データ保存場所</h3>
-          <p style={{ fontSize: '0.75rem', color: 'var(--text-subtle)', margin: '6px 0 12px' }}>
+          <p style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', margin: '6px 0 12px' }}>
             変更すると既存データを新しいフォルダにコピーします。<br/>
             保存先はすぐに切り替わり、元のフォルダにもバックアップを残します。<br/>
             データが入っているフォルダは選択できません。
           </p>
-          <div style={{ fontSize: '0.72rem', color: 'var(--text-subtle)', marginBottom: 4 }}>現在の場所</div>
+          <div style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', marginBottom: 4 }}>現在の場所</div>
           <div style={pathBox}>{dataDir || '読み込み中…'}</div>
 
-          <div style={{ fontSize: '0.72rem', color: 'var(--text-subtle)', margin: '12px 0 4px' }}>変更先</div>
+          <div style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', margin: '12px 0 4px' }}>変更先</div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
             <div style={{ ...pathBox, flex: 1, cursor: 'default', color: newDataDir !== dataDir ? 'var(--indigo-300)' : 'var(--slate-400)' }}>
               {newDataDir || '…'}
@@ -953,8 +955,8 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
               { label: 'アイコン画像', path: dataDir ? `${dataDir}\\icons\\` : '…' }
             ].map(({ label, path: p }) => (
               <div key={label} style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
-                <span style={{ fontSize: '0.72rem', color: 'var(--text-subtle)', whiteSpace: 'nowrap', width: 80 }}>{label}</span>
-                <span style={{ ...pathBox, flex: 1, fontSize: '0.75rem' }}>{p}</span>
+                <span style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', whiteSpace: 'nowrap', width: 80 }}>{label}</span>
+                <span style={{ ...pathBox, flex: 1, fontSize: 'var(--font-caption)' }}>{p}</span>
               </div>
             ))}
           </div>
@@ -962,7 +964,7 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
 
         {serverManaged && <section>
           <h3 style={sectionHead}>旧版の下書き</h3>
-          <p style={{ fontSize: '0.8rem', color: 'var(--slate-400)', margin: '8px 0 12px', lineHeight: 1.6 }}>更新前にこのPCで入力した進捗やコメントが見つからない場合は、内容を確認して自分のアカウントへ復元できます。</p>
+          <p style={{ fontSize: 'var(--font-note)', color: 'var(--slate-400)', margin: '8px 0 12px', lineHeight: 1.6 }}>更新前にこのPCで入力した進捗やコメントが見つからない場合は、内容を確認して自分のアカウントへ復元できます。</p>
           <button type="button" onClick={() => setShowDraftRecovery(true)} style={secondaryBtn}>旧版の下書きを確認・復元</button>
         </section>}
         </>}
@@ -975,31 +977,31 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
 // ─── スタイル定数 ─────────────────────────────────────────────
 
 const sectionHead: React.CSSProperties = {
-  fontSize: '0.72rem', color: 'var(--text-subtle)',
-  letterSpacing: '0.08em', fontWeight: 'bold'
+  fontSize: 'var(--font-control)', color: 'var(--slate-200)',
+  fontWeight: 700
 }
 
 const closeBtnStyle: React.CSSProperties = {
   background: 'none', border: 'none', color: 'var(--text-subtle)',
-  cursor: 'pointer', fontSize: '1.2rem', padding: '2px 6px'
+  cursor: 'pointer', padding: 8
 }
 
 const primaryBtn: React.CSSProperties = {
   padding: '7px 14px', background: 'var(--indigo-500)', border: 'none',
-  borderRadius: 7, color: 'var(--on-fill-white)', cursor: 'pointer', fontSize: '0.85rem',
+  borderRadius: 7, color: 'var(--on-fill-white)', cursor: 'pointer', fontSize: 'var(--font-control)',
   fontWeight: 'bold', whiteSpace: 'nowrap'
 }
 
 const secondaryBtn: React.CSSProperties = {
   padding: '7px 14px', background: 'var(--slate-700)', border: 'none',
-  borderRadius: 7, color: 'var(--slate-400)', cursor: 'pointer', fontSize: '0.85rem',
+  borderRadius: 7, color: 'var(--slate-400)', cursor: 'pointer', fontSize: 'var(--font-control)',
   whiteSpace: 'nowrap'
 }
 
 /** 並んだ中から1つを選ぶボタン */
 const choiceBtn = (selected: boolean): React.CSSProperties => ({
   ...secondaryBtn,
-  border: `1px solid ${selected ? 'var(--blue-600)' : 'var(--slate-700)'}`,
+  border: '1px solid transparent',
   background: selected ? 'var(--blue-700)' : 'var(--slate-700)',
   color: selected ? 'var(--on-fill-blue-50)' : 'var(--slate-300)'
 })
@@ -1024,7 +1026,7 @@ function StartViewSetting(): React.JSX.Element {
           <button key={view} onClick={() => choose(view)} aria-pressed={startView === view} style={choiceBtn(startView === view)}>{VIEW_LABELS[view]}</button>
         ))}
       </div>
-      {failed && <p role="alert" style={{ fontSize: '0.75rem', color: 'var(--red-300)', margin: '8px 0 0' }}>この端末に保存できませんでした</p>}
+      {failed && <p role="alert" style={{ fontSize: 'var(--font-caption)', color: 'var(--red-300)', margin: '8px 0 0' }}>この端末に保存できませんでした</p>}
     </>
   )
 }
@@ -1035,13 +1037,13 @@ const linkBtn: React.CSSProperties = {
 
 const kbdStyle: React.CSSProperties = {
   display: 'inline-block', background: 'var(--slate-900)', border: '1px solid var(--slate-600)',
-  borderRadius: 5, padding: '4px 12px', fontSize: '0.8rem',
+  borderRadius: 5, padding: '4px 12px', fontSize: 'var(--font-note)',
   color: 'var(--slate-200)', fontFamily: 'monospace', whiteSpace: 'nowrap'
 }
 
 const detailsSummary: React.CSSProperties = {
   cursor: 'pointer',
-  fontSize: '0.75rem',
+  fontSize: 'var(--font-caption)',
   color: 'var(--slate-400)'
 }
 
@@ -1051,27 +1053,27 @@ const passwordInput: React.CSSProperties = {
   border: '1px solid var(--slate-700)',
   background: 'var(--slate-900)',
   color: 'var(--slate-200)',
-  fontSize: '0.85rem'
+  fontSize: 'var(--font-control)'
 }
 
 const pathBox: React.CSSProperties = {
   background: 'var(--slate-900)', border: '1px solid var(--slate-800)', borderRadius: 5,
-  padding: '6px 10px', fontSize: '0.78rem', color: 'var(--slate-400)',
+  padding: '6px 10px', fontSize: 'var(--font-caption)', color: 'var(--slate-400)',
   fontFamily: 'monospace', userSelect: 'all', wordBreak: 'break-all'
 }
 
 const numInputStyle: React.CSSProperties = {
   padding: '6px 8px', background: 'var(--slate-900)', border: '1px solid var(--slate-700)',
-  borderRadius: 6, color: 'var(--slate-200)', fontSize: '0.85rem', outline: 'none'
+  borderRadius: 6, color: 'var(--slate-200)', fontSize: 'var(--font-control)', outline: 'none'
 }
 
 const textareaStyle: React.CSSProperties = {
   padding: '6px 8px', background: 'var(--slate-900)', border: '1px solid var(--slate-700)',
-  borderRadius: 6, color: 'var(--slate-200)', fontSize: '0.82rem', outline: 'none',
+  borderRadius: 6, color: 'var(--slate-200)', fontSize: 'var(--font-note)', outline: 'none',
   fontFamily: 'monospace', resize: 'vertical'
 }
 
 const codeStyle: React.CSSProperties = {
   background: 'var(--slate-900)', border: '1px solid var(--slate-700)', borderRadius: 3,
-  padding: '1px 4px', fontSize: '0.78rem', color: 'var(--indigo-300)', fontFamily: 'monospace'
+  padding: '1px 4px', fontSize: 'var(--font-caption)', color: 'var(--indigo-300)', fontFamily: 'monospace'
 }

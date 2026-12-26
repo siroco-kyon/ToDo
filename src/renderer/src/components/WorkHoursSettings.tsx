@@ -41,11 +41,11 @@ export function WorkHoursSettings({ onShowToast }: { onShowToast: (message: stri
   const field = (key: keyof WorkHours, label: string): React.JSX.Element => (
     <input type="time" step={900} aria-label={label} aria-invalid={!valid || undefined} value={hours[key]}
       onChange={(event) => setHours({ ...hours, [key]: event.target.value })} onBlur={() => void save()}
-      style={{ padding: '5px 8px', borderRadius: 6, border: '1px solid var(--slate-700)', background: 'var(--slate-900)', color: 'var(--slate-200)', fontSize: '0.8rem' }} />
+      style={{ padding: '5px 8px', borderRadius: 6, border: '1px solid var(--slate-700)', background: 'var(--slate-900)', color: 'var(--slate-200)', fontSize: 'var(--font-note)' }} />
   )
   return (
     <>
-      <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '8px 24px', fontSize: '0.8rem', color: 'var(--slate-300)' }}>
+      <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '8px 24px', fontSize: 'var(--font-note)', color: 'var(--slate-300)' }}>
         <span style={rangeStyle}>勤務 {field('from', '勤務の始まり')} 〜 {field('to', '勤務の終わり')}</span>
         <span style={rangeStyle}>昼休み {field('breakFrom', '昼休みの始まり')} 〜 {field('breakTo', '昼休みの終わり')}</span>
       </div>
@@ -55,4 +55,4 @@ export function WorkHoursSettings({ onShowToast }: { onShowToast: (message: stri
 }
 
 const rangeStyle: React.CSSProperties = { display: 'inline-flex', alignItems: 'center', gap: 6 }
-const noteStyle: React.CSSProperties = { margin: '8px 0 0', fontSize: '0.75rem', color: 'var(--text-subtle)' }
+const noteStyle: React.CSSProperties = { margin: '8px 0 0', fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }

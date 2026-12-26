@@ -23,8 +23,8 @@
       }
       button, input, select, textarea {
         font-family: inherit;
-        /* 文字の大きさを書いていないボタン・入力欄も、設定の文字の大きさに合わせる（標準ではブラウザの既定と同じ 13.33px） */
-        font-size: 0.8333rem;
+        /* 文字の大きさを書いていないボタン・入力欄も、設定の文字の大きさに合わせる（標準では 13px） */
+        font-size: var(--font-note);
       }
       :focus-visible { outline: 3px solid var(--sky-400, #38bdf8); outline-offset: 2px; }
       /* 入力欄は部品の書き方（outline: none）に関係なく、キーボードで入ったことが分かる枠を出す */

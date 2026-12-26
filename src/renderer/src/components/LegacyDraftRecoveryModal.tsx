@@ -88,7 +88,7 @@ export function LegacyDraftRecoveryModal({ onClose, onShowToast }: Props): React
   return <div style={backdrop} onClick={(event) => { if (event.target === event.currentTarget && !restoring) onClose() }}>
     <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="旧版の下書きを復元" style={panel}>
       <header style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-        <h2 style={{ fontSize: '1.1rem', margin: 0 }}>旧版の下書きを復元</h2>
+        <h2 style={{ fontSize: 'var(--font-title)', margin: 0 }}>旧版の下書きを復元</h2>
         <button type="button" aria-label="閉じる" disabled={restoring} onClick={onClose} style={button}>閉じる</button>
       </header>
       <p style={text}>更新前にこのPCで保存された、未投稿の進捗やコメントを確認できます。誰が書いたものか判別できないため、自分の下書きだけを選んで復元してください。</p>
@@ -104,13 +104,13 @@ export function LegacyDraftRecoveryModal({ onClose, onShowToast }: Props): React
                 const disabled = availability !== 'available' || missingTask || !user || restoring
                 const label = draft.kind === 'detail' ? 'タスク詳細の進捗' : draft.kind === 'timeline-note' ? 'タイムラインの進捗' : draft.entryKey?.startsWith('reply:') ? 'コメントへの返信' : '進捗へのコメント'
                 return <article key={draft.id} style={{ padding: 14, border: '1px solid var(--slate-700)', borderRadius: 8, background: 'var(--slate-900)' }}>
-                  <label style={{ display: 'flex', alignItems: 'flex-start', gap: 10, color: 'var(--slate-200)', fontSize: '0.85rem' }}>
+                  <label style={{ display: 'flex', alignItems: 'flex-start', gap: 10, color: 'var(--slate-200)', fontSize: 'var(--font-control)' }}>
                     <input type="checkbox" aria-label={`${label}を復元する`} checked={selectedIds.has(draft.id)} disabled={disabled} onChange={(event) => {
                       setSelectedIds((ids) => { const next = new Set(ids); if (event.target.checked) next.add(draft.id); else next.delete(draft.id); return next })
                     }} />
                     <span>{label}{draft.todoId && <><br/><strong>{titles[draft.todoId] ?? '削除された、またはアクセスできないタスク'}</strong></>}</span>
                   </label>
-                  <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', margin: '12px 0', fontFamily: 'inherit', fontSize: '0.85rem', color: 'var(--slate-300)' }}>{draft.body}</pre>
+                  <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', margin: '12px 0', fontFamily: 'inherit', fontSize: 'var(--font-control)', color: 'var(--slate-300)' }}>{draft.body}</pre>
                   {availability === 'same' && <p style={text}>同じ内容の下書きがあります。重複して復元しません。</p>}
                   {availability === 'conflict' && <p style={text}>現在の下書きがあります。内容をコピーして、必要な部分を手動で追記できます。</p>}
                   {missingTask && <p style={text}>このタスクは現在開けないため、内容のコピーだけ利用できます。</p>}
@@ -133,6 +133,6 @@ export function LegacyDraftRecoveryModal({ onClose, onShowToast }: Props): React
 
 const backdrop: React.CSSProperties = { position: 'fixed', inset: 0, zIndex: 1100, background: 'rgba(0,0,0,0.75)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 18, boxSizing: 'border-box' }
 const panel: React.CSSProperties = { width: 620, maxWidth: '100%', maxHeight: '85vh', overflowY: 'auto', background: 'var(--slate-800)', color: 'var(--slate-200)', padding: 24, borderRadius: 14, border: '1px solid var(--slate-600)', display: 'flex', flexDirection: 'column', gap: 14, boxSizing: 'border-box' }
-const text: React.CSSProperties = { margin: 0, color: 'var(--slate-400)', fontSize: '0.8rem', lineHeight: 1.6 }
-const button: React.CSSProperties = { padding: '7px 12px', color: 'var(--slate-300)', background: 'var(--slate-700)', border: 0, borderRadius: 6, cursor: 'pointer', fontSize: '0.8rem' }
+const text: React.CSSProperties = { margin: 0, color: 'var(--slate-400)', fontSize: 'var(--font-note)', lineHeight: 1.6 }
+const button: React.CSSProperties = { padding: '7px 12px', color: 'var(--slate-300)', background: 'var(--slate-700)', border: 0, borderRadius: 6, cursor: 'pointer', fontSize: 'var(--font-note)' }
 const primary: React.CSSProperties = { ...button, color: 'var(--on-fill-white)', background: 'var(--teal-700)', padding: '10px 14px', alignSelf: 'flex-start' }

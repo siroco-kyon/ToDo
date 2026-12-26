@@ -173,8 +173,8 @@ function ReactionPicker({ reactions, onPick }: {
                 onClick={() => { close(); onPick(option.emoji) }}
                 style={pickerItemStyle(active)}
               >
-                <span style={{ fontSize: '1.05rem', lineHeight: 1 }}>{option.emoji}</span>
-                <span style={{ fontSize: '0.64rem', color: active ? 'var(--blue-200)' : 'var(--slate-400)' }}>{option.label}</span>
+                <span style={{ fontSize: 'var(--font-title)', lineHeight: 1 }}>{option.emoji}</span>
+                <span style={{ fontSize: 'var(--font-caption)', color: active ? 'var(--blue-200)' : 'var(--slate-400)' }}>{option.label}</span>
               </button>
             )
           })}
@@ -194,7 +194,7 @@ function chipStyle(active: boolean, clickable: boolean, quiet: boolean): React.C
     borderRadius: 999,
     color: active ? 'var(--blue-200)' : 'var(--slate-400)',
     cursor: clickable ? 'pointer' : 'default',
-    fontSize: '0.72rem',
+    fontSize: 'var(--font-caption)',
     fontWeight: 800,
     padding: quiet ? 0 : '0 6px',
     lineHeight: 1.6,
@@ -212,7 +212,7 @@ function pickerButtonStyle(open: boolean): React.CSSProperties {
     borderRadius: 999,
     color: 'var(--text-subtle)',
     cursor: 'pointer',
-    fontSize: '0.7rem',
+    fontSize: 'var(--font-caption)',
     fontWeight: 700,
     padding: '0 5px',
     lineHeight: 1.6,
@@ -266,7 +266,7 @@ const tooltipStyle: React.CSSProperties = {
   background: 'var(--slate-900)',
   color: 'var(--slate-200)',
   boxShadow: '0 8px 24px rgba(0, 0, 0, 0.38)',
-  fontSize: '0.72rem',
+  fontSize: 'var(--font-caption)',
   lineHeight: 1.5,
   whiteSpace: 'normal'
 }
