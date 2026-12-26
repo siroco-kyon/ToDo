@@ -13,6 +13,10 @@ import { fromTweet, isTweet, loadTimeline, readShowTweets, timelineApi, writeSho
 import { readStoredDrafts, tweetDraftKey, useStoredDrafts } from '../hooks/useStoredDrafts'
 import { dataInk } from '../lib/theme'
 import { taskOptionLabel } from '../lib/taskLabel'
+import { AssigneeFilterPicker } from './AssigneeFilterPicker'
+import { HeaderPopover } from './HeaderPopover'
+import { PeriodPicker } from './PeriodPicker'
+import { ViewHeader } from './ViewHeader'
 
 import { confirmAction } from '../lib/confirm'
 import { mainButtonStyle } from '../lib/buttonStyles'
@@ -576,7 +580,6 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
   ]
   const effectiveFilter: TimelineFilter = filterChips.some((chip) => chip.value === timelineFilter) ? timelineFilter : 'all'
   const shownNotes = visibleNotes.filter((note) => matchesTimelineFilter(note, effectiveFilter))
-  const unseenCount = userId ? visibleNotes.filter((note) => noteHasUnseen(note, userId, seenBefore)).length : 0
   // 並び順に合わせた区切りの見出し（時間順なら日付、それ以外はタスク・カテゴリ・投稿者）
   const groupHeadingOf = (note: TimelineItem): string => {
     if (sortMode === 'newest' || sortMode === 'oldest') return dayHeading(getDateKeyFromIso(note.last_activity_at))
@@ -712,86 +715,67 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
 
   return (
     <div style={{ height: '100%', overflow: 'hidden', display: 'flex', flexDirection: 'column', background: 'var(--slate-900)' }}>
-      <div style={headerStyle}>
-        <div>
-          <div style={{ fontSize: 'var(--font-title)', color: 'var(--slate-50)', fontWeight: 800 }}>進捗タイムライン</div>
-          <div style={{ marginTop: 3, color: 'var(--text-subtle)', fontSize: 'var(--font-control)' }}>進捗ログ・つぶやき・返信を時系列で確認します。{users.length > 0 && '投稿者はこの画面で選べます（一覧の担当とは別）。'}</div>
-          <div style={{ marginTop: 3, color: 'var(--text-subtle)', fontSize: 'var(--font-control)' }}>
-            {range.from === range.to ? range.from : `${range.from} ～ ${range.to}`} ・ 投稿 {visibleNotes.length}件 / 返信 {totalComments}件
-            {unseenCount > 0 && <span style={{ color: 'var(--blue-300)', fontWeight: 700 }}> ・ 新着 {unseenCount}件</span>}
-          </div>
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <button onClick={() => setRange({ from: today, to: today })} style={chipStyle(isTodayRange)}>今日</button>
-          <button onClick={() => setRange(weekRange)} style={chipStyle(isWeekRange)}>1週間</button>
-          <input
-            type="date"
-            aria-label="表示期間の開始日"
-            title="表示期間の開始日"
-            value={range.from}
-            onChange={(event) => {
-              const from = event.target.value || today
-              setRange((previous) => ({ from, to: from > previous.to ? from : previous.to }))
-            }}
-            style={inputStyle}
+      <ViewHeader name="進捗" end={<button type="button" className="hakobi-head-button" onClick={() => void load()}>更新</button>}>
+        {users.length > 0 && (
+          <AssigneeFilterPicker
+            caption="投稿者"
+            title="投稿した人で絞り込みます。この画面だけの絞り込みで、タスクの担当とは別です"
+            value={selectedAuthorId ? [selectedAuthorId] : null}
+            users={users}
+            currentUserId={userId}
+            onChange={(value) => setSelectedAuthorId(value?.[0] ?? '')}
+            single
+            peopleOnly
           />
-          <span style={{ color: 'var(--text-subtle)', fontSize: 'var(--font-control)' }}>～</span>
-          <input
-            type="date"
-            aria-label="表示期間の終了日"
-            title="表示期間の終了日"
-            value={range.to}
-            onChange={(event) => {
-              const to = event.target.value || today
-              setRange((previous) => ({ from: to < previous.from ? to : previous.from, to }))
-            }}
-            style={inputStyle}
-          />
-          <select value={sortMode} onChange={(event) => setSortMode(event.target.value as SortMode)} title="並び替え" aria-label="並び替え" style={inputStyle}>
-            {SORT_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-          </select>
-          {users.length > 0 && (
-            <select
-              value={selectedAuthorId}
-              onChange={(event) => setSelectedAuthorId(event.target.value)}
-              aria-label="投稿者で絞り込み"
-              title="投稿者で絞り込み"
-              style={inputStyle}
-            >
-              <option value="">投稿者: 全員</option>
-              {users.map((user) => (
-                <option key={user.id} value={user.id}>{`投稿者: ${user.display_name}${user.is_active === 1 ? '' : '（無効）'}`}</option>
-              ))}
-            </select>
+        )}
+        <PeriodPicker
+          name="表示期間"
+          presets={[{ value: 'today', label: '今日' }, { value: 'week', label: '1週間', title: '今日を含む7日間' }]}
+          selected={isTodayRange ? 'today' : isWeekRange ? 'week' : null}
+          range={range}
+          onSelect={(value) => setRange(value === 'today' ? { from: today, to: today } : weekRange)}
+          onRangeChange={setRange}
+        />
+        <HeaderPopover name="表示設定" label="表示設定" title="並び順と、つぶやきを出すかを選びます" width={18}>
+          {() => (
+            <div className="hakobi-filter-fields">
+              <section>
+                <h2>並び</h2>
+                <div role="group" aria-label="並び" className="hakobi-filter-chips">
+                  {SORT_OPTIONS.map((option) => (
+                    <button key={option.value} type="button" aria-pressed={sortMode === option.value} onClick={() => setSortMode(option.value)}>{option.label}</button>
+                  ))}
+                </div>
+              </section>
+              <label title="タスクを選ばずに書いた投稿。オフにすると、つぶやく欄とタブの新着の件数からも外れます">
+                <input type="checkbox" checked={showTweets} onChange={(event) => { setShowTweets(event.target.checked); writeShowTweets(userId, event.target.checked) }} /> つぶやきも表示する
+              </label>
+            </div>
           )}
-          <label title="タスクを選ばずに書いた投稿。オフにすると、つぶやく欄とタブの新着の件数からも外れます" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--slate-300)', fontSize: 'var(--font-control)', cursor: 'pointer', whiteSpace: 'nowrap' }}>
-            <input type="checkbox" checked={showTweets} onChange={(event) => { setShowTweets(event.target.checked); writeShowTweets(userId, event.target.checked) }} />
-            つぶやきも表示
-          </label>
-          <button onClick={() => void load()} style={secondaryButtonStyle}>更新</button>
-        </div>
-        <div role="group" aria-label="件数で絞り込み" style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-          {filterChips.map((chip) => {
-            const count = chip.value === 'all' ? visibleNotes.length : visibleNotes.filter((note) => matchesTimelineFilter(note, chip.value)).length
-            const active = effectiveFilter === chip.value
-            const muted = chip.value !== 'all' && count === 0
-            return (
-              <button
-                key={chip.value}
-                onClick={() => setTimelineFilter(active && chip.value !== 'all' ? 'all' : chip.value)}
-                disabled={muted && !active}
-                aria-pressed={active}
-                title={muted ? `${chip.label}の投稿はありません` : chip.value === 'all' ? (active ? '絞り込まずに表示しています' : '絞り込みを外して、すべて表示します') : `${chip.title}${active ? '（もう一度押すと解除）' : ''}`}
-                style={filterChipStyle(chip.color, active, muted)}
-              >
-                {active && <span aria-hidden="true">✓ </span>}{chip.label} <span style={{ fontVariantNumeric: 'tabular-nums' }}>{count}</span>
-              </button>
-            )
-          })}
-        </div>
+        </HeaderPopover>
+        <span className="hakobi-head-text">投稿 {visibleNotes.length}件・返信 {totalComments}件</span>
+      </ViewHeader>
+      <div role="group" aria-label="件数で絞り込み" style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', flexShrink: 0, padding: '8px 16px', borderBottom: '1px solid var(--slate-800)' }}>
+        {filterChips.map((chip) => {
+          const count = chip.value === 'all' ? visibleNotes.length : visibleNotes.filter((note) => matchesTimelineFilter(note, chip.value)).length
+          const active = effectiveFilter === chip.value
+          const muted = chip.value !== 'all' && count === 0
+          return (
+            <button
+              key={chip.value}
+              onClick={() => setTimelineFilter(active && chip.value !== 'all' ? 'all' : chip.value)}
+              disabled={muted && !active}
+              aria-pressed={active}
+              title={muted ? `${chip.label}の投稿はありません` : chip.value === 'all' ? (active ? '絞り込まずに表示しています' : '絞り込みを外して、すべて表示します') : `${chip.title}${active ? '（もう一度押すと解除）' : ''}`}
+              style={filterChipStyle(chip.color, active, muted)}
+            >
+              {active && <span aria-hidden="true">✓ </span>}{chip.label} <span style={{ fontVariantNumeric: 'tabular-nums' }}>{count}</span>
+            </button>
+          )
+        })}
       </div>
 
-      <div style={{ flex: 1, overflowY: 'auto' }}>
+      <div style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
         <div style={feedStyle}>
           {showTweets && (
             <TweetComposer
@@ -1034,18 +1018,6 @@ function filterChipStyle(color: string, active: boolean, muted: boolean): React.
   }
 }
 
-const headerStyle: React.CSSProperties = {
-  padding: '14px 18px 12px',
-  borderBottom: '1px solid var(--slate-800)',
-  background: 'var(--c-0b1220)',
-  display: 'flex',
-  alignItems: 'flex-start',
-  justifyContent: 'space-between',
-  gap: 12,
-  flexWrap: 'wrap',
-  flexShrink: 0
-}
-
 const feedStyle: React.CSSProperties = {
   width: 'min(820px, 100%)',
   margin: '0 auto',
@@ -1090,30 +1062,6 @@ const postInputStyle: React.CSSProperties = {
   resize: 'vertical',
   lineHeight: 1.55,
   fontSize: 'var(--font-title)'
-}
-
-function chipStyle(active: boolean): React.CSSProperties {
-  return {
-    padding: '8px 11px',
-    borderRadius: 999,
-    border: `1px solid ${active ? 'var(--blue-500)' : 'var(--slate-700)'}`,
-    background: active ? 'var(--blue-950)' : 'var(--gray-900)',
-    color: active ? 'var(--blue-100)' : 'var(--slate-400)',
-    cursor: 'pointer',
-    fontSize: 'var(--font-control)',
-    fontWeight: 800
-  }
-}
-
-const secondaryButtonStyle: React.CSSProperties = {
-  padding: '8px 11px',
-  borderRadius: 999,
-  border: '1px solid var(--slate-700)',
-  background: 'var(--gray-900)',
-  color: 'var(--slate-300)',
-  cursor: 'pointer',
-  fontSize: 'var(--font-control)',
-  fontWeight: 800
 }
 
 const primaryPostButtonStyle = mainButtonStyle

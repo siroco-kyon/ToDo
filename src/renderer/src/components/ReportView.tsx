@@ -59,13 +59,18 @@ import type {
 import { dataInk } from '../lib/theme'
 import { confirmAction } from '../lib/confirm'
 import { useTextDraft } from '../hooks/useTextDraft'
-import { mainButtonStyle, segmentButtonStyle } from '../lib/buttonStyles'
+import { mainButtonStyle } from '../lib/buttonStyles'
 import { latestOwnNote } from '../lib/batchReport'
 import { clearReportReturn, findReportRow, readReportReturn, type ReportReturn } from '../lib/reportReturn'
 import { keepInPlace } from '../lib/taskOpener'
 import { attentionSectionOf, attentionSummary, groupByAttention, type AttentionSection } from '../lib/reportAttention'
 import { ReportAttentionRow, type AttentionRowView } from './ReportAttentionRow'
 import { BatchReport, type BatchReportRow } from './BatchReport'
+import { AssigneeFilterPicker, moveBetweenRows } from './AssigneeFilterPicker'
+import { HeaderPopover } from './HeaderPopover'
+import { LineIcon } from './LineIcon'
+import { PeriodPicker } from './PeriodPicker'
+import { ViewHeader } from './ViewHeader'
 
 // 定例ミーティング向けの「報告」タブ。
 // 担当者ごとに、タスク・サブタスク・期限・進捗と、期間内の進捗ログ（返信込み）を全文で並べ、
@@ -87,6 +92,8 @@ interface Props {
   onUpdateSubTask: (id: string, data: UpdateSubTaskInput) => Promise<void>
   onCreateSubTask: (todoId: string, data: CreateSubTaskInput) => Promise<void>
   onShowToast: ShowToast
+  /** タブの中の画面の切り替え（上の段のいちばん左に出す） */
+  viewSwitch?: React.ReactNode
   /** タスク一覧の絞り込み（カテゴリ・検索）の表示。見出しの横に出す */
   listFilters?: React.ReactNode
   /** 定例モードで、決まったことをタスクにする */
@@ -109,6 +116,12 @@ interface DateRange {
 }
 
 const ORDER_LABEL: Record<ReportOrder, string> = { attention: '気になる順', assignee: '担当者順', category: 'カテゴリ順' }
+const ORDER_TITLE: Record<ReportOrder, string> = {
+  attention: '相談・期限超過・遅れ・報告なしの順に、1件を1行で並べます。行を押すと全文が開きます',
+  assignee: '担当者ごとに、報告の全文を並べます',
+  category: 'カテゴリごとに、報告の全文を並べます'
+}
+const SETTINGS_POPOVER_ID = 'report-view-settings'
 
 type PeriodPreset = 'thisWeek' | 'lastWeek' | '7' | '14' | '30' | 'custom'
 /** 件数チップを押して絞り込む条件。myNeedsReport は「自分の未報告」の案内から使う */
@@ -930,7 +943,7 @@ function reportToCsv(groups: ReportGroup[], subTaskMode: ReportSubTaskMode, peri
 
 // ─── 画面 ─────────────────────────────────────────────────────
 
-export function ReportView({ todos, subTasks, categories, users, currentUser, onSelectTodo, onOpenTodoFull, onUpdateTodo, onUpdateSubTask, onCreateSubTask, onShowToast, listFilters, onCreateTodo, initialUnreportedAssigneeId = null, batchTodos, openBatchRequest = null, meetingOpenRef }: Props): React.JSX.Element {
+export function ReportView({ viewSwitch, todos, subTasks, categories, users, currentUser, onSelectTodo, onOpenTodoFull, onUpdateTodo, onUpdateSubTask, onCreateSubTask, onShowToast, listFilters, onCreateTodo, initialUnreportedAssigneeId = null, batchTodos, openBatchRequest = null, meetingOpenRef }: Props): React.JSX.Element {
   const multiUser = users.length > 0
   const settingsUserId = currentUser?.id ?? null
   // リマインドの通知から「まとめて報告」を開くときは、続きではなく先頭から出す
@@ -962,17 +975,15 @@ export function ReportView({ todos, subTasks, categories, users, currentUser, on
   }, [quickFilter])
   const scrollContainerRef = useRef<HTMLDivElement>(null)
   const lastScrollTopRef = useRef(0)
-  // 本文の幅が狭いとき（1024px・大きい文字）は、見出しの操作を畳む
-  const [compactHeader, setCompactHeader] = useState(false)
-  const [headerExpanded, setHeaderExpanded] = useState(false)
+  // 本文の幅が狭いとき（1440px で一覧を出したとき・大きい文字）は、1行表示の列を減らす
+  const [narrow, setNarrow] = useState(false)
   useEffect(() => {
     const element = scrollContainerRef.current
     if (!element || typeof ResizeObserver === 'undefined') return
     const update = (): void => {
       const rootFont = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
       // 文字の大きさで割った幅（100% のときの幅に直す）で決める
-      // 1440px で一覧を出しているくらいの幅（1100px 未満）でも畳む。操作が多く、毎週の定例で中身まで遠かった
-      setCompactHeader(element.clientWidth / (rootFont / 16) < 1100)
+      setNarrow(element.clientWidth / (rootFont / 16) < 1100)
     }
     update()
     const observer = new ResizeObserver(update)
@@ -982,8 +993,6 @@ export function ReportView({ todos, subTasks, categories, users, currentUser, on
   // 表示設定（カテゴリ・状態・対象・サブタスク・個別に隠したタスク・小見出し）。見ている人ごとに保存する
   const [settingsState, setSettingsState] = useState(() => ({ userId: settingsUserId, settings: loadReportViewSettings(settingsUserId) }))
   const settings = settingsState.userId === settingsUserId ? settingsState.settings : loadReportViewSettings(settingsUserId)
-  const [settingsOpen, setSettingsOpen] = useState(false)
-  const [customDatesOpen, setCustomDatesOpen] = useState(false)
   const [batchOpen, setBatchOpen] = useState(openBatchRequest != null || returningView?.batchOpen === true)
   const batchSendingRef = useRef(false)
   const batchStartRef = useRef(returningView?.batchOpen ? returningView.returning.todoId : undefined)
@@ -1655,7 +1664,7 @@ export function ReportView({ todos, subTasks, categories, users, currentUser, on
       todoId={row.todo.id}
       view={rowView(row, withAssignee)}
       open={openRows.has(row.todo.id)}
-      narrow={compactHeader}
+      narrow={narrow}
       onToggle={() => toggleRow(row)}
       onSelect={() => onSelectTodo(row.todo.id)}
     >
@@ -1724,7 +1733,8 @@ export function ReportView({ todos, subTasks, categories, users, currentUser, on
       title={multiUser
         ? '担当者を1人ずつ大きく表示し、持ち時間を計りながら進めます。メモと決まったことは、全員が読める記録に残ります'
         : 'カテゴリを1つずつ大きく表示し、持ち時間を計りながら進めます。決まったことはその場でタスクにでき、終わったら議事録をコピーできます'}
-      style={{ ...secondaryButtonStyle, borderColor: 'var(--indigo-600)', color: 'var(--indigo-200)' }}
+      className="hakobi-head-button"
+      style={{ borderColor: 'var(--indigo-600)', color: 'var(--indigo-200)' }}
     >
       {joinedMeeting ? '定例に戻る' : currentMeetingId != null ? '定例に入る' : '定例モード'}
     </button>
@@ -1780,170 +1790,103 @@ export function ReportView({ todos, subTasks, categories, users, currentUser, on
   }
 
   return (
-    <div ref={scrollContainerRef} data-report-scroll="" onScroll={(event) => { lastScrollTopRef.current = event.currentTarget.scrollTop }} style={{ height: '100%', overflowY: 'auto', background: 'var(--slate-900)' }}>
-      {!meetingOpen && leftMeetingNotes}
-      <div style={{ padding: '18px 20px 40px', display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 1400, margin: '0 auto' }}>
-        {/* ─── 見出し・操作 ─── */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, flexWrap: 'wrap' }}>
-            <div style={{ fontSize: 'var(--font-heading)', color: 'var(--slate-50)', fontWeight: 800 }}>報告</div>
-            <div style={{ fontSize: 'var(--font-control)', color: 'var(--slate-400)', fontWeight: 700 }}>
-              {formatShortDate(range.from)}（{weekdayLabel(range.from)}）～ {formatShortDate(range.to)}（{weekdayLabel(range.to)}）
-            </div>
-            {listFilters}
-            {multiUser && <span title="ガントやタスク一覧の担当とは別に、この画面の「報告の担当」で対象を選びます" style={{ fontSize: 'var(--font-control)', color: 'var(--text-subtle)' }}>
-              報告の担当: {selectedUserId == null ? '全員' : users.find((user) => user.id === selectedUserId)?.display_name ?? '自分'}（一覧とは別）
-            </span>}
-            <details style={{ fontSize: 'var(--font-control)', color: 'var(--text-subtle)' }}>
-              <summary style={{ cursor: 'pointer' }}>使い方</summary>
-              <p style={{ marginTop: 8, lineHeight: 1.7 }}>定例用に、タスクごとの進捗と報告（進捗ログ・メモ）をまとめます。状態・日程・進捗・メモはその場で変更できます。報告の担当は、この画面の「報告の担当」で選びます。</p>
-            </details>
-            {compactHeader && (
-              // 狭い画面では、期間・まとめ方・報告の担当の切り替えを畳み、本文を上へ寄せる（今の設定は1行で見せる）
-              <button
-                type="button"
-                onClick={() => setHeaderExpanded((open) => !open)}
-                aria-expanded={headerExpanded}
-                style={{ ...secondaryButtonStyle, marginLeft: 'auto' }}
-              >
-                {headerExpanded ? '期間・表示を閉じる ▴' : `${[
-                  PRESETS.find((item) => item.value === preset)?.label ?? '期間指定',
-                  ORDER_LABEL[effectiveOrder],
-                  // 担当を絞っているときは、畳んでいても誰の分かを見せる（全員分を見ているつもりにならないように）
-                  effectiveAssigneeFilter === 'all' ? null
-                    : effectiveAssigneeFilter === 'mine' || effectiveAssigneeFilter === 'mineWithSubTasks' ? '自分の担当'
-                      : `${users.find((user) => user.id === selectedUserId)?.display_name ?? '選んだ人'}の担当`
-                ].filter(Boolean).join('・')}　変える ▾`}
-              </button>
-            )}
-            {compactHeader && !headerExpanded && (
-              meetingButton
-            )}
-          </div>
-
-          {(!compactHeader || headerExpanded) && (<>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <div style={groupStyle} role="group" aria-label="報告期間">
-              {PRESETS.map((item) => (
-                <button key={item.value} onClick={() => applyPreset(item.value)} title={item.title} aria-pressed={preset === item.value} style={chipStyle(preset === item.value)}>
-                  {item.label}
-                </button>
-              ))}
-            </div>
-            <button onClick={() => setCustomDatesOpen((open) => !open)} aria-expanded={customDatesOpen} aria-controls="report-custom-dates" style={secondaryButtonStyle}>日付を指定</button>
-            {customDatesOpen && <div id="report-custom-dates" role="group" aria-label="報告期間の日付指定" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <input
-              type="date"
-              aria-label="報告期間の開始日"
-              value={range.from}
-              onChange={(event) => {
-                const from = event.target.value
-                if (!from) return
-                setPreset('custom')
-                setRange((previous) => ({ from, to: from > previous.to ? from : previous.to }))
-              }}
-              style={inputStyle}
-            />
-            <span style={{ color: 'var(--text-subtle)', fontSize: 'var(--font-control)' }}>～</span>
-            <input
-              type="date"
-              aria-label="報告期間の終了日"
-              value={range.to}
-              onChange={(event) => {
-                const to = event.target.value
-                if (!to) return
-                setPreset('custom')
-                setRange((previous) => ({ from: to < previous.from ? to : previous.from, to }))
-              }}
-              style={inputStyle}
-            />
-
-            </div>}
-            {preset === 'thisWeek' && rangeDays(range) <= 2 && (
-              <span role="note" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 'var(--font-control)', color: 'var(--amber-200)', border: '1px solid var(--yellow-700)', background: 'var(--yellow-950)', borderRadius: 999, padding: '3px 4px 3px 10px' }}>
-                今週はまだ{rangeDays(range)}日分です。報告の有無は直近7日で見るのがおすすめです
-                <button onClick={() => applyPreset('7')} style={{ ...chipStyle(false), padding: '2px 10px' }}>直近7日にする</button>
-              </span>
-            )}
-            <div style={{ display: 'flex', gap: 6, marginLeft: 'auto', flexWrap: 'wrap' }}>
-              <button onClick={() => void load()} disabled={loading} style={secondaryButtonStyle}>{loading ? '更新中…' : '更新'}</button>
-              <button onClick={() => void handleCopyMarkdown()} disabled={loading || !loaded || Boolean(loadError)} title="表示中の内容をMarkdownでコピーします（議事録などに貼れます）" style={secondaryButtonStyle}>Markdownをコピー</button>
-              <button onClick={handleDownloadCsv} disabled={loading || !loaded || Boolean(loadError)} title="表示中の内容をCSVで保存します（Excelで開けます）" style={secondaryButtonStyle}>CSV</button>
-              {meetingButton}
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
-            <div style={groupStyle} role="group" aria-label="並び">
-              {(multiUser ? ['attention', 'assignee', 'category'] as const : ['attention', 'category'] as const).map((value) => (
-                <button key={value} onClick={() => changeOrder(value)} aria-pressed={effectiveOrder === value} title={value === 'attention' ? '相談・期限超過・遅れ・報告なしの順に、1件を1行で並べます。行を押すと全文が開きます' : undefined} style={chipStyle(effectiveOrder === value)}>{ORDER_LABEL[value]}</button>
-              ))}
-            </div>
-            {multiUser && currentUser && (
-              <label style={checkboxLabelStyle}>
-                報告の担当
-                <select aria-label="報告の担当" value={assigneeFilter} onChange={(event) => changeAssigneeFilter(event.target.value as AssigneeFilter)} style={inputStyle}>
-                  <option value="all">全員</option>
-                  <option value="mine">自分の担当のみ</option>
-                  <option value="mineWithSubTasks">自分の担当＋サブタスク担当</option>
-                  <optgroup label="担当者を選ぶ">
-                    {users.map((user) => (
-                      <option key={user.id} value={`user:${user.id}`}>{user.display_name}</option>
-                    ))}
-                  </optgroup>
-                </select>
-              </label>
-            )}
-            {multiUser && currentUser && selectedUserId != null && (
-              <label style={checkboxLabelStyle}>
-                <input
-                  type="checkbox"
-                  checked={excludeCoAssigned}
-                  onChange={(event) => {
-                    setExcludeCoAssigned(event.target.checked)
-                    writeStorage(STORAGE_KEYS.excludeCoAssigned, event.target.checked ? '1' : '0')
-                  }}
-                  style={{ accentColor: 'var(--indigo-500)' }}
-                />
-                副担当のタスクを除く（主担当のみ）
-              </label>
-            )}
-            <button
-              onClick={() => setSettingsOpen((open) => !open)}
-              aria-expanded={settingsOpen}
-              aria-controls="report-view-settings"
-              title="報告に出すカテゴリ・状態・対象・サブタスクの見せ方などを選びます"
-              style={{ ...secondaryButtonStyle, borderColor: settingsOpen ? 'var(--indigo-500)' : 'var(--slate-700)' }}
-            >
-              表示設定 {settingsOpen ? '▴' : '▾'}
-            </button>
-            {(settingsChips.length > 0 || hiddenTodos.length > 0) && (
-              <span role="group" aria-label="表示設定で隠しているもの" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexWrap: 'wrap', minWidth: 0 }}>
-                {settingsChips.map((chip) => (
-                  <button key={chip.key} onClick={chip.clear} title={`${chip.label} をやめる`} style={settingsChipStyle}>
-                    {chip.label} ×
-                  </button>
-                ))}
-                {hiddenTodos.length > 0 && (
-                  <button onClick={() => setSettingsOpen(true)} title="隠したタスクは表示設定から戻せます" style={settingsChipStyle}>
-                    隠したタスク {hiddenTodos.length}件
-                  </button>
+    <div style={{ height: '100%', display: 'flex', flexDirection: 'column', background: 'var(--slate-900)' }}>
+      <ViewHeader
+        name="報告"
+        end={(
+          <>
+            <button type="button" className="hakobi-head-button" onClick={() => void load()} disabled={loading}>{loading ? '更新中…' : '更新'}</button>
+            <HeaderPopover name="ほかの操作" label={<LineIcon name="more" size="1rem" />} title="Markdownのコピー・CSVの保存" bare align="end">
+              {(close) => (
+                <div onClick={close} onKeyDown={moveBetweenRows}>
+                  <div className="hakobi-pick-row"><button type="button" data-pick="" onClick={() => void handleCopyMarkdown()} disabled={loading || !loaded || Boolean(loadError)} title="表示中の内容をMarkdownでコピーします（議事録などに貼れます）">Markdownをコピー</button></div>
+                  <div className="hakobi-pick-row"><button type="button" data-pick="" onClick={handleDownloadCsv} disabled={loading || !loaded || Boolean(loadError)} title="表示中の内容をCSVで保存します（Excelで開けます）">CSVで保存</button></div>
+                </div>
+              )}
+            </HeaderPopover>
+            {meetingButton}
+          </>
+        )}
+      >
+        {viewSwitch}
+        {multiUser && currentUser && (
+          <AssigneeFilterPicker
+            title="報告に出す担当を選びます。この画面だけの絞り込みで、ガントやタスク一覧の担当とは別です"
+            value={selectedUserId == null ? null : [selectedUserId]}
+            users={users}
+            currentUserId={currentUser.id}
+            onChange={(value) => changeAssigneeFilter(!value ? 'all' : value[0] === currentUser.id ? 'mine' : `user:${value[0]}`)}
+            single
+            peopleOnly
+            footer={selectedUserId != null && (
+              <div className="hakobi-filter-fields" style={{ gap: 6 }}>
+                {selectedUserId === currentUser.id && (
+                  <label>
+                    <input type="checkbox" checked={assigneeFilter === 'mineWithSubTasks'} onChange={(event) => changeAssigneeFilter(event.target.checked ? 'mineWithSubTasks' : 'mine')} /> サブタスクだけ担当しているタスクも出す
+                  </label>
                 )}
-              </span>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={excludeCoAssigned}
+                    onChange={(event) => {
+                      setExcludeCoAssigned(event.target.checked)
+                      writeStorage(STORAGE_KEYS.excludeCoAssigned, event.target.checked ? '1' : '0')
+                    }}
+                  /> 副担当のタスクを除く
+                </label>
+              </div>
             )}
-          </div>
-          </>)}
-
-          {settingsOpen && (
+          />
+        )}
+        <PeriodPicker
+          name="報告期間"
+          presets={PRESETS}
+          selected={preset === 'custom' ? null : preset}
+          range={range}
+          onSelect={(value) => applyPreset(value as Exclude<PeriodPreset, 'custom'>)}
+          onRangeChange={(next) => { setPreset('custom'); setRange(next) }}
+        />
+        <HeaderPopover id={SETTINGS_POPOVER_ID} name="表示設定" label="表示設定" title="並びと、報告に出すカテゴリ・状態・サブタスクの見せ方などを選びます" active={settingsChips.length > 0 || hiddenTodos.length > 0} width={34}>
+          {() => (
             <ReportSettingsPanel
+              orders={(multiUser ? ['attention', 'assignee', 'category'] as const : ['attention', 'category'] as const).map((value) => ({ value, label: ORDER_LABEL[value], title: ORDER_TITLE[value] }))}
+              order={effectiveOrder}
+              onOrderChange={(value) => changeOrder(value as ReportOrder)}
               settings={settings}
               onChange={updateSettings}
               categoryOptions={categoryOptions}
               hiddenTodos={hiddenTodos}
               onUnhideTodo={(todo) => setTodoHidden(todo, false)}
-              subGroupLabel={effectiveGroupMode === 'assignee' ? '担当者の中をカテゴリで分ける' : multiUser ? 'カテゴリの中を担当者で分ける' : null}
-              onClose={() => setSettingsOpen(false)}
+              subGroupLabel={effectiveOrder === 'attention' ? null : effectiveGroupMode === 'assignee' ? '担当者の中をカテゴリで分ける' : multiUser ? 'カテゴリの中を担当者で分ける' : null}
             />
+          )}
+        </HeaderPopover>
+        {listFilters}
+      </ViewHeader>
+      <div ref={scrollContainerRef} data-report-scroll="" onScroll={(event) => { lastScrollTopRef.current = event.currentTarget.scrollTop }} style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
+      {!meetingOpen && leftMeetingNotes}
+      <div style={{ padding: '12px 20px 40px', display: 'flex', flexDirection: 'column', gap: 14, maxWidth: 1400, margin: '0 auto' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {preset === 'thisWeek' && rangeDays(range) <= 2 && (
+            <div role="note" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 'var(--font-control)', color: 'var(--amber-200)' }}>
+              今週はまだ{rangeDays(range)}日分です。報告の有無は直近7日で見るのがおすすめです
+              <button onClick={() => applyPreset('7')} style={secondaryButtonStyle}>直近7日にする</button>
+            </div>
+          )}
+          {(settingsChips.length > 0 || hiddenTodos.length > 0) && (
+            <div role="group" aria-label="表示設定で隠しているもの" style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+              {settingsChips.map((chip) => (
+                <button key={chip.key} onClick={chip.clear} title={`${chip.label} をやめる`} style={settingsChipStyle}>
+                  {chip.label} ×
+                </button>
+              ))}
+              {hiddenTodos.length > 0 && (
+                <button {...{ popovertarget: SETTINGS_POPOVER_ID }} title="隠したタスクは表示設定から戻せます" style={settingsChipStyle}>
+                  隠したタスク {hiddenTodos.length}件
+                </button>
+              )}
+            </div>
           )}
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }} role="group" aria-label="件数で絞り込み">
@@ -1969,7 +1912,7 @@ export function ReportView({ todos, subTasks, categories, users, currentUser, on
                 {attention.count > 0 ? <>確かめたいタスク <strong>{attention.count}件</strong>（{attention.text}）</> : '確かめたいタスクはありません'}
               </span>
             )}
-            {effectiveOrder !== 'attention' && (!compactHeader || headerExpanded) && (
+            {effectiveOrder !== 'attention' && !narrow && (
               <span style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', marginLeft: 4 }}>
                 {loaded ? `期間内に報告あり ${reportedCount}件 ・ 進捗ログ ${noteCount}件` : loadError ? 'この期間の件数は未取得です' : 'この期間の報告を取得しています'}
               </span>
@@ -2046,8 +1989,8 @@ export function ReportView({ todos, subTasks, categories, users, currentUser, on
               : effectiveQuickFilter !== 'all'
               ? <>条件に合うタスクはありません。<button onClick={() => setQuickFilter('all')} style={{ ...inlineActionStyle, marginLeft: 8, fontSize: 'var(--font-note)' }}>すべて表示</button></>
               : settingsChips.length > 0
-                ? '表示できるタスクがありません。「表示設定」の横に出ている条件も確認してください。'
-                : '表示できるタスクがありません。見出しの横の「絞り込み中」も確認してください。'}
+                ? '表示できるタスクがありません。上に出ている、表示設定で隠しているものも確かめてください。'
+                : '表示できるタスクがありません。上の「担当」と「絞り込み中」も確かめてください。'}
           </div>
         )}
 
@@ -2180,6 +2123,7 @@ export function ReportView({ todos, subTasks, categories, users, currentUser, on
             </section>
           )
         })}
+      </div>
       </div>
     </div>
   )
@@ -3007,18 +2951,6 @@ const inputStyle: React.CSSProperties = {
   fontSize: 'var(--font-control)',
   outline: 'none'
 }
-
-const groupStyle: React.CSSProperties = {
-  display: 'flex',
-  alignItems: 'center',
-  gap: 3,
-  padding: 3,
-  background: 'var(--gray-900)',
-  border: '1px solid var(--gray-800)',
-  borderRadius: 10
-}
-
-const chipStyle = segmentButtonStyle
 
 const secondaryButtonStyle: React.CSSProperties = {
   padding: '6px 11px',

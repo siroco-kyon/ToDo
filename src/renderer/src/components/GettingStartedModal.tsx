@@ -1,16 +1,19 @@
 import React, { useEffect, useRef } from 'react'
 import { useDialogFocus } from '../hooks/useDialogFocus'
+import type { ViewTab } from '../lib/viewTabs'
 
 interface Props {
   /** チームで使っている（サーバー版）か。報告タブの説明を変える */
   multiUser: boolean
+  /** 上に並んでいるタブ */
+  tabs: ViewTab[]
   onOpenReport: () => void
   onClose: () => void
 }
 
 // はじめて使う人への案内。毎日することを3つの手順にまとめ、上部のタブの名前を一言で説明する。
 // 初めて開いたときに知らせから開けるほか、右上のメニュー・Ctrl+K からいつでも開ける
-export function GettingStartedModal({ multiUser, onOpenReport, onClose }: Props): React.JSX.Element {
+export function GettingStartedModal({ multiUser, tabs, onOpenReport, onClose }: Props): React.JSX.Element {
   const dialogRef = useRef<HTMLDivElement>(null)
   useDialogFocus(dialogRef)
 
@@ -42,17 +45,6 @@ export function GettingStartedModal({ multiUser, onOpenReport, onClose }: Props)
         : '上の「報告」タブで、期間中の進捗ログや変化をまとめて見られます。'
     }
   ]
-  const tabs: Array<[string, string]> = [
-    ['ガント', '日程を横の棒で見る（開始日から期限まで）'],
-    ['カンバン', '「未着手・進行中・保留中・完了」の列にカードを並べる'],
-    ...(multiUser ? [['チーム', 'メンバーごとの遅れ・報告なし・期限'] as [string, string]] : []),
-    ['進捗', 'みんなの進捗ログを新しい順に読む・返信する'],
-    ['報告', '定例で見る画面。タスクごとの進み具合と報告をまとめて見る'],
-    ['計画', '今日やることを確かめて、時間割に並べる'],
-    ['ToDo', '毎日・毎週・毎月・毎年のチェックリスト'],
-    ['記録', '計った作業時間を見る']
-  ]
-
   return (
     <div style={{ position: 'fixed', inset: 0, zIndex: 1000, background: 'color-mix(in srgb, var(--slate-950) 60%, transparent)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }} onMouseDown={onClose}>
       <div
@@ -83,10 +75,10 @@ export function GettingStartedModal({ multiUser, onOpenReport, onClose }: Props)
         <section aria-labelledby="getting-started-tabs" style={{ borderTop: '1px solid var(--slate-700)', paddingTop: 12 }}>
           <h3 id="getting-started-tabs" style={{ margin: '0 0 8px', fontSize: '0.84rem', color: 'var(--slate-300)' }}>上のタブの使いみち</h3>
           <dl style={{ margin: 0, display: 'grid', gridTemplateColumns: 'max-content 1fr', gap: '4px 12px', fontSize: '0.8rem' }}>
-            {tabs.map(([name, description]) => (
-              <React.Fragment key={name}>
-                <dt style={{ color: 'var(--slate-100)', fontWeight: 700 }}>{name}</dt>
-                <dd style={{ margin: 0, color: 'var(--slate-400)' }}>{description}</dd>
+            {tabs.map((tab) => (
+              <React.Fragment key={tab.key}>
+                <dt style={{ color: 'var(--slate-100)', fontWeight: 700 }}>{tab.label}</dt>
+                <dd style={{ margin: 0, color: 'var(--slate-400)' }}>{tab.description}</dd>
               </React.Fragment>
             ))}
           </dl>

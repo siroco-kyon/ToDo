@@ -14,10 +14,14 @@ interface Props {
   /** ボタンの先頭に出す言葉 */
   caption?: string
   title?: string
+  /** 「未割り当て」を選べない（投稿者のように、必ず誰かがいるとき） */
+  peopleOnly?: boolean
+  /** 名前の下に足す、細かい条件 */
+  footer?: React.ReactNode
 }
 
 /** 担当の絞り込み。名前を押すとその人だけ、左のチェックで何人でも選べる */
-export function AssigneeFilterPicker({ value: selected, users, currentUserId, onChange, single = false, caption = '担当', title = '担当で絞り込みます。タスク一覧・ガント・カンバンで共通です' }: Props): React.JSX.Element {
+export function AssigneeFilterPicker({ value: selected, users, currentUserId, onChange, single = false, caption = '担当', title = '担当で絞り込みます。タスク一覧・ガント・カンバンで共通です', peopleOnly = false, footer }: Props): React.JSX.Element {
   const value = single && selected && selected.length > 1 ? null : selected
   const label = assigneeFilterLabel(value, (id) => users.find((user) => user.id === id)?.display_name, currentUserId)
   const people = [
@@ -43,21 +47,24 @@ export function AssigneeFilterPicker({ value: selected, users, currentUserId, on
   return (
     <HeaderPopover name={`${caption}: ${label}`} label={<>{caption}: <b>{label}</b></>} title={title}>
       {(close) => (
-        <div
-          onKeyDown={moveBetweenRows}
-          // 名前を押したら1人に決まるので閉じる。チェックは続けて選べるように開いたまま
-          onClick={(event) => { if ((event.target as Element).closest('[data-pick]')) close() }}
-        >
-          <div className="hakobi-pick-row">
-            <button type="button" data-pick="" data-first-focus={value === null ? '' : undefined} aria-pressed={value === null} onClick={() => onChange(null)}>全員</button>
+        <>
+          <div
+            onKeyDown={moveBetweenRows}
+            // 名前を押したら1人に決まるので閉じる。チェックは続けて選べるように開いたまま
+            onClick={(event) => { if ((event.target as Element).closest('[data-pick]')) close() }}
+          >
+            <div className="hakobi-pick-row">
+              <button type="button" data-pick="" data-first-focus={value === null ? '' : undefined} aria-pressed={value === null} onClick={() => onChange(null)}>全員</button>
+            </div>
+            {people.map((user) => row(
+              user.id,
+              user.id === currentUserId ? `自分（${user.display_name}）` : `${user.display_name}${user.is_active ? '' : '（無効）'}`,
+              <PersonMark name={user.display_name} color={user.color} />
+            ))}
+            {!peopleOnly && row(NO_ASSIGNEE, '未割り当て', <PersonMark name={null} color={null} />)}
           </div>
-          {people.map((user) => row(
-            user.id,
-            user.id === currentUserId ? `自分（${user.display_name}）` : `${user.display_name}${user.is_active ? '' : '（無効）'}`,
-            <PersonMark name={user.display_name} color={user.color} />
-          ))}
-          {row(NO_ASSIGNEE, '未割り当て', <PersonMark name={null} color={null} />)}
-        </div>
+          {footer}
+        </>
       )}
     </HeaderPopover>
   )

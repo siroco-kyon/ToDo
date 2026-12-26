@@ -2,6 +2,7 @@ import React, { useEffect, useId, useRef, useState } from 'react'
 import type { PublicUser } from '../types'
 import { RunningTimerDisplay } from './TimerDisplay'
 import { handleTablistKeyDown, tabStopIndex } from '../lib/tablistKeys'
+import { VIEW_LABELS, type CenterView, type ViewTab } from '../lib/viewTabs'
 import './Toolbar.css'
 import { filledButtonStyle } from '../lib/buttonStyles'
 
@@ -21,7 +22,14 @@ interface Props {
   onOpenSettings: () => void
   /** Ctrl+K の移動・操作のパレットを開く */
   onOpenCommandPalette?: () => void
-  activeView: 'detail' | 'overview' | 'log' | 'progress' | 'report' | 'plan' | 'gantt' | 'team' | 'kanban' | 'todo'
+  /** 上に並べるタブ（lib/viewTabs.ts） */
+  tabs: ViewTab[]
+  activeView: CenterView
+  onOpenTab: (tab: ViewTab) => void
+  onOpenOverview: () => void
+  /** まとめる前のタブの並びに戻しているか */
+  classicTabs: boolean
+  onToggleClassicTabs: () => void
   scopeLens: 'personal' | 'team'
   onSetScopeLens: (lens: 'personal' | 'team') => void
   /** 自分だけのタスクがあるときだけ、隠す／表示の切り替えを出す */
@@ -30,35 +38,27 @@ interface Props {
   onToggleMembersPersonal: () => void
   showCategoryPane: boolean
   showTaskPane: boolean
-  showTeamButton?: boolean
   /** 「進捗」タブに出す新着の件数（前回見たあとにほかの人が書いた投稿・返信） */
   progressUnseenCount?: number
-  /** ToDo タブに出す、今日やる項目のうちまだの数 */
+  /** ToDoリストのあるタブに出す、今日やる項目のうちまだの数 */
   todoRemainingCount?: number
-  onToggleTodoView: () => void
   /** サーバー版のログイン中ユーザー。デスクトップ版は null で、名前の代わりに「メニュー」を出す */
   currentUser?: PublicUser | null
   notificationUnreadCount?: number
   onLogout?: () => void
   onOpenNotifications?: () => void
-  onToggleLogView: () => void
-  onToggleOverviewView: () => void
-  onToggleProgressView: () => void
-  onToggleReportView: () => void
-  onTogglePlanView: () => void
-  onToggleGanttView: () => void
-  onToggleKanbanView: () => void
-  onToggleTeamView: () => void
   onToggleCategoryPane: () => void
   onToggleTaskPane: () => void
 }
 
 interface ViewButton {
-  key: 'overview' | 'plan' | 'gantt' | 'kanban' | 'log' | 'progress' | 'report' | 'team' | 'todo'
+  key: string
   label: string
   /** 何をする画面かをホバーで出す */
   description: string
   active: boolean
+  /** 名前の横に出す件数 */
+  badge?: { count: number; label: string; style: React.CSSProperties } | null
   onClick: () => void
 }
 
@@ -89,7 +89,12 @@ export function Toolbar({
   onToggleArchived,
   onOpenSettings,
   onOpenCommandPalette,
+  tabs,
   activeView,
+  onOpenTab,
+  onOpenOverview,
+  classicTabs,
+  onToggleClassicTabs,
   scopeLens,
   showMembersPersonal,
   onToggleMembersPersonal,
@@ -97,22 +102,12 @@ export function Toolbar({
   showScopeLens = false,
   showCategoryPane,
   showTaskPane,
-  showTeamButton = false,
   progressUnseenCount = 0,
   todoRemainingCount = 0,
-  onToggleTodoView,
   currentUser = null,
   notificationUnreadCount = 0,
   onLogout,
   onOpenNotifications,
-  onToggleLogView,
-  onToggleOverviewView,
-  onToggleProgressView,
-  onToggleReportView,
-  onTogglePlanView,
-  onToggleGanttView,
-  onToggleKanbanView,
-  onToggleTeamView,
   onToggleCategoryPane,
   onToggleTaskPane
 }: Props): React.JSX.Element {
@@ -171,16 +166,16 @@ export function Toolbar({
     if (!element) return
     element.scrollBy({ left: direction * Math.max(120, element.clientWidth * 0.6), behavior: 'smooth' })
   }
+  const badgeOf = (tab: ViewTab): ViewButton['badge'] => (
+    tab.views.includes('progress') && progressUnseenCount > 0 ? { count: progressUnseenCount, label: '新着', style: tabBadgeStyle }
+      : tab.views.includes('todo') && todoRemainingCount > 0 ? { count: todoRemainingCount, label: classicTabs ? '今日の残り' : 'ToDoの残り', style: todoBadgeStyle }
+        : null
+  )
   const viewButtons: ViewButton[] = [
-    ...(activeView === 'overview' ? [{ key: 'overview' as const, label: '概要', description: '期限が近いタスクや最近の動きをまとめて表示します', active: true, onClick: onToggleOverviewView }] : []),
-    { key: 'gantt', label: 'ガント', description: '開始日から期限までを横棒で表示します。バーをドラッグすると日程を変えられます', active: activeView === 'gantt', onClick: onToggleGanttView },
-    { key: 'kanban', label: 'カンバン', description: '未着手・進行中・保留中・完了の列に分けて表示します。カードを動かすと状態を変えられます', active: activeView === 'kanban', onClick: onToggleKanbanView },
-    ...(showTeamButton ? [{ key: 'team' as const, label: 'チーム', description: '誰が何を計測中か、期限超過・期限が近いタスク、メンバーごとの件数を表示します', active: activeView === 'team', onClick: onToggleTeamView }] : []),
-    { key: 'progress', label: '進捗', description: '進捗ログのタイムライン。投稿・返信・いいねができます', active: activeView === 'progress', onClick: onToggleProgressView },
-    { key: 'report', label: '報告', description: '定例ミーティング用に、担当者ごとの進捗と報告の有無を並べて表示します', active: activeView === 'report', onClick: onToggleReportView },
-    { key: 'plan', label: '計画', description: '1日の予定を時間割で組み立てられます', active: activeView === 'plan', onClick: onTogglePlanView },
-    { key: 'todo', label: 'ToDo', description: 'ToDoリストの今日やることと項目をまとめて表示します。その場でチェックできます', active: activeView === 'todo', onClick: onToggleTodoView },
-    { key: 'log', label: '記録', description: 'タイマーで計測した作業時間の記録を表示します', active: activeView === 'log', onClick: onToggleLogView }
+    ...(activeView === 'overview' ? [{ key: 'overview', label: VIEW_LABELS.overview, description: '期限が近いタスクや最近の動きをまとめて表示します', active: true, onClick: onOpenOverview }] : []),
+    ...tabs.map((tab) => ({
+      key: tab.key, label: tab.label, description: tab.description, active: tab.views.includes(activeView), badge: badgeOf(tab), onClick: () => onOpenTab(tab)
+    }))
   ]
 
   const isGantt = activeView === 'gantt'
@@ -214,7 +209,7 @@ export function Toolbar({
       key: 'archive',
       items: [{ key: 'archived', label: 'アーカイブしたタスクも表示', description: 'アーカイブしたタスクも一覧に表示します', checked: showArchived, onSelect: onToggleArchived }]
     },
-    { key: 'other-views', items: [{ key: 'overview', label: '概要を開く', description: '期限が近いタスクと最近の動きをまとめて確認します', onSelect: onToggleOverviewView }] }
+    { key: 'other-views', items: [{ key: 'overview', label: '概要を開く', description: '期限が近いタスクと最近の動きをまとめて確認します', onSelect: onOpenOverview }] }
   ]
 
   const accountSections: MenuSection[] = [{
@@ -223,6 +218,13 @@ export function Toolbar({
       { key: 'report', label: '進捗レポート', description: '期間を指定して、進捗ログや作業時間をまとめます', onSelect: onOpenProgressReport },
       ...(onOpenMySummary ? [{ key: 'my-report', label: '自分の進捗レポート', description: '自分の活動を集計します。自分だけのタスクも選んで含められます', onSelect: onOpenMySummary }] : []),
       { key: 'settings', label: '設定', onSelect: onOpenSettings },
+      {
+        key: 'classic-tabs',
+        label: '前のタブの並びに戻す',
+        description: 'まとめたタブを、前のように1つずつ上に並べます。もう一度押すと今の並びに戻ります',
+        checked: classicTabs,
+        onSelect: onToggleClassicTabs
+      },
       ...(onOpenGettingStarted ? [{ key: 'help', label: '使い方（はじめに）', description: '毎日することと、上のタブの使いみちをまとめています', onSelect: onOpenGettingStarted }] : []),
       ...(onLogout ? [{ key: 'logout', label: 'ログアウト', onSelect: onLogout }] : [])
     ]
@@ -264,22 +266,13 @@ export function Toolbar({
             aria-selected={button.active}
             tabIndex={tabStopIndex(button.active, index, viewButtons.some((item) => item.active))}
             // 読み上げ名は見えている名前（音声で「ガント」と言っても押せるように）。説明はツールチップに
-            aria-label={button.key === 'progress' && progressUnseenCount > 0
-              ? `${button.label}（新着 ${progressUnseenCount}件）`
-              : button.key === 'todo' && todoRemainingCount > 0 ? `${button.label}（今日の残り ${todoRemainingCount}件）` : button.label}
+            aria-label={button.badge ? `${button.label}（${button.badge.label} ${button.badge.count}件）` : button.label}
             onClick={button.onClick}
-            title={button.key === 'progress' && progressUnseenCount > 0
-              ? `${button.description}（新着 ${progressUnseenCount}件）`
-              : button.key === 'todo' && todoRemainingCount > 0 ? `${button.description}（今日の残り ${todoRemainingCount}件）` : button.description}
+            title={button.badge ? `${button.description}（${button.badge.label} ${button.badge.count}件）` : button.description}
             style={viewButtonStyle(button.active)}
           >
             {button.label}
-            {button.key === 'progress' && progressUnseenCount > 0 && (
-              <span aria-label={`新着 ${progressUnseenCount}件`} style={tabBadgeStyle}>{progressUnseenCount > 99 ? '99+' : progressUnseenCount}</span>
-            )}
-            {button.key === 'todo' && todoRemainingCount > 0 && (
-              <span aria-label={`今日の残り ${todoRemainingCount}件`} style={todoBadgeStyle}>{todoRemainingCount > 99 ? '99+' : todoRemainingCount}</span>
-            )}
+            {button.badge && <span aria-hidden="true" style={button.badge.style}>{button.badge.count > 99 ? '99+' : button.badge.count}</span>}
           </button>
         ))}
       </div>

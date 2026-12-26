@@ -24,6 +24,8 @@ import { loadPaneLayouts, paneScreenFor, PANE_LAYOUTS_STORAGE_KEY, type PaneLayo
 import { AssigneeFilterPicker } from './components/AssigneeFilterPicker'
 import { ListFilterChips, type ListFilterChip } from './components/ListFilterChips'
 import { TaskFilterFields, type TaskFilterParts } from './components/TaskFilterBar'
+import { ViewHeader } from './components/ViewHeader'
+import { ViewSwitch } from './components/ViewSwitch'
 import { keepKnownCategories, readCategoryFilter } from './lib/categoryFilter'
 import { GANTT_VIEW_SETTINGS_STORAGE_KEY } from './lib/scheduleHealth'
 import { defaultAssigneeFor, keepKnownAssignees, matchesAssigneeFilter, parseAssigneeFilter, serializeAssigneeFilter, type AssigneeFilterValue } from './lib/assigneeFilter'
@@ -33,6 +35,7 @@ import { clearReportReturn, markReportReturn } from './lib/reportReturn'
 import { findTaskOpener, holdMain, openTaskMark, readTaskOrder, revealTask, rowInView, type TaskOrder } from './lib/taskOpener'
 import { taskPosition, type TaskPosition } from './lib/taskSequence'
 import { buildUrlSearch, parseUrlState } from './lib/urlState'
+import { parseStartView, START_VIEW_KEY, tabOf, VIEW_LABELS, viewTabs, viewToOpen, type CenterView, type ViewTab } from './lib/viewTabs'
 import { recurrenceDoneMessage, recurrenceReopenMessage } from './lib/recurrence'
 import { notifyReopenedRecurrence } from './lib/recurrenceUndo'
 import { elapsedSecondsSince } from './hooks/useElapsedSeconds'
@@ -106,7 +109,6 @@ function loadListSort(): { field: SortField; dir: 'asc' | 'desc' } {
   }
   return { field: 'created_at', dir: 'desc' }
 }
-type CenterView = 'detail' | 'overview' | 'log' | 'progress' | 'report' | 'plan' | 'gantt' | 'team' | 'kanban' | 'todo'
 type ScopeLens = 'personal' | 'team'
 type PaneKey = 'category' | 'list' | 'side'
 type ThemeMode = 'dark' | 'light' | 'system'
@@ -167,9 +169,17 @@ const LEAVE_TOAST_KEY = 'leave-detail'
 const MIN_WIDTH_BESIDE_DETAIL = 560
 /** これより狭いと、ガントの日付が数日分しか見えない（左の表の幅を含む） */
 const GANTT_COMFORT_WIDTH = 640
-// 中央の区分けの読み上げ名（上部のタブの名前と同じ）
-const CENTER_VIEW_LABELS: Record<CenterView, string> = {
-  detail: 'タスクの詳細', overview: '概要', log: '記録', progress: '進捗', report: '報告', plan: '計画', gantt: 'ガント', team: 'チーム', kanban: 'カンバン', todo: 'ToDo'
+/** まとめる前のタブの並びに戻しているか（端末ごと） */
+const CLASSIC_TABS_KEY = 'hakobi-classic-tabs'
+/** タブをまとめたことを知らせたか（端末ごと） */
+const TABS_NOTICE_KEY = 'hakobi-tabs-notice'
+
+function readLocal(key: string): string | null {
+  try { return window.localStorage.getItem(key) } catch { return null }
+}
+
+function writeLocal(key: string, value: string): void {
+  try { window.localStorage.setItem(key, value) } catch { /* 覚えられなくても、今の画面では使える */ }
 }
 
 /** キーボードで最初に Tab を押したときだけ出る、区分けへ移るリンク（一覧や上部のボタンを1つずつ通らずに済む） */
@@ -277,7 +287,8 @@ export function App(): React.JSX.Element {
   const [fontScale, setFontScale] = useState<string>(() => (
     window.localStorage.getItem('app-font-scale') ?? FONT_SCALE_DEFAULT
   ))
-  const [activeView, setActiveView] = useState<CenterView>(() => initialUrlState.view ?? (initialUrlState.taskId ? 'detail' : 'gantt'))
+  const [activeView, setActiveView] = useState<CenterView>(() => initialUrlState.view ?? (initialUrlState.taskId ? 'detail' : parseStartView(readLocal(START_VIEW_KEY))))
+  const [classicTabs, setClassicTabs] = useState(() => readLocal(CLASSIC_TABS_KEY) === '1')
   // 表示レンズ（個人=全部 / 全体=プライベート除外）。クライアント側のみで保持し、
   // 他ユーザーの画面には影響しない（サーバーに送らない）。
   const [showMembersPersonal, setShowMembersPersonal] = useState(false)
@@ -899,24 +910,30 @@ export function App(): React.JSX.Element {
   useEffect(() => {
     if (!hadTodayRailRef.current || !initialDataLoaded || isFirstLaunch !== false || isStandaloneGanttWindow || isStandaloneTaskReportWindow) return
     hadTodayRailRef.current = false
-    showToast('右の「今日の予定」はなくなりました。今日の予定は「計画」タブで見られます', 'info', {
-      label: '計画を開く',
+    showToast('右の「今日の予定」はなくなりました。今日の予定は「今日」タブで見られます', 'info', {
+      label: '今日の予定を開く',
       run: () => toggleCenterViewRef.current('plan')
     })
   }, [initialDataLoaded, isFirstLaunch, isStandaloneGanttWindow, isStandaloneTaskReportWindow, showToast])
 
+  // はじめて使う人には使い方を、前から使っている人にはタブの場所が変わったことを、一度だけ知らせる
   const gettingStartedKey = `hakobi-getting-started:${currentUser?.id ?? 'local'}`
+  const hasTeam = users.length > 0
   useEffect(() => {
     if (!initialDataLoaded || isFirstLaunch !== false || isStandaloneGanttWindow || isStandaloneTaskReportWindow) return
-    try {
-      if (window.localStorage.getItem(gettingStartedKey)) return
-      window.localStorage.setItem(gettingStartedKey, '1')
-    } catch { return }
     const timer = window.setTimeout(() => {
-      showToast('はじめての方へ: 毎日することを3つの手順にまとめました', 'info', { label: '使い方を見る', run: () => setShowGettingStarted(true) })
+      let message: string
+      try {
+        if (!window.localStorage.getItem(gettingStartedKey)) message = 'はじめての方へ: 毎日することを3つの手順にまとめました'
+        else if (!window.localStorage.getItem(TABS_NOTICE_KEY)) message = `上のタブを5つにまとめました。計画・ToDo・記録は「今日」${hasTeam ? '、チームは「報告」' : ''}の中にあります`
+        else return
+        window.localStorage.setItem(gettingStartedKey, '1')
+        window.localStorage.setItem(TABS_NOTICE_KEY, '1')
+      } catch { return }
+      showToast(message, 'info', { label: '使い方を見る', run: () => setShowGettingStarted(true) })
     }, 1200)
     return () => window.clearTimeout(timer)
-  }, [gettingStartedKey, initialDataLoaded, isFirstLaunch, isStandaloneGanttWindow, isStandaloneTaskReportWindow, showToast])
+  }, [gettingStartedKey, hasTeam, initialDataLoaded, isFirstLaunch, isStandaloneGanttWindow, isStandaloneTaskReportWindow, showToast])
 
   // 詳細を開いたタスクを覚え、Ctrl+K の「最近開いたタスク」に出す
   const recentKey = recentTasksKey(currentUser?.id)
@@ -1180,6 +1197,21 @@ export function App(): React.JSX.Element {
   }, [activeView, confirmLeaveDetail])
   toggleCenterViewRef.current = toggleCenterView
 
+  const tabs = useMemo(() => viewTabs(multiUser, classicTabs), [classicTabs, multiUser])
+  // タブごとに、最後に見ていた中の画面へ戻れるようにする（起動しているあいだだけ覚える）
+  const lastTabViewsRef = useRef<Record<string, CenterView>>({})
+  useEffect(() => {
+    const tab = tabOf(tabs, activeView)
+    if (tab) lastTabViewsRef.current[tab.key] = activeView
+  }, [activeView, tabs])
+  const openTab = (tab: ViewTab): void => {
+    if (!tab.views.includes(activeView)) void toggleCenterView(viewToOpen(tab, lastTabViewsRef.current))
+  }
+  const toggleClassicTabs = (): void => {
+    writeLocal(CLASSIC_TABS_KEY, classicTabs ? '0' : '1')
+    setClassicTabs(!classicTabs)
+  }
+
   // 画面を移って、全画面の詳細を開く（パネルの「全画面で開く」・画面全体を覆う定例モード・狭い窓から）
   const openTodoFull = useCallback(async (id: string, focus: TaskDetailFocusTarget = 'title', pressed: HTMLElement | null = null) => {
     if (!(await confirmLeaveDetail('詳細を全画面で開きますか？', '開く'))) return
@@ -1275,7 +1307,7 @@ export function App(): React.JSX.Element {
       }
       await loadNotifications()
       if (notification.tweet_id || ((notification.type === 'progress_reply' || notification.type === 'progress_reaction' || notification.type === 'mention') && notification.progress_note_id)) {
-        if (!(await confirmLeaveDetail('進捗画面へ移動しますか？'))) return
+        if (!(await confirmLeaveDetail('「進捗」へ移動しますか？'))) return
         setProgressTimelineFocus({
           date: getDateKeyFromIso(notification.created_at),
           todoId: notification.todo_id,
@@ -1288,7 +1320,7 @@ export function App(): React.JSX.Element {
         setDetailPanelOpen(false)
       } else if (notification.type === 'report_reminder') {
         // 報告のリマインドは、自分の未報告を並べた「まとめて報告」を開く
-        if (!(await confirmLeaveDetail('報告タブへ移動しますか？'))) return
+        if (!(await confirmLeaveDetail('「報告」へ移動しますか？'))) return
         setReportBatchRequest(Date.now())
         setActiveView('report')
         setDetailPanelOpen(false)
@@ -1914,16 +1946,17 @@ export function App(): React.JSX.Element {
     }
   }
   // Ctrl+K のパレットの項目（画面・操作）
-  const paletteViews: { view: CenterView; label: string; keywords: string }[] = [
-    { view: 'gantt', label: 'ガント', keywords: 'gantt チャート 日程' },
-    { view: 'kanban', label: 'カンバン', keywords: 'kanban ボード' },
-    ...(multiUser ? [{ view: 'team' as const, label: 'チーム', keywords: 'team メンバー 計測中' }] : []),
-    { view: 'progress', label: '進捗', keywords: 'progress タイムライン 進捗ログ' },
-    { view: 'report', label: '報告', keywords: 'report 定例' },
-    { view: 'plan', label: '計画', keywords: 'plan 予定 時間割' },
-    { view: 'todo', label: 'ToDo', keywords: 'todo リスト チェック' },
-    { view: 'log', label: '記録', keywords: 'log 作業時間' },
-    { view: 'overview', label: '概要', keywords: 'overview ダッシュボード' }
+  // 以前の名前（計画・ToDo・記録・チーム）でも見つかるようにする
+  const paletteViews: { view: CenterView; keywords: string }[] = [
+    { view: 'gantt', keywords: 'gantt チャート 日程' },
+    { view: 'kanban', keywords: 'kanban ボード' },
+    { view: 'plan', keywords: 'plan 計画 時間割 今日やること' },
+    { view: 'todo', keywords: 'todo チェックリスト 今日' },
+    { view: 'log', keywords: 'log 記録 作業ログ 今日' },
+    { view: 'progress', keywords: 'progress タイムライン 進捗ログ つぶやき' },
+    { view: 'report', keywords: 'report 定例' },
+    ...(multiUser ? [{ view: 'team' as const, keywords: 'team チーム 計測中 負荷' }] : []),
+    { view: 'overview', keywords: 'overview ダッシュボード' }
   ]
   // いちばん新しい「元に戻す」などの操作つきの知らせ（キーボードで知らせまで行かなくても、Ctrl+K から押せるように）
   const latestActionToast = [...toasts].reverse().find((toast) => toast.actionLabel && toast.onAction)
@@ -1994,8 +2027,8 @@ export function App(): React.JSX.Element {
     }] : []),
     ...(taskDetailShown ? taskCommands : []),
     // 画面を開いたら、フォーカスもその画面（本文）へ移す（パレットを開く前の場所に戻ると、続けて Tab で新しい画面に入れない）
-    ...paletteViews.map(({ view, label, keywords }) => ({
-      key: `view:${view}`, group: '画面' as const, label: `${label}を開く`, keywords,
+    ...paletteViews.map(({ view, keywords }) => ({
+      key: `view:${view}`, group: '画面' as const, label: `${VIEW_LABELS[view]}を開く`, keywords,
       run: () => {
         toggleCenterView(view)
         window.setTimeout(() => document.getElementById('hakobi-main')?.focus({ preventScroll: true }), 30)
@@ -2043,6 +2076,16 @@ export function App(): React.JSX.Element {
     { key: 'due_date', label: '期限' },
     { key: 'title', label: 'タイトル' }
   ]
+
+  // 「今日」「報告」のタブの中の切り替え。各画面の上の段の、いちばん左に出す
+  const viewSwitch = (
+    <ViewSwitch
+      tabs={tabs}
+      view={activeView}
+      counts={{ todo: { count: todoRemainingCount, label: '今日の残り' } }}
+      onOpenView={(view) => void toggleCenterView(view)}
+    />
+  )
 
   // 全画面の詳細と、右のパネルの詳細で共通
   const detailKey = `${currentUser?.id ?? 'local'}:${selectedTodo?.id ?? 'none'}`
@@ -2095,7 +2138,12 @@ export function App(): React.JSX.Element {
         onToggleArchived={() => setShowArchived((prev) => !prev)}
         onOpenSettings={() => setShowSettings(true)}
         onOpenCommandPalette={() => setShowCommandPalette(true)}
+        tabs={tabs}
         activeView={activeView}
+        onOpenTab={openTab}
+        onOpenOverview={() => void toggleCenterView('overview')}
+        classicTabs={classicTabs}
+        onToggleClassicTabs={toggleClassicTabs}
         scopeLens={scopeLens}
         onSetScopeLens={setScopeLens}
         showScopeLens={todos.some((todo) => todo.is_personal || todo.legacy_excluded)}
@@ -2103,22 +2151,12 @@ export function App(): React.JSX.Element {
         onToggleMembersPersonal={() => setShowMembersPersonal((shown) => !shown)}
         showCategoryPane={categoryPaneVisible}
         showTaskPane={taskPaneVisible}
-        showTeamButton={multiUser}
         progressUnseenCount={progressUnseenCount}
         todoRemainingCount={todoRemainingCount}
-        onToggleTodoView={() => toggleCenterView('todo')}
         currentUser={currentUser}
         notificationUnreadCount={notificationUnreadCount}
         onOpenNotifications={multiUser ? () => openNotifications() : undefined}
         onLogout={multiUser ? () => void window.api.authLogout() : undefined}
-        onToggleLogView={() => toggleCenterView('log')}
-        onToggleOverviewView={() => toggleCenterView('overview')}
-        onToggleProgressView={() => toggleCenterView('progress')}
-        onToggleReportView={() => toggleCenterView('report')}
-        onTogglePlanView={() => toggleCenterView('plan')}
-        onToggleGanttView={() => toggleCenterView('gantt')}
-        onToggleKanbanView={() => toggleCenterView('kanban')}
-        onToggleTeamView={() => toggleCenterView('team')}
         onToggleCategoryPane={() => togglePane('category')}
         onToggleTaskPane={() => togglePane('task')}
       />
@@ -2249,7 +2287,7 @@ export function App(): React.JSX.Element {
           style={{ ...resizeHandleStyle, display: taskPaneVisible ? 'block' : 'none' }}
         />
 
-        <main id="hakobi-main" data-focus-region tabIndex={-1} aria-label={CENTER_VIEW_LABELS[activeView]} style={{ flex: 1, minWidth: 0, overflow: 'hidden', background: 'var(--slate-900)', outline: 'none' }}>
+        <main id="hakobi-main" data-focus-region tabIndex={-1} aria-label={VIEW_LABELS[activeView]} style={{ flex: 1, minWidth: 0, overflow: 'hidden', background: 'var(--slate-900)', outline: 'none' }}>
           <ViewBoundary key={activeView}>
           {initialLoadError ? (
             <div role="alert" style={{ margin: 24, padding: 20, border: '1px solid var(--red-500)', borderRadius: 12, background: 'var(--red-950)', color: 'var(--red-200)' }}>
@@ -2304,13 +2342,17 @@ export function App(): React.JSX.Element {
               checklistSummaries={checklistSummaries}
             />
           ) : activeView === 'plan' && selectedPlanError ? (
+            <>
+            <ViewHeader name={VIEW_LABELS.plan}>{viewSwitch}</ViewHeader>
             <div role="alert" style={{ margin: 24, padding: 20, border: '1px solid var(--red-500)', borderRadius: 12, background: 'var(--red-950)', color: 'var(--red-200)' }}>
               <strong>{planDate} の予定を読み込めませんでした</strong>
               <div style={{ marginTop: 6, fontSize: 'var(--font-note)' }}>{selectedPlanError}</div>
               <button onClick={() => void loadSelectedPlan(planDate).catch(() => undefined)} style={{ marginTop: 12, padding: '7px 12px', borderRadius: 7, border: '1px solid var(--red-500)', background: 'var(--red-900)', color: 'var(--white)', cursor: 'pointer' }}>再試行</button>
             </div>
+            </>
           ) : activeView === 'plan' ? (
             <PlanView
+              viewSwitch={viewSwitch}
               date={planDate}
               today={todayKey}
               planItems={lensSelectedPlanItems}
@@ -2340,7 +2382,7 @@ export function App(): React.JSX.Element {
               onCarryOver={handleCarryOverPlan}
             />
           ) : activeView === 'log' ? (
-            <WorkLogSummary hiddenTodoIds={hiddenPrivateTodoIds} />
+            <WorkLogSummary viewSwitch={viewSwitch} hiddenTodoIds={hiddenPrivateTodoIds} />
           ) : activeView === 'progress' ? (
             <ProgressTimeline
               // 投稿先の選択肢。タイムライン自体はタスク一覧の絞り込みと関係ないので、絞り込み前のタスクから選べるようにする
@@ -2354,6 +2396,7 @@ export function App(): React.JSX.Element {
             />
           ) : activeView === 'report' ? (
             <ReportView
+              viewSwitch={viewSwitch}
               todos={reportTodos}
               listFilters={reportListFilters}
               subTasks={allSubTasks}
@@ -2373,7 +2416,9 @@ export function App(): React.JSX.Element {
               openBatchRequest={reportBatchRequest}
             />
           ) : activeView === 'todo' ? (
-            <TodoListsView childrenList={allSubTasks}
+            <TodoListsView
+              viewSwitch={viewSwitch}
+              childrenList={allSubTasks}
               todos={sortedLensTodos}
               itemsByTodo={listItemsByTodo}
               users={users}
@@ -2388,6 +2433,7 @@ export function App(): React.JSX.Element {
             />
           ) : activeView === 'team' ? (
             <TeamDashboard
+              viewSwitch={viewSwitch}
               todos={lensTodos.filter((todo) => !todo.is_personal && !todo.legacy_excluded)}
               onSelectTodo={openTodoDetail}
               onSelectMember={(userId) => {
@@ -2415,7 +2461,7 @@ export function App(): React.JSX.Element {
               key={detailKey}
               {...detailProps}
               onShowTaskList={taskPaneVisible ? undefined : () => togglePane('task')}
-              returnTo={detailReturnView ? { label: CENTER_VIEW_LABELS[detailReturnView], onReturn: () => toggleCenterView(detailReturnView) } : null}
+              returnTo={detailReturnView ? { label: VIEW_LABELS[detailReturnView], onReturn: () => toggleCenterView(detailReturnView) } : null}
             />
           )}
           </ViewBoundary>
@@ -2477,6 +2523,7 @@ export function App(): React.JSX.Element {
         <ViewBoundary fallback={null} onDismiss={() => setShowGettingStarted(false)}>
           <GettingStartedModal
             multiUser={multiUser}
+            tabs={tabs}
             onOpenReport={() => toggleCenterView('report')}
             onClose={() => setShowGettingStarted(false)}
           />
