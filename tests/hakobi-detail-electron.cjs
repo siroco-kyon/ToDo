@@ -896,6 +896,14 @@ async function runElectron() {
     await currentTask(tasks.b.id, timerTitle)
     await click('計測開始')
     await until('Boolean(document.querySelector("input[aria-label=停止メモ]"))', 'Timer did not start')
+    assert.equal(await runDOM(() => {
+      const field = document.querySelector('input[aria-label=停止メモ]')
+      const style = getComputedStyle(field)
+      const ctx = document.createElement('canvas').getContext('2d')
+      ctx.font = style.fontSize + ' ' + style.fontFamily
+      return !!field.placeholder && ctx.measureText(field.placeholder).width <=
+        field.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+    }), true, 'Timer note hint is clipped')
     await js('(function(){const input=document.querySelector("input[aria-label=停止メモ]");Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(input,"失敗しても残す停止メモ");input.dispatchEvent(new Event("input",{bubbles:true}));})()')
     await delay(75)
     await js('window.stopRequests=0;window.fetch=async(...args)=>{if(String(args[0])==="/api/timer/stop"){window.stopRequests++;await new Promise(resolve=>setTimeout(resolve,100));return new Response(JSON.stringify({error:"停止テスト失敗"}),{status:500,headers:{"Content-Type":"application/json"}});}return window.originalFetch(...args);};const stop=Array.from(document.querySelectorAll("button")).find(e=>e.textContent==="停止");stop.click();stop.click();void 0;')
