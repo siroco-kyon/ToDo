@@ -114,7 +114,7 @@ export function Toolbar({
   const tabsRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     tabsRef.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-  }, [activeView])
+  }, [activeView, tabs, todoRemainingCount, progressUnseenCount])
   // タブが入りきらないときは、端に「‹」「›」を出して続きがあることを見せる（細いスクロールバーだけでは気付きにくい）
   const [tabsOverflow, setTabsOverflow] = useState({ left: false, right: false })
   // それでも入りきらない（1024px で文字を大きくしたときなど）は、タブを2段目に置いて全部見せる。
@@ -141,7 +141,7 @@ export function Toolbar({
     observer.observe(toolbar)
     if (rightGroupRef.current) observer.observe(rightGroupRef.current)
     return () => observer.disconnect()
-  }, [])
+  }, [tabs, todoRemainingCount, progressUnseenCount])
   useEffect(() => {
     const element = tabsRef.current
     if (!element) return
@@ -160,7 +160,7 @@ export function Toolbar({
       observer?.disconnect()
       window.removeEventListener('resize', update)
     }
-  }, [])
+  }, [tabs, todoRemainingCount, progressUnseenCount])
   const scrollTabs = (direction: -1 | 1): void => {
     const element = tabsRef.current
     if (!element) return

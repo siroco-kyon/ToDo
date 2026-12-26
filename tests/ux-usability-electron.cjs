@@ -177,7 +177,7 @@ async function runElectron() {
     assert.equal(await js('document.querySelectorAll("input[aria-label^=報告期間の]").length'),0,'Custom dates collapsed by default')
     await openHead('報告期間')
     assert.equal(await js('document.querySelectorAll("input[aria-label^=報告期間の]").length'),2)
-    await js('document.querySelector("input[aria-label=報告期間の開始日]").dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true,cancelable:true}));void 0')
+    await js('document.querySelector("input[aria-label=報告期間の開始日]").focus();document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true,cancelable:true}));void 0')
     await until('document.querySelectorAll("input[aria-label^=報告期間の]").length===0','Period closes with Escape')
     assert.equal(await js('document.activeElement.getAttribute("aria-label").startsWith("報告期間")'),true,'Closing the period returns the focus')
     await js('(()=>{const select=document.querySelector("nav[aria-label=担当者へ移動] select");select.value="group:";select.dispatchEvent(new Event("change",{bubbles:true}));})()')
@@ -772,8 +772,9 @@ async function runElectron() {
     assert.equal(await js(movedNotice),false,'The notice is not repeated')
     // しばらくのあいだ、メニューから前のタブの並びに戻せる。起動したときに開く画面は設定で選べる
     const accountItem = async label => {
-      await js('document.querySelector("[data-toolbar-menu=account]").click();void 0')
-      await until('Boolean(document.querySelector("[role=menu]"))','Account menu')
+      // 切り替え項目を選ぶとメニューは開いたまま。click() だけでは外の pointerdown は届かない。
+      await js('document.querySelector("[data-toolbar-menu=account][aria-expanded=false]")?.click();void 0')
+      await until('Boolean(document.querySelector("[data-toolbar-menu=account][aria-expanded=true]"))','Account menu')
       await js('Array.from(document.querySelectorAll("[role=menu] [role^=menuitem]")).find(e=>e.textContent.includes('+JSON.stringify(label)+')).click();void 0')
     }
     const tabNames = 'Array.from(document.querySelectorAll("[role=tab]")).map(t=>t.textContent.replace(/[0-9]+$/,"")).join("・")'

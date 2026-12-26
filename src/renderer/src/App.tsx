@@ -1178,6 +1178,7 @@ export function App(): React.JSX.Element {
 
   const tabs = useMemo(() => viewTabs(multiUser, classicTabs), [classicTabs, multiUser])
   // タブごとに、最後に見ていた中の画面へ戻れるようにする（起動しているあいだだけ覚える）
+  const focusSwitch = useRef<CenterView | null>(null)
   const lastTabViewsRef = useRef<Record<string, CenterView>>({})
   useEffect(() => {
     const tab = tabOf(tabs, activeView)
@@ -2073,7 +2074,8 @@ export function App(): React.JSX.Element {
       tabs={tabs}
       view={activeView}
       counts={{ todo: { count: todoRemainingCount, label: '今日の残り' } }}
-      onOpenView={(view) => void toggleCenterView(view)}
+      focusSwitch={focusSwitch}
+      onOpenView={(view) => void toggleCenterView(view, () => { focusSwitch.current = view })}
     />
   )
 

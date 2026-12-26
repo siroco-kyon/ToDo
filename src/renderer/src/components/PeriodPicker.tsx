@@ -1,3 +1,4 @@
+import { DateInput } from './DateInput'
 import React from 'react'
 import { formatShortDate } from '../lib/dueDate'
 import { moveBetweenRows } from './AssigneeFilterPicker'
@@ -43,21 +44,19 @@ export function PeriodPicker({ name, presets, selected, range, onSelect, onRange
             <section>
               <h2>日付を指定</h2>
               <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <input
-                  type="date"
+                <DateInput
                   className="hakobi-head-input"
                   aria-label={`${name}の開始日`}
                   value={range.from}
                   // 開始日を終了日より後にしたら、終了日も動かす（逆のときも同じ）
-                  onChange={(event) => { const from = event.target.value; if (from) onRangeChange({ from, to: from > range.to ? from : range.to }) }}
+                  onDateChange={(from) => onRangeChange({ from, to: from > range.to ? from : range.to })}
                 />
                 〜
-                <input
-                  type="date"
+                <DateInput
                   className="hakobi-head-input"
                   aria-label={`${name}の終了日`}
                   value={range.to}
-                  onChange={(event) => { const to = event.target.value; if (to) onRangeChange({ from: to < range.from ? to : range.from, to }) }}
+                  onDateChange={(to) => onRangeChange({ from: to < range.from ? to : range.from, to })}
                 />
               </span>
             </section>

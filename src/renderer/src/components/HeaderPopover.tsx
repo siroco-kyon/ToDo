@@ -119,6 +119,7 @@ export function HeaderPopover({ id, label, name, title, active = false, align = 
           event.preventDefault()
           event.stopPropagation()
           close()
+          buttonRef.current?.focus({ preventScroll: true })
         }}
       >
         {open && children(close)}

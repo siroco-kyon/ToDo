@@ -3,7 +3,7 @@
 対象: 進捗タブ、報告タブ、定例モード、進捗レポート、変更履歴、メンション、リマインド。
 仕様を変えたら、このメモも同じ変更で直す。
 
-- 「報告なし」は、担当（主・副）の進捗ログもメモの更新もない、進行中・開始日を過ぎた未着手のタスク。報告タブ（`ReportView.tsx` の `buildRow`、選んだ期間）とサーバー（`listUnreportedTodos`、今日を含む直近7日。チームタブと報告のリマインド）で同じ条件にする
+- 「報告なし」は、担当（主・副）の進捗ログもメモの更新もない、進行中・開始日を過ぎた未着手のタスク。報告タブ（`ReportView.tsx` の `buildRow`、選んだ期間）とサーバー（`listUnreportedTodos`、今日を含む直近7日。「報告」の「メンバー」と報告のリマインド）で同じ条件にする
 - 進捗レポート（`ProgressReportModal`）は「やった人」で数える。タスク別レポートには集計したメンバー（`digest.users`）が書いた進捗ログ・返信だけを載せる（副担当など他の人のログを自分の報告に混ぜない。デスクトップ版は絞らない）。サーバー版の完了タスクは完了にした人（`completed_at` と同じ時刻の `TodoChangeLogs` の status → done の操作者。アーカイブからの復元は完了日時を変えないので数えない）、追加サブタスクは `SubTasks.created_by` で数え、記録がない古いデータだけ主担当で数える。サブタスクに合わせて親の期限を延ばした変更も、サブタスクを操作した人の変更として記録する
 - 報告タブの「期間中の変化」は変更履歴から計算する。タスクは `TodoChangeLogs`（`updateTodo` で記録）、サブタスクは `SubTaskChangeLogs`（`updateSubTask` で progress / due_date が変わったときだけ記録）。`todoChangeGetByRange` が両方を返し、`subtask_id` で区別する
 - 進捗タブの「新着」は、前回タブを見た時刻（`progressTimeline.lastSeenAt:<userId>`、`lib/progressActivity.ts`）より後にほかの人が書いた投稿・返信。タブを開いた時点と離れる時点で `serverNow()` を書き込む。上部タブの件数は `useProgressUnseenCount`（サーバー版のみ、`onDataChanged('progress')` で取り直す）

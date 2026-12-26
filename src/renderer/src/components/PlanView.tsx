@@ -1,4 +1,5 @@
-﻿import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+﻿import { DateInput } from './DateInput'
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { AddDailyPlanItemOptions, DailyPlanItem, PublicUser, Todo, UpdateDailyPlanItemInput } from '../types'
 import { mainButtonStyle, plainButtonStyle } from '../lib/buttonStyles'
 import { dueLabel, parseDateOnly, shiftDateKey } from '../lib/dueDate'
@@ -1315,7 +1316,7 @@ export function PlanView({
           <button type="button" aria-pressed={isToday} onClick={() => onDateChange(today)} title="今日の予定を出します">今日</button>
           <button type="button" onClick={() => onDateChange(shiftDateKey(date, 1))} aria-label="次の日へ" title="次の日へ">▶</button>
         </span>
-        <input type="date" aria-label="予定の日付" className="hakobi-head-input" disabled={actionPending} value={date} onChange={(event) => { if (event.target.value) onDateChange(event.target.value) }} />
+        <DateInput aria-label="予定の日付" className="hakobi-head-input" disabled={actionPending} value={date} onDateChange={onDateChange} />
         <span className="hakobi-head-text">（{'日月火水木金土'[parseDateOnly(date).getDay()]}）</span>
         {!loading && <span className="hakobi-head-text">予定 {planItems.length}件{plannedMinutes > 0 && `・${formatMinutes(plannedMinutes)}`}</span>}
         {!loading && room !== null && (

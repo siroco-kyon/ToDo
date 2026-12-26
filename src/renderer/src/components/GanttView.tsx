@@ -906,7 +906,7 @@ function buildTodoBarTooltip(options: {
   const lines = todo.list_mode
     ? [
       todo.title,
-      'ToDoリスト。項目は詳細か「今日」のタブでチェックします',
+      'ToDoリスト。詳細かリストの画面で項目をチェックします',
       `担当: ${assignees.length > 0 ? assignees.join('、') : '未割り当て'}${options.checklistText ? ` ・ ${options.checklistText}` : ''}`,
       todo.status === 'done'
         ? `期間: ${shortDateLabel(bar.startDate)} → ${shortDateLabel(bar.endDate)}（終えたリスト）`

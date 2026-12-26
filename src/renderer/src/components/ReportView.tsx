@@ -977,19 +977,6 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
   const lastScrollTopRef = useRef(0)
   // 本文の幅が狭いとき（1440px で一覧を出したとき・大きい文字）は、1行表示の列を減らす
   const [narrow, setNarrow] = useState(false)
-  useEffect(() => {
-    const element = scrollContainerRef.current
-    if (!element || typeof ResizeObserver === 'undefined') return
-    const update = (): void => {
-      const rootFont = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
-      // 文字の大きさで割った幅（100% のときの幅に直す）で決める
-      setNarrow(element.clientWidth / (rootFont / 16) < 1100)
-    }
-    update()
-    const observer = new ResizeObserver(update)
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [])
   // 表示設定（カテゴリ・状態・対象・サブタスク・個別に隠したタスク・小見出し）。見ている人ごとに保存する
   const [settingsState, setSettingsState] = useState(() => ({ userId: settingsUserId, settings: loadReportViewSettings(settingsUserId) }))
   const settings = settingsState.userId === settingsUserId ? settingsState.settings : loadReportViewSettings(settingsUserId)
@@ -1355,6 +1342,20 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
   // まとめて報告は、報告の担当・検索・カテゴリの選び方に関係なく、自分の担当（主・副）すべてを出す（「隠す」にしたものは除く）。
   // 今日を含まない期間では、今から書いてもその期間の報告にならないので出さない
   const canBatch = multiUser && currentUserId != null && isInRange(todayKey, range)
+  const showingBatch = Boolean(batchOpen && currentUserId && canBatch)
+  useEffect(() => {
+    const element = scrollContainerRef.current
+    if (!element || typeof ResizeObserver === 'undefined') return
+    const update = (): void => {
+      const rootFont = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
+      // 文字の大きさで割った幅（100% のときの幅に直す）で決める
+      setNarrow(element.clientWidth / (rootFont / 16) < 1100)
+    }
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [showingBatch])
   const batchRows = useMemo<BatchReportRow[]>(() => {
     if (!canBatch || currentUserId == null) return []
     const rank = (row: BatchReportRow & { overdue: boolean }): number => row.overdue ? 0 : row.lateReasons.length > 0 ? 1 : 2
