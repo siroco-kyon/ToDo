@@ -3,6 +3,7 @@ import { assertAssignableUser } from './users'
 import crypto from 'crypto'
 import HolidayJp from '@holiday-jp/holiday_jp'
 import { getDb } from './connection'
+import { assertDateInputs } from '../shared/date-key'
 import { assertExpectedValues, assertListDestination } from '../shared/todo-update-guard'
 import { isCheckStale, isItemRecurrence, normalizeRecurrenceDay, periodStartOf, periodsOverlapping, toLocalDateKey, type ItemRecurrence } from '../shared/recurring-period'
 import { clampProgress, normalizeDateKey } from './helpers'
@@ -204,6 +205,7 @@ function assertPersonalSubTaskAssignee(todoId: string, assigneeId: string | null
 export function createSubTask(todoId: string, data: CreateSubTaskInput, createdByUserId: string | null = null): SubTask {
   assertPersonalSubTaskAssignee(todoId, data.assignee_id)
   assertAssignableUser(data.assignee_id)
+  assertDateInputs(data)
   const db = getDb()
   return db.transaction(() => {
     if (data.expected_list_personal !== undefined) assertListDestination(getTodoById(todoId), data.expected_list_personal)
@@ -227,6 +229,7 @@ export function createSubTask(todoId: string, data: CreateSubTaskInput, createdB
 
 export function updateSubTask(id: string, data: UpdateSubTaskInput, changedByUserId: string | null = null): SubTask {
   assertAssignableUser(data.assignee_id)
+  assertDateInputs(data)
   const db = getDb()
   return db.transaction(() => {
     // 前の周期のチェックが残ったまま操作しないよう、先に戻しておく

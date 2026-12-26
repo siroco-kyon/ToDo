@@ -52,6 +52,27 @@ test('checklists, dependency-aware batches, response assignments and access boun
       start_date: '2026-12-16',
       due_date: '2026-12-17'
     })
+    // 日付として読めない値は、黙って「なし」にせず断る
+    for (const invalid of ['202701-08-26', '0026-12-30', '2027-02-30', '2100-01-01', '2027-01-081', '2027-01-08x']) {
+      for (const [route, method, body] of [
+        ['/todos', 'POST', { title: '読めない日付', due_date: invalid }],
+        ['/todos/' + b.id, 'PUT', { start_date: invalid }],
+        ['/todos/' + b.id + '/subtasks', 'POST', { title: '読めない日付', start_date: invalid }],
+        ['/subtasks/' + child.id, 'PUT', { due_date: invalid }]
+      ] as const) {
+        const refused = await call('owner', route, method, body)
+        assert.equal(refused.status, 400)
+        assert.match((await refused.json()).error, /日付が正しくありません/)
+      }
+    }
+    assert.deepEqual(
+      getDb().prepare('SELECT title, start_date, due_date FROM Todos UNION ALL SELECT title, start_date, due_date FROM SubTasks').all(),
+      [
+        { title: '設計', start_date: '2026-12-14', due_date: '2026-12-15' },
+        { title: '製造', start_date: '2026-12-16', due_date: '2026-12-17' },
+        { title: '組立', start_date: '2026-12-16', due_date: '2026-12-17' }
+      ]
+    )
     const privateTask = await create('/todos', { title: '秘密', is_personal: 1 })
     const secret = { todo: privateTask.id, sub: null, expected: '[]', action: { kind: 'add', titles: ['非公開の項目'] } }
     await post('/steps', secret)

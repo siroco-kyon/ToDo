@@ -7,6 +7,7 @@ import { assertCanMakePersonal, isPersonalTodo } from './todo-access'
 import { stopTimer } from './timer'
 import HolidayJp from '@holiday-jp/holiday_jp'
 import { getDb } from './connection'
+import { assertDateInputs } from '../shared/date-key'
 import { assertExpectedValues } from '../shared/todo-update-guard'
 import { saveSchedule } from '../shared/save-schedule'
 import { isTodoRecurrence, nextRecurrenceDateKey, normalizeTodoRecurrence, type TodoRecurrence } from '../shared/todo-recurrence'
@@ -230,6 +231,7 @@ export function createTodo(data: CreateTodoInput, createdByUserId: string | null
   const owner = data.is_personal ? createdByUserId : null
   if (data.is_personal && !owner) throw new Error('自分だけのタスクには持ち主が必要です')
   assertAssignableUser(owner ?? data.assignee_id)
+  assertDateInputs(data)
   const db = getDb()
   const id = crypto.randomUUID()
   const now = new Date().toISOString()
@@ -390,6 +392,7 @@ function spawnNextRecurrence(source: Todo): void {
 
 export function updateTodo(id: string, data: UpdateTodoInput, changedByUserId: string | null = null, subTaskOperationId?: string): Todo {
   assertAssignableUser(data.assignee_id)
+  assertDateInputs(data)
   const db = getDb()
   const now = new Date().toISOString()
   db.transaction(() => {

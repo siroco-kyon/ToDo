@@ -7,6 +7,7 @@ import type { Category, CreateSubTaskInput, DailyPlanItem, ProgressNote, PublicU
 import { RunningTimerDisplay, TimerDisplay } from './TimerDisplay'
 import { useAutosaveText, type AutosaveText } from '../hooks/useAutosaveText'
 import { DraftGuardContext, useDraftGuard } from '../hooks/useDraftGuard'
+import { useEditorFocus } from '../hooks/useEditorFocus'
 import { useElapsedSeconds } from '../hooks/useElapsedSeconds'
 import { AssigneeChip, AssigneePicker } from './AssigneePicker'
 import { diffDaysFromToday, formatShortDate, getDueDateColor, toDateKey } from '../lib/dueDate'
@@ -20,6 +21,7 @@ import { NoteMenu, ProgressNoteThread } from './ProgressNoteThread'
 import { MentionTextarea } from './MentionTextarea'
 import { ON_TRACK_NOTE, ProgressNoteHelpers, cleanProgressNote, withProgressNoteTemplate } from './ProgressNoteHelpers'
 import { TodoChecklist } from './TodoChecklist'
+import { DateInput, stopAtUnfinishedDate } from './DateInput'
 import { DuePicker } from './DatePresets'
 import { HoldReviewDate } from './HoldReview'
 import { isListTodo } from '../lib/todoList'
@@ -836,6 +838,7 @@ export function TodoDetail({
 
   const handleSave = async (): Promise<void> => {
     if (!todo || savingRef.current) return
+    if ([editStartDateInputRef.current?.closest('fieldset'), subTaskListRef.current].some((scope) => stopAtUnfinishedDate(scope))) return
     if (!(editData.title ?? '').trim()) {
       setFieldError({ field: 'title', message: 'タスク名を入力してください' })
       onShowToast('タスク名を入力してください', 'error')
@@ -1282,7 +1285,7 @@ export function TodoDetail({
                 {currentUser ? '自分だけ（自分と管理者に表示。報告・集計の対象外）' : '自分だけ（報告・集計の対象外）'}
               </label>
               <div><label style={labelStyle}>説明</label><textarea aria-label="説明" value={editData.description ?? ''} onChange={(event) => setEditData((previous) => ({ ...previous, description: event.target.value }))} rows={4} style={{ ...inputStyle, resize: 'vertical' }} /></div>
-              <div style={{ ...dateRowStyle, gap: 10 }}><div><label style={labelStyle}>開始日</label><input ref={editStartDateInputRef} type="date" aria-label="開始日" aria-invalid={fieldError?.field === 'dates' || undefined} aria-describedby={fieldError?.field === 'dates' ? 'detail-dates-error' : undefined} value={editData.start_date?.slice(0, 10) ?? ''} onChange={(event) => { setEditData((previous) => ({ ...previous, start_date: event.target.value || null })); if (fieldError?.field === 'dates') setFieldError(null) }} style={fieldError?.field === 'dates' ? { ...inputStyle, borderColor: 'var(--red-500)' } : inputStyle} /></div><div><label style={labelStyle}>{editingListMode ? '期限（空にすると期限なし）' : '期限'}</label><input type="date" aria-label="期限" aria-invalid={fieldError?.field === 'dates' || undefined} aria-describedby={fieldError?.field === 'dates' ? 'detail-dates-error' : undefined} value={editData.due_date?.slice(0, 10) ?? ''} onChange={(event) => { setEditData((previous) => ({ ...previous, due_date: event.target.value || null })); if (fieldError?.field === 'dates') setFieldError(null) }} style={fieldError?.field === 'dates' ? { ...inputStyle, borderColor: 'var(--red-500)' } : inputStyle} /></div></div>
+              <div style={{ ...dateRowStyle, gap: 10 }}><div><label style={labelStyle}>開始日</label><DateInput draft ref={editStartDateInputRef} aria-label="開始日" aria-invalid={fieldError?.field === 'dates' || undefined} aria-describedby={fieldError?.field === 'dates' ? 'detail-dates-error' : undefined} value={editData.start_date?.slice(0, 10) ?? ''} onDateChange={(value) => { setEditData((previous) => ({ ...previous, start_date: value || null })); if (fieldError?.field === 'dates') setFieldError(null) }} style={fieldError?.field === 'dates' ? { ...inputStyle, borderColor: 'var(--red-500)' } : inputStyle} /></div><div><label style={labelStyle}>{editingListMode ? '期限（空にすると期限なし）' : '期限'}</label><DateInput draft aria-label="期限" aria-invalid={fieldError?.field === 'dates' || undefined} aria-describedby={fieldError?.field === 'dates' ? 'detail-dates-error' : undefined} value={editData.due_date?.slice(0, 10) ?? ''} onDateChange={(value) => { setEditData((previous) => ({ ...previous, due_date: value || null })); if (fieldError?.field === 'dates') setFieldError(null) }} style={fieldError?.field === 'dates' ? { ...inputStyle, borderColor: 'var(--red-500)' } : inputStyle} /></div></div>
               {fieldError?.field === 'dates' && <div id="detail-dates-error" role="alert" style={fieldErrorStyle}>{fieldError?.message}</div>}
               <div style={{ display: 'flex', gap: 10 }}><div style={{ flex: 1 }}><label style={labelStyle}>カテゴリ</label><select aria-label="カテゴリ" value={editData.category_id ?? ''} onChange={(event) => setEditData((previous) => ({ ...previous, category_id: event.target.value || null }))} style={inputStyle}><option value="">なし</option>{categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></div><div style={{ flex: 1 }}><label style={labelStyle}>優先度</label><select aria-label="優先度" value={editData.priority ?? 3} onChange={(event) => setEditData((previous) => ({ ...previous, priority: Number(event.target.value) }))} style={inputStyle}><option value={1}>最低</option><option value={2}>低</option><option value={3}>中</option><option value={4}>高</option><option value={5}>最高</option></select></div></div>
               {!editingListMode && (
@@ -1623,7 +1626,7 @@ export function TodoDetail({
                     // Enter で追加、Shift+Enter で改行（複数行は1行ずつ追加）。日本語変換の確定の Enter では追加しない
                     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
                       event.preventDefault()
-                      if (!event.repeat) handleAddSubTask(event)
+                      if (!event.repeat) event.currentTarget.form?.requestSubmit()
                     }
                   }}
                   aria-label="追加するサブタスク名"
@@ -1660,7 +1663,7 @@ export function TodoDetail({
               )}
               {subTaskBarOpen && showSubTaskDetails && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  <label style={labelStyle}>開始日<input type="date" value={newSubTask.start_date ?? ''} onChange={(event) => { startEdited.current = event.target.value !== toDateKey(new Date()); setNewSubTask((previous) => ({ ...previous, start_date: event.target.value || null })) }} style={{ ...inputStyle, fontSize: 'var(--font-control)', padding: '6px 8px' }} /></label>
+                  <label style={labelStyle}>開始日<DateInput draft value={newSubTask.start_date ?? ''} onDateChange={(value) => { startEdited.current = value !== toDateKey(new Date()); setNewSubTask((previous) => ({ ...previous, start_date: value || null })) }} style={{ ...inputStyle, fontSize: 'var(--font-control)', padding: '6px 8px' }} /></label>
                   <textarea value={newSubTask.description ?? ''} onChange={(event) => setNewSubTask((previous) => ({ ...previous, description: event.target.value }))} placeholder="メモ..." aria-label="追加するサブタスクのメモ" rows={2} style={{ ...inputStyle, fontSize: 'var(--font-control)', padding: '6px 8px', resize: 'vertical', minHeight: 56 }} />
                   <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>
                     <span>進捗 {clampProgress(newSubTask.progress ?? 0)}%</span>
@@ -1748,7 +1751,8 @@ export function TodoDetail({
   return (
     <DraftGuardContext.Provider value={reportDraft}>
     <div onKeyDown={(event) => {
-      if (editing && (event.ctrlKey || event.metaKey) && event.key === 'Enter' && !event.nativeEvent.isComposing) {
+      const dateField = event.target instanceof HTMLInputElement && event.target.type === 'date' && !event.target.form
+      if (editing && (dateField || event.ctrlKey || event.metaKey) && event.key === 'Enter' && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229 && !event.defaultPrevented) {
         event.preventDefault()
         void handleSave()
       }
@@ -2204,8 +2208,8 @@ function EditableSubTaskItem({ subTask, users, onChange, onDelete }: { subTask: 
         <textarea value={subTask.description} onChange={(event) => onChange({ description: event.target.value })} placeholder="メモ..." rows={2} style={{ ...inputStyle, fontSize: 'var(--font-control)', padding: '6px 8px', resize: 'vertical', minHeight: 56 }} />
         {users.length > 0 && <SubTaskAssigneeSelect users={users} value={subTask.assignee_id} onChange={(assigneeId) => onChange({ assignee_id: assigneeId })} />}
         <div style={dateRowStyle}>
-          <input type="date" aria-label="開始日" title="開始日" value={subTask.start_date ?? ''} onChange={(event) => onChange({ start_date: event.target.value || null })} style={{ ...inputStyle, fontSize: 'var(--font-control)', padding: '6px 8px' }} />
-          <input type="date" aria-label="期限" title="期限" value={subTask.due_date ?? ''} onChange={(event) => onChange({ due_date: event.target.value || null })} style={{ ...inputStyle, fontSize: 'var(--font-control)', padding: '6px 8px' }} />
+          <DateInput draft aria-label="開始日" title="開始日" value={subTask.start_date ?? ''} onDateChange={(value) => onChange({ start_date: value || null })} style={{ ...inputStyle, fontSize: 'var(--font-control)', padding: '6px 8px' }} />
+          <DateInput draft aria-label="期限" title="期限" value={subTask.due_date ?? ''} onDateChange={(value) => onChange({ due_date: value || null })} style={{ ...inputStyle, fontSize: 'var(--font-control)', padding: '6px 8px' }} />
         </div>
         <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>
           <span>進捗 {progress}%</span>
@@ -2307,7 +2311,7 @@ function ReadonlySubTaskItem({ subTask, users, steps, onToggle, onSave, onDelete
   }
 
   const handleSave = async (): Promise<void> => {
-    if (savingRef.current) return
+    if (savingRef.current || stopAtUnfinishedDate(editorRef.current)) return
     if (!draft.title.trim()) {
       onShowToast('サブタスク名を入力してください', 'error')
       return
@@ -2365,8 +2369,8 @@ function ReadonlySubTaskItem({ subTask, users, steps, onToggle, onSave, onDelete
         <textarea value={draft.description} onChange={(event) => setDraft((previous) => ({ ...previous, description: event.target.value }))} placeholder="メモ..." rows={2} style={{ ...inputStyle, fontSize: 'var(--font-control)', padding: '6px 8px', resize: 'vertical', minHeight: 56 }} />
         {users.length > 0 && <SubTaskAssigneeSelect users={users} value={draft.assignee_id} onChange={(assigneeId) => setDraft((previous) => ({ ...previous, assignee_id: assigneeId }))} />}
         <div style={dateRowStyle}>
-          <label style={{ ...labelStyle, marginBottom: 0 }}>開始日<input type="date" value={draft.start_date ?? ''} onChange={(event) => setDraft((previous) => ({ ...previous, start_date: event.target.value || null }))} style={{ ...inputStyle, fontSize: 'var(--font-control)', padding: '6px 8px' }} /></label>
-          <label style={{ ...labelStyle, marginBottom: 0 }}>期限<input data-field="due" type="date" value={draft.due_date ?? ''} onChange={(event) => setDraft((previous) => ({ ...previous, due_date: event.target.value || null }))} style={{ ...inputStyle, fontSize: 'var(--font-control)', padding: '6px 8px' }} /></label>
+          <label style={{ ...labelStyle, marginBottom: 0 }}>開始日<DateInput draft value={draft.start_date ?? ''} onDateChange={(value) => setDraft((previous) => ({ ...previous, start_date: value || null }))} style={{ ...inputStyle, fontSize: 'var(--font-control)', padding: '6px 8px' }} /></label>
+          <label style={{ ...labelStyle, marginBottom: 0 }}>期限<DateInput draft data-field="due" value={draft.due_date ?? ''} onDateChange={(value) => setDraft((previous) => ({ ...previous, due_date: value || null }))} style={{ ...inputStyle, fontSize: 'var(--font-control)', padding: '6px 8px' }} /></label>
         </div>
         <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>
           <span>進捗 {draft.progress}%</span>
@@ -2478,15 +2482,7 @@ function QuickProperties({ todo, categories, users, onUpdate, onShowToast }: {
   const isArchived = todo.status === 'archived'
   const listMode = isListTodo(todo)
   const scheduleErrorId = useId()
-  // キーボードで使う人のために、日程の欄を開いたら開始日へ、閉じたら「変更」へフォーカスを移す
-  const startInputRef = useRef<HTMLInputElement>(null)
-  const scheduleButtonRef = useRef<HTMLButtonElement>(null)
-  const wasEditingScheduleRef = useRef(false)
-  useEffect(() => {
-    if (editingSchedule) startInputRef.current?.focus()
-    else if (wasEditingScheduleRef.current) scheduleButtonRef.current?.focus()
-    wasEditingScheduleRef.current = editingSchedule
-  }, [editingSchedule])
+  const { inputRef: startInputRef, buttonRef: scheduleButtonRef } = useEditorFocus(editingSchedule)
   const statusTone = STATUS_OPTIONS.find((option) => option.value === todo.status)?.color ?? 'var(--slate-400)'
   const dueColor = todo.status === 'done' ? '' : getDueDateColor(todo.due_date)
   const recurrenceLabel = listMode ? null : todoRecurrenceLabel(todo)
@@ -2525,8 +2521,9 @@ function QuickProperties({ todo, categories, users, onUpdate, onShowToast }: {
   // 開始日が期限より後なら、その場で知らせて保存させない
   const scheduleInvalid = Boolean(startDraft && dueDraft && startDraft > dueDraft)
 
-  const saveSchedule = async (): Promise<void> => {
-    if (scheduleInvalid) return
+  const saveSchedule = async (event: React.FormEvent): Promise<void> => {
+    event.preventDefault()
+    if (scheduleInvalid || saving) return
     const data: UpdateTodoInput = {}
     const undo: UpdateTodoInput = {}
     if (!listMode && (recurrenceDraft ?? null) !== (todo.recurrence ?? null)) {
@@ -2655,22 +2652,22 @@ function QuickProperties({ todo, categories, users, onUpdate, onShowToast }: {
       <div style={{ gridColumn: '1 / -1' }}>
         <div style={fieldLabelStyle}>日程</div>
         {editingSchedule ? (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: 'var(--font-control)', color: 'var(--slate-400)' }}>
+          <form
+            onSubmit={(event) => void saveSchedule(event)}
+            onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); setEditingSchedule(false) } }}
+            style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: 'var(--font-control)', color: 'var(--slate-400)' }}
+          >
             <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
               開始
-              <input ref={startInputRef} type="date" value={startDraft} onChange={(event) => setStartDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Escape') setEditingSchedule(false) }} aria-label="開始日" style={{ ...compactSelectStyle, width: 'auto' }} />
+              <DateInput draft ref={startInputRef} value={startDraft} onDateChange={setStartDraft} aria-label="開始日" style={{ ...compactSelectStyle, width: 'auto' }} />
             </label>
             <span>→</span>
             <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
               期限
-              <input
-                type="date"
+              <DateInput
+                draft
                 value={dueDraft}
-                onChange={(event) => setDueDraft(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') void saveSchedule()
-                  if (event.key === 'Escape') setEditingSchedule(false)
-                }}
+                onDateChange={setDueDraft}
                 aria-invalid={scheduleInvalid}
                 aria-describedby={scheduleInvalid ? scheduleErrorId : undefined}
                 aria-label="期限"
@@ -2678,7 +2675,7 @@ function QuickProperties({ todo, categories, users, onUpdate, onShowToast }: {
               />
             </label>
             {listMode && dueDraft && (
-              <button onClick={() => setDueDraft('')} title="期限を外して、期限なしのリストにします" style={{ ...buttonStyle('var(--slate-700)'), padding: '3px 10px', fontSize: 'var(--font-caption)' }}>期限なし</button>
+              <button type="button" onClick={() => setDueDraft('')} title="期限を外して、期限なしのリストにします" style={{ ...buttonStyle('var(--slate-700)'), padding: '3px 10px', fontSize: 'var(--font-caption)' }}>期限なし</button>
             )}
             <span role="group" aria-label="期限を延ばす" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexWrap: 'wrap', width: '100%' }}>
               <span aria-hidden="true" style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>期限を</span>
@@ -2709,10 +2706,10 @@ function QuickProperties({ todo, categories, users, onUpdate, onShowToast }: {
                 開始日が期限より後になっています。期限か開始日を直してください
               </span>
             )}
-            <button onClick={() => setEditingSchedule(false)} style={buttonStyle('var(--slate-700)')}>取消</button>
-            <button onClick={() => void saveSchedule()} disabled={saving || scheduleInvalid} style={buttonStyle(scheduleInvalid ? 'var(--slate-800)' : 'var(--blue-600)', scheduleInvalid ? 'var(--text-subtle)' : undefined)}>{saving ? '保存中…' : '保存'}</button>
+            <button type="button" onClick={() => setEditingSchedule(false)} style={buttonStyle('var(--slate-700)')}>取消</button>
+            <button type="submit" disabled={saving || scheduleInvalid} style={buttonStyle(scheduleInvalid ? 'var(--slate-800)' : 'var(--blue-600)', scheduleInvalid ? 'var(--text-subtle)' : undefined)}>{saving ? '保存中…' : '保存'}</button>
             <span style={{ width: '100%', fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>依存関係のある後続タスクも自動で再計算されます</span>
-          </div>
+          </form>
         ) : (
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 'var(--font-note)' }}>
             <span style={{ color: 'var(--slate-300)' }}>開始 {todo.start_date ? formatShortDate(todo.start_date) : '未設定'}</span>

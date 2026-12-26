@@ -8,6 +8,7 @@ import { writeTaskReportSnapshot } from '../lib/taskReportSnapshot'
 import { recurrenceKindLabel } from '../lib/recurrence'
 import { changeFieldLabel } from '../lib/changeFields'
 import { formatShortDate } from '../lib/dueDate'
+import { PeriodInputs } from './DateInput'
 import type {
   ProgressDigest,
   ProgressDigestNote,
@@ -598,9 +599,7 @@ export function ProgressReportModal({ users, onClose, onShowToast, selfOnly = fa
         <section>
           <h3 style={sectionHead}>期間</h3>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 10, flexWrap: 'wrap' }}>
-            <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} style={dateInputStyle} />
-            <span style={{ color: 'var(--text-subtle)' }}>〜</span>
-            <input type="date" value={to} onChange={(e) => setTo(e.target.value)} style={dateInputStyle} />
+            <PeriodInputs name="レポートの期間" range={{ from, to }} onChange={(range) => { setFrom(range.from); setTo(range.to) }} style={dateInputStyle} />
             <div style={{ display: 'flex', gap: 6, marginLeft: 4 }}>
               <button onClick={() => applyPreset(1)} style={presetBtn}>今日</button>
               <button onClick={() => applyPreset(7)} style={presetBtn}>7日間</button>

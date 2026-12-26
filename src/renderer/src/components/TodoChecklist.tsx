@@ -394,7 +394,7 @@ export function TodoChecklist({ stepStore, viewer, todo, items, users, disabled 
                   // Enter で追加、Shift+Enter で改行（複数行は1行ずつ追加）。日本語変換の確定の Enter では追加しない
                   if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
                     event.preventDefault()
-                    if (!event.repeat) add()
+                    if (!event.repeat) event.currentTarget.form?.requestSubmit()
                   }
                 }}
                 aria-label="追加する項目"
@@ -743,14 +743,14 @@ function ItemEditor({ item, users, canMoveUp, canMoveDown, onMove, onCancel, onS
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: 8, borderRadius: 8, border: '1px solid var(--slate-700)', background: 'var(--slate-900)' }}>
+    <form
+      onSubmit={(event) => { event.preventDefault(); if (!saving) void save() }}
+      onKeyDown={(event) => { if (event.key === 'Escape' && !event.nativeEvent.isComposing) { event.preventDefault(); onCancel() } }}
+      style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: 8, borderRadius: 8, border: '1px solid var(--slate-700)', background: 'var(--slate-900)' }}
+    >
       <input
         value={title}
         onChange={(event) => setTitle(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter' && !event.nativeEvent.isComposing) void save()
-          if (event.key === 'Escape') onCancel()
-        }}
         aria-label="項目名"
         autoFocus
         style={inputStyle}
@@ -775,14 +775,14 @@ function ItemEditor({ item, users, canMoveUp, canMoveDown, onMove, onCancel, onS
       </div>
       <textarea value={description} onChange={(event) => setDescription(event.target.value)} placeholder="メモ..." aria-label="項目のメモ" rows={2} style={{ ...inputStyle, resize: 'vertical' }} />
       <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-        <button onClick={() => onMove(-1)} disabled={!canMoveUp} title="ひとつ上へ" aria-label="ひとつ上へ" style={buttonStyle('var(--slate-700)', canMoveUp ? 'var(--slate-200)' : 'var(--slate-600)')}>↑</button>
-        <button onClick={() => onMove(1)} disabled={!canMoveDown} title="ひとつ下へ" aria-label="ひとつ下へ" style={buttonStyle('var(--slate-700)', canMoveDown ? 'var(--slate-200)' : 'var(--slate-600)')}>↓</button>
-        <button onClick={onDelete} style={buttonStyle('var(--red-900)', 'var(--red-200)')}>削除</button>
+        <button type="button" onClick={() => onMove(-1)} disabled={!canMoveUp} title="ひとつ上へ" aria-label="ひとつ上へ" style={buttonStyle('var(--slate-700)', canMoveUp ? 'var(--slate-200)' : 'var(--slate-600)')}>↑</button>
+        <button type="button" onClick={() => onMove(1)} disabled={!canMoveDown} title="ひとつ下へ" aria-label="ひとつ下へ" style={buttonStyle('var(--slate-700)', canMoveDown ? 'var(--slate-200)' : 'var(--slate-600)')}>↓</button>
+        <button type="button" onClick={onDelete} style={buttonStyle('var(--red-900)', 'var(--red-200)')}>削除</button>
         <span style={{ flex: 1 }} />
-        <button onClick={onCancel} style={buttonStyle('var(--slate-700)')}>取消</button>
-        <button onClick={() => void save()} disabled={saving} style={buttonStyle('var(--blue-600)')}>{saving ? '保存中…' : '保存'}</button>
+        <button type="button" onClick={onCancel} style={buttonStyle('var(--slate-700)')}>取消</button>
+        <button type="submit" disabled={saving} style={buttonStyle('var(--blue-600)')}>{saving ? '保存中…' : '保存'}</button>
       </div>
-    </div>
+    </form>
   )
 }
 

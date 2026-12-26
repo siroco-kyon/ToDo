@@ -477,7 +477,42 @@ async function runElectron() {
     await delay(50)
     await js('document.querySelector("[role=dialog] button[type=submit]").click();void 0')
     await until('document.getElementById("quick-add-input").getAttribute("aria-invalid")==="true"&&Boolean(document.getElementById("quick-add-title-error"))','Empty title explained')
-    await js('document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));void 0')
+    // 日付の欄は本物のキーで打って確かめる。年だけの打ちかけでは追加せず、その欄へ移る。区切りを入れて打った日付も読む
+    const keyboard = main.webContents.debugger
+    keyboard.attach('1.3')
+    await keyboard.sendCommand('Emulation.setFocusEmulationEnabled',{enabled:true})
+    const typeKeys = async text => {
+      for (const key of text) for (const type of ['keyDown','keyUp']) {
+        const enter = key === '\r'
+        await keyboard.sendCommand('Input.dispatchKeyEvent',{type,key:enter?'Enter':key,windowsVirtualKeyCode:enter?13:key==='/'?191:key.charCodeAt(0),...(type==='keyDown'?{text:key}:{})})
+      }
+    }
+    const quickDue = 'document.querySelector("[role=dialog] input[type=date][aria-label=期限]")'
+    await js('document.getElementById("quick-add-input").focus()')
+    await keyboard.sendCommand('Input.insertText',{text:'UX日付の入力'})
+    await js(quickDue+'.focus()')
+    await typeKeys('2027')
+    await js('document.getElementById("quick-add-input").focus()')
+    await typeKeys('\r')
+    await until('document.activeElement==='+quickDue+'&&document.activeElement.validity.badInput','An unfinished date stops the add and gets the focus')
+    assert.equal((await js('window.api.todoGetAll()')).some(t=>t.title==='UX日付の入力'),false)
+    await typeKeys('2027/2/29')
+    await js('document.getElementById("quick-add-input").focus()')
+    await typeKeys('\r')
+    await until('document.activeElement==='+quickDue+'&&document.activeElement.validity.customError','An impossible date must not be corrected silently to February 9')
+    await typeKeys('20270108')
+    assert.equal(await js(quickDue+'.value'),'2027-01-08','All eight digits are read as typed')
+    await js('document.getElementById("quick-add-input").focus()')
+    await js(quickDue+'.focus()')
+    await typeKeys('2027/1/18')
+    assert.equal(await js(quickDue+'.value'),'2027-01-18','Separators are read as typed')
+    await typeKeys('\r')
+    await until('!document.getElementById("quick-add-input")','Enter in the date field adds the task')
+    const typedDue = (await js('window.api.todoGetAll()')).find(t=>t.title==='UX日付の入力')
+    assert.equal(typedDue.due_date,'2027-01-18')
+    keyboard.detach()
+    // あとのガントの検査は行の数で幅が変わるので、足したタスクは消しておく
+    await js('window.api.todoDelete('+JSON.stringify(typedDue.id)+').then(()=>{})')
     // Ctrl+K: 開いているタスクの操作が先頭。詳細を閉じた後は、最近開いたタスクが先頭
     const openPalette = async () => {
       await js('document.dispatchEvent(new KeyboardEvent("keydown",{key:"k",ctrlKey:true,bubbles:true}));void 0')

@@ -20,7 +20,8 @@ import { autoScrollNearEdge, dropPositionOf, moveIdBy, moveIdTo, type DropPositi
 import { dataInk } from '../lib/theme'
 import type { AssigneeFilterValue } from '../lib/assigneeFilter'
 import { ganttRowFor, GANTT_STATES, OPEN_STATES, readGanttStates, showsGanttSubTask, type GanttState } from '../lib/ganttStates'
-import { DateInput, isPeriodDate } from './DateInput'
+import { DateInput, stopAtUnfinishedDate } from './DateInput'
+import { isPeriodDate } from '../lib/typedDate'
 import { HeaderDisclosure, HeaderPopover } from './HeaderPopover'
 import { personInitial, personMarkStyle } from './PersonMark'
 import { moveBetweenRows } from './AssigneeFilterPicker'
@@ -1650,6 +1651,8 @@ function GanttViewContent({
   const handleTodoCellEditorKeyDown = useCallback((event: React.KeyboardEvent<HTMLInputElement | HTMLSelectElement>): void => {
     event.stopPropagation()
     if (event.key === 'Tab') {
+      // 打ちかけの日付では、となりのセルではなく月・日へ進む
+      if (!event.currentTarget.validity.valid) return
       const row=event.currentTarget.parentElement
       const index=row ? Array.from(row.children).indexOf(event.currentTarget) : -1
       if(row && index>0) {
@@ -2888,6 +2891,7 @@ function GanttViewContent({
   }
 
   const commitNewSubTask = (): void => {
+    if (stopAtUnfinishedDate(addTitleRef.current?.parentElement)) return
     const title = newSubTaskDraft.title.trim()
     if (!title) {
       reportProblem('サブタスク名を入力してください。')
@@ -4305,14 +4309,14 @@ function GanttViewContent({
                             </button>
                           </div>
                           {editingTodoCell?.todoId === group.todo.id && editingTodoCell.field === 'start_date' ? (
-                            <input
+                            <DateInput
+                              draft
                               autoFocus
-                              type="date"
                               value={editingTodoCell.value}
-                              onChange={(event) => setEditingTodoCell((previous) => previous ? { ...previous, value: event.target.value } : previous)}
-                              onBlur={() => void commitTodoCellEdit()}
+                              onDateChange={(value) => setEditingTodoCell((previous) => previous ? { ...previous, value } : previous)}
+                              onBlur={(event) => event.currentTarget.validity.valid ? void commitTodoCellEdit() : cancelTodoCellEdit()}
                               onKeyDown={handleTodoCellEditorKeyDown}
-                              style={{ ...tableInputStyle, width: '100%' }}
+                              style={tableDateInputStyle}
                             />
                           ) : (
                             <button onClick={() => beginTodoCellEdit(group.todo, 'start_date')} style={tableCellButtonStyle}>
@@ -4320,14 +4324,14 @@ function GanttViewContent({
                             </button>
                           )}
                           {editingTodoCell?.todoId === group.todo.id && editingTodoCell.field === 'due_date' ? (
-                            <input
+                            <DateInput
+                              draft
                               autoFocus
-                              type="date"
                               value={editingTodoCell.value}
-                              onChange={(event) => setEditingTodoCell((previous) => previous ? { ...previous, value: event.target.value } : previous)}
-                              onBlur={() => void commitTodoCellEdit()}
+                              onDateChange={(value) => setEditingTodoCell((previous) => previous ? { ...previous, value } : previous)}
+                              onBlur={(event) => event.currentTarget.validity.valid ? void commitTodoCellEdit() : cancelTodoCellEdit()}
                               onKeyDown={handleTodoCellEditorKeyDown}
-                              style={{ ...tableInputStyle, width: '100%' }}
+                              style={tableDateInputStyle}
                             />
                           ) : (
                             listMode ? (
@@ -4688,14 +4692,14 @@ function GanttViewContent({
                               )}
                               </div>
                               {editingSubTaskCell?.subTaskId === subTask.id && editingSubTaskCell.field === 'start_date' ? (
-                                <input
+                                <DateInput
+                                  draft
                                   autoFocus
-                                  type="date"
                                   value={editingSubTaskCell.value}
-                                  onChange={(event) => setEditingSubTaskCell((previous) => previous ? { ...previous, value: event.target.value } : previous)}
-                                  onBlur={() => void commitSubTaskCellEdit()}
+                                  onDateChange={(value) => setEditingSubTaskCell((previous) => previous ? { ...previous, value } : previous)}
+                                  onBlur={(event) => event.currentTarget.validity.valid ? void commitSubTaskCellEdit() : cancelSubTaskCellEdit()}
                                   onKeyDown={handleSubTaskCellEditorKeyDown}
-                                  style={{ ...tableInputStyle, width: '100%' }}
+                                  style={tableDateInputStyle}
                                 />
                               ) : (
                                 <button onClick={() => beginSubTaskCellEdit(subTask, 'start_date')} style={{ ...tableCellButtonStyle, ...subTableCellStyle }}>
@@ -4703,14 +4707,14 @@ function GanttViewContent({
                                 </button>
                               )}
                               {editingSubTaskCell?.subTaskId === subTask.id && editingSubTaskCell.field === 'due_date' ? (
-                                <input
+                                <DateInput
+                                  draft
                                   autoFocus
-                                  type="date"
                                   value={editingSubTaskCell.value}
-                                  onChange={(event) => setEditingSubTaskCell((previous) => previous ? { ...previous, value: event.target.value } : previous)}
-                                  onBlur={() => void commitSubTaskCellEdit()}
+                                  onDateChange={(value) => setEditingSubTaskCell((previous) => previous ? { ...previous, value } : previous)}
+                                  onBlur={(event) => event.currentTarget.validity.valid ? void commitSubTaskCellEdit() : cancelSubTaskCellEdit()}
                                   onKeyDown={handleSubTaskCellEditorKeyDown}
-                                  style={{ ...tableInputStyle, width: '100%' }}
+                                  style={tableDateInputStyle}
                                 />
                               ) : (
                                 <button onClick={() => beginSubTaskCellEdit(subTask, 'due_date')} style={{ ...tableCellButtonStyle, ...subTableCellStyle }}>
@@ -4913,18 +4917,18 @@ function GanttViewContent({
                                 placeholder="サブタスク名"
                                 style={{ ...tableInputStyle, height: 28, fontSize: 'var(--font-note)' }}
                               />
-                              <input
-                                type="date"
+                              <DateInput
+                                draft
                                 aria-label="追加するサブタスクの開始日"
                                 value={newSubTaskDraft.startDate}
-                                onChange={(event) => setNewSubTaskDraft((previous) => ({ ...previous, startDate: event.target.value }))}
+                                onDateChange={(startDate) => setNewSubTaskDraft((previous) => ({ ...previous, startDate }))}
                                 style={{ ...tableInputStyle, height: 27 }}
                               />
-                              <input
-                                type="date"
+                              <DateInput
+                                draft
                                 aria-label="追加するサブタスクの期限"
                                 value={newSubTaskDraft.dueDate}
-                                onChange={(event) => setNewSubTaskDraft((previous) => ({ ...previous, dueDate: event.target.value }))}
+                                onDateChange={(dueDate) => setNewSubTaskDraft((previous) => ({ ...previous, dueDate }))}
                                 style={{ ...tableInputStyle, height: 27 }}
                               />
                               <button
@@ -5151,6 +5155,15 @@ const tableInputStyle: React.CSSProperties = {
   fontVariantNumeric: 'tabular-nums',
   outline: 'none',
   boxSizing: 'border-box'
+}
+
+/** 日付の列は年月日より狭いので、入れているあいだだけ右へはみ出して全部見せる */
+const tableDateInputStyle: React.CSSProperties = {
+  ...tableInputStyle,
+  width: 'max-content',
+  minWidth: '100%',
+  position: 'relative',
+  zIndex: 1
 }
 
 const tableSelectStyle: React.CSSProperties = {

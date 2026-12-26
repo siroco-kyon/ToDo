@@ -1,13 +1,10 @@
-import { DateInput } from './DateInput'
+import { PeriodInputs, type PeriodRange } from './DateInput'
 import React from 'react'
 import { formatShortDate } from '../lib/dueDate'
 import { moveBetweenRows } from './AssigneeFilterPicker'
 import { HeaderPopover } from './HeaderPopover'
 
-export interface PeriodRange {
-  from: string
-  to: string
-}
+export type { PeriodRange } from './DateInput'
 
 interface Props {
   /** 「報告期間」など。日付の欄の読み上げの名前にも使う */
@@ -44,20 +41,7 @@ export function PeriodPicker({ name, presets, selected, range, onSelect, onRange
             <section>
               <h2>日付を指定</h2>
               <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <DateInput
-                  className="hakobi-head-input"
-                  aria-label={`${name}の開始日`}
-                  value={range.from}
-                  // 開始日を終了日より後にしたら、終了日も動かす（逆のときも同じ）
-                  onDateChange={(from) => onRangeChange({ from, to: from > range.to ? from : range.to })}
-                />
-                〜
-                <DateInput
-                  className="hakobi-head-input"
-                  aria-label={`${name}の終了日`}
-                  value={range.to}
-                  onDateChange={(to) => onRangeChange({ from: to < range.from ? to : range.from, to })}
-                />
+                <PeriodInputs name={name} range={range} onChange={onRangeChange} className="hakobi-head-input" />
               </span>
             </section>
           </div>
