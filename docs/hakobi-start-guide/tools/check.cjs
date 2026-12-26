@@ -22,7 +22,8 @@ app.whenReady().then(async()=>{
   results.images=await js(`[...document.images].filter(x=>x.getAttribute('src')).every(x=>x.complete&&x.naturalWidth>0)`)
   results.links=await js(`[...document.querySelectorAll('a[href^="#"]')].every(a=>document.getElementById(a.getAttribute('href').slice(1)))`)
   await shot('desktop-hero')
-  results.guideDate=await js(`document.querySelector('.top small').textContent.includes('2026.12.26')`)
+  results.guideDate=await js(`document.querySelector('.top small').textContent.includes('2026.12.27')`)
+  results.inputGuide=await js(`['依存させるタスク','テンプレートとして保存','20270108'].every(label=>document.getElementById('solo').textContent.includes(label)) && document.getElementById('features').textContent.includes('停止メモに内容を入力してEnter')`)
   results.desktopNoOverflow=await js('document.documentElement.scrollWidth<=innerWidth')
   for(const id of ['features','solo','move','team','setup','desktop-build','server-build','care','trouble','check']){
     await js(`document.documentElement.style.scrollBehavior='auto';document.getElementById('${id}').scrollIntoView({behavior:'instant'})`)

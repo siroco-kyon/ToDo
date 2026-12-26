@@ -1235,7 +1235,11 @@ export function TodoDetail({
             <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end', minWidth: 0 }}>
               {isRunning ? (
                 <form onSubmit={stopTimer} style={{ display: 'contents' }}>
-                  <input disabled={timerStopping} value={stopNote} onChange={(event) => setStopNote(event.target.value)} placeholder="停止メモ（Enterで停止）" aria-label="停止メモ" style={{ ...inputStyle, width: 160, maxWidth: '100%', flex: '1 1 120px', fontSize: 'var(--font-control)', padding: '6px 8px' }} />
+                  <input
+                    disabled={timerStopping} value={stopNote} onChange={(event) => setStopNote(event.target.value)}
+                    placeholder="停止メモ" aria-label="停止メモ" aria-keyshortcuts="Enter" title="Enterで計測を停止"
+                    style={{ ...inputStyle, width: 160, maxWidth: '100%', flex: '1 1 120px', fontSize: 'var(--font-control)', padding: '6px 8px' }}
+                  />
                   <button type="submit" disabled={timerStopping} style={buttonStyle('var(--red-600)')}>{timerStopping ? '停止中…' : '停止'}</button>
                 </form>
               ) : (
