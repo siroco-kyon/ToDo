@@ -4,6 +4,8 @@ import { flushSync } from 'react-dom'
 import { LineIcon } from './LineIcon'
 
 interface Props {
+  /** ほかのボタンからも開けるようにするときの、枠の ID（popovertarget に渡す） */
+  id?: string
   /** ボタンに出す内容 */
   label: React.ReactNode
   /** 読み上げの名前（ボタンと枠で共通） */
@@ -24,8 +26,9 @@ interface Props {
  * 画面の上の段のボタンから開く小さな枠。枠の外を押すか Esc で閉じ、閉じたらボタンへフォーカスを戻す。
  * ブラウザの popover を使うので、いちばん上に重なり、スクロールする枠の端で切れない
  */
-export function HeaderPopover({ label, name, title, active = false, align = 'start', width = 17, bare = false, children }: Props): React.JSX.Element {
-  const panelId = useId()
+export function HeaderPopover({ id, label, name, title, active = false, align = 'start', width = 17, bare = false, children }: Props): React.JSX.Element {
+  const generatedId = useId()
+  const panelId = id ?? generatedId
   const buttonRef = useRef<HTMLButtonElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
   const [open, setOpen] = useState(false)
@@ -116,6 +119,7 @@ export function HeaderPopover({ label, name, title, active = false, align = 'sta
           event.preventDefault()
           event.stopPropagation()
           close()
+          buttonRef.current?.focus({ preventScroll: true })
         }}
       >
         {open && children(close)}

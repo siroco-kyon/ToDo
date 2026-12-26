@@ -16,7 +16,7 @@ interface Props {
   defaultCategoryId?: string | null
   /** 開いた時点の担当（サーバー版は自分）。null は未割り当て */
   defaultAssigneeId?: string | null
-  /** ToDo タブの「ToDoリストを作る」から開いたときは、最初から ToDoリストを選んでおく */
+  /** 「ToDoリスト」の画面から開いたときは、最初から ToDoリストを選んでおく */
   defaultListMode?: boolean
   lists: Todo[]
   teamView: boolean
@@ -613,7 +613,7 @@ export function QuickAddModal({
             {!listMode && <p style={{ marginTop: 6, fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', lineHeight: 1.6 }}>タスクは、開始日・期限・進捗で管理する仕事です。毎日の確認事項をまとめたいときは「ToDoリスト」を選びます。</p>}
             {listMode && (
               <div style={{ marginTop: 4, fontSize: '0.7rem', color: 'var(--indigo-300)', lineHeight: 1.5 }}>
-                毎日・毎週のチェックや細かいやることをまとめるリストです。期限は「なし」のままでも、決めても使えます。作ったあと、詳細か ToDo タブで項目を追加します。項目ごとに「毎日・平日・毎週・毎月・毎年」を選ぶと、決めた日が来るたびに未チェックに戻ります。
+                毎日・毎週のチェックや細かいやることをまとめるリストです。期限は「なし」のままでも、決めても使えます。作ったあと、詳細か「ToDoリスト」の画面で項目を追加します。項目ごとに「毎日・平日・毎週・毎月・毎年」を選ぶと、決めた日が来るたびに未チェックに戻ります。
               </div>
             )}
           </div>

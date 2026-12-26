@@ -1,4 +1,5 @@
-﻿import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+﻿import { DateInput } from './DateInput'
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { AddDailyPlanItemOptions, DailyPlanItem, PublicUser, Todo, UpdateDailyPlanItemInput } from '../types'
 import { mainButtonStyle, plainButtonStyle } from '../lib/buttonStyles'
 import { dueLabel, parseDateOnly, shiftDateKey } from '../lib/dueDate'
@@ -10,8 +11,11 @@ import { DEFAULT_WORK_HOURS, WORK_HOURS_SETTING, formatMinutes, parseWorkHours, 
 import { Discussions } from './GanttFocus'
 import { useHoldReviewRevision } from './HoldReview'
 import { PlanAgenda, type AgendaSource, type LoadFailure, type PlacementDraft, type WaitingAnswer } from './PlanAgenda'
+import { ViewHeader } from './ViewHeader'
 
 interface Props extends AgendaSource {
+  /** タブの中の画面の切り替え（上の段のいちばん左に出す） */
+  viewSwitch?: React.ReactNode
   date: string
   today: string
   planItems: DailyPlanItem[]
@@ -293,6 +297,7 @@ function miniActionBtn(background: string, color: string): React.CSSProperties {
 }
 
 export function PlanView({
+  viewSwitch,
   date,
   today,
   planItems,
@@ -925,7 +930,7 @@ export function PlanView({
             ref={timelineRef}
             role="group"
             tabIndex={-1}
-            aria-label="計画の時間割"
+            aria-label="予定の時間割"
             onMouseMove={(event) => {
               if (!placementDraft || interaction) return
 
@@ -1295,27 +1300,36 @@ export function PlanView({
       // Enter を押したままにしても、ボタンは1回だけ動かす（行が消えると次の行の同じボタンへフォーカスが移るので、次々と当たる）
       onKeyDown={(event) => { if (event.repeat && event.key === 'Enter' && !(event.target instanceof HTMLTextAreaElement)) event.preventDefault() }}
     >
-      <header style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '6px 8px', padding: '12px 16px 8px', color: 'var(--slate-300)', fontSize: 'var(--font-note)' }}>
-        <button type="button" onClick={() => onDateChange(shiftDateKey(date, -1))} style={dayButtonStyle}>← 前日</button>
-        <input type="date" aria-label="計画の日付" disabled={actionPending} value={date} onChange={(event) => { if (event.target.value) onDateChange(event.target.value) }}
-          style={{ padding: '5px 8px', borderRadius: 7, border: '1px solid var(--slate-700)', background: 'var(--slate-900)', color: 'var(--slate-100)', fontSize: 'var(--font-control)' }} />
-        <span>（{'日月火水木金土'[parseDateOnly(date).getDay()]}）</span>
-        <button type="button" onClick={() => onDateChange(shiftDateKey(date, 1))} style={dayButtonStyle}>翌日 →</button>
-        <button type="button" aria-pressed={isToday} onClick={() => onDateChange(today)} style={isToday ? { ...dayButtonStyle, background: 'var(--slate-700)' } : dayButtonStyle}>今日</button>
-        {!loading && <span style={{ marginLeft: 8 }}>予定 {planItems.length}件{plannedMinutes > 0 && `・${formatMinutes(plannedMinutes)}`}</span>}
+      <ViewHeader
+        name="今日の予定"
+        end={(
+          <>
+            {/* 場所はいつも取っておく（出たときに段が2つになると、一覧が1行ぶん動いて押し間違える） */}
+            <span role="status" className="hakobi-head-text" style={{ minWidth: '5em', textAlign: 'right' }}>{actionPending ? '更新中…' : ''}</span>
+            <button type="button" className="hakobi-head-button" aria-expanded={timelineOpen} onClick={toggleTimeline}>{timelineOpen ? '時間割を閉じる' : '時間割を開く'}</button>
+          </>
+        )}
+      >
+        {viewSwitch}
+        <span role="group" aria-label="表示する日" className="hakobi-head-segment">
+          <button type="button" onClick={() => onDateChange(shiftDateKey(date, -1))} aria-label="前の日へ" title="前の日へ">◀</button>
+          <button type="button" aria-pressed={isToday} onClick={() => onDateChange(today)} title="今日の予定を出します">今日</button>
+          <button type="button" onClick={() => onDateChange(shiftDateKey(date, 1))} aria-label="次の日へ" title="次の日へ">▶</button>
+        </span>
+        <DateInput aria-label="予定の日付" className="hakobi-head-input" disabled={actionPending} value={date} onDateChange={onDateChange} />
+        <span className="hakobi-head-text">（{'日月火水木金土'[parseDateOnly(date).getDay()]}）</span>
+        {!loading && <span className="hakobi-head-text">予定 {planItems.length}件{plannedMinutes > 0 && `・${formatMinutes(plannedMinutes)}`}</span>}
         {!loading && room !== null && (
           <span
+            className="hakobi-head-text"
             title={`${isToday ? `${workHours.to} まで` : '1日'}の ${formatMinutes(workLeft!)}（昼休みを除く）から、終わっていない予定の見積もり ${formatMinutes(load.minutes)}を引いた時間です。勤務時間は「設定」で変えられます`}
             style={room < 0 ? { color: 'var(--amber-300)', fontWeight: 700 } : undefined}
           >
             {room < 0 ? `${formatMinutes(-room)}あふれ` : room === 0 ? '空きなし' : `空き ${formatMinutes(room)}`}
           </span>
         )}
-        {load.unestimated > 0 && <span style={{ color: 'var(--text-subtle)' }}>見積もりなし {load.unestimated}件</span>}
-        {/* 場所はいつも取っておく（出たときに見出しが2段になると、一覧が1行ぶん動いて押し間違える） */}
-        <span role="status" style={{ marginLeft: 'auto', minWidth: '5em', textAlign: 'right', color: 'var(--text-subtle)' }}>{actionPending ? '更新中…' : ''}</span>
-        <button type="button" aria-expanded={timelineOpen} onClick={toggleTimeline} style={dayButtonStyle}>{timelineOpen ? '時間割を閉じる' : '時間割を開く'}</button>
-      </header>
+        {load.unestimated > 0 && <span className="hakobi-head-text" data-minor="">見積もりなし {load.unestimated}件</span>}
+      </ViewHeader>
       {actionError && (
         <div role="alert" style={{ margin: '0 16px 8px', padding: '8px 12px', borderRadius: 8, border: '1px solid var(--red-500)', background: 'var(--red-950)', color: 'var(--slate-100)', fontSize: 'var(--font-control)', display: 'flex', alignItems: 'center', gap: 12 }}>
           <span style={{ flex: 1 }}>予定を変えられませんでした。{actionError}</span>
@@ -1324,7 +1338,7 @@ export function PlanView({
       )}
       {/* 右のパネルを開いて狭くなっても、一覧と時間割は同じ部品のまま上下に並べ替える（作り直すと、送った位置とフォーカスが消える） */}
       <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: wide ? 'row' : 'column' }}>
-        <div style={{ flex: '1.25 1 0', minWidth: 0, minHeight: 0, overflowY: 'auto', padding: '0 16px 32px' }}>
+        <div style={{ flex: '1.25 1 0', minWidth: 0, minHeight: 0, overflowY: 'auto', padding: '8px 16px 32px' }}>
           <div style={{ maxWidth: 960 }}>
             {loading ? <p role="status" style={{ color: 'var(--text-subtle)', fontSize: 'var(--font-note)' }}>予定を読み込んでいます…</p> : (
               <PlanAgenda

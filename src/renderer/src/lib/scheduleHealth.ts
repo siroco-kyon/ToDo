@@ -93,7 +93,7 @@ export function isBehindSchedule(expectedProgress: number, progress: number, beh
 }
 
 /**
- * 遅れを判定するタスクか（ガント・報告タブ・チームタブで共通）。
+ * 遅れを判定するタスクか（ガント・報告・メンバーで共通）。
  * 完了・アーカイブ・保留中・ToDoリスト、開始日か期限のないタスクは判定しない
  */
 export function isScheduleTracked(todo: { status: string; list_mode?: number | boolean | null; start_date: string | null; due_date: string | null }): boolean {

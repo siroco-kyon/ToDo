@@ -1,9 +1,11 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react'
 import type { WorkLogSummaryRow } from '../types'
 import { dataInk } from '../lib/theme'
-import { segmentButtonStyle } from '../lib/buttonStyles'
+import { ViewHeader } from './ViewHeader'
 
 interface Props {
+  /** タブの中の画面の切り替え（上の段のいちばん左に出す） */
+  viewSwitch?: React.ReactNode
   hiddenTodoIds?: Set<string>
 }
 
@@ -73,7 +75,7 @@ function groupByTask(rows: WorkLogSummaryRow[]): TaskGroup[] {
   return [...map.values()].sort((a, b) => b.total_seconds - a.total_seconds)
 }
 
-export function WorkLogSummary({ hiddenTodoIds = NO_HIDDEN_TODOS }: Props): React.JSX.Element {
+export function WorkLogSummary({ viewSwitch, hiddenTodoIds = NO_HIDDEN_TODOS }: Props): React.JSX.Element {
   const [days, setDays] = useState(7)
   const [groups, setGroups] = useState<TaskGroup[]>([])
   const [loading, setLoading] = useState(false)
@@ -109,35 +111,17 @@ export function WorkLogSummary({ hiddenTodoIds = NO_HIDDEN_TODOS }: Props): Reac
 
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-      {/* ヘッダー */}
-      <div style={{
-        padding: '14px 20px 10px', borderBottom: '1px solid var(--slate-800)',
-        display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0, flexWrap: 'wrap', gap: 10
-      }}>
-        <div>
-          <div style={{ fontSize: 'var(--font-title)', color: 'var(--slate-200)', fontWeight: 'bold' }}>記録</div>
-          <div style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', marginTop: 4 }}>タイマーで計測した作業時間</div>
-          {!loading && !error && totalSeconds > 0 && (
-            <div style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', marginTop: 2 }}>
-              合計 <span style={{ color: 'var(--green-400)', fontWeight: 'bold' }}>{formatDuration(totalSeconds)}</span>
-              {' / '}{groups.length}タスク
-            </div>
-          )}
-        </div>
-        {/* 期間切替 */}
-        <div role="group" aria-label="集計期間" style={{ display: 'flex', gap: 4 }}>
-          {DAY_OPTIONS.map((opt) => (
-            <button
-              key={opt.value}
-              onClick={() => setDays(opt.value)}
-              aria-pressed={days === opt.value}
-              style={segmentButtonStyle(days === opt.value)}
-            >
-              {opt.label}
-            </button>
+      <ViewHeader name="作業時間">
+        {viewSwitch}
+        <span role="group" aria-label="集計期間" className="hakobi-head-segment">
+          {DAY_OPTIONS.map((option) => (
+            <button key={option.value} type="button" onClick={() => setDays(option.value)} aria-pressed={days === option.value} title={`今日を含む${option.label}間を集計します`}>{option.label}</button>
           ))}
-        </div>
-      </div>
+        </span>
+        {!loading && !error && totalSeconds > 0 && (
+          <span className="hakobi-head-text">合計 <b>{formatDuration(totalSeconds)}</b>・{groups.length}タスク</span>
+        )}
+      </ViewHeader>
 
       {/* コンテンツ */}
       <div style={{ flex: 1, overflowY: 'auto', padding: '12px 16px' }}>

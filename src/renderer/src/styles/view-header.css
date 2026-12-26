@@ -56,6 +56,51 @@
 .hakobi-head-clear { justify-content: center; min-width: 28px; padding: 0 6px; border-left: none; border-radius: 0 7px 7px 0; }
 .hakobi-head-clear:hover { background: var(--slate-800); }
 
+/* 1つのタブの中にある画面の切り替え（ViewSwitch）。上のタブと同じく、出ている画面に下線を引く。
+   すぐ右に並ぶ日・週・月などの切り替えと見分けられるように、形を変えて線で区切る */
+.hakobi-view-switch { display: inline-flex; gap: 2px; margin-right: 4px; padding-right: 10px; border-right: 1px solid var(--slate-700); }
+.hakobi-view-switch > button {
+  min-height: 32px;
+  padding: 0 9px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--slate-400);
+  font-size: var(--font-control);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.hakobi-view-switch > button:hover { color: var(--slate-100); }
+.hakobi-view-switch > button[aria-pressed="true"] { color: var(--slate-100); font-weight: 700; box-shadow: inset 0 -2px 0 var(--blue-400); }
+.hakobi-switch-count {
+  display: inline-block;
+  min-width: 1rem;
+  margin-left: 5px;
+  padding: 0 4px;
+  box-sizing: border-box;
+  border-radius: 999px;
+  background: var(--indigo-700);
+  color: var(--on-fill-indigo-100);
+  font-size: var(--font-caption);
+  font-weight: 700;
+  text-align: center;
+}
+
+/* 上の段に出す、日付の欄と短い説明 */
+.hakobi-head-input {
+  min-height: 32px;
+  padding: 0 8px;
+  box-sizing: border-box;
+  border: 1px solid var(--slate-700);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--slate-100);
+  font-size: var(--font-note);
+}
+.hakobi-head-text { color: var(--slate-400); font-size: var(--font-note); white-space: nowrap; }
+.hakobi-head-text b { color: var(--slate-100); }
+
 /* 並んだ中から1つを選ぶ切り替え（日・週・月など） */
 .hakobi-head-segment { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: color-mix(in srgb, var(--slate-700) 40%, transparent); }
 .hakobi-head-segment > button {
@@ -111,7 +156,15 @@
 .hakobi-pick-row > button[aria-pressed="true"] { color: var(--slate-50); font-weight: 700; }
 .hakobi-pick-row > button:disabled { color: var(--slate-600); cursor: not-allowed; }
 
+/* 名前の全体がチェックになる行 */
+.hakobi-pick-label { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; min-height: 32px; padding: 0 8px; }
+label.hakobi-pick-label { cursor: pointer; }
+.hakobi-pick-label > input { flex-shrink: 0; width: 15px; height: 15px; margin: 0; accent-color: var(--blue-600); cursor: pointer; }
+.hakobi-pick-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 .hakobi-filter-fields { display: flex; flex-direction: column; gap: 12px; padding: 6px; }
+.hakobi-filter-fields label { cursor: pointer; }
+.hakobi-filter-fields input:is([type="checkbox"], [type="radio"]) { accent-color: var(--blue-600); }
 .hakobi-filter-fields h2 { margin: 0 0 4px; color: var(--slate-400); font-size: var(--font-caption); font-weight: 700; }
 .hakobi-filter-search {
   width: 100%;

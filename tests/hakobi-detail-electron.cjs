@@ -27,6 +27,18 @@ async function runElectron() {
     throw new Error(label + ': ' + (await js('document.body.innerText')).slice(0, 1700))
   }
   const click = (text) => js('Array.from(document.querySelectorAll("button")).find(b => b.textContent === ' + JSON.stringify(text) + ').click()')
+  // タブの中で前に開いた画面や件数のバッジに左右されず、目的の画面を開く。
+  async function openView(tab, choice) {
+    const find = (selector, label) => 'Array.from(document.querySelectorAll(' + JSON.stringify(selector) +
+      ')).find(e=>e.textContent.trim().startsWith(' + JSON.stringify(label) + '))'
+    const top = find('[role=tab]', tab)
+    await js(top + '.click();void 0')
+    if (!choice) return
+    const button = find('.hakobi-view-switch button', choice)
+    await until('Boolean(' + button + ')', choice + ' switch unavailable')
+    if (await js(button + '.getAttribute("aria-pressed")') !== 'true') await js(button + '.click();void 0')
+    await until(button + '?.getAttribute("aria-pressed")==="true"', choice + ' switch failed')
+  }
   async function clickProgressMenuItem(label) {
     const point = await js('(function(){const button=Array.from(document.querySelectorAll("[role=menuitem]")).find(e=>e.textContent===' + JSON.stringify(label) + ');const r=button.getBoundingClientRect();const x=Math.round(r.left+r.width/2),y=Math.round(r.top+r.height/2);if(r.top<0||r.bottom>innerHeight||r.left<0||r.right>innerWidth||!button.contains(document.elementFromPoint(x,y)))throw new Error("Progress menu item cannot be clicked within the viewport");return {x,y};})()')
     main.webContents.sendInputEvent({ type: 'mouseMove', ...point })
@@ -133,7 +145,9 @@ async function runElectron() {
     assert.equal(await runDOM(() => Array.from(document.querySelectorAll('[role=dialog] label')).find(e => e.textContent.includes('自分だけ')).querySelector('input').checked), true, 'Draft lost its personal visibility')
     await cancelQuickAdd()
 
-    await click('ToDo')
+    await openView('今日', 'ToDoリスト')
+    await untilDOM(() => !!document.querySelector('input[aria-label="新しい ToDoリストの名前"],button[aria-label="リストを作る"]'), 'ToDo view ready')
+    await runDOM(() => document.querySelector('button[aria-label="リストを作る"]')?.click())
     await untilDOM(() => !!document.querySelector('input[aria-label="新しい ToDoリストの名前"]'), 'ToDo quick create did not open')
     await runDOM(() => {
       const input = document.querySelector('input[aria-label="新しい ToDoリストの名前"]')
@@ -141,7 +155,7 @@ async function runElectron() {
       input.dispatchEvent(new Event('input', { bubbles: true }))
       input.form.querySelector('input[type=checkbox]').click()
     })
-    await click('作る')
+    await runDOM(() => document.querySelector('input[aria-label="新しい ToDoリストの名前"]').form.querySelector('button[type=submit]').click())
     await untilDOM(() => document.body.innerText.includes('簡易作成した個人ToDo'), 'Personal ToDo did not appear')
     assert.equal(await runDOM(async () => (await window.api.todoGetAll()).find(todo => todo.title === '簡易作成した個人ToDo').is_personal), 1)
 
@@ -569,8 +583,8 @@ async function runElectron() {
     await until('new URLSearchParams(location.search).get("task")===' + JSON.stringify(order[1]), 'Could not move to the next task')
     await js('history.back();void 0')
     await delay(300)
-    await click('計画')
-    await until(noPanel, 'The plan did not open')
+    await openView('今日')
+    await until(noPanel + '&&new URLSearchParams(location.search).get("view")==="todo"', 'Today did not return to the ToDo list')
     await js('history.back();void 0')
     await until('Boolean(' + panelTitle + ')', 'Going back skipped the open task')
     assert.equal(await place(), 'kanban/' + order[1])
@@ -578,7 +592,7 @@ async function runElectron() {
     const leaves = [
       ['別のカード', () => js(opener(tasks.b.id) + '.click();void 0'), panelShows(titleB)],
       ['前後のタスク', () => js('Array.from(document.querySelectorAll("#hakobi-side-panel button")).find(e=>/^(次|前)のタスク$/.test(e.getAttribute("aria-label"))&&!e.hasAttribute("aria-disabled")).click();void 0'), 'Boolean(' + panelTitle + ')&&' + panelTitle + '!==' + JSON.stringify(titleA)],
-      ['タブ', () => click('計画'), 'new URLSearchParams(location.search).get("view")==="plan"'],
+      ['タブ', () => openView('今日', '予定'), 'new URLSearchParams(location.search).get("view")==="plan"'],
       ['閉じる', () => panelButton('詳細を閉じる'), noPanel],
       ['全画面', () => panelButton('全画面で開く'), noPanel],
       ['戻る', () => js('history.back();void 0'), noPanel]
@@ -695,10 +709,10 @@ async function runElectron() {
     const cards2 = 'document.querySelectorAll("#hakobi-main [data-open-task=\\"' + tasks.a.id + '\\"]")'
     await js('(async()=>{const text="一行目の報告です。二行目に続く、折り返しが起きるくらいに長い文を書いておきます。幅が変わると行の数も変わります。";for(const id of window.extraTodos)await window.api.progressNoteCreate(id,text+text);const note=await window.api.progressNoteCreate(window.tasks.a.id,"相談したいことがあります");await window.api.progressNoteSetNeedsDiscussion(note.id,true)})()')
     const chooseOrder = async (label) => {
-      const folded = 'Array.from(document.querySelectorAll("button[aria-expanded=false]")).find(b=>b.textContent.includes("変える ▾"))'
-      if (await js('Boolean(' + folded + ')')) await js(folded + '.click();void 0')
+      await js('document.querySelector("[aria-controls=report-view-settings]").click();void 0')
       await until('Array.from(document.querySelectorAll("[aria-label=並び] button")).some(b=>b.textContent===' + JSON.stringify(label) + ')', 'Report orders are not visible')
       await click(label)
+      await js('document.querySelector("#report-view-settings:popover-open")?.hidePopover()')
     }
     await chooseOrder('カテゴリ順')
     await until(cards2 + '.length>=2', 'The discussion and the card did not both render')
@@ -749,8 +763,8 @@ async function runElectron() {
 
     // ほかの画面でも同じ。別の画面へ移ると閉じる
     await js('(async()=>{const d=new Date(),p=n=>String(n).padStart(2,"0");await window.api.dailyPlanAdd(d.getFullYear()+"-"+p(d.getMonth()+1)+"-"+p(d.getDate()),window.tasks.a.id);await window.api.progressNoteCreate(window.tasks.a.id,"右のパネルの確認")})()')
-    for (const [tab, view] of [['進捗', 'progress'], ['チーム', 'team'], ['計画', 'plan']]) {
-      await click(tab)
+    for (const [tab, view, choice] of [['進捗', 'progress'], ['報告', 'team', 'メンバー'], ['今日', 'plan', '予定']]) {
+      await openView(tab, choice)
       await until('Boolean(' + opener(tasks.a.id) + ')&&' + noPanel, tab + ' did not list the task')
       await js(opener(tasks.a.id) + '.focus();' + opener(tasks.a.id) + '.click();void 0')
       await until(panelShows(titleA), tab + ' did not open the side panel')
@@ -907,7 +921,7 @@ async function runElectron() {
     await untilDOM(() => document.querySelector('dialog.hakobi-flow')?.innerText.includes('0/1 完了'), 'List step not saved')
     assert.equal(await runDOM(() => document.querySelector('dialog.hakobi-flow').innerText.includes('進捗率を自動計算')), false)
     await runDOM(() => document.querySelector('dialog.hakobi-flow header button').click())
-    await runDOM(() => document.querySelector('button[title^="ToDoリストの今日やること"]').click())
+    await openView('今日', 'ToDoリスト')
     await untilDOM(() => Array.from(document.querySelectorAll('button[aria-label="チェックリスト 品番を聞く"]'))
       .some(button => button.offsetWidth && button.textContent.includes('0/1')), 'Saved step missing from ToDo tab')
     await runDOM(() => document.querySelector('input[aria-label="品番を聞くをチェックする"][data-quick-check-id]').click())

@@ -4,8 +4,11 @@ import { AssigneeChip } from './AssigneePicker'
 import { dataInk } from '../lib/theme'
 import { formatShortDate } from '../lib/dueDate'
 import { behindDaysOf, isBehindSchedule, isScheduleTracked, loadScheduleSettings } from '../lib/scheduleHealth'
+import { ViewHeader } from './ViewHeader'
 
 interface Props {
+  /** タブの中の画面の切り替え（上の段のいちばん左に出す） */
+  viewSwitch?: React.ReactNode
   onSelectTodo: (id: string) => void
   /** メンバーのカードを押したとき（そのメンバーで一覧を絞ってガントを開く） */
   onSelectMember?: (userId: string) => void
@@ -45,7 +48,7 @@ function dueSoonLabel(days: number): string {
   return `あと${days}日`
 }
 
-export function TeamDashboard({ onSelectTodo, onSelectMember, onSelectMemberMetric, includePrivate = true, todos = [] }: Props): React.JSX.Element {
+export function TeamDashboard({ viewSwitch, onSelectTodo, onSelectMember, onSelectMemberMetric, includePrivate = true, todos = [] }: Props): React.JSX.Element {
   const [data, setData] = useState<TeamDashboardData>(EMPTY)
   const [loadedAt, setLoadedAt] = useState<number>(Date.now())
   const [nowMs, setNowMs] = useState<number>(Date.now())
@@ -66,7 +69,7 @@ export function TeamDashboard({ onSelectTodo, onSelectMember, onSelectMemberMetr
       setHasLoaded(true)
       setLoadError(null)
     } catch (error) {
-      if (request === requestRef.current) setLoadError(error instanceof Error ? error.message : 'チーム状況を読み込めませんでした')
+      if (request === requestRef.current) setLoadError(error instanceof Error ? error.message : 'メンバーの状況を読み込めませんでした')
     } finally {
       if (request === requestRef.current) setLoading(false)
     }
@@ -130,20 +133,22 @@ export function TeamDashboard({ onSelectTodo, onSelectMember, onSelectMemberMetr
   }, [holidayNames, scheduleSettings, todayKey, todos])
 
   return (
-    <div style={{ height: '100%', overflowY: 'auto', padding: '20px 24px', display: 'flex', flexDirection: 'column', gap: 22 }}>
-      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-        <h1 style={{ margin: 0, fontSize: 'var(--font-heading)', color: 'var(--slate-50)' }}>チーム状況</h1>
-        <button disabled={loading} onClick={() => void load()} style={refreshButtonStyle}>{loading ? '更新中…' : '更新'}</button>
-      </div>
+    <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
+      <ViewHeader
+        name="メンバー"
+        end={<button type="button" className="hakobi-head-button" disabled={loading} onClick={() => void load()}>{loading ? '更新中…' : '更新'}</button>}
+      >
+        {viewSwitch}
+        {hasLoaded && <span className="hakobi-head-text">件数は今の状態、作業時間は今日、報告なしは直近7日の分です</span>}
+      </ViewHeader>
+    <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '16px 24px 24px', display: 'flex', flexDirection: 'column', gap: 22 }}>
       {loadError && <div role="alert" style={{ padding: 16, border: '1px solid var(--red-500)', borderRadius: 10, color: 'var(--slate-200)' }}>
-        <p>チーム状況を読み込めませんでした。{loadError}</p>
+        <p>メンバーの状況を読み込めませんでした。{loadError}</p>
         <p style={{ marginTop: 6, fontSize: 'var(--font-control)' }}>{hasLoaded ? '前回取得した内容を表示しています。' : '件数はまだ取得できていません。'}{loadError.includes('社内LAN') ? '' : ' 社内LANへの接続を確認して、もう一度お試しください。'}</p>
         <button disabled={loading} onClick={() => void load()} style={{ ...refreshButtonStyle, marginTop: 10 }}>再試行</button>
       </div>}
-      {!hasLoaded && loading && <p role="status">チーム状況を読み込み中…</p>}
+      {!hasLoaded && loading && <p role="status">メンバーの状況を読み込み中…</p>}
       {hasLoaded && <>
-      <p style={{ color: 'var(--text-subtle)', fontSize: 'var(--font-control)', marginTop: -10 }}>タスクの件数は現在の状態、作業時間は今日、報告なしは直近7日を集計しています。</p>
-
       <section>
         <SectionHeader title="いま稼働中" accent="var(--green-400)" count={data.now.length} />
         {data.now.length === 0 ? (
@@ -199,6 +204,7 @@ export function TeamDashboard({ onSelectTodo, onSelectMember, onSelectMemberMetr
         </section>
       </div>
       </>}
+    </div>
     </div>
   )
 }

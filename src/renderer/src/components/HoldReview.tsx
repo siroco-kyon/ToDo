@@ -47,7 +47,7 @@ export function HoldReviewDate({ todo, currentUserId, onSaved }: {
       </label>
       <button type="button" onClick={() => save(shiftDateKey(toDateKey(new Date()), 1))} style={control}>明日</button>
       {date && <button type="button" aria-label="再確認日を解除" onClick={() => save(null)} style={control}>解除</button>}
-      <span style={{ color: 'var(--text-subtle)', fontSize: 'var(--font-caption)' }}>この端末で自分の「計画」に表示</span>
+      <span style={{ color: 'var(--text-subtle)', fontSize: 'var(--font-caption)' }}>この端末の「今日の予定」に出ます</span>
       {failed && <span role="alert" style={{ color: 'var(--red-400)' }}>この端末に再確認日を保存できませんでした。</span>}
     </div>
   )

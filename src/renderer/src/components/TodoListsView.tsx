@@ -17,15 +17,20 @@ import { TodoChecklist } from './TodoChecklist'
 import { TodayTodoItems } from './TodayTodo'
 import { dataInk } from '../lib/theme'
 import { confirmAction } from '../lib/confirm'
-import { mainButtonStyle, segmentButtonStyle } from '../lib/buttonStyles'
+import { mainButtonStyle } from '../lib/buttonStyles'
+import { HeaderPopover } from './HeaderPopover'
+import { LineIcon } from './LineIcon'
+import { ViewHeader } from './ViewHeader'
 
-// ToDo タブ。ToDoリスト（中の項目をチェックして使うタスク）を使う人のための画面。
+// 「今日」のタブの中の「ToDoリスト」。ToDoリスト（中の項目をチェックして使うタスク）を使う人のための画面。
 // 上に「今日やること」、下に ToDoリストごとのチェックリスト（追加・編集・並べ替えもここでできる）。
 
 type ShowToast = (message: string, type?: 'success' | 'error', action?: { label: string; run: () => void }) => void
 type Scope = 'mine' | 'all'
 
 interface Props {
+  /** タブの中の画面の切り替え（上の段のいちばん左に出す） */
+  viewSwitch?: React.ReactNode
   childrenList: SubTask[]
   /** 画面表示中のタスク（レンズ適用済み・並び順どおり） */
   todos: Todo[]
@@ -52,7 +57,7 @@ function readScope(key: string): Scope {
   }
 }
 
-export function TodoListsView({ todos, childrenList, itemsByTodo, users, currentUser, pendingIds, onToggleItem, onItemsChange, onSelectTodo, onCreateList, onCreateListWithDetails, onShowToast }: Props): React.JSX.Element {
+export function TodoListsView({ viewSwitch, todos, childrenList, itemsByTodo, users, currentUser, pendingIds, onToggleItem, onItemsChange, onSelectTodo, onCreateList, onCreateListWithDetails, onShowToast }: Props): React.JSX.Element {
   const stepStore = useSteps()
   const multiUser = users.length > 0
   const userId = multiUser ? currentUser?.id ?? null : null
@@ -136,20 +141,25 @@ export function TodoListsView({ todos, childrenList, itemsByTodo, users, current
   }
 
   return (
-    <div style={{ height: '100%', overflowY: 'auto', background: 'var(--slate-900)' }}>
-      <div style={{ padding: '18px 20px 40px', display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 1400, margin: '0 auto' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-          <div style={{ fontSize: 'var(--font-heading)', color: 'var(--slate-50)', fontWeight: 800 }}>ToDo</div>
-          <div style={{ fontSize: 'var(--font-note)', color: 'var(--slate-400)', fontWeight: 700 }}>{todayKey}</div>
-          {multiUser && (
-            <div role="group" aria-label="表示するリスト" style={groupStyle}>
-              <button onClick={() => changeScope('mine')} aria-pressed={effectiveScope === 'mine'} style={chipStyle(effectiveScope === 'mine')}>自分のリスト</button>
-              <button onClick={() => changeScope('all')} aria-pressed={effectiveScope === 'all'} style={chipStyle(effectiveScope === 'all')}>全員のリスト</button>
-            </div>
-          )}
-          <NewListForm onCreate={onCreateList} onCreateWithDetails={onCreateListWithDetails} multiUser={users.length > 0} />
-        </div>
-
+    <div style={{ height: '100%', display: 'flex', flexDirection: 'column', background: 'var(--slate-900)' }}>
+      <ViewHeader
+        name="ToDoリスト"
+        end={(
+          <HeaderPopover name="リストを作る" label={<><LineIcon name="plus" size="0.875rem" />リストを作る</>} title="名前を付けて、新しい ToDoリストを作ります" align="end" width={21}>
+            {(close) => <NewListForm onCreate={onCreateList} onCreated={close} onCreateWithDetails={() => { close(); onCreateListWithDetails() }} multiUser={multiUser} />}
+          </HeaderPopover>
+        )}
+      >
+        {viewSwitch}
+        {multiUser && (
+          <span role="group" aria-label="表示するリスト" className="hakobi-head-segment">
+            <button type="button" onClick={() => changeScope('mine')} aria-pressed={effectiveScope === 'mine'}>自分のリスト</button>
+            <button type="button" onClick={() => changeScope('all')} aria-pressed={effectiveScope === 'all'}>全員のリスト</button>
+          </span>
+        )}
+      </ViewHeader>
+      <div style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
+      <div style={{ padding: '16px 20px 40px', display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 1400, margin: '0 auto' }}>
         <TodaySteps store={stepStore} rows={todayStepRows(stepStore.byTodo, todos, todayKey)} childrenList={childrenList} onError={(message) => onShowToast(message, 'error')} />
         {showIntro && (
           <section aria-label="ToDoリストとは" style={{ ...cardStyle, display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -159,10 +169,13 @@ export function TodoListsView({ todos, childrenList, itemsByTodo, users, current
               <br />・毎日のメール確認や週1回の集計など、決まった作業は「毎日／平日／毎週〇曜／毎月〇日／毎年〇月〇日」を付けると、その日に未チェックに戻ります。
               <br />・思いついたやることは、繰り返さずに追加すると、チェックしたときに「済み」へ移ります。開始日を付けるとその日から、期限だけを付けると期限の日から、ここの「今日やること」に出ます。
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>
-              上の欄に名前（例: 毎日のルーティン・今週のやること）を入れて「作る」を押すと始められます。
+            <div style={{ maxWidth: '21rem' }}>
+              <NewListForm onCreate={onCreateList} onCreateWithDetails={onCreateListWithDetails} multiUser={multiUser} />
+            </div>
+            <div style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>
+              名前（例: 毎日のルーティン・今週のやること）を入れて「作る」を押すと始められます。
               {othersHaveLists && (
-                <button onClick={() => changeScope('all')} style={{ background: 'none', border: 'none', padding: 0, color: 'var(--blue-300)', cursor: 'pointer', fontSize: 'var(--font-caption)', fontWeight: 700 }}>
+                <button onClick={() => changeScope('all')} style={{ background: 'none', border: 'none', padding: 0, marginLeft: 12, color: 'var(--blue-300)', cursor: 'pointer', fontSize: 'var(--font-caption)', fontWeight: 700 }}>
                   ほかの人の ToDoリストを見る
                 </button>
               )}
@@ -233,12 +246,13 @@ export function TodoListsView({ todos, childrenList, itemsByTodo, users, current
           </details>
         )}
       </div>
+      </div>
     </div>
   )
 }
 
-/** 名前だけで ToDoリストを作る欄 */
-function NewListForm({ onCreate, onCreateWithDetails, multiUser }: { onCreate: (title: string, personal: boolean) => Promise<boolean>; onCreateWithDetails: () => void; multiUser: boolean }): React.JSX.Element {
+/** 名前だけで ToDoリストを作る欄（上の段の「リストを作る」の枠と、リストがまだないときの案内の中） */
+function NewListForm({ onCreate, onCreated, onCreateWithDetails, multiUser }: { onCreate: (title: string, personal: boolean) => Promise<boolean>; onCreated?: () => void; onCreateWithDetails: () => void; multiUser: boolean }): React.JSX.Element {
   const [title, setTitle] = useState('')
   const [personal, setPersonal] = useState(false)
   const [creating, setCreating] = useState(false)
@@ -249,46 +263,34 @@ function NewListForm({ onCreate, onCreateWithDetails, multiUser }: { onCreate: (
     if (await onCreate(trimmed, personal)) {
       setTitle('')
       setPersonal(false)
+      onCreated?.()
     }
     setCreating(false)
   }
   return (
-    <form
-      onSubmit={(event) => { event.preventDefault(); void submit() }}
-      style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto', flexWrap: 'wrap' }}
-    >
+    <form onSubmit={(event) => { event.preventDefault(); void submit() }} className="hakobi-filter-fields">
       <input
         value={title}
         onChange={(event) => setTitle(event.target.value)}
         placeholder="新しい ToDoリストの名前"
         aria-label="新しい ToDoリストの名前"
         disabled={creating}
-        style={{ padding: '7px 10px', background: 'var(--c-0b1220)', border: '1px solid var(--slate-700)', borderRadius: 8, color: 'var(--slate-200)', fontSize: 'var(--font-note)', width: 220, outline: 'none' }}
+        className="hakobi-filter-search"
       />
-      <label title={multiUser ? '自分と管理者に表示し、チームの報告・集計から外します' : '報告・集計から外します'}>
-        <input type="checkbox" checked={personal} disabled={creating} onChange={(event) => setPersonal(event.target.checked)} /> 自分だけ
-      </label>
-      <button type="submit" disabled={!title.trim() || creating} style={{ ...primaryButtonStyle, opacity: title.trim() && !creating ? 1 : 0.5 }}>
-        {creating ? '作成中…' : '作る'}
-      </button>
-      <button type="button" onClick={onCreateWithDetails} title="カテゴリや担当なども決めて作ります" style={{ background: 'none', border: 'none', padding: 0, color: 'var(--blue-300)', cursor: 'pointer', fontSize: 'var(--font-caption)', fontWeight: 700 }}>
-        詳しく設定して作る
-      </button>
+      <span style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 'var(--font-note)' }}>
+        <button type="submit" disabled={!title.trim() || creating} style={{ ...primaryButtonStyle, opacity: title.trim() && !creating ? 1 : 0.5 }}>
+          {creating ? '作成中…' : '作る'}
+        </button>
+        <label title={multiUser ? '自分と管理者に表示し、チームの報告・集計から外します' : '報告・集計から外します'} style={{ cursor: 'pointer' }}>
+          <input type="checkbox" checked={personal} disabled={creating} onChange={(event) => setPersonal(event.target.checked)} /> 自分だけ
+        </label>
+        <button type="button" onClick={onCreateWithDetails} title="カテゴリや担当なども決めて作ります" style={{ marginLeft: 'auto', background: 'none', border: 'none', padding: 0, color: 'var(--blue-300)', cursor: 'pointer', fontSize: 'var(--font-caption)', fontWeight: 700 }}>
+          詳しく設定して作る
+        </button>
+      </span>
     </form>
   )
 }
-
-const groupStyle: React.CSSProperties = {
-  display: 'flex',
-  alignItems: 'center',
-  gap: 3,
-  padding: 3,
-  background: 'var(--gray-900)',
-  border: '1px solid var(--gray-800)',
-  borderRadius: 10
-}
-
-const chipStyle = segmentButtonStyle
 
 const primaryButtonStyle = mainButtonStyle()
 

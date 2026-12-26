@@ -82,7 +82,7 @@ export const REPORT_REMINDER_LOOKBACK_DAYS = 7
 
 /**
  * 報告がまだの担当タスク。直近7日に、担当（主・副）の進捗ログもメモの更新もない、進行中・開始日を過ぎた未着手のタスク
- * （保留中・完了・ToDoリスト・まだ始まらないタスク・今日から始めるタスクは除く）。報告のリマインドとチームタブの「報告なし」で使う。
+ * （保留中・完了・ToDoリスト・まだ始まらないタスク・今日から始めるタスクは除く）。報告のリマインドと「メンバー」の「報告なし」で使う。
  * 報告タブの「報告なし」（ReportView.tsx の buildRow）と同じ条件にする（報告タブは期間を選べる点だけが違う）
  */
 export function listUnreportedTodos(userId: string, now = new Date(), includePrivate = true): Array<{ id: string; title: string }> {
