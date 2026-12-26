@@ -84,6 +84,22 @@ try {
   console.log('PASS R2: expired task with subtasks, logs, plan and progress is deleted without FK failure')
 
   reset()
+  const dated = api.createTodo({ title: 'Dated', start_date: '2026-12-26', due_date: '2027-01-08' })
+  const datedSub = api.createSubTask(dated.id, { title: 'Dated child', due_date: '2027-01-08' })
+  for (const invalid of ['202701-08-26', '0026-12-30', '2027-02-30', '2100-01-01', '2027-01-081', '2027-01-08x']) {
+    for (const write of [
+      () => api.createTodo({ title: 'Invalid', due_date: invalid }),
+      () => api.updateTodo(dated.id, { start_date: invalid }),
+      () => api.createSubTask(dated.id, { title: 'Invalid', start_date: invalid }),
+      () => api.updateSubTask(datedSub.id, { due_date: invalid })
+    ]) assert.throws(write, /日付が正しくありません/)
+  }
+  assert.deepEqual(api.getAllTodos().map((todo) => [todo.title, todo.start_date, todo.due_date]), [['Dated', '2026-12-26', '2027-01-08']])
+  assert.deepEqual(api.getSubTasksByTodo(dated.id).map((item) => [item.title, item.due_date]), [['Dated child', '2027-01-08']])
+  assert.equal(api.updateTodo(dated.id, { start_date: null }).start_date, null, 'clearing a date must stay possible')
+  console.log('PASS dates: an unreadable date is refused instead of silently clearing the stored one')
+
+  reset()
   const first = archived('First cleanup candidate', true)
   const blocked = archived('Second cleanup candidate', true)
   api.getDb().exec("CREATE TRIGGER reject_cleanup BEFORE DELETE ON Todos WHEN OLD.id = '" + blocked.id + "' BEGIN SELECT RAISE(ABORT, 'injected cleanup failure'); END")

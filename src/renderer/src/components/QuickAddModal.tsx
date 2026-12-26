@@ -5,6 +5,7 @@ import { taskEditorStorageKey, readTodoTemplates } from '../lib/taskEditorStorag
 import { canAppend, listTarget, mailDescription, makeMailDraft, pinnedListKey, splitTitles, validMailLink, type MailDraft } from '../lib/quickAdd'
 import { confirmAction } from '../lib/confirm'
 import { AssigneePicker } from './AssigneePicker'
+import { DateInput } from './DateInput'
 import { formatShortDate, toDateKey } from '../lib/dueDate'
 import { TODO_RECURRENCE_OPTIONS, todoRecurrenceLabel } from '../lib/recurrence'
 
@@ -513,7 +514,7 @@ export function QuickAddModal({
                 // Enter で追加、Shift+Enter で改行。日本語変換の確定の Enter では追加しない
                 if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
                   event.preventDefault()
-                  if (!event.repeat) void submit()
+                  if (!event.repeat) event.currentTarget.form?.requestSubmit()
                 }
               }}
               placeholder={mail ? 'メールや選択文をここに貼り付け' : appending ? '例: 型番を聞く' : '例: 見積書を作る'}
@@ -594,11 +595,11 @@ export function QuickAddModal({
               </>}
               <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
                 <label style={labelStyle}>開始日（任意）
-                  <input type="date" value={captureStart} onChange={(event) => setCaptureStart(event.target.value)} style={selectStyle} />
+                  <DateInput draft value={captureStart} onDateChange={setCaptureStart} style={selectStyle} />
                 </label>
                 <button type="button" style={{ ...presetButtonStyle(Boolean(captureStart)), alignSelf: 'end' }} onClick={() => setCaptureStart(captureStart ? '' : toDateKey(new Date()))}>{captureStart ? '日付なし' : '今日から'}</button>
                 {!appending && <label style={labelStyle}>期限（任意）
-                  <input type="date" value={mailDue} onChange={(event) => setMailDue(event.target.value)} style={selectStyle} />
+                  <DateInput draft value={mailDue} onDateChange={setMailDue} style={selectStyle} />
                 </label>}
               </div>
               {appending && !captureStart && <span style={{ color: 'var(--text-subtle)', fontSize: 'var(--font-control)' }}>日付なしでリストに保存します。「今日やること」には表示されません。</span>}
@@ -627,11 +628,11 @@ export function QuickAddModal({
                 </button>
               ))}
               <button type="button" aria-pressed={dueDate === ''} onClick={() => setDueDate('')} style={presetButtonStyle(dueDate === '')}>なし</button>
-              <input
-                type="date"
+              <DateInput
+                draft
                 aria-label="期限"
                 value={dueDate}
-                onChange={(event) => setDueDate(event.target.value)}
+                onDateChange={setDueDate}
                 style={{ ...selectStyle, width: 'auto', flex: '1 1 140px', padding: '6px 10px', fontSize: 'var(--font-note)' }}
               />
             </div>
@@ -662,11 +663,11 @@ export function QuickAddModal({
           <div>
             <label htmlFor="quick-add-start" style={labelStyle}>開始日</label>
             <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-              <input
+              <DateInput
+                draft
                 id="quick-add-start"
-                type="date"
                 value={startDate}
-                onChange={(event) => setStartDate(event.target.value)}
+                onDateChange={setStartDate}
                 style={{ ...selectStyle, flex: 1 }}
               />
               {startDate && (

@@ -1,5 +1,6 @@
 import React from 'react'
 import { duePresets } from '../lib/todoList'
+import { DateInput } from './DateInput'
 
 // 「今日・明日・今週中」をボタン一つで入れられる日付の入力（ToDoリストの項目とサブタスクで共通）
 
@@ -20,7 +21,7 @@ export function DuePicker({ value, onChange, label }: { value: string; onChange:
           {preset.label}
         </button>
       ))}
-      <input type="date" value={value} onChange={(event) => onChange(event.target.value)} aria-label={label} style={dateInputStyle} />
+      <DateInput draft value={value} onDateChange={onChange} aria-label={label} style={dateInputStyle} />
     </span>
   )
 }
@@ -42,7 +43,7 @@ export function StartPicker({ value, onChange, label }: { value: string; onChang
           {preset.label}
         </button>
       ))}
-      <input type="date" value={value} onChange={(event) => onChange(event.target.value)} aria-label={label} style={dateInputStyle} />
+      <DateInput draft value={value} onDateChange={onChange} aria-label={label} style={dateInputStyle} />
     </span>
   )
 }

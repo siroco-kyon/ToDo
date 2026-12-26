@@ -1,6 +1,7 @@
 import React, { useEffect, useReducer, useState } from 'react'
 import type { Todo } from '../types'
 import { shiftDateKey, toDateKey } from '../lib/dueDate'
+import { DateInput } from './DateInput'
 import { canReviewHold, HOLD_REVIEW_PREFIX, holdReviewDate, setHoldReviewDate, type ReviewUserId } from '../lib/holdReview'
 
 /** ガントの別ウィンドウと、同じ画面の詳細のどちらからでも変更できる。 */
@@ -43,7 +44,7 @@ export function HoldReviewDate({ todo, currentUserId, onSaved }: {
     <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6, fontSize: 'var(--font-control)', color: 'var(--slate-200)' }}>
       <label style={{ display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
         再確認日
-        <input type="date" value={date ?? ''} onChange={(event) => save(event.target.value || null)} style={{ ...control, maxWidth: '100%', minWidth: 0 }} />
+        <DateInput clearable value={date ?? ''} onDateChange={(next) => save(next || null)} style={{ ...control, maxWidth: '100%', minWidth: 0 }} />
       </label>
       <button type="button" onClick={() => save(shiftDateKey(toDateKey(new Date()), 1))} style={control}>明日</button>
       {date && <button type="button" aria-label="再確認日を解除" onClick={() => save(null)} style={control}>解除</button>}

@@ -17,6 +17,9 @@
  */
 /* ネイティブの日付選択アイコンも、両方のテーマで読める色にする。 */
 input[type="date"], input[type="time"], input[type="datetime-local"] { color-scheme: var(--native-scheme); }
+/* 打ちかけのまま離れた日付（年だけ入れたなど）。直す場所が分かるように、枠を赤くする */
+input[type="date"]:user-invalid { border-color: var(--red-500) !important; }
+input[type="date"]:user-invalid:focus-visible { outline-color: var(--red-500) !important; }
 
 /* ガント列幅の操作範囲は広く保ち、見出しに重ならない細い線だけを描く。 */
 .hakobi-column-resize {

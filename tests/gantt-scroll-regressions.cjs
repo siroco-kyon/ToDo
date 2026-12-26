@@ -372,6 +372,12 @@ async function main() {
       }
       assert.deepEqual(tabbed,['期間の開始日','期間の開始日','期間の終了日'],'Tab inside the panel must step through the date fields')
       assert.equal(await js('!!document.querySelector(".hakobi-head-popover:popover-open")'),true)
+      // キーで打つあいだの日付（1日の「1」など）では期間を動かさず、手が止まってから反映する
+      const beforeTyping = await savedRange()
+      await js('window.rangeInput("開始日").focus()')
+      for (const key of '2026/9/12') for (const type of ['keyDown','keyUp']) await debuggerClient.sendCommand('Input.dispatchKeyEvent',{type,key,windowsVirtualKeyCode:key==='/'?191:key.charCodeAt(0),...(type==='keyDown'?{text:key}:{})})
+      assert.deepEqual([(await rangeFields())[0],await savedRange()],['2026-09-12',beforeTyping],'A date being typed must not move the range')
+      await until('JSON.parse(localStorage.getItem("gantt-view-settings")).manualStart==="2026-09-12"','The typed date was not applied after a pause')
       debuggerClient.detach()
       await js('window.closePanel()');await settle()
       // 変換のEnterは送らず、応答待ちに続けて書いた名前は同じ日程で1件ずつ送る。

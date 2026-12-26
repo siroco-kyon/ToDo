@@ -79,6 +79,7 @@ src/renderer/src/components/TaskSidePanel.tsx どの画面でも右側にタス�
 src/renderer/src/components/ViewHeader.tsx    本文の上の1段（絞り込み・期間・表示設定などの並び）。段から開く小さな枠は HeaderPopover.tsx
 src/renderer/src/components/TaskFilterBar.tsx 担当・カテゴリ・検索の絞り込み（タスク一覧・ガント・カンバンで共通。概要は担当だけ。担当の選択は AssigneeFilterPicker.tsx）
 src/renderer/src/lib/taskOpener.ts            開いているタスクの目印・フォーカスの戻し先・押した行の位置（data-open-task を付けたボタンやカードが対象）
+src/renderer/src/components/DateInput.tsx     日付の欄と期間の欄（打ちかけの扱い。打った文字の読み方は lib/typedDate.ts、保存する側の検査は server/src/shared/date-key.ts）
 src/renderer/src/hooks/useAutosaveText.ts     詳細の説明・メモの自動保存（離れる前に保存を終える。文の持ち方は useTextDraft.ts、保存前の入力の知らせは useDraftGuard.ts）
 src/renderer/src/components/PlanView.tsx      計画（その日の一覧と時間割）
 src/renderer/src/components/PlanAgenda.tsx    計画の左の一覧（並びの決まりは lib/planAgenda.ts、「空き」の計算は lib/workHours.ts）

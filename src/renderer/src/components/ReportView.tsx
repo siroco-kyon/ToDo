@@ -59,6 +59,8 @@ import type {
 import { dataInk } from '../lib/theme'
 import { confirmAction } from '../lib/confirm'
 import { useTextDraft } from '../hooks/useTextDraft'
+import { useEditorFocus } from '../hooks/useEditorFocus'
+import { DateInput, stopAtUnfinishedDate } from './DateInput'
 import { mainButtonStyle } from '../lib/buttonStyles'
 import { latestOwnNote } from '../lib/batchReport'
 import { clearReportReturn, findReportRow, readReportReturn, type ReportReturn } from '../lib/reportReturn'
@@ -2174,8 +2176,10 @@ function InteractiveNote({ note, actions, showTask = false }: { note: ProgressNo
 /** サブタスク1行。完了チェック・開始日・期限・進捗率（ドラッグ）をその場で変えられる */
 function SubTaskRow({ subTask, summary, actions }: { subTask: SubTask; summary: SubTaskChangeSummary | undefined; actions: ReportCardActions }): React.JSX.Element {
   const [editingStart, setEditingStart] = useState(false)
+  const start = useEditorFocus(editingStart)
   const [startDraft, setStartDraft] = useState('')
   const [editingDue, setEditingDue] = useState(false)
+  const due = useEditorFocus(editingDue)
   const [dueDraft, setDueDraft] = useState('')
   const [saving, setSaving] = useState(false)
   const done = subTask.done === 1
@@ -2205,7 +2209,7 @@ function SubTaskRow({ subTask, summary, actions }: { subTask: SubTask; summary: 
   }
 
   const saveStart = async (): Promise<void> => {
-    if (saving) return
+    if (saving || stopAtUnfinishedDate(start.inputRef.current)) return
     const next = startDraft || null
     if (next && subTask.due_date && next > subTask.due_date.slice(0, 10)) {
       actions.onShowToast('サブタスクの開始日は期限以前にしてください', 'error')
@@ -2219,7 +2223,7 @@ function SubTaskRow({ subTask, summary, actions }: { subTask: SubTask; summary: 
   }
 
   const saveDue = async (): Promise<void> => {
-    if (saving) return
+    if (saving || stopAtUnfinishedDate(due.inputRef.current)) return
     const next = dueDraft || null
     if (next && subTask.start_date && subTask.start_date.slice(0, 10) > next) {
       actions.onShowToast('サブタスクの開始日は期限以前にしてください', 'error')
@@ -2257,17 +2261,16 @@ function SubTaskRow({ subTask, summary, actions }: { subTask: SubTask; summary: 
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, paddingLeft: 20, minHeight: 22, flexWrap: 'wrap' }}>
         {editingStart ? (
           <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
-            <input
-              type="date"
+            <DateInput
+              draft
+              ref={start.inputRef}
               value={startDraft}
-              onChange={(event) => setStartDraft(event.target.value)}
+              onDateChange={setStartDraft}
               onKeyDown={(event) => {
                 if (event.key === 'Enter') void saveStart()
                 if (event.key === 'Escape') setEditingStart(false)
               }}
               aria-label={`${subTask.title}の開始日`}
-              autoFocus
-              disabled={saving}
               style={{ ...inputStyle, padding: '2px 6px', fontSize: 'var(--font-caption)' }}
             />
             <button onClick={() => void saveStart()} disabled={saving} style={{ ...inlineActionStyle, color: 'var(--blue-300)' }}>保存</button>
@@ -2275,6 +2278,7 @@ function SubTaskRow({ subTask, summary, actions }: { subTask: SubTask; summary: 
           </div>
         ) : (
           <button
+            ref={start.buttonRef}
             onClick={openStartEditor}
             disabled={saving}
             title="開始日を変更"
@@ -2285,16 +2289,16 @@ function SubTaskRow({ subTask, summary, actions }: { subTask: SubTask; summary: 
         )}
         {editingDue ? (
           <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
-            <input
-              type="date"
+            <DateInput
+              draft
+              ref={due.inputRef}
               value={dueDraft}
-              onChange={(event) => setDueDraft(event.target.value)}
+              onDateChange={setDueDraft}
               onKeyDown={(event) => {
                 if (event.key === 'Enter') void saveDue()
                 if (event.key === 'Escape') setEditingDue(false)
               }}
               aria-label={`${subTask.title}の期限`}
-              autoFocus
               style={{ ...inputStyle, padding: '2px 6px', fontSize: 'var(--font-caption)' }}
             />
             <button onClick={() => void saveDue()} disabled={saving} style={{ ...inlineActionStyle, color: 'var(--blue-300)' }}>保存</button>
@@ -2302,6 +2306,7 @@ function SubTaskRow({ subTask, summary, actions }: { subTask: SubTask; summary: 
           </div>
         ) : (
           <button
+            ref={due.buttonRef}
             onClick={openDueEditor}
             disabled={saving}
             title="期限を変更"
@@ -2345,7 +2350,8 @@ function AddSubTaskForm({ todo, actions }: { todo: Todo; actions: ReportCardActi
     setOpen(true)
   }
 
-  const submit = async (): Promise<void> => {
+  const submit = async (event: React.FormEvent): Promise<void> => {
+    event.preventDefault()
     if (!canSave) return
     if (startDate && dueDate && startDate > dueDate) {
       actions.onShowToast('サブタスクの開始日は期限以前にしてください', 'error')
@@ -2375,18 +2381,14 @@ function AddSubTaskForm({ todo, actions }: { todo: Todo; actions: ReportCardActi
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, background: 'var(--gray-900)', border: '1px solid var(--slate-700)', borderRadius: 8, padding: 8 }}>
+    <form
+      onSubmit={(event) => void submit(event)}
+      onKeyDown={(event) => { if (event.key === 'Escape' && !event.nativeEvent.isComposing) setOpen(false) }}
+      style={{ display: 'flex', flexDirection: 'column', gap: 6, background: 'var(--gray-900)', border: '1px solid var(--slate-700)', borderRadius: 8, padding: 8 }}
+    >
       <input
         value={title}
         onChange={(event) => setTitle(event.target.value)}
-        onKeyDown={(event) => {
-          // 日本語入力の確定の Enter では追加しない
-          if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-            event.preventDefault()
-            void submit()
-          }
-          if (event.key === 'Escape') setOpen(false)
-        }}
         placeholder="サブタスク名（Enterで追加）"
         aria-label="追加するサブタスク名"
         autoFocus
@@ -2401,18 +2403,18 @@ function AddSubTaskForm({ todo, actions }: { todo: Todo; actions: ReportCardActi
         )}
         <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>
           開始日
-          <input type="date" value={startDate} onChange={(event) => setStartDate(event.target.value)} aria-label="追加するサブタスクの開始日" style={inputStyle} />
+          <DateInput draft value={startDate} onDateChange={setStartDate} aria-label="追加するサブタスクの開始日" style={inputStyle} />
         </label>
         <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>
           期限
-          <input type="date" value={dueDate} onChange={(event) => setDueDate(event.target.value)} aria-label="追加するサブタスクの期限" style={inputStyle} />
+          <DateInput draft value={dueDate} onDateChange={setDueDate} aria-label="追加するサブタスクの期限" style={inputStyle} />
         </label>
         <div style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
-          <button onClick={() => setOpen(false)} style={secondaryButtonStyle}>閉じる</button>
-          <button onClick={() => void submit()} disabled={!canSave} style={primaryButtonStyle(canSave)}>{saving ? '追加中…' : '追加'}</button>
+          <button type="button" onClick={() => setOpen(false)} style={secondaryButtonStyle}>閉じる</button>
+          <button type="submit" disabled={!canSave} style={primaryButtonStyle(canSave)}>{saving ? '追加中…' : '追加'}</button>
         </div>
       </div>
-    </div>
+    </form>
   )
 }
 
@@ -2573,19 +2575,9 @@ function ReportTaskCard({
   const [editingSchedule, setEditingSchedule] = useState(false)
   const [startDraft, setStartDraft] = useState('')
   const [dueDraft, setDueDraft] = useState('')
-  // 保存できない日付は欄の下に出し、開始日の欄へフォーカスを移す。閉じたら「変更」へフォーカスを戻す
+  // 保存できない日付は欄の下に出し、開始日の欄へフォーカスを移す
   const [scheduleError, setScheduleError] = useState('')
-  const scheduleStartInputRef = useRef<HTMLInputElement>(null)
-  const scheduleButtonRef = useRef<HTMLButtonElement>(null)
-  const wasEditingScheduleRef = useRef(false)
-  useEffect(() => {
-    if (wasEditingScheduleRef.current && !editingSchedule) {
-      const active = document.activeElement
-      if (!active || active === document.body || active.hasAttribute('data-focus-region')) scheduleButtonRef.current?.focus({ preventScroll: true })
-    }
-    wasEditingScheduleRef.current = editingSchedule
-    if (!editingSchedule) setScheduleError('')
-  }, [editingSchedule])
+  const { inputRef: scheduleStartInputRef, buttonRef: scheduleButtonRef } = useEditorFocus(editingSchedule)
   const [editingMemo, setEditingMemo] = useState(false)
   const { draft: memoDraft, base: memoBase, setDraft: setMemoDraft, load: loadMemoDraft, sync: syncMemoDraft } = useTextDraft()
   // 欄を開いただけで書いていないうちは、タスクの詳細などで書き換わったメモに入れ替える
@@ -2624,10 +2616,13 @@ function ReportTaskCard({
   const openScheduleEditor = (): void => {
     setStartDraft(todo.start_date?.slice(0, 10) ?? '')
     setDueDraft(todo.due_date?.slice(0, 10) ?? '')
+    setScheduleError('')
     setEditingSchedule(true)
   }
 
-  const saveSchedule = async (): Promise<void> => {
+  const saveSchedule = async (event: React.FormEvent): Promise<void> => {
+    event.preventDefault()
+    if (saving) return
     if (startDraft && dueDraft && startDraft > dueDraft) {
       setScheduleError('開始日は期限以前にしてください')
       scheduleStartInputRef.current?.focus()
@@ -2731,25 +2726,29 @@ function ReportTaskCard({
         )}
 
         {editingSchedule ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, background: 'var(--gray-900)', border: '1px solid var(--slate-700)', borderRadius: 8, padding: 8 }}>
+          <form
+            onSubmit={(event) => void saveSchedule(event)}
+            onKeyDown={(event) => { if (event.key === 'Escape') setEditingSchedule(false) }}
+            style={{ display: 'flex', flexDirection: 'column', gap: 6, background: 'var(--gray-900)', border: '1px solid var(--slate-700)', borderRadius: 8, padding: 8 }}
+          >
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: 'var(--font-control)', color: 'var(--slate-400)' }}>
               <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                 開始
-                <input ref={scheduleStartInputRef} type="date" value={startDraft} onChange={(event) => { setStartDraft(event.target.value); setScheduleError('') }} aria-label="開始日" aria-invalid={scheduleError ? true : undefined} aria-describedby={scheduleError ? `schedule-error-${todo.id}` : undefined} style={inputStyle} />
+                <DateInput draft ref={scheduleStartInputRef} value={startDraft} onDateChange={(value) => { setStartDraft(value); setScheduleError('') }} aria-label="開始日" aria-invalid={scheduleError ? true : undefined} aria-describedby={scheduleError ? `schedule-error-${todo.id}` : undefined} style={inputStyle} />
               </label>
               <span style={{ color: 'var(--text-subtle)' }}>→</span>
               <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                 期限
-                <input type="date" value={dueDraft} onChange={(event) => { setDueDraft(event.target.value); setScheduleError('') }} aria-label="期限" aria-invalid={scheduleError ? true : undefined} aria-describedby={scheduleError ? `schedule-error-${todo.id}` : undefined} style={inputStyle} />
+                <DateInput draft value={dueDraft} onDateChange={(value) => { setDueDraft(value); setScheduleError('') }} aria-label="期限" aria-invalid={scheduleError ? true : undefined} aria-describedby={scheduleError ? `schedule-error-${todo.id}` : undefined} style={inputStyle} />
               </label>
             </div>
             {scheduleError && <div id={`schedule-error-${todo.id}`} role="alert" style={{ fontSize: 'var(--font-control)', color: 'var(--red-300)', fontWeight: 600 }}>{scheduleError}</div>}
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               <span style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', flex: 1 }}>依存関係のある後続タスクも再計算されます</span>
-              <button onClick={() => setEditingSchedule(false)} style={secondaryButtonStyle}>キャンセル</button>
-              <button onClick={() => void saveSchedule()} disabled={saving} style={primaryButtonStyle(!saving)}>{saving ? '保存中…' : '保存'}</button>
+              <button type="button" onClick={() => setEditingSchedule(false)} style={secondaryButtonStyle}>キャンセル</button>
+              <button type="submit" disabled={saving} style={primaryButtonStyle(!saving)}>{saving ? '保存中…' : '保存'}</button>
             </div>
-          </div>
+          </form>
         ) : todo.list_mode && !todo.due_date ? (
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', fontSize: 'var(--font-control)' }}>
             <span style={{ color: 'var(--slate-400)' }}>開始 {formatShortDate(todo.start_date)}</span>

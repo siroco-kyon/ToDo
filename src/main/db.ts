@@ -11,6 +11,7 @@ import fs from 'fs'
 import path from 'path'
 import HolidayJp from '@holiday-jp/holiday_jp'
 import { getDataDir } from './config'
+import { assertDateInputs, normalizeDateKey } from '../../server/src/shared/date-key'
 import { assertExpectedValues, assertListDestination } from '../../server/src/shared/todo-update-guard'
 import { saveSchedule } from '../../server/src/shared/save-schedule'
 import { CHANGES_BY_RANGE_SQL, migrateChangeHistory } from '../../server/src/shared/change-history'
@@ -491,28 +492,6 @@ function clampProgress(value: number | null | undefined): number {
   return Math.max(0, Math.min(100, Math.round(value)))
 }
 
-function normalizeDateKey(value: string | null | undefined): string | null {
-  if (!value) return null
-  const trimmed = value.trim().slice(0, 10)
-  const match = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/)
-  if (!match) return null
-
-  const year = Number(match[1])
-  const month = Number(match[2])
-  const day = Number(match[3])
-  const parsed = new Date(year, month - 1, day)
-
-  if (
-    parsed.getFullYear() !== year
-    || parsed.getMonth() !== month - 1
-    || parsed.getDate() !== day
-  ) {
-    return null
-  }
-
-  return trimmed
-}
-
 function normalizeTimeKey(value: string | null | undefined): string | null {
   if (!value) return null
   const match = value.trim().match(/^(\d{1,2}):(\d{2})$/)
@@ -762,6 +741,7 @@ function dependencyCreatesCycle(predecessorTodoId: string, successorTodoId: stri
 }
 
 export function createTodo(data: CreateTodoInput): Todo {
+  assertDateInputs(data)
   const id = crypto.randomUUID()
   const now = new Date().toISOString()
   const status = data.status ?? 'not_started'
@@ -908,6 +888,7 @@ function spawnNextRecurrence(source: Todo): void {
 }
 
 export function updateTodo(id: string, data: UpdateTodoInput, subTaskOperationId?: string): Todo {
+  assertDateInputs(data)
   const now = new Date().toISOString()
   db.transaction(() => {
     const before = getTodoById(id)
@@ -1373,6 +1354,7 @@ export function reorderSubTasks(todoId: string, orderedIds: string[]): void {
 }
 
 export function createSubTask(todoId: string, data: CreateSubTaskInput): SubTask {
+  assertDateInputs(data)
   return db.transaction(() => {
     if (data.expected_list_personal !== undefined) assertListDestination(getTodoById(todoId), data.expected_list_personal)
     const id = crypto.randomUUID()
@@ -1394,6 +1376,7 @@ export function createSubTask(todoId: string, data: CreateSubTaskInput): SubTask
 }
 
 export function updateSubTask(id: string, data: UpdateSubTaskInput): SubTask {
+  assertDateInputs(data)
   return db.transaction(() => {
     // 前の周期のチェックが残ったまま操作しないよう、先に戻しておく
     resetRecurringSubTasks()

@@ -3,6 +3,7 @@ import { mainButtonStyle, plainButtonStyle, segmentButtonStyle } from '../lib/bu
 import { formatShortDate, shiftDateKey, toDateKey } from '../lib/dueDate'
 import { formatClock, type MinutesPerson } from '../lib/meetingMinutes'
 import type { MeetingNoteView } from '../lib/meetingNotes'
+import { DateInput } from './DateInput'
 import { MeetingTaskRow, meetingDetailStyle, meetingRowStyle } from './MeetingTaskRow'
 
 const headingStyle: React.CSSProperties = { margin: 0, fontSize: 'var(--font-control)', fontWeight: 700, color: 'var(--slate-100)' }
@@ -40,7 +41,8 @@ export function MeetingDecisions({ hint, draft, onDraftChange, tasks, onCreate, 
   const ready = draft.title.trim() !== '' && !creating
   const draftRef = useRef(draft)
   draftRef.current = draft
-  const create = async (): Promise<void> => {
+  const create = async (event: React.FormEvent): Promise<void> => {
+    event.preventDefault()
     if (!ready) return
     setCreating(true)
     const created = await onCreate(draft.title.trim(), draft.due)
@@ -52,16 +54,16 @@ export function MeetingDecisions({ hint, draft, onDraftChange, tasks, onCreate, 
   return (
     <section style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
       <h2 style={headingStyle}>決まったことをタスクにする</h2>
+      <form onSubmit={(event) => void create(event)} style={{ display: 'contents' }}>
       <div style={{ display: 'flex', gap: 6 }}>
         <input
           value={draft.title}
           onChange={(event) => onDraftChange({ ...draft, title: event.target.value })}
-          onKeyDown={(event) => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); void create() } }}
           aria-label="決まったこと（タスク名）"
           placeholder="例: 見積書を再提出する"
           style={{ ...fieldStyle, flex: 1, minWidth: 0 }}
         />
-        <button type="button" onClick={() => void create()} disabled={!ready} style={mainButtonStyle(ready)}>{creating ? '追加中…' : '追加'}</button>
+        <button type="submit" disabled={!ready} style={mainButtonStyle(ready)}>{creating ? '追加中…' : '追加'}</button>
       </div>
       <div role="group" aria-label="期限" style={{ display: 'flex', gap: 2, flexWrap: 'wrap', alignItems: 'center' }}>
         <span style={{ ...meetingDetailStyle, marginRight: 4 }}>期限</span>
@@ -70,8 +72,9 @@ export function MeetingDecisions({ hint, draft, onDraftChange, tasks, onCreate, 
             {choice.label}
           </button>
         ))}
-        <input type="date" aria-label="期限の日付" value={draft.due ?? ''} onChange={(event) => onDraftChange({ ...draft, due: event.target.value || null })} style={{ ...fieldStyle, padding: '3px 6px', fontSize: 'var(--font-note)' }} />
+        <DateInput draft aria-label="期限の日付" value={draft.due ?? ''} onDateChange={(due) => onDraftChange({ ...draft, due: due || null })} style={{ ...fieldStyle, padding: '3px 6px', fontSize: 'var(--font-note)' }} />
       </div>
+      </form>
       <div style={meetingDetailStyle}>{hint}・開始日は今日</div>
       {tasks.length > 0 && (
         <ul aria-label="この定例で決まったこと" style={{ margin: 0, padding: 0 }}>
