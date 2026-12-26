@@ -226,6 +226,44 @@ async function runElectron() {
 
     // A progress log's menu must remain clickable at the bottom of task detail.
     await currentTask(tasks.b.id, tasks.b.title)
+    // 下端にある依存先を検索してキーボードで選べる。確定ボタンは押さず、日程を動かさない。
+    await untilDOM(() => !!document.querySelector('button[aria-label="依存させるタスク"]'), 'Dependency selector missing')
+    await runDOM(() => document.querySelector('button[aria-label="依存させるタスク"]').scrollIntoView({ block: 'end' }))
+    await delay(80)
+    await runDOM(() => document.querySelector('button[aria-label="依存させるタスク"]').click())
+    await untilDOM(() => document.activeElement?.getAttribute('aria-label') === '依存させるタスクを検索', 'Dependency search not focused')
+    await runDOM(() => {
+      const field = document.activeElement
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, '詳細テストＡ')
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await untilDOM(() => {
+      const options = document.querySelectorAll('.dependency-options [role=option]')
+      if (options.length !== 1 || !options[0].textContent.includes(window.tasks.a.title)) return false
+      const rect = options[0].getBoundingClientRect()
+      return rect.top >= 0 && rect.bottom <= window.innerHeight && options[0].contains(document.elementFromPoint(rect.left + 12, rect.top + 12))
+    }, 'Search result is outside the viewport or hidden')
+    await runDOM(() => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
+    await untilDOM(() => document.querySelector('button[aria-label="依存させるタスク"]').textContent.includes(window.tasks.a.title), 'Could not choose dependency')
+    // Electron の prompt は使えない。アプリの入力欄で保存し、同名の再送信は上書き前に止まる。
+    const openTemplateDialog = async () => {
+      await runDOM(() => document.querySelector('button[aria-label="その他の操作"]').click())
+      await untilDOM(() => Array.from(document.querySelectorAll('[role=menuitem]')).some(el => el.textContent === 'テンプレートとして保存'), 'Save template menu missing')
+      await clickProgressMenuItem('テンプレートとして保存')
+      await untilDOM(() => document.activeElement?.getAttribute('aria-label') === 'テンプレート名', 'Template name not focused')
+      assert.equal(await runDOM(() => document.activeElement.value), tasks.b.title)
+      await runDOM(() => document.activeElement.form.requestSubmit())
+    }
+    await openTemplateDialog()
+    await untilDOM(() => !document.querySelector('input[aria-label="テンプレート名"]'), 'Template not saved')
+    const getTemplates = () => runDOM(async () => JSON.parse(localStorage.getItem('todo-templates:' + (await window.api.authGetCurrentUser()).id)))
+    const storedTemplates = await getTemplates()
+    assert.equal(storedTemplates[0].name, tasks.b.title)
+    assert.equal(storedTemplates[0].subTasks[0].title, tasks.cb.title)
+    await openTemplateDialog()
+    await untilDOM(() => document.querySelector('dialog[open]')?.innerText.includes('上書きする'), 'Duplicate name was not detected')
+    await runDOM(() => document.querySelector('dialog[open] header button').click())
+    assert.deepEqual(await getTemplates(), storedTemplates)
     await js('(async()=>{window.deletionNote=await window.api.progressNoteCreate(window.tasks.b.id,"削除確認用の進捗ログ");await window.api.progressNoteCommentCreate(window.deletionNote.id,"一緒に削除する返信",null);await window.api.progressNoteReactionToggle(window.deletionNote.id,"👍");})()')
     await until('Array.from(document.querySelectorAll("article")).some(e=>e.textContent.includes("削除確認用の進捗ログ")&&e.textContent.includes("一緒に削除する返信"))', 'Progress deletion fixture did not render')
     async function openProgressMenu() {

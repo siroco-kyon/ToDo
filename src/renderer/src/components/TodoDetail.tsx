@@ -15,7 +15,7 @@ import { diffDaysFromToday, formatShortDate, getDueDateColor, toDateKey } from '
 import { announceProgressDraftChanges, subscribeProgressDraftChanges } from '../lib/legacyProgressDrafts'
 import { restAfterSent } from '../lib/draftText'
 import { isProgressDraftSending, lockProgressDrafts } from '../lib/progressDraftLock'
-import { readTodoTemplates, taskEditorStorageKey } from '../lib/taskEditorStorage'
+import { SaveTemplateDialog } from './SaveTemplateDialog'
 import { buildEditPatch } from '../lib/editChanges'
 import { ProgressSlider } from './ProgressSlider'
 import { NoteMenu, ProgressNoteThread } from './ProgressNoteThread'
@@ -35,7 +35,8 @@ import { taskLinkFor } from '../lib/urlState'
 import { dataInk, textOnFill } from '../lib/theme'
 import { changeFieldLabel } from '../lib/changeFields'
 import { FOCUS_TASK_DETAIL_EVENT, consumeTaskDetailFocus } from '../lib/appEvents'
-import { taskOptionLabel } from '../lib/taskLabel'
+import { dependencyCandidates } from '../lib/dependencyCandidates'
+import { DependencyPicker } from './DependencyPicker'
 import { TODO_RECURRENCE_OPTIONS, nextRecurrenceDue, recurrenceDoneMessage, recurrenceKindLabel, recurrenceReopenMessage, todoRecurrenceLabel } from '../lib/recurrence'
 import { notifyReopenedRecurrence } from '../lib/recurrenceUndo'
 import { confirmAction } from '../lib/confirm'
@@ -250,6 +251,7 @@ export function TodoDetail({
   const [noteSaving, setNoteSaving] = useState(false)
   const noteComposer = useComposerFocus()
   const [editing, setEditing] = useState(false)
+  const [templateOpen, setTemplateOpen] = useState(false)
   // 説明の自動保存が終わったときに、全体の編集を始めていたかを見る（保存の途中で「編集」を押すことがある）
   const editingRef = useRef(false)
   editingRef.current = editing
@@ -333,6 +335,8 @@ export function TodoDetail({
     progress: 0
   })
   const [showSubTaskDetails, setShowSubTaskDetails] = useState(false)
+  const dependencyPending = useRef(false)
+  const [linking, setLinking] = useState(false)
   const [dependencyDraft, setDependencyDraft] = useState<{
     mode: 'predecessor' | 'successor'
     relatedTodoId: string
@@ -959,7 +963,8 @@ export function TodoDetail({
   }, [addedSubTaskId])
 
   const handleCreateDependency = async (): Promise<void> => {
-    if (!todoId || !dependencyDraft.relatedTodoId) {
+    if (dependencyPending.current) return
+    if (!todoId || !candidates.some((task) => task.id === dependencyDraft.relatedTodoId)) {
       onShowToast('依存先のタスクを選択してください', 'error')
       return
     }
@@ -967,9 +972,20 @@ export function TodoDetail({
     const lagDays = clampLag(Number(dependencyDraft.lagDays || '0'))
     const predecessorTodoId = dependencyDraft.mode === 'predecessor' ? dependencyDraft.relatedTodoId : todoId
     const successorTodoId = dependencyDraft.mode === 'predecessor' ? todoId : dependencyDraft.relatedTodoId
-    await window.api.todoDependencyCreate(predecessorTodoId, successorTodoId, lagDays)
-    await loadDependencies(todoId)
-    setDependencyDraft((previous) => ({ ...previous, relatedTodoId: '', lagDays: String(lagDays) }))
+    dependencyPending.current = true
+    setLinking(true)
+    try {
+      await window.api.todoDependencyCreate(predecessorTodoId, successorTodoId, lagDays)
+      await loadDependencies(todoId)
+      setDependencyDraft((previous) => previous === dependencyDraft
+        ? { ...previous, relatedTodoId: '', lagDays: String(lagDays) } : previous)
+      onShowToast('依存関係を追加しました')
+    } catch (reason) {
+      onShowToast(reason instanceof Error ? reason.message : '依存関係を追加できませんでした', 'error')
+    } finally {
+      dependencyPending.current = false
+      setLinking(false)
+    }
   }
 
   // bodyOverride を渡すと（「予定どおり」）、入力中の文には触らずにその文を投稿する。
@@ -1107,15 +1123,11 @@ export function TodoDetail({
   const successorDependencies = dependencies.filter(
     (dependency) => dependency.predecessor_todo_id === todo.id && visibleTodoIds.has(dependency.successor_todo_id)
   )
-  const blockedCandidateIds = new Set(
-    (dependencyDraft.mode === 'predecessor' ? predecessorDependencies : successorDependencies)
-      .map((dependency) => dependencyDraft.mode === 'predecessor' ? dependency.predecessor_todo_id : dependency.successor_todo_id)
-  )
-  // アーカイブしたタスクは選択肢に出さない（同じ名前の次回分などと見分けがつかないため）
-  const dependencyCandidates = allTodos.filter((candidate) => candidate.id !== todo.id && candidate.status !== 'archived' && !blockedCandidateIds.has(candidate.id))
+  const candidates = dependencyCandidates(allTodos, dependencies, todo.id)
+  const canLink = !linking && candidates.some((candidate) => candidate.id === dependencyDraft.relatedTodoId)
 
   const startEditing = async (): Promise<void> => {
-    if (openDraftsRef.current.size > 0 && !(await confirmAction('書きかけの入力があります。「編集」に切り替えますか？\n切り替えると、サブタスクや返信などの書きかけは消えます。', { confirmLabel: '切り替える', cancelLabel: '書きかけに戻る', danger: true }))) return
+    if (openDraftsRef.current.size > 0 && !(await confirmAction('書きかけの入力があります。「編集」に切り替えますか？\n切り替えると、保存前のサブタスクなどの変更は消えます。', { confirmLabel: '切り替える', cancelLabel: '書きかけに戻る', danger: true }))) return
     const base = createEditData(todo)
     const childBases = createEditableSubTasks(subTasks)
     editBaseRef.current = description.draft !== description.base ? { ...base, description: description.base } : base
@@ -1160,22 +1172,6 @@ export function TodoDetail({
       onShowToast('タスクのリンクをコピーしました')
     } catch (error) {
       onShowToast(error instanceof Error ? error.message : 'リンクをコピーできませんでした', 'error')
-    }
-  }
-
-  const saveAsTemplate = async (): Promise<void> => {
-    const name = window.prompt('テンプレート名を入力してください', todo.title)?.trim()
-    if (!name) return
-    try {
-      const account = await window.api.authGetCurrentUser()
-      if ((currentUser?.id ?? null) !== (account?.id ?? null)) throw new Error('ユーザー情報を読み込み直してから保存してください')
-      const userId = account?.id ?? null
-      const templates = readTodoTemplates(userId).filter((template) => template.name !== name)
-      templates.push({ name, todo: { ...createEditData(todo), title: todo.title, status: todo.status === 'archived' ? 'not_started' : todo.status }, subTasks: subTasks.map((item) => ({ title: item.title, description: item.description, start_date: item.start_date, due_date: item.due_date, recurrence: item.recurrence, recurrence_workdays: item.recurrence_workdays, recurrence_day: item.recurrence_day })) })
-      window.localStorage.setItem(taskEditorStorageKey('todo-templates', userId), JSON.stringify(templates))
-      onShowToast(`テンプレート「${name}」を保存しました`)
-    } catch (error) {
-      onShowToast(error instanceof Error ? error.message : 'テンプレートを保存できませんでした', 'error')
     }
   }
 
@@ -1707,17 +1703,10 @@ export function TodoDetail({
                   <option value="predecessor">先行タスク</option>
                   <option value="successor">後続タスク</option>
                 </select>
-                <select aria-label="依存させるタスク" value={dependencyDraft.relatedTodoId} onChange={(event) => setDependencyDraft((previous) => ({ ...previous, relatedTodoId: event.target.value }))} style={{ ...inputStyle, flex: '1 1 11rem', width: 'auto', minWidth: 0 }}>
-                  <option value="">タスクを選択</option>
-                  {dependencyCandidates.filter((candidate) => candidate.status !== 'done').map((candidate) => <option key={candidate.id} value={candidate.id}>{taskOptionLabel(candidate)}</option>)}
-                  {dependencyCandidates.some((candidate) => candidate.status === 'done') && (
-                    <optgroup label="完了したタスク">
-                      {dependencyCandidates.filter((candidate) => candidate.status === 'done').map((candidate) => <option key={candidate.id} value={candidate.id}>{taskOptionLabel(candidate)}</option>)}
-                    </optgroup>
-                  )}
-                </select>
+                <DependencyPicker label="依存させるタスク" tasks={candidates} value={dependencyDraft.relatedTodoId}
+                  onChange={(relatedTodoId) => setDependencyDraft((previous) => ({ ...previous, relatedTodoId }))} />
                 <input type="number" min={0} max={60} value={dependencyDraft.lagDays} onChange={(event) => setDependencyDraft((previous) => ({ ...previous, lagDays: event.target.value }))} placeholder="待機日数" aria-label="待機日数" title="先行タスクの完了から、何日空けて始めるか" style={{ ...inputStyle, flex: '0 0 88px', width: 88 }} />
-                <button onClick={() => void handleCreateDependency()} style={mainButtonStyle()}>追加</button>
+                <button disabled={!canLink} onClick={() => void handleCreateDependency()} style={mainButtonStyle(canLink)}>追加</button>
               </div>
               <DependencyList title="先行タスク" items={predecessorDependencies} getTodoId={(item) => item.predecessor_todo_id} getTitle={(item) => allTodos.find((candidate) => candidate.id === item.predecessor_todo_id)?.title ?? '不明なタスク'} reload={() => todoId ? loadDependencies(todoId) : Promise.resolve()} onShowToast={onShowToast} />
               <DependencyList title="後続タスク" items={successorDependencies} getTodoId={(item) => item.successor_todo_id} getTitle={(item) => allTodos.find((candidate) => candidate.id === item.successor_todo_id)?.title ?? '不明なタスク'} reload={() => todoId ? loadDependencies(todoId) : Promise.resolve()} onShowToast={onShowToast} />
@@ -1865,7 +1854,7 @@ export function TodoDetail({
                 // サーバー版だけ。チャットなどに貼ると、このタスクの詳細を開ける（個人用のデスクトップ版はファイルの URL なので出さない）
                 ...(users.length > 0 ? [{ label: 'リンクをコピー', onSelect: () => void copyTaskLink() }] : []),
                 { label: '複製する（サブタスクも一緒に）', onSelect: () => void duplicateTodo() },
-                { label: 'テンプレートとして保存', onSelect: () => void saveAsTemplate() },
+                { label: 'テンプレートとして保存', onSelect: () => setTemplateOpen(true) },
                 ...(onArchive && todo.status !== 'archived' ? [{ label: 'アーカイブする（一覧から片付ける。あとで戻せます。完全に消すのはアーカイブのあと）', onSelect: () => void onArchive(todo.id) }] : []),
                 ...(onDelete && todo.status === 'archived' ? [{
                   label: '完全に削除する…',
@@ -1919,6 +1908,15 @@ export function TodoDetail({
       <div aria-hidden="true" style={{ height: 4, flexShrink: 0 }} />
     </div>
     </div>
+    {templateOpen && (
+      <SaveTemplateDialog
+        userId={currentUser?.id ?? null}
+        todoId={todo.id}
+        todo={{ ...createEditData(todo), title: todo.title, status: todo.status === 'archived' ? 'not_started' : todo.status }}
+        onClose={() => setTemplateOpen(false)}
+        onSaved={(name) => { setTemplateOpen(false); onShowToast(`テンプレート「${name}」を保存しました`) }}
+      />
+    )}
     </DraftGuardContext.Provider>
   )
 }

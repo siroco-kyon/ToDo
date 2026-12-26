@@ -1,0 +1,9 @@
+.dependency-picker { min-width: 0; flex: 1 1 11rem; }
+.dependency-picker > .hakobi-head-button { width: 100%; height: 100%; background: var(--slate-900); }
+.dependency-picker > .hakobi-head-button span { flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; }
+.dependency-options { margin-block: 4px; max-height: min(40vh, 18rem, max(3rem, var(--picker-height, 24rem) - 6rem)); overflow: auto; overscroll-behavior: contain; }
+.dependency-options [role="option"] { display: grid; gap: 2px; padding: 7px 9px; border-radius: 6px; cursor: pointer; overflow-wrap: anywhere; }
+.dependency-options [role="option"]:hover { background: var(--slate-800); }
+.dependency-options [data-current] { background: var(--slate-800); box-shadow: inset 3px 0 var(--blue-400); }
+.dependency-options [aria-selected="true"] { color: var(--blue-300); }
+.dependency-options small { font-size: var(--font-caption); color: var(--text-subtle); }

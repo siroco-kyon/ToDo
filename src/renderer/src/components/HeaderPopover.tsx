@@ -42,7 +42,7 @@ export function HeaderPopover({ id, label, name, title, active = false, align = 
     const beforeToggle = (event: Event): void => {
       if ((event as ToggleEvent).newState !== 'open') return
       flushSync(() => setOpen(true))
-      placeUnder(buttonRef.current, panel, width, align)
+      placePanel(buttonRef.current, panel, width, align)
     }
     const afterToggle = (event: Event): void => {
       if ((event as ToggleEvent).newState === 'closed') setOpen(false)
@@ -63,7 +63,7 @@ export function HeaderPopover({ id, label, name, title, active = false, align = 
     if (!open || !panel) return
     const follow = (event: Event): void => {
       if (event.target instanceof Node && panel.contains(event.target)) return
-      placeUnder(buttonRef.current, panel, width, align)
+      placePanel(buttonRef.current, panel, width, align)
     }
     // フォーカスが枠の外へ移ったら閉じる。枠はいちばん上に重なるので、残すと Ctrl+K などの小窓や、
     // Tab で移った先の部品を隠してしまう
@@ -141,15 +141,21 @@ export function HeaderDisclosure({ summary, children }: { summary: React.ReactNo
   )
 }
 
-function placeUnder(button: HTMLElement | null, panel: HTMLElement, widthRem: number, align: 'start' | 'end'): void {
+function placePanel(button: HTMLElement | null, panel: HTMLElement, widthRem: number, align: 'start' | 'end'): void {
   if (!button) return
   const rect = button.getBoundingClientRect()
   const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
   const width = Math.min(widthRem * rem, window.innerWidth - 16)
   const left = align === 'end' ? rect.right - width : rect.left
-  const top = rect.bottom + 4
+  // 詳細やスクロールした設定の下端からも使う。上に開くときは絞って高さが変わっても下端を固定する
+  const below = window.innerHeight - rect.bottom - 12
+  const above = rect.top - 12
+  const up = below < Math.min(18 * rem, window.innerHeight * 0.4) && above > below
+  const available = Math.max(0, Math.min(up ? above : below, window.innerHeight - 16))
   panel.style.width = `${width}px`
   panel.style.left = `${Math.max(8, Math.min(left, window.innerWidth - width - 8))}px`
-  panel.style.top = `${top}px`
-  panel.style.maxHeight = `${Math.max(120, window.innerHeight - top - 12)}px`
+  panel.style.top = up ? 'auto' : Math.max(8, rect.bottom + 4) + 'px'
+  panel.style.bottom = up ? Math.max(8, window.innerHeight - rect.top + 4) + 'px' : 'auto'
+  panel.style.maxHeight = available + 'px'
+  panel.style.setProperty('--picker-height', available + 'px')
 }

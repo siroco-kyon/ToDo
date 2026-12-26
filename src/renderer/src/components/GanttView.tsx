@@ -20,6 +20,8 @@ import { autoScrollNearEdge, dropPositionOf, moveIdBy, moveIdTo, type DropPositi
 import { dataInk } from '../lib/theme'
 import type { AssigneeFilterValue } from '../lib/assigneeFilter'
 import { ganttRowFor, GANTT_STATES, OPEN_STATES, readGanttStates, showsGanttSubTask, type GanttState } from '../lib/ganttStates'
+import { dependencyCandidates } from '../lib/dependencyCandidates'
+import { DependencyPicker } from './DependencyPicker'
 import { DateInput, stopAtUnfinishedDate } from './DateInput'
 import { isPeriodDate } from '../lib/typedDate'
 import { HeaderDisclosure, HeaderPopover } from './HeaderPopover'
@@ -1042,6 +1044,7 @@ function GanttViewContent({
   const [selectedTodoIds, setSelectedTodoIds] = useState<string[]>([])
   const [collapsedTodoIds, setCollapsedTodoIds] = useState<string[]>(() => loadCollapsedTodoIds())
   const [baselineSnapshot, setBaselineSnapshot] = useState<GanttBaselineSnapshot | null>(() => loadBaselineSnapshot())
+  const [addingDependency, setAddingDependency] = useState(false)
   const [dependencyDraft, setDependencyDraft] = useState<{ predecessorTodoId: string; successorTodoId: string; lagDays: string }>({ predecessorTodoId: '', successorTodoId: '', lagDays: '0' })
   const [dependencyFeedback, setDependencyFeedback] = useState<string | null>(null)
   // できなかったことと入力の不備は、知らせで出す。表示設定の中の欄は、開いているあいだしか見えない
@@ -3084,7 +3087,22 @@ function GanttViewContent({
     }, { overdue: 0, behind: 0, healthy: 0, future: 0 })
   ), [scheduleHealthEntries])
   const baselineCapturedLabel = baselineSnapshot ? shortDateLabel(baselineSnapshot.capturedAt.slice(0, 10)) : null
-  const dependencyOptions = rowTodos
+  const predecessors = useMemo(() => dependencyCandidates(rowTodos, dependencies, dependencyDraft.successorTodoId),
+    [rowTodos, dependencies, dependencyDraft.successorTodoId])
+  const successors = useMemo(() => dependencyCandidates(rowTodos, dependencies, dependencyDraft.predecessorTodoId),
+    [rowTodos, dependencies, dependencyDraft.predecessorTodoId])
+  const canAddDependency = !addingDependency &&
+    predecessors.some((task) => task.id === dependencyDraft.predecessorTodoId) &&
+    successors.some((task) => task.id === dependencyDraft.successorTodoId)
+  const submitDependency = async (): Promise<void> => {
+    if (!canAddDependency) return
+    setAddingDependency(true)
+    try {
+      await createDependency()
+    } finally {
+      setAddingDependency(false)
+    }
+  }
   const visibleTodoIdSet = useMemo(() => new Set(chartGroups.map((group) => group.todo.id)), [chartGroups])
   const displayedTodoBarsById = useMemo(() => {
     const next = new Map<string, TodoBar>()
@@ -3582,30 +3600,17 @@ function GanttViewContent({
           前タスクの完了後に後タスクを開始する関係です。待機日数を入れると、その分だけ開始を後ろへずらします。
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 8 }}>
-          <select
-            value={dependencyDraft.predecessorTodoId}
-            onChange={(event) => setDependencyDraft((previous) => ({ ...previous, predecessorTodoId: event.target.value }))}
-            style={inputStyle}
-          >
-            <option value="">前タスクを選択</option>
-            {dependencyOptions.map((todo) => (
-              <option key={`pred-${todo.id}`} value={todo.id}>{todo.title}</option>
-            ))}
-          </select>
-          <select
-            value={dependencyDraft.successorTodoId}
-            onChange={(event) => setDependencyDraft((previous) => ({ ...previous, successorTodoId: event.target.value }))}
-            style={inputStyle}
-          >
-            <option value="">後タスクを選択</option>
-            {dependencyOptions.map((todo) => (
-              <option key={`succ-${todo.id}`} value={todo.id}>{todo.title}</option>
-            ))}
-          </select>
+          <DependencyPicker label="前タスク" value={dependencyDraft.predecessorTodoId}
+            tasks={predecessors}
+            onChange={(predecessorTodoId) => setDependencyDraft((previous) => ({ ...previous, predecessorTodoId }))} />
+          <DependencyPicker label="後タスク" value={dependencyDraft.successorTodoId}
+            tasks={successors}
+            onChange={(successorTodoId) => setDependencyDraft((previous) => ({ ...previous, successorTodoId }))} />
           <input
             type="number"
             min={0}
             max={60}
+            aria-label="待機日数"
             value={dependencyDraft.lagDays}
             onChange={(event) => setDependencyDraft((previous) => ({ ...previous, lagDays: event.target.value }))}
             style={inputStyle}
@@ -3613,7 +3618,7 @@ function GanttViewContent({
           />
         </div>
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-          <button onClick={() => void createDependency()} style={chipStyle(false)}>依存関係を追加</button>
+          <button disabled={!canAddDependency} onClick={() => void submitDependency()} style={chipStyle(false)}>依存関係を追加</button>
         </div>
         <div style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>タスクバー右端の丸をドラッグしても依存関係を追加できます。</div>
         {dependencyFeedback && <div style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>{dependencyFeedback}</div>}

@@ -27,6 +27,11 @@ try {
   assert.deepEqual(rows.map((note) => note.id), ['new', 'old'], '元の配列を変更しない')
   const deletedReply = { ...rows[1], last_activity_at: rows[1].created_at }
   assert.deepEqual(sortNotes([rows[0], deletedReply], 'newest').map((note) => note.id), ['new', 'old'])
+  const held = new Map([['old', rows[1].created_at]])
+  for (const mode of ['newest', 'todo', 'category', 'author']) {
+    assert.deepEqual(sortNotes(rows, mode, held).map((note) => note.id), ['new', 'old'], '自分の返信では投稿を移さない')
+  }
+  assert.deepEqual(sortNotes(rows, 'newest').map((note) => note.id), ['old', 'new'], '更新後は直近の動きで並べる')
   const ties = [{ ...rows[0], id: 'b' }, { ...rows[0], id: 'a' }]
   assert.deepEqual(sortNotes(ties, 'newest').map((note) => note.id), ['a', 'b'])
   const groups = [{ ...rows[0], todo_title: 'A' }, { ...rows[1], todo_title: 'B' }]

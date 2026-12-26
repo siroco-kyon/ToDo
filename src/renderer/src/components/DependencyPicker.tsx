@@ -1,0 +1,98 @@
+import React, { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { Todo } from '../types'
+import { taskOptionLabel, taskScheduleLabel } from '../lib/taskLabel'
+import { HeaderPopover } from './HeaderPopover'
+import { LineIcon } from './LineIcon'
+import './dependency-picker.css'
+
+interface Props {
+  label: string
+  tasks: Todo[]
+  value: string
+  onChange: (id: string) => void
+}
+
+const normalize = (value: string): string => value.normalize('NFKC').toLowerCase()
+
+export function DependencyPicker({ tasks, value, onChange, label }: Props): React.JSX.Element {
+  const host = useRef<HTMLDivElement>(null)
+  const selected = tasks.find((todo) => todo.id === value)
+  const title = selected ? taskOptionLabel(selected) : label
+  return (
+    <div className="dependency-picker" ref={host}>
+      <HeaderPopover
+        label={<><LineIcon name="search" /><span>{title}</span></>}
+        name={label} width={24} title={title}
+      >
+        {(close) => (
+          <TaskOptions tasks={tasks} value={value} label={label} onChange={(id) => {
+            onChange(id)
+            close()
+            host.current?.querySelector('button')?.focus({ preventScroll: true })
+          }} />
+        )}
+      </HeaderPopover>
+    </div>
+  )
+}
+
+function TaskOptions({ tasks, value, onChange, label }: Props): React.JSX.Element {
+  const id = useId()
+  const list = useRef<HTMLDivElement>(null)
+  const [query, setQuery] = useState('')
+  const [index, setIndex] = useState(0)
+  const options = useMemo(() => {
+    const words = normalize(query.trim()).split(/\s+/)
+    const matches = tasks.filter((task) => {
+      const text = normalize([taskOptionLabel(task), task.assignee_name, task.category_name, task.due_date].join(' '))
+      return words.every((word) => text.includes(word))
+    })
+    return matches.sort((a, b) => Number(a.status === 'done') - Number(b.status === 'done'))
+  }, [query, tasks])
+  const active = Math.min(index, options.length - 1)
+  useLayoutEffect(() => {
+    const box = list.current
+    const row = box?.children[active]
+    if (!box || !row) return
+    const bounds = box.getBoundingClientRect()
+    const item = row.getBoundingClientRect()
+    if (item.top < bounds.top) box.scrollTop -= bounds.top - item.top
+    else if (item.bottom > bounds.bottom) box.scrollTop += item.bottom - bounds.bottom
+  }, [active, options])
+  return (
+    <>
+      <input
+        role="combobox" data-first-focus="" className="hakobi-head-input" style={{ width: '100%' }}
+        aria-label={label + 'を検索'} placeholder="タスク名・担当・カテゴリ"
+        aria-expanded="true" aria-controls={id} aria-autocomplete="list"
+        aria-activedescendant={active >= 0 ? id + '-' + active : undefined}
+        value={query}
+        onChange={(event) => { setQuery(event.target.value); setIndex(0) }}
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+          if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault()
+            setIndex(Math.max(0, Math.min(active + (event.key === 'ArrowDown' ? 1 : -1), options.length - 1)))
+          } else if (event.key === 'Enter') {
+            event.preventDefault()
+            if (!event.repeat && options[active]) onChange(options[active].id)
+          }
+        }}
+      />
+      <div ref={list} id={id} role="listbox" aria-label={label} className="dependency-options">
+        {options.map((task, i) => (
+          <div
+            key={task.id} id={id + '-' + i} role="option" aria-selected={value === task.id}
+            data-current={active === i || undefined} onMouseDown={(event) => event.preventDefault()}
+            onClick={() => onChange(task.id)}
+          >
+            <span>{task.title}</span>
+            <small>{[task.assignee_name, task.category_name, taskScheduleLabel(task)].filter(Boolean).join(' ・ ')}</small>
+          </div>
+        ))}
+      </div>
+      {options.length === 0 && <div role="status" className="hakobi-head-text" style={{ padding: 8 }}>候補がありません</div>}
+      {value && <button type="button" className="hakobi-head-button" onClick={() => onChange('')}>選択を外す</button>}
+    </>
+  )
+}
