@@ -917,6 +917,109 @@ async function runElectron() {
     await untilDOM(() => !!document.querySelector('#quick-add-list'), 'Pinned list not restored')
     assert.equal(await js('document.querySelector("#quick-add-list").value'), 'shared:' + list.id)
     assert.equal(await js('document.activeElement.id'), 'quick-add-input')
+    await click('キャンセル')
+    await untilDOM(() => !document.querySelector('#quick-add-input'), 'Pinned list did not close')
+
+    // 各一覧の先頭にいる間も、末尾まで送らずに追加できることを実際の描画位置で確かめる。
+    main.setContentSize(1400, 520)
+    const parents = await runDOM(async () => {
+      const me = await window.api.authGetCurrentUser()
+      const tasks = []
+      for (const list_mode of [0, 1]) {
+        const title = list_mode ? '長いToDoリスト' : '長いサブタスク一覧'
+        const parent = await window.api.todoCreate({ title, list_mode, status: 'active', assignee_id: me.id })
+        for (let i = 1; i <= 18; i++) await window.api.subtaskCreate(parent.id, { title: '既存の項目' + i, progress: 0 })
+        tasks.push(parent)
+      }
+      return tasks
+    })
+    for (const parent of parents) {
+      navigate(parent.id)
+      const row = parent.list_mode ? '[data-item-row]' : '[data-subtask-row]'
+      await until('document.querySelectorAll("#hakobi-main ' + row + '").length === 18 && document.querySelector("#hakobi-main h2")?.textContent === ' + JSON.stringify(parent.title), parent.title + 'を開けません')
+      await runDOM(() => {
+        const area = document.querySelector('#hakobi-main .hakobi-add-area')
+        const form = area.querySelector('.hakobi-add-bar')
+        const input = form.querySelector('textarea')
+        let scroller = area.parentElement
+        while (!/auto|scroll/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement
+        scroller.scrollTop += area.getBoundingClientRect().top - scroller.getBoundingClientRect().top
+        const rows = () => area.querySelectorAll('[data-subtask-row], [data-item-row]')
+        const type = (value) => {
+          Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, value)
+          input.dispatchEvent(new Event('input', { bubbles: true }))
+        }
+        const enter = (options) => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...options }))
+        window.barTest = { form, input, scroller, rows, type, enter }
+      })
+      await untilDOM(() => {
+        const { form, input, scroller, rows } = window.barTest
+        const rect = input.getBoundingClientRect()
+        const bottom = scroller.getBoundingClientRect().bottom
+        return rows()[17].getBoundingClientRect().top > bottom && Math.abs(form.getBoundingClientRect().bottom - bottom) < 2
+          && document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2) === input
+      }, parent.title + 'の18件目が画面外でも追加欄を押せること')
+      const isCompact = () => window.barTest.input.rows === 1 && !window.barTest.form.querySelector('select, input, button')
+      assert.ok(await runDOM(isCompact), parent.title + 'の初期表示は名前1行')
+      await runDOM(() => {
+        const { input } = window.barTest
+        input.focus()
+        // 非表示の Electron 窓では activeElement だけが変わり、focusin / focusout が届かない。
+        if (!document.hasFocus()) input.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+      })
+      await untilDOM(() => {
+        const { form, input } = window.barTest
+        return document.activeElement === input && !!form.querySelector('[aria-label$="の担当"]')
+          && !!form.querySelector('[aria-label$="の期限"]') && !!form.querySelector('button[type=submit]')
+      }, parent.title + 'の担当・期限が開きません')
+      // 1件目の応答を止め、保存中にも2件目を入力・送信できることを確かめる。
+      await runDOM(() => {
+        const bar = window.barTest
+        const wait = new Promise(resolve => { bar.release = resolve })
+        bar.create = window.api.subtaskCreate
+        bar.sent = []
+        window.api.subtaskCreate = async (id, data) => {
+          bar.sent.push(data.title)
+          await wait
+          return bar.create(id, data)
+        }
+        bar.type('連続追加その一')
+      })
+      await runDOM(() => {
+        window.barTest.enter({ isComposing: true })
+        window.barTest.enter({ shiftKey: true })
+      })
+      assert.deepEqual(await runDOM(() => window.barTest.sent), [], '変換中と改行用のEnterでは送信しない')
+      assert.equal(await runDOM(() => window.barTest.input.value), '連続追加その一')
+      await runDOM(() => window.barTest.enter())
+      await untilDOM(() => window.barTest.sent.length === 1 && window.barTest.input.value === '' && document.activeElement === window.barTest.input, '応答前に次を入力できない')
+      await runDOM(() => window.barTest.type('連続追加その二'))
+      await runDOM(() => window.barTest.enter())
+      await untilDOM(() => window.barTest.input.value === '' && document.activeElement === window.barTest.input, '続けてEnterを押すとフォーカスが外れた')
+      await runDOM(() => window.barTest.release())
+      await untilDOM(() => {
+        const { rows, form, input, scroller } = window.barTest
+        if (rows().length !== 20 || document.activeElement !== input) return false
+        const last = rows()[19]
+        const rect = last.getBoundingClientRect()
+        const bar = form.getBoundingClientRect()
+        const box = scroller.getBoundingClientRect()
+        return last.textContent.includes('連続追加その二') && rect.top >= box.top && bar.bottom <= box.bottom + 1
+          && bar.top >= rect.bottom - 1 && bar.top - rect.bottom <= 20
+      }, parent.title + 'の末尾に足した行が追加欄のすぐ上に見えません')
+      const saved = await js('window.api.subtaskGetByTodo(' + JSON.stringify(parent.id) + ')')
+      assert.equal(saved.length, 20)
+      assert.deepEqual(saved.slice(-2).map(item => item.title), ['連続追加その一', '連続追加その二'])
+      await runDOM(() => {
+        window.api.subtaskCreate = window.barTest.create
+        const main = document.getElementById('hakobi-main')
+        main.focus({ preventScroll: true })
+        if (!document.hasFocus()) window.barTest.input.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: main }))
+      })
+      await untilDOM(isCompact, parent.title + 'の追加欄から離れても1行に戻りません')
+      await runDOM(() => { delete window.barTest })
+    }
+    console.log('サブタスクとToDoリストの追加欄で18件・IME・連続入力・表示位置・フォーカスの確認に合格')
     console.log('HAKOBI detail Electron checks passed: progress menu visibility/light-theme colors/dismissal and delete cancel/failure/retry, target/same-task/global response ordering, subscription ordering, concurrent member edits, inline conflicts, native dirty navigation, drag cleanup, failed/partial save, stop retry and background sync failures')
     main.destroy()
     app.exit(0)

@@ -1,8 +1,12 @@
-import React, { useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
+import { DuePicker, StartPicker } from './DatePresets'
 import { StepButton, type useSteps } from './WorkSteps'
 import { withSteps } from '../lib/stepCompletion'
-import type { PublicUser, SubTask, Todo, UpdateSubTaskInput } from '../types'
+import type { CreateSubTaskInput, PublicUser, SubTask, Todo, UpdateSubTaskInput } from '../types'
 import { getDueDateColor, toDateKey } from '../lib/dueDate'
+import { collapseOnBlur, revealAboveAddBar } from '../lib/addBar'
+import { useSubtaskQueue } from '../hooks/useSubtaskQueue'
+import { FailedAdds } from './FailedAdds'
 import { dropPositionOf, moveIdTo, type DropPosition } from '../lib/reorder'
 import {
   ITEM_REPEAT_OPTIONS,
@@ -10,7 +14,6 @@ import {
   WEEKDAY_OPTIONS,
   MONTH_OPTIONS,
   checklistBadgeText,
-  duePresets,
   isDueByToday,
   itemPeriodText,
   repeatChoiceOf,
@@ -41,6 +44,8 @@ interface Props {
   disabled?: boolean
   /** ToDo タブのように見出しを外に出すときは、見出しと説明を省く */
   compact?: boolean
+  /** 項目を追加する名前の欄（詳細の画面が、離れた所からここへ移るときに使う） */
+  addInputRef?: React.RefObject<HTMLTextAreaElement>
   onItemsChange: (update: (previous: SubTask[]) => SubTask[]) => void
   /** 削除（元に戻す付き）は詳細画面の処理をそのまま使う */
   onDelete: (id: string) => void
@@ -79,24 +84,36 @@ function orderOpenItems(items: SubTask[], todayKey: string): SubTask[] {
   return [...overdue, ...items.filter((item) => !overdueIds.has(item.id))]
 }
 
-export function TodoChecklist({ stepStore, viewer, todo, items, users, disabled = false, compact = false, onItemsChange, onDelete, onShowToast }: Props): React.JSX.Element {
+export function TodoChecklist({ stepStore, viewer, todo, items, users, disabled = false, compact = false, addInputRef, onItemsChange, onDelete, onShowToast }: Props): React.JSX.Element {
   const [title, setTitle] = useState('')
   const [repeat, setRepeat] = useState<ItemRepeatChoice>('')
   const [repeatDay, setRepeatDay] = useState<number | null>(null)
   const [startDate, setStartDate] = useState('')
   const [dueDate, setDueDate] = useState('')
   const [assigneeId, setAssigneeId] = useState<string>(todo.assignee_id ?? '')
-  const [adding, setAdding] = useState(false)
+  const lastSelection = useRef({ repeat, repeatDay, assigneeId })
   const [editingId, setEditingId] = useState<string | null>(null)
   const [pendingIds, setPendingIds] = useState<Set<string>>(() => new Set())
   const [reordering, setReordering] = useState(false)
   const [dragging, setDragging] = useState<{ id: string; group: Group } | null>(null)
   const [dropTarget, setDropTarget] = useState<{ id: string; position: DropPosition } | null>(null)
   const [showOldDone, setShowOldDone] = useState(false)
-  // ToDo タブではリストが並ぶので、項目を追加する欄は押したときだけ開く
-  const [formOpen, setFormOpen] = useState(!compact)
+  /** 追加の欄に繰り返しや期限も出しているか。ふだんは名前の1行だけにして、書き始めたら開く */
+  const [barOpen, setBarOpen] = useState(false)
+  const barRef = useRef<HTMLFormElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+  const ownInputRef = useRef<HTMLTextAreaElement>(null)
+  const inputRef = addInputRef ?? ownInputRef
+  const [addedId, setAddedId] = useState<string | null>(null)
   const [clearing, setClearing] = useState(false)
-  useDraftGuard(title.trim().length > 0)
+  const { enqueue, pending, failures, dismissFailure } = useSubtaskQueue(todo.id, (created) => {
+    // 同期の通知で、追加した項目が先に届いていることもある
+    onItemsChange((previous) => previous.some((item) => item.id === created.id) ? previous : [...previous, created])
+    setAddedId(created.id)
+  }, onShowToast)
+  const hasDraft = Boolean(title.trim() || startDate || dueDate)
+    || repeat !== lastSelection.current.repeat || repeatDay !== lastSelection.current.repeatDay || assigneeId !== lastSelection.current.assigneeId
+  useDraftGuard(hasDraft || pending || failures.length > 0)
   const activeUsers = users.filter((user) => user.is_active === 1 || user.id === assigneeId)
 
   const todayKey = toDateKey(new Date())
@@ -184,41 +201,49 @@ export function TodoChecklist({ stepStore, viewer, todo, items, users, disabled 
     if (ids && dragging) void reorderGroup(dragging.group, ids)
   }
 
-  const add = async (): Promise<void> => {
+  const add = (): void => {
     const titles = title.split(/\r?\n/).map((value) => value.trim()).filter(Boolean)
-    if (titles.length === 0 || adding) return
+    if (titles.length === 0 || disabled) return
     if (repeat === '' && startDate && dueDate && startDate > dueDate) {
       onShowToast('開始日は期限以前にしてください', 'error')
       return
     }
-    setAdding(true)
-    // 追加している間も欄は使えるままにし（無効にするとフォーカスが外れ、続けて打った文字が消える）、送った分だけを消す
-    const submitted = title
-    const restAfterSubmitted = (current: string): string => current.startsWith(submitted) ? current.slice(submitted.length).replace(/^\r?\n/, '') : current
-    const created: SubTask[] = []
-    try {
-      for (const itemTitle of titles) {
-        created.push(await window.api.subtaskCreate(todo.id, {
-          title: itemTitle,
-          assignee_id: users.length > 0 ? assigneeId || null : null,
-          // 開始日と期限は繰り返さない項目だけ（繰り返しの項目に持たせると、ガントに毎日のバーが並ぶ）。
-          // 開始日を入れると、その日から「今日やること」に出る
-          start_date: repeat === '' ? startDate || null : null,
-          due_date: repeat === '' ? dueDate || null : null,
-          ...repeatFields(repeat, repeatDay)
-        }))
-      }
-      setTitle(restAfterSubmitted)
-      setStartDate('')
-      setDueDate('')
-    } catch (error) {
-      setTitle((current) => [titles.slice(created.length).join('\n'), current.startsWith(submitted) ? restAfterSubmitted(current) : ''].filter(Boolean).join('\n'))
-      onShowToast(error instanceof Error ? error.message : '項目を追加できませんでした', 'error')
-    } finally {
-      if (created.length > 0) onItemsChange((previous) => [...previous, ...created])
-      setAdding(false)
-    }
+    enqueue(titles.map((itemTitle) => ({
+      title: itemTitle,
+      assignee_id: users.length > 0 ? assigneeId || null : null,
+      // 繰り返す項目には日付を持たせない（ガントに毎日のバーが並ぶため）
+      start_date: repeat === '' ? startDate || null : null,
+      due_date: repeat === '' ? dueDate || null : null,
+      ...repeatFields(repeat, repeatDay)
+    })))
+    // 送った時点で空ける。返事を待つあいだに入力した次の項目を消さない
+    lastSelection.current = { repeat, repeatDay, assigneeId }
+    setTitle('')
+    setStartDate('')
+    setDueDate('')
+    inputRef.current?.focus({ preventScroll: true })
   }
+
+  const restore = (input: CreateSubTaskInput): boolean => {
+    if (hasDraft || disabled) {
+      onShowToast('入力中の項目を追加するか、変更を戻してから復元してください', 'error')
+      return false
+    }
+    setTitle(input.title)
+    setAssigneeId(input.assignee_id ?? '')
+    setStartDate(input.start_date ?? '')
+    setDueDate(input.due_date ?? '')
+    setRepeat(repeatChoiceOf({ recurrence: input.recurrence ?? null, recurrence_workdays: input.recurrence_workdays ?? 0 }))
+    setRepeatDay(input.recurrence_day ?? null)
+    inputRef.current?.focus({ preventScroll: true })
+    return true
+  }
+
+  // 続けて足しているあいだは、足した項目が追加の欄の後ろや画面の外に隠れないようにする
+  useEffect(() => {
+    if (!addedId || !barRef.current?.contains(document.activeElement)) return
+    revealAboveAddBar(listRef.current?.querySelector(`[data-item-row="${CSS.escape(addedId)}"]`), barRef.current)
+  }, [addedId])
 
   const clearOldDone = async (): Promise<void> => {
     if (oldDone.length === 0 || clearing) return
@@ -263,6 +288,7 @@ export function TodoChecklist({ stepStore, viewer, todo, items, users, disabled 
     return (
       <div
         key={item.id}
+        data-item-row={item.id}
         draggable={draggable}
         onDragStart={(event) => {
           event.dataTransfer.effectAllowed = 'move'
@@ -334,19 +360,83 @@ export function TodoChecklist({ stepStore, viewer, todo, items, users, disabled 
           </div>
         )}
 
-        {repeatItems.length > 0 && (
-          <ItemGroup label="繰り返し" note={summary.repeatTotal > 0 ? `今回 ${summary.repeatDone}/${summary.repeatTotal} 済み` : undefined}>
-            {repeatItems.map((item, index) => renderItem(item, index, repeatItems))}
-          </ItemGroup>
-        )}
-        {openItems.length > 0 && (
-          <ItemGroup label="やること" note={`${openItems.length}件${summary.todayCount > 0 ? `（今日やる ${summary.todayCount}件）` : ''}`}>
-            {openItems.map((item, index) => renderItem(item, index, openItems))}
-          </ItemGroup>
-        )}
-        {items.length === 0 && (
-          <div style={{ fontSize: 'var(--font-control)', color: 'var(--text-subtle)' }}>まだ項目がありません。下の欄から追加してください。</div>
-        )}
+        <div ref={listRef} className="hakobi-add-area" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {repeatItems.length > 0 && (
+            <ItemGroup label="繰り返し" note={summary.repeatTotal > 0 ? `今回 ${summary.repeatDone}/${summary.repeatTotal} 済み` : undefined}>
+              {repeatItems.map((item, index) => renderItem(item, index, repeatItems))}
+            </ItemGroup>
+          )}
+          {openItems.length > 0 && (
+            <ItemGroup label="やること" note={`${openItems.length}件${summary.todayCount > 0 ? `（今日やる ${summary.todayCount}件）` : ''}`}>
+              {openItems.map((item, index) => renderItem(item, index, openItems))}
+            </ItemGroup>
+          )}
+          {items.length === 0 && (
+            <div style={{ fontSize: 'var(--font-control)', color: 'var(--text-subtle)' }}>まだ項目がありません。下の欄から追加してください。</div>
+          )}
+          {/* 項目が多くても下まで送らずに足せるよう、この欄は画面の下の端に留まる。繰り返しや期限の欄は、書き始めたら開く */}
+          <form
+            ref={barRef}
+            className="hakobi-add-bar"
+            data-loose={dragging ? '' : undefined}
+            aria-busy={pending}
+            onSubmit={(event) => { event.preventDefault(); add() }}
+            onFocus={() => setBarOpen(true)}
+            onBlur={(event) => collapseOnBlur(event, () => setBarOpen(false))}
+          >
+            <div style={{ display: 'flex', gap: 6, alignItems: 'flex-start' }}>
+              <textarea
+                ref={inputRef}
+                value={title}
+                disabled={disabled}
+                onChange={(event) => setTitle(event.target.value)}
+                onKeyDown={(event) => {
+                  // Enter で追加、Shift+Enter で改行（複数行は1行ずつ追加）。日本語変換の確定の Enter では追加しない
+                  if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
+                    event.preventDefault()
+                    if (!event.repeat) add()
+                  }
+                }}
+                aria-label="追加する項目"
+                title="Enterで追加・Shift+Enterで改行（複数行は1行ずつ追加します）"
+                placeholder={barOpen && items.length === 0 ? '例: メール確認（下で「毎日」を選ぶ）／ 見積もりを送る' : '＋ 項目を追加'}
+                rows={barOpen && title.includes('\n') ? Math.min(6, title.split('\n').length + 1) : 1}
+                style={{ ...inputStyle, flex: 1, minWidth: 0, resize: 'vertical' }}
+              />
+              {barOpen && (
+                <button type="submit" disabled={!title.trim() || disabled} style={buttonStyle(title.trim() && !disabled ? 'var(--blue-600)' : 'var(--slate-800)', title.trim() && !disabled ? 'var(--on-fill-white)' : 'var(--slate-500)')}>
+                  追加
+                </button>
+              )}
+            </div>
+            {barOpen && (
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>
+                <RepeatPicker
+                  choice={repeat}
+                  day={repeatDay}
+                  onChange={(choice, day) => { setRepeat(choice); setRepeatDay(day) }}
+                  labelPrefix="追加する項目の"
+                />
+                {repeat === '' && (
+                  <>
+                    <StartPicker value={startDate} onChange={setStartDate} label="追加する項目の開始日" />
+                    <DuePicker value={dueDate} onChange={setDueDate} label="追加する項目の期限" />
+                  </>
+                )}
+                {users.length > 0 && (
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                    担当
+                    <select value={assigneeId} onChange={(event) => setAssigneeId(event.target.value)} aria-label="追加する項目の担当" style={smallInputStyle}>
+                      <option value="">担当なし</option>
+                      {activeUsers.map((user) => <option key={user.id} value={user.id}>{user.display_name}</option>)}
+                    </select>
+                  </label>
+                )}
+              </div>
+            )}
+            <FailedAdds failures={failures} onDismiss={dismissFailure} onRestore={restore} />
+          </form>
+        </div>
         {doneItems.length > 0 && (
           <details>
             <summary style={{ cursor: 'pointer', fontSize: 'var(--font-control)', color: 'var(--slate-400)', padding: '2px 0' }}>
@@ -365,67 +455,6 @@ export function TodoChecklist({ stepStore, viewer, todo, items, users, disabled 
               {showOldDone && oldDone.map((item, index) => renderItem(item, index, oldDone))}
             </div>
           </details>
-        )}
-
-        {!formOpen && (
-          <button onClick={() => setFormOpen(true)} disabled={disabled} style={{ alignSelf: 'flex-start', background: 'none', border: '1px dashed var(--slate-700)', borderRadius: 8, padding: '5px 12px', color: 'var(--blue-300)', cursor: 'pointer', fontSize: 'var(--font-control)', fontWeight: 700 }}>
-            ＋ 項目を追加
-          </button>
-        )}
-        {formOpen && (
-        <form
-          onSubmit={(event) => { event.preventDefault(); void add() }}
-          style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: 10, borderRadius: 10, border: '1px dashed var(--slate-700)' }}
-        >
-          <div style={{ display: 'flex', gap: 6, alignItems: 'flex-start' }}>
-            <textarea
-              value={title}
-              disabled={disabled}
-              onChange={(event) => setTitle(event.target.value)}
-              onKeyDown={(event) => {
-                // Enter で追加、Shift+Enter で改行（複数行は1行ずつ追加）。日本語変換の確定の Enter では追加しない
-                if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-                  event.preventDefault()
-                  void add()
-                }
-              }}
-              aria-label="追加する項目"
-              autoFocus={compact}
-              placeholder={items.length === 0 ? '例: メール確認（下で「毎日」を選ぶ）／ 見積もりを送る' : '＋ 項目を追加（Enterで追加・Shift+Enterで改行）'}
-              rows={title.includes('\n') ? Math.min(6, title.split('\n').length + 1) : 1}
-              style={{ ...inputStyle, flex: 1, resize: 'vertical' }}
-            />
-            <button type="submit" disabled={!title.trim() || adding} style={buttonStyle(title.trim() && !adding ? 'var(--blue-600)' : 'var(--slate-800)', title.trim() && !adding ? 'var(--on-fill-white)' : 'var(--slate-500)')}>
-              {adding ? '追加中…' : '追加'}
-            </button>
-            {compact && (
-              <button type="button" onClick={() => setFormOpen(false)} style={buttonStyle('var(--slate-700)', 'var(--slate-300)')}>閉じる</button>
-            )}
-          </div>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>
-            <RepeatPicker
-              choice={repeat}
-              day={repeatDay}
-              onChange={(choice, day) => { setRepeat(choice); setRepeatDay(day) }}
-              labelPrefix="追加する項目の"
-            />
-            {repeat === '' && (
-              <>
-                <StartPicker value={startDate} onChange={setStartDate} label="追加する項目の開始日" />
-                <DuePicker value={dueDate} onChange={setDueDate} label="追加する項目の期限" />
-              </>
-            )}
-            {users.length > 0 && (
-              <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                担当
-                <select value={assigneeId} onChange={(event) => setAssigneeId(event.target.value)} aria-label="追加する項目の担当" style={smallInputStyle}>
-                  <option value="">担当なし</option>
-                  {activeUsers.map((user) => <option key={user.id} value={user.id}>{user.display_name}</option>)}
-                </select>
-              </label>
-            )}
-          </div>
-        </form>
         )}
       </div>
     </section>
@@ -501,50 +530,6 @@ function RepeatPicker({ choice, day, onChange, labelPrefix }: {
           </select>
         </>
       )}
-    </span>
-  )
-}
-
-/** 期限の入力。今日・明日・今週中（来週中）はボタン一つで */
-function DuePicker({ value, onChange, label }: { value: string; onChange: (value: string) => void; label: string }): React.JSX.Element {
-  return (
-    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
-      期限
-      {duePresets().map((preset) => (
-        <button
-          key={preset.label}
-          type="button"
-          onClick={() => onChange(value === preset.value ? '' : preset.value)}
-          aria-pressed={value === preset.value}
-          title={`${preset.value}（もう一度押すと期限なし）`}
-          style={presetStyle(value === preset.value)}
-        >
-          {preset.label}
-        </button>
-      ))}
-      <input type="date" value={value} onChange={(event) => onChange(event.target.value)} aria-label={label} style={smallInputStyle} />
-    </span>
-  )
-}
-
-/** 開始日の入力。入れると、その日から「今日やること」に出る */
-function StartPicker({ value, onChange, label }: { value: string; onChange: (value: string) => void; label: string }): React.JSX.Element {
-  return (
-    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }} title="この日から「今日やること」に出ます">
-      開始日
-      {duePresets().slice(0, 2).map((preset) => (
-        <button
-          key={preset.label}
-          type="button"
-          onClick={() => onChange(value === preset.value ? '' : preset.value)}
-          aria-pressed={value === preset.value}
-          title={`${preset.value}（もう一度押すと開始日なし）`}
-          style={presetStyle(value === preset.value)}
-        >
-          {preset.label}
-        </button>
-      ))}
-      <input type="date" value={value} onChange={(event) => onChange(event.target.value)} aria-label={label} style={smallInputStyle} />
     </span>
   )
 }
@@ -835,19 +820,6 @@ const linkButtonStyle: React.CSSProperties = {
   cursor: 'pointer',
   fontSize: 'var(--font-caption)',
   fontWeight: 700
-}
-
-function presetStyle(active: boolean): React.CSSProperties {
-  return {
-    padding: '2px 8px',
-    borderRadius: 999,
-    border: `1px solid ${active ? 'var(--indigo-500)' : 'var(--slate-700)'}`,
-    background: active ? 'var(--indigo-900)' : 'transparent',
-    color: active ? 'var(--indigo-100)' : 'var(--slate-400)',
-    cursor: 'pointer',
-    fontSize: 'var(--font-caption)',
-    fontWeight: 700
-  }
 }
 
 function buttonStyle(background: string, color = textOnFill(background)): React.CSSProperties {

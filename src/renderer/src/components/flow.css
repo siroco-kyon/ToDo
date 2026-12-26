@@ -130,7 +130,8 @@
 .flow-step-empty {
   opacity: 0;
 }
-:is([data-subtask-row], tr, div):hover > .flow-step-empty,
+:is(tr, div):hover > .flow-step-empty,
+[data-subtask-row]:hover .flow-step-empty,
 .flow-step-empty:focus-visible {
   opacity: 1;
 }
