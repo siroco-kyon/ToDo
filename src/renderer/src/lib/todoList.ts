@@ -195,11 +195,6 @@ export function summarizeChecklist(items: SubTask[], todayKey: string = toDateKe
   return { total: items.length, repeatTotal, repeatDone, openCount, todayCount }
 }
 
-/** 今日やる分が残っているか（繰り返しの項目の未チェック、または開始日が来たか期限が今日までのやること） */
-export function hasRemainingToday(summary: ChecklistSummary): boolean {
-  return summary.repeatDone < summary.repeatTotal || summary.todayCount > 0
-}
-
 /** 一覧・カンバン・ガント用の短い表記（例: 「今回 3/5・残り2」） */
 export function checklistBadgeText(summary: ChecklistSummary): string {
   const parts: string[] = []

@@ -1783,7 +1783,7 @@ export function TodoDetail({
           )}
           {!editing && !isDone && !isArchived && !narrowHeader && (
             <button onClick={() => void onAddToTodayPlan(todo.id)} disabled={isInTodayPlan} title="「計画」タブの今日の予定に入れます" style={isInTodayPlan ? { ...plainButtonStyle, color: 'var(--slate-500)' } : plainButtonStyle}>
-              {isInTodayPlan ? '今日の計画に追加済み' : '今日の計画に追加'}
+              {isInTodayPlan ? '今日の予定に入っています' : '今日の予定に入れる'}
             </button>
           )}
           {editing && <button onClick={() => void handleSave()} disabled={saving} title="変更を保存します（Ctrl+Enter）" aria-keyshortcuts="Control+Enter Meta+Enter" style={mainButtonStyle()}>{saving ? '保存中…' : '変更を保存'}</button>}
@@ -1805,7 +1805,7 @@ export function TodoDetail({
           {!editing && (
             <NoteMenu
               items={[
-                ...(narrowHeader && !isDone && !isArchived && !isInTodayPlan ? [{ label: '今日の計画に追加', onSelect: () => void onAddToTodayPlan(todo.id) }] : []),
+                ...(narrowHeader && !isDone && !isArchived && !isInTodayPlan ? [{ label: '今日の予定に入れる', onSelect: () => void onAddToTodayPlan(todo.id) }] : []),
                 ...(narrowHeader && currentUser ? [{ label: subscribed ? '🔔 更新通知をオフにする' : '🔕 更新通知をオンにする', onSelect: () => void toggleSubscription() }] : []),
                 // サーバー版だけ。チャットなどに貼ると、このタスクの詳細を開ける（個人用のデスクトップ版はファイルの URL なので出さない）
                 ...(users.length > 0 ? [{ label: 'リンクをコピー', onSelect: () => void copyTaskLink() }] : []),

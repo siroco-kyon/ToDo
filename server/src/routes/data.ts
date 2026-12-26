@@ -435,7 +435,7 @@ dataRouter.delete('/plan/:id', (req, res) => run(res, () => deleteDailyPlanItem(
 dataRouter.get('/markdown', (req, res) => run(res, () => ({ markdown: generateDailyMarkdown(req.user!.id) })))
 
 // ─── Settings（表示設定と手順テンプレートは利用者ごと） ──
-const PER_USER_SETTING_KEYS = new Set(['themeMode', 'fontFamily', 'fontScale', 'workStepTemplates', 'popupRules'])
+const PER_USER_SETTING_KEYS = new Set(['themeMode', 'fontFamily', 'fontScale', 'workStepTemplates', 'popupRules', 'workHours'])
 
 dataRouter.get('/settings/:key', (req, res) =>
   run(res, () => {

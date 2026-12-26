@@ -4,6 +4,7 @@ import { flushSync } from 'react-dom'
 import type { AddDailyPlanItemOptions, Category, CreateSubTaskInput, CreateTodoInput, DailyPlanItem, PublicUser, SubTask, Todo, UpdateDailyPlanItemInput, UpdateSubTaskInput, UpdateTodoInput, UserNotification } from './types'
 import { useTimer } from './hooks/useTimer'
 import { useProgressUnseenCount } from './hooks/useProgressUnseenCount'
+import { useTodayKey } from './hooks/useTodayKey'
 import { Toolbar } from './components/Toolbar'
 import { CategoryList } from './components/CategoryList'
 import { TodoList } from './components/TodoList'
@@ -30,11 +31,11 @@ import { buildUrlSearch, parseUrlState } from './lib/urlState'
 import { recurrenceDoneMessage, recurrenceReopenMessage } from './lib/recurrence'
 import { notifyReopenedRecurrence } from './lib/recurrenceUndo'
 import { elapsedSecondsSince } from './hooks/useElapsedSeconds'
-import { formatShortDate, parseDateOnly, shiftDateKey } from './lib/dueDate'
+import { formatShortDate, shiftDateKey } from './lib/dueDate'
 import { GANTT_VIEW_EVENT, requestTaskDetailFocus, type GanttViewRequest, type TaskDetailFocusTarget } from './lib/appEvents'
 import { CommandPalette, type PaletteCommand } from './components/CommandPalette'
 import { confirmAction } from './lib/confirm'
-import { CARRY_OVER_LOOKBACK_DAYS, findPreviousPlannedDay } from './lib/planCarryOver'
+import { findPreviousPlannedDay } from './lib/planCarryOver'
 import { parseRecentTasks, pushRecentTask, recentTasksKey } from './lib/recentTasks'
 import { ConfirmHost } from './components/ConfirmDialog'
 
@@ -215,7 +216,10 @@ export function App(): React.JSX.Element {
   const [todos, setTodos] = useState<Todo[]>([])
   const [allSubTasks, setAllSubTasks] = useState<SubTask[]>([])
   const [todayPlanItems, setTodayPlanItems] = useState<DailyPlanItem[]>([])
-  const [planDate, setPlanDate] = useState(getTodayKey())
+  const todayKey = useTodayKey()
+  // 計画で開いている日。null は今日（開いたまま日付が変わったら、新しい今日を出す）
+  const [pickedPlanDate, setPickedPlanDate] = useState<string | null>(null)
+  const planDate = pickedPlanDate ?? todayKey
   const [selectedPlanItems, setSelectedPlanItems] = useState<DailyPlanItem[]>([])
   const [selectedPlanLoading, setSelectedPlanLoading] = useState(false)
   const [selectedPlanError, setSelectedPlanError] = useState<string | null>(null)
@@ -306,6 +310,10 @@ export function App(): React.JSX.Element {
   const resourcesMountedRef = useRef(true)
   const selectedPlanDateRef = useRef(planDate)
   selectedPlanDateRef.current = planDate
+  // 開いていた「翌日」が今日になったら、その後は今日を追う（次の日になっても前の日のままにしない）
+  useEffect(() => {
+    if (pickedPlanDate === todayKey) setPickedPlanDate(null)
+  }, [pickedPlanDate, todayKey])
   useEffect(() => {
     resourcesMountedRef.current = true
     return () => {
@@ -362,7 +370,7 @@ export function App(): React.JSX.Element {
   }, [loadResource, loadTodayPlan])
   const loadAllSubTasks = useCallback(() => loadResource('allSubTasks', () => window.api.subtaskGetAll(), setAllSubTasks), [loadResource])
 
-  // 同じ日の計画を読み直すとき（予定を入れた・動かしたあと）は、画面を「読み込んでいます」に替えずに中身だけ差し替える
+  // 同じ日の予定を読み直すとき（入れた・動かしたあと）は、一覧を「読み込み中」に替えずに中身だけ差し替える
   // （朝に何件も入れるたびに画面全体が消え、どこまで入れたか見失っていた）
   const selectedPlanLoadedDateRef = useRef<string | null>(null)
   const loadSelectedPlan = useCallback(async (date: string) => {
@@ -381,7 +389,7 @@ export function App(): React.JSX.Element {
       }
     } catch (error) {
       if (resourcesMountedRef.current && requestId === selectedPlanRequestRef.current) {
-        setSelectedPlanError(error instanceof Error ? error.message : '計画を読み込めませんでした')
+        setSelectedPlanError(error instanceof Error ? error.message : '予定を読み込めませんでした')
         throw error
       }
     } finally {
@@ -415,8 +423,16 @@ export function App(): React.JSX.Element {
 
   useEffect(() => {
     if (isFirstLaunch !== false) return
-    void loadSelectedPlan(planDate).catch((error) => showToast(error instanceof Error ? error.message : '計画を読み込めませんでした', 'error'))
+    void loadSelectedPlan(planDate).catch((error) => showToast(error instanceof Error ? error.message : '予定を読み込めませんでした', 'error'))
   }, [isFirstLaunch, loadSelectedPlan, planDate, showToast])
+
+  // 開いたまま日付が変わったら、今日の予定と、ToDoリストのその日の分も読み直す（つながっていなければ、つながったときに読み直される）
+  const loadedDayRef = useRef(todayKey)
+  useEffect(() => {
+    if (loadedDayRef.current === todayKey) return
+    loadedDayRef.current = todayKey
+    void Promise.all([loadTodos(), loadAllSubTasks()]).catch(() => undefined)
+  }, [loadAllSubTasks, loadTodos, todayKey])
 
   const { isRunning, runningTodoId, startTime: timerStartTime, start: startTimer, stop: stopTimer, sync: syncTimer } = useTimer(loadTodos)
   const runningTodo = useMemo(() => (runningTodoId ? todos.find((todo) => todo.id === runningTodoId) ?? null : null), [runningTodoId, todos])
@@ -625,7 +641,7 @@ export function App(): React.JSX.Element {
 
       if (scope === 'plan') {
         void Promise.all([loadTodayPlan(), loadSelectedPlan(planDate)])
-          .catch((error) => showToast(error instanceof Error ? error.message : '計画を再読み込みできませんでした', 'error'))
+          .catch((error) => showToast(error instanceof Error ? error.message : '予定を再読み込みできませんでした', 'error'))
       }
     })
     return () => unsubscribe()
@@ -1056,13 +1072,11 @@ export function App(): React.JSX.Element {
     todo.status !== 'on_hold' && (!todo.personal_owner_id || todo.personal_owner_id === listUserId)
   ), [myListTodos, listUserId])
   const reviewUserId = multiUser ? currentUser?.id : null
-  const todayKeyForLists = getTodayKey()
   const myTodayGroups = useMemo(
-    () => buildTodayGroups(myListTodos, listItemsByTodo, listUserId, todayKeyForLists),
-    [listItemsByTodo, listUserId, myListTodos, todayKeyForLists]
+    () => buildTodayGroups(myListTodos, listItemsByTodo, listUserId, todayKey),
+    [listItemsByTodo, listUserId, myListTodos, todayKey]
   )
   const todoRemainingCount = countRemaining(myTodayGroups)
-  const usesTodoLists = myListTodos.length > 0
   const reportTodos = useMemo(
     () => lensTodos.filter((todo) => !todo.is_personal && !todo.legacy_excluded && matchesListFilters(todo, true)).sort(compareTodos),
     [compareTodos, lensTodos, matchesListFilters]
@@ -1611,9 +1625,10 @@ export function App(): React.JSX.Element {
   }, [currentUser?.id, loadTodos, todos])
 
   const handleAddToTodayPlan = useCallback(async (todoId: string) => {
-    const planItem = await window.api.dailyPlanAdd(getTodayKey(), todoId)
+    // 見積もりは決めずに入れる（計画の「＋」と同じ）
+    const planItem = await window.api.dailyPlanAdd(getTodayKey(), todoId, { estimated_minutes: null })
     await loadTodos()
-    showToast('今日の計画に追加しました')
+    showToast('今日の予定に入れました')
     return planItem
   }, [loadTodos, showToast])
 
@@ -1626,12 +1641,13 @@ export function App(): React.JSX.Element {
     setSortDir(view.sortDir)
   }, [])
 
+  // 予定を変えたあとの読み直し。知らせの「元に戻す」は別の日へ移ってからも押せるので、読み直すのは今開いている日
   const refreshSelectedPlan = useCallback(async (): Promise<void> => {
-    await loadSelectedPlan(planDate)
+    await loadSelectedPlan(selectedPlanDateRef.current)
     if (planDate === getTodayKey()) await loadTodayPlan()
   }, [loadSelectedPlan, loadTodayPlan, planDate])
 
-  // 計画タブからの追加は同じタスクを何度でも置けるようにする（詳細画面の「今日の計画に追加」は従来通り1件だけ）
+  // 計画タブからの追加は同じタスクを何度でも置けるようにする（詳細画面の「今日の予定に入れる」は従来通り1件だけ）
   const handleSelectedPlanAdd = useCallback(async (todoId: string, options?: AddDailyPlanItemOptions): Promise<DailyPlanItem> => {
     const item = await window.api.dailyPlanAdd(planDate, todoId, { allowDuplicate: true, ...options })
     await refreshSelectedPlan()
@@ -1670,32 +1686,43 @@ export function App(): React.JSX.Element {
     await refreshSelectedPlan()
   }, [planDate, refreshSelectedPlan])
 
-  const handleCarryOverPlan = useCallback(async (): Promise<void> => {
-    // 前日ではなく、直前に予定のあった日から繰り越す（月曜なら金曜。休みの日を挟んでも拾えるように）
-    const previousDay = await findPreviousPlannedDay(planDate, async (dateKey) => {
-      const items = await window.api.dailyPlanGetByDate(dateKey)
-      return scopeLens === 'personal' ? items : items.filter((item) => !hiddenPrivateTodoIds.has(item.todo_id))
+  // 繰り越しの元。前日ではなく、直前に予定のあった日（月曜なら金曜。休みの日を挟んでも拾えるように）
+  const loadPreviousPlan = useCallback((date: string) => findPreviousPlannedDay(date, async (dateKey) => {
+    const items = await window.api.dailyPlanGetByDate(dateKey)
+    return scopeLens === 'personal' ? items : items.filter((item) => !hiddenPrivateTodoIds.has(item.todo_id))
+  }), [hiddenPrivateTodoIds, scopeLens])
+
+  /** 前回の残り（一覧に出しているもの）を、時刻と見積もりもそのままで入れる */
+  const handleCarryOverPlan = useCallback(async (items: DailyPlanItem[]): Promise<void> => {
+    const added: string[] = []
+    const plannedIds = async (): Promise<Set<string>> => new Set((await window.api.dailyPlanGetByDate(planDate)).map((item) => item.id))
+    try {
+      // もう予定に入っているタスクは、入れたことにしない（「元に戻す」で、前からあった予定まで消さないように）
+      const before = await plannedIds()
+      for (const item of items) {
+        const created = await window.api.dailyPlanAdd(planDate, item.todo_id, {
+          scheduled_start: item.scheduled_start,
+          estimated_minutes: item.estimated_minutes,
+          lane: item.lane
+        })
+        if (!before.has(created.id)) added.push(created.id)
+      }
+    } finally {
+      await refreshSelectedPlan()
+    }
+    if (added.length === 0) { showToast('前回の残りは、もう予定に入っています', 'info'); return }
+    const undo = async (): Promise<void> => {
+      try {
+        // そのあとに外したものは飛ばす
+        const current = await plannedIds()
+        for (const id of added) if (current.has(id)) await window.api.dailyPlanDelete(id)
+      } finally { await refreshSelectedPlan() }
+    }
+    showToast(`前回の残り${added.length}件を予定に入れました`, 'success', {
+      label: '元に戻す', key: 'plan-carry',
+      run: () => { void undo().catch((error) => showToast(error instanceof Error ? error.message : '元に戻せませんでした', 'error')) }
     })
-    if (!previousDay) {
-      showToast(`直近${CARRY_OVER_LOOKBACK_DAYS}日に予定がないため、繰り越すものはありません`)
-      return
-    }
-    // 同じタスクの複数配置に対応するため、タスク単位ではなく「タスク×開始時刻」単位で重複を判定する
-    const planKey = (item: DailyPlanItem): string => `${item.todo_id}|${item.scheduled_start ?? ''}`
-    const existingKeys = new Set(lensSelectedPlanItems.map(planKey))
-    const carry = previousDay.items.filter((item) => item.status !== 'done' && item.status !== 'on_hold' && item.status !== 'archived' && !existingKeys.has(planKey(item)))
-    for (const item of carry) {
-      await window.api.dailyPlanAdd(planDate, item.todo_id, {
-        allowDuplicate: true,
-        scheduled_start: item.scheduled_start,
-        estimated_minutes: item.estimated_minutes,
-        lane: item.lane
-      })
-    }
-    await refreshSelectedPlan()
-    const from = `${formatShortDate(previousDay.dateKey)}（${'日月火水木金土'[parseDateOnly(previousDay.dateKey).getDay()]}）`
-    showToast(carry.length > 0 ? `${from}の予定から${carry.length}件を繰り越しました` : `${from}の予定に、繰り越す未完了はありません`)
-  }, [hiddenPrivateTodoIds, lensSelectedPlanItems, planDate, refreshSelectedPlan, scopeLens, showToast])
+  }, [planDate, refreshSelectedPlan, showToast])
 
   const standaloneSortOptions: { key: SortField; label: string }[] = [
     { key: 'sort_order', label: '手動' },
@@ -2104,7 +2131,7 @@ export function App(): React.JSX.Element {
             {multiUser && (
               <select
                 aria-label="一覧の担当"
-                title="一覧・ガント・カンバン・計画を絞り込みます。報告の担当と進捗の投稿者は各画面で選びます"
+                title="一覧・ガント・カンバンを絞り込みます。報告の担当と進捗の投稿者は各画面で選びます"
                 value={assigneeFilterValue}
                 onChange={(e) => changeAssigneeFilter(e.target.value)}
                 style={{
@@ -2262,23 +2289,30 @@ export function App(): React.JSX.Element {
               onCreateInColumn={handleKanbanCreate}
               checklistSummaries={checklistSummaries}
             />
-          ) : activeView === 'plan' && selectedPlanLoading ? (
-            <div role="status" style={{ padding: 24, color: 'var(--slate-400)' }}>計画を読み込んでいます…</div>
           ) : activeView === 'plan' && selectedPlanError ? (
             <div role="alert" style={{ margin: 24, padding: 20, border: '1px solid var(--red-500)', borderRadius: 12, background: 'var(--red-950)', color: 'var(--red-200)' }}>
-              <strong>{planDate} の計画を読み込めませんでした</strong>
+              <strong>{planDate} の予定を読み込めませんでした</strong>
               <div style={{ marginTop: 6, fontSize: 'var(--font-note)' }}>{selectedPlanError}</div>
               <button onClick={() => void loadSelectedPlan(planDate).catch(() => undefined)} style={{ marginTop: 12, padding: '7px 12px', borderRadius: 7, border: '1px solid var(--red-500)', background: 'var(--red-900)', color: 'var(--white)', cursor: 'pointer' }}>再試行</button>
             </div>
           ) : activeView === 'plan' ? (
             <PlanView
-              visibleTodos={lensTodos}
               date={planDate}
-              currentUserId={reviewUserId}
+              today={todayKey}
               planItems={lensSelectedPlanItems}
-              todos={filteredTodos}
+              loading={selectedPlanLoading}
+              todos={lensTodos}
+              users={users}
+              currentUserId={reviewUserId}
+              subTasks={allSubTasks}
+              todayGroups={myTodayGroups}
+              pendingItemIds={pendingListItemIds}
+              onToggleItem={handleToggleListItem}
               runningTodoId={runningTodoId}
+              onStartTimer={start}
+              onStopTimer={stopFromToolbar}
               onSelectTodo={openTodoDetail}
+              onToggleDone={handleToggleDone}
               onAddTodo={handleSelectedPlanAdd}
               onRemoveItem={handleSelectedPlanDelete}
               onShowToast={showToast}
@@ -2286,10 +2320,10 @@ export function App(): React.JSX.Element {
               onShiftItem={handleSelectedPlanShift}
               onShiftFollowing={handleSelectedPlanShiftFollowing}
               onReorder={handleSelectedPlanReorder}
-              onDateChange={setPlanDate}
+              onDateChange={(date) => setPickedPlanDate(date === todayKey ? null : date)}
+              scopeLens={scopeLens}
+              onLoadPrevious={loadPreviousPlan}
               onCarryOver={handleCarryOverPlan}
-              listFilters={listFilters}
-              checklistSummaries={usesTodoLists ? checklistSummaries : undefined}
             />
           ) : activeView === 'log' ? (
             <WorkLogSummary hiddenTodoIds={hiddenPrivateTodoIds} />

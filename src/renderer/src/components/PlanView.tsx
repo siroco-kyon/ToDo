@@ -1,37 +1,37 @@
 ﻿import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { AddDailyPlanItemOptions, DailyPlanItem, Todo, TodoDependency, UpdateDailyPlanItemInput } from '../types'
-import { planSuggestions } from '../lib/planSuggestions'
-import { checklistBadgeText, type ChecklistSummary } from '../lib/todoList'
-import { dataInk } from '../lib/theme'
-import { formatShortDate } from '../lib/dueDate'
-import { dueHoldReviews, setHoldReviewDate, type ReviewUserId } from '../lib/holdReview'
+import type { AddDailyPlanItemOptions, DailyPlanItem, PublicUser, Todo, UpdateDailyPlanItemInput } from '../types'
+import { mainButtonStyle, plainButtonStyle } from '../lib/buttonStyles'
+import { dueLabel, parseDateOnly, shiftDateKey } from '../lib/dueDate'
+import { dueHoldReviews, holdReviewDate, setHoldReviewDate } from '../lib/holdReview'
+import { isDialogOpen } from '../lib/openDialog'
+import { buildPlanAgenda, isFinished, isPlannable } from '../lib/planAgenda'
+import { rememberOrder, restoreOrder, sortByTime } from '../lib/planOrder'
+import { DEFAULT_WORK_HOURS, WORK_HOURS_SETTING, formatMinutes, parseWorkHours, planLoad, workMinutesLeft } from '../lib/workHours'
+import { Discussions } from './GanttFocus'
 import { useHoldReviewRevision } from './HoldReview'
+import { PlanAgenda, type AgendaSource, type LoadFailure, type PlacementDraft, type WaitingAnswer } from './PlanAgenda'
 
-// 優先度の表記（ほかの画面の「低・中・高」とそろえる）
-const PRIORITY_LABELS: Record<number, string> = { 1: '最低', 2: '低', 3: '中', 4: '高', 5: '最高' }
-
-interface Props {
+interface Props extends AgendaSource {
   date: string
+  today: string
   planItems: DailyPlanItem[]
-  todos: Todo[]
-  visibleTodos?: Todo[]
-  currentUserId: ReviewUserId
-  runningTodoId: string | null
-  onSelectTodo: (id: string) => void
+  /** 開いた日の予定を読み込んでいるあいだ。見出しは出したままにする（続けて日付を動かせるように） */
+  loading: boolean
+  users: PublicUser[]
   onAddTodo: (todoId: string, options?: AddDailyPlanItemOptions) => Promise<DailyPlanItem>
   onRemoveItem: (id: string) => Promise<void>
-  /** 知らせを出す（予定を外したときに「元に戻す」を付ける） */
-  onShowToast?: (message: string, type?: 'success' | 'error', action?: { label: string; run: () => void }) => void
+  /** 知らせを出す（予定を入れた・外したときに「元に戻す」を付ける） */
+  onShowToast: (message: string, type?: 'success' | 'error', action?: { label: string; run: () => void; key?: string }) => void
   onUpdateItem: (id: string, data: UpdateDailyPlanItemInput) => Promise<void>
   onShiftItem: (id: string, deltaMinutes: number) => Promise<void>
-  onShiftFollowing?: (id: string, deltaMinutes: number) => Promise<void>
+  onShiftFollowing: (id: string, deltaMinutes: number) => Promise<void>
   onReorder: (orderedIds: string[]) => Promise<void>
-  onDateChange?: (date: string) => void
-  onCarryOver?: () => Promise<void>
-  /** タスク一覧の絞り込みの表示（候補のタスクに効く）。日付の操作の横に出す */
-  listFilters?: React.ReactNode
-  /** ToDoリストの項目の進み具合。今日の分が残っているリストを候補に出す（ToDoリストを使う人だけ） */
-  checklistSummaries?: Map<string, ChecklistSummary>
+  onDateChange: (date: string) => void
+  /** 「自分だけのタスクを隠す」の状態。切り替えたら、直前に予定のあった日を探し直す */
+  scopeLens: string
+  /** 直前に予定のあった日と、その日の予定 */
+  onLoadPrevious: (date: string) => Promise<{ dateKey: string; items: DailyPlanItem[] } | null>
+  onCarryOver: (items: DailyPlanItem[]) => Promise<void>
 }
 
 interface TimelineBlock extends DailyPlanItem {
@@ -52,18 +52,6 @@ interface InteractionState {
   previewLane: number
 }
 
-interface DragPreview {
-  title: string
-  durationMinutes: number
-}
-
-interface PlacementDraft {
-  source: 'todo' | 'planItem'
-  id: string
-  title: string
-  durationMinutes: number
-}
-
 interface PlacementTarget {
   minutes: number
   lane: number
@@ -81,61 +69,24 @@ const HOUR_HEIGHT = PIXELS_PER_MINUTE * 60
 const TIMELINE_HEIGHT = TIMELINE_TOTAL_MINUTES * PIXELS_PER_MINUTE
 const BLOCK_GAP = 8
 const LANE_COUNT = 1
-const MAX_LANES = 2
+/** 重なった予定を横に並べる列の数 */
+const MAX_LANES = 3
 const COMPACT_BLOCK_THRESHOLD = 64
-/** これより狭いブロックは、操作ボタンを「⋯」にまとめる（1行に収まらずタスク名を隠すため） */
-const NARROW_BLOCK_WIDTH = 400
+/** 時刻とタスク名を1行にまとめるブロックの高さ（文字の大きさ 100% のとき。15分の予定。文字を大きくすると30分の予定も入る） */
+const LOW_BLOCK_THRESHOLD = 50
 /** 補足の行まで出せるブロックの高さ（文字の大きさ 100% のとき） */
 const META_BLOCK_THRESHOLD = 84
+/** 「⋯」のメニューを上に開く時刻。これより遅い予定で下に開くと、時間割の終わりをはみ出す */
+const MENU_UP_MINUTES = 21 * 60
 const EDGE_SCROLL_THRESHOLD = 72
 const EDGE_SCROLL_PIXELS = 24
 const AUTO_SCROLL_LEAD_MINUTES = 60
 /** 今日以外の計画を開いたときに見せ始める時刻（始業のころ） */
 const WORKDAY_START_HOUR = 8
-
-function getTodayKey(): string {
-  const now = new Date()
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
-}
-
-function shiftDateKey(dateKey: string, days: number): string {
-  const date = parseDateKey(dateKey)
-  date.setDate(date.getDate() + days)
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
-}
-
-function parseDateKey(dateStr: string): Date {
-  const [year, month, day] = dateStr.slice(0, 10).split('-').map(Number)
-  return new Date(year, month - 1, day)
-}
-
-function diffCalendarDays(dateStr: string, baseDateStr: string): number {
-  const diffMs = parseDateKey(dateStr).getTime() - parseDateKey(baseDateStr).getTime()
-  return Math.round(diffMs / 86400000)
-}
-
-function formatDueLabel(dueDate: string | null, todayKey: string): string {
-  if (!dueDate) return '期限なし'
-  const isToday = todayKey === getTodayKey()
-  const diffDays = diffCalendarDays(dueDate, todayKey)
-  if (diffDays < 0) return `${Math.abs(diffDays)}日超過`
-  if (diffDays === 0) return isToday ? '今日が期限' : 'この日が期限'
-  if (diffDays === 1) return isToday ? '明日が期限' : '翌日が期限'
-  return `あと${diffDays}日`
-}
-
-/** 「今日に入れる」のボタンの文言。今日以外の計画では「この日に入れる」 */
-function addToDayLabel(dateKey: string): string {
-  return dateKey === getTodayKey() ? '今日に入れる' : 'この日に入れる'
-}
-
-function formatMinutes(minutes: number): string {
-  const hours = Math.floor(minutes / 60)
-  const mins = minutes % 60
-  if (hours === 0) return `${mins}分`
-  if (mins === 0) return `${hours}時間`
-  return `${hours}時間${mins}分`
-}
+/** 一覧と時間割を左右に並べる、いちばん狭い幅（文字の大きさ 100% のとき）。これより狭いときは上下に分ける */
+const MIN_SIDE_BY_SIDE = 800
+/** 時間割を開いているか（この端末に覚える） */
+const TIMELINE_KEY = 'hakobi-plan-timeline'
 
 function clockToMinutes(value: string): number {
   const [hours, minutes] = value.split(':').map(Number)
@@ -265,22 +216,14 @@ function packColumns(blocks: TimelineBlock[]): Map<string, ColumnPlacement> {
     const cluster = blocks.slice(index, next)
     const columnEnds: number[] = []
     const assignedColumns = cluster.map((block) => {
+      // 空いている列、なければ新しい列、それも使い切ったら、いちばん早く空く列
       let col = columnEnds.findIndex((end) => end <= block.startMinutes)
-      if (col === -1) {
-        if (columnEnds.length < MAX_LANES) {
-          col = columnEnds.length
-          columnEnds.push(block.endMinutes)
-        } else {
-          col = columnEnds[0] <= columnEnds[1] ? 0 : 1
-          columnEnds[col] = block.endMinutes
-        }
-      } else {
-        columnEnds[col] = block.endMinutes
-      }
+      if (col === -1) col = columnEnds.length < MAX_LANES ? columnEnds.length : columnEnds.indexOf(Math.min(...columnEnds))
+      columnEnds[col] = Math.max(columnEnds[col] ?? 0, block.endMinutes)
       return col
     })
 
-    const cols = Math.min(columnEnds.length, MAX_LANES)
+    const cols = columnEnds.length
     cluster.forEach((block, offset) => {
       placement.set(block.id, { col: assignedColumns[offset], cols })
     })
@@ -291,118 +234,45 @@ function packColumns(blocks: TimelineBlock[]): Map<string, ColumnPlacement> {
   return placement
 }
 
-function readDragPreview(event: React.DragEvent<HTMLElement>): DragPreview | null {
-  const raw = event.dataTransfer.getData('application/x-plan-drag-meta')
-  if (!raw) return null
+const idsByTime = (items: DailyPlanItem[]): string[] => sortByTime(items).map((item) => item.id)
 
-  try {
-    const parsed = JSON.parse(raw) as { title?: string; durationMinutes?: number }
-    if (!parsed.title) return null
-    return {
-      title: parsed.title,
-      durationMinutes: normalizeDuration(parsed.durationMinutes)
+/**
+ * 読み込んだ値。undefined は読み込み中、null は失敗。key が変わるか、scope のデータが変わると読み直す（読み直すあいだは前の値のまま）。
+ * key が null のあいだは読み込まない
+ */
+function useLoaded<T>(key: string | null, load: () => Promise<T>, scope?: 'todo' | 'progress' | 'plan'): { value: T | null | undefined; reload: () => void } {
+  const [loaded, setLoaded] = useState<{ key: string; value: T | null } | null>(null)
+  const [revision, setRevision] = useState(0)
+  const loadRef = useRef(load)
+  loadRef.current = load
+  useEffect(() => {
+    if (key === null) return
+    let request = 0
+    const run = async (): Promise<void> => {
+      const id = ++request
+      const value = await loadRef.current().catch(() => null)
+      if (id === request) setLoaded({ key, value })
     }
-  } catch {
-    return null
-  }
+    void run()
+    const unsubscribe = scope && window.api.onDataChanged((changed) => { if (changed === scope) void run() })
+    return () => { request++; unsubscribe?.() }
+  }, [key, revision, scope])
+  return { value: loaded && loaded.key === key ? loaded.value : undefined, reload: () => setRevision((count) => count + 1) }
 }
 
-function reorderIdsByTime(items: DailyPlanItem[]): string[] {
-  const scheduled = items
-    .filter((item) => item.scheduled_start)
-    .sort((a, b) => {
-      const aStart = clockToMinutes(a.scheduled_start!)
-      const bStart = clockToMinutes(b.scheduled_start!)
-      if (aStart !== bStart) return aStart - bStart
-      if ((a.lane ?? 0) !== (b.lane ?? 0)) return (a.lane ?? 0) - (b.lane ?? 0)
-      return (a.sort_order ?? 0) - (b.sort_order ?? 0)
-    })
-    .map((item) => item.id)
-
-  const unscheduled = items
-    .filter((item) => !item.scheduled_start)
-    .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0))
-    .map((item) => item.id)
-
-  return [...scheduled, ...unscheduled]
-}
-
-function SummaryCard({
-  label,
-  value,
-  detail,
-  tone
-}: {
-  label: string
-  value: string
-  detail: string
-  tone: string
-}): React.JSX.Element {
-  return (
-    <div title={detail} style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
-      <span style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>{label}</span>
-      <span style={{ fontSize: 'var(--font-title)', color: tone, fontWeight: 700, whiteSpace: 'nowrap' }}>{value}</span>
-      <span style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>{detail}</span>
-    </div>
-  )
-}
-
-function Section({
-  title,
-  subtitle,
-  children
-}: {
-  title: string
-  subtitle?: string
-  children: React.ReactNode
-}): React.JSX.Element {
-  return (
-    <section
-      style={{
-        background: 'var(--gray-900)',
-        border: '1px solid var(--gray-800)',
-        borderRadius: 16,
-        padding: 16,
-        minWidth: 0
-      }}
-    >
-      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 10, marginBottom: 12, flexWrap: 'wrap' }}>
-        <div style={{ fontSize: 'var(--font-title)', color: 'var(--slate-50)', fontWeight: 700 }}>{title}</div>
-        {subtitle && <div style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>{subtitle}</div>}
-      </div>
-      {children}
-    </section>
-  )
-}
-
-function EmptyState({ label }: { label: string }): React.JSX.Element {
-  return <div style={{ color: 'var(--text-subtle)', fontSize: 'var(--font-note)', padding: '4px 2px', lineHeight: 1.6 }}>{label}</div>
-}
-
-const inputStyle: React.CSSProperties = {
-  width: '100%',
-  padding: '8px 10px',
-  background: 'var(--slate-900)',
-  border: '1px solid var(--slate-700)',
-  borderRadius: 8,
-  color: 'var(--slate-200)',
-  fontSize: 'var(--font-note)',
-  outline: 'none',
-  boxSizing: 'border-box'
-}
-
-function actionBtn(background: string, color: string, borderColor: string): React.CSSProperties {
-  return {
-    background,
-    color,
-    border: `1px solid ${borderColor}`,
-    borderRadius: 8,
-    padding: '6px 10px',
-    cursor: 'pointer',
-    fontSize: 'var(--font-caption)',
-    fontWeight: 700,
-    whiteSpace: 'nowrap'
-  }
+/** 計画の「空き」に使う勤務時間。設定を変えたらすぐ数え直す */
+function useWorkHours(): typeof DEFAULT_WORK_HOURS {
+  const [hours, setHours] = useState(DEFAULT_WORK_HOURS)
+  useEffect(() => {
+    let active = true
+    const load = (): void => {
+      void window.api.settingsGet(WORK_HOURS_SETTING).then((raw) => { if (active) setHours(parseWorkHours(raw)) }, () => undefined)
+    }
+    load()
+    window.addEventListener(WORK_HOURS_SETTING, load)
+    return () => { active = false; window.removeEventListener(WORK_HOURS_SETTING, load) }
+  }, [])
+  return hours
 }
 
 function miniActionBtn(background: string, color: string): React.CSSProperties {
@@ -422,269 +292,12 @@ function miniActionBtn(background: string, color: string): React.CSSProperties {
   }
 }
 
-const laneHeaderStyle: React.CSSProperties = {
-  textAlign: 'center',
-  fontSize: 'var(--font-caption)',
-  color: 'var(--slate-400)',
-  background: 'var(--slate-900)',
-  border: '1px solid var(--slate-800)',
-  borderRadius: 10,
-  padding: '6px 8px',
-  fontWeight: 700
-}
-
-function CandidateCard({
-  todo,
-  todayKey,
-  plannedCount = 0,
-  onAdd,
-  onSchedule,
-  onPrepareDrag,
-  placementActive,
-  note
-}: {
-  todo: Todo
-  todayKey: string
-  /** タスク名の下に添える一言（ToDoリストの残りなど） */
-  note?: string
-  plannedCount?: number
-  onAdd: (todoId: string) => Promise<void>
-  onSchedule: (draft: PlacementDraft) => void
-  onPrepareDrag: () => void
-  placementActive: boolean
-}): React.JSX.Element {
-  const [adding, setAdding] = useState(false)
-  const addingRef = useRef(false)
-  return (
-    <div
-      draggable
-      onDragStart={(event) => {
-        onPrepareDrag()
-        event.dataTransfer.effectAllowed = 'copyMove'
-        event.dataTransfer.setData('application/x-todo-id', todo.id)
-        event.dataTransfer.setData('application/x-plan-drag-meta', JSON.stringify({
-          title: todo.title,
-          durationMinutes: DEFAULT_DURATION
-        }))
-      }}
-      style={{
-        background: 'var(--slate-900)',
-        border: placementActive ? '1px solid var(--blue-500)' : '1px solid var(--slate-800)',
-        borderRadius: 12,
-        padding: '10px 12px',
-        display: 'flex',
-        alignItems: 'flex-start',
-        gap: 10,
-        cursor: 'grab',
-        boxShadow: placementActive ? '0 0 0 1px var(--blue-700) inset' : 'none'
-      }}
-      title="ドラッグで時間割へ置けます。クリックで置くときは「時間に置く」を押してください。"
-    >
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ fontSize: 'var(--font-control)', color: 'var(--slate-200)', fontWeight: 600, lineHeight: 1.4 }}>{todo.title}</div>
-        {note && <div style={{ fontSize: 'var(--font-caption)', color: 'var(--indigo-300)', marginTop: 3 }}>{note}</div>}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 6 }}>
-          {todo.category_name && (
-            <span
-              style={{
-                fontSize: 'var(--font-caption)',
-                color: dataInk(todo.category_color ?? 'var(--indigo-300)'),
-                background: `color-mix(in srgb, ${todo.category_color ?? 'var(--indigo-500)'} 12.5%, transparent)`,
-                borderRadius: 999,
-                padding: '2px 8px'
-              }}
-            >
-              {todo.category_name}
-            </span>
-          )}
-          <span style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-300)' }}>{formatDueLabel(todo.due_date, todayKey)}</span>
-          <span style={{ fontSize: 'var(--font-caption)', color: 'var(--amber-400)' }}>優先度 {PRIORITY_LABELS[todo.priority] ?? todo.priority}</span>
-          {plannedCount > 0 && (
-            <span style={{ fontSize: 'var(--font-caption)', color: 'var(--blue-300)', background: 'color-mix(in srgb, var(--blue-900) 25.1%, transparent)', borderRadius: 999, padding: '2px 8px' }}>
-              配置済み ×{plannedCount}
-            </span>
-          )}
-        </div>
-      </div>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'stretch' }}>
-        <button
-          onClick={(event) => {
-            event.stopPropagation()
-            onSchedule({
-              source: 'todo',
-              id: todo.id,
-              title: todo.title,
-              durationMinutes: DEFAULT_DURATION
-            })
-          }}
-          style={actionBtn(placementActive ? 'var(--blue-700)' : 'var(--slate-800)', 'var(--blue-100)', placementActive ? 'var(--blue-400)' : 'var(--slate-700)')}
-          aria-label={placementActive ? `「${todo.title}」を置く時刻を選んでいます` : `「${todo.title}」を時間割に置く`}
-        >
-          {placementActive ? '配置中' : '時間に置く'}
-        </button>
-        <button
-          onClick={(event) => {
-            event.stopPropagation()
-            if (addingRef.current) return
-            addingRef.current = true
-            setAdding(true)
-            void onAdd(todo.id).finally(() => { addingRef.current = false; setAdding(false) })
-          }}
-          disabled={adding}
-          style={actionBtn('var(--blue-950)', 'var(--blue-200)', 'var(--blue-600)')}
-          aria-label={`「${todo.title}」を${todayKey === getTodayKey() ? '今日' : 'この日'}の計画に入れる`}
-        >
-          {adding ? '追加中…' : addToDayLabel(todayKey)}
-        </button>
-      </div>
-    </div>
-  )
-}
-
-function UnscheduledCard({
-  item,
-  todayKey,
-  onSelect,
-  onRemove,
-  onSchedule,
-  onPrepareDrag,
-  placementActive
-}: {
-  item: DailyPlanItem
-  todayKey: string
-  onSelect: (id: string) => void
-  onRemove: (id: string) => Promise<void>
-  onSchedule: (draft: PlacementDraft) => void
-  onPrepareDrag: () => void
-  placementActive: boolean
-}): React.JSX.Element {
-  return (
-    <div
-      draggable
-      data-plan-unscheduled-id={item.id}
-      onDragStart={(event) => {
-        onPrepareDrag()
-        event.dataTransfer.effectAllowed = 'move'
-        event.dataTransfer.setData('application/x-plan-item-id', item.id)
-        event.dataTransfer.setData('application/x-plan-drag-meta', JSON.stringify({
-          title: item.title,
-          durationMinutes: normalizeDuration(item.estimated_minutes)
-        }))
-      }}
-      style={{
-        background: 'var(--slate-900)',
-        border: placementActive ? '1px solid var(--blue-500)' : '1px dashed var(--slate-700)',
-        borderRadius: 12,
-        padding: '10px 12px',
-        display: 'flex',
-        alignItems: 'flex-start',
-        gap: 10,
-        cursor: 'grab',
-        boxShadow: placementActive ? '0 0 0 1px var(--blue-700) inset' : 'none'
-      }}
-      title="ドラッグかクリックで時間割に置けます。"
-    >
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <button
-          data-open-task={item.todo_id}
-          onClick={() => onSelect(item.todo_id)}
-          style={{ background: 'transparent', border: 'none', padding: 0, color: 'var(--slate-200)', cursor: 'pointer', fontSize: 'var(--font-control)', fontWeight: 600, textAlign: 'left', lineHeight: 1.4 }}
-        >
-          {item.status === 'on_hold' && <span style={{ color: 'var(--purple-300)' }}>保留中 · </span>}{item.title}
-        </button>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 6 }}>
-          {item.category_name && (
-            <span
-              style={{
-                fontSize: 'var(--font-caption)',
-                color: dataInk(item.category_color ?? 'var(--indigo-300)'),
-                background: `color-mix(in srgb, ${item.category_color ?? 'var(--indigo-500)'} 12.5%, transparent)`,
-                borderRadius: 999,
-                padding: '2px 8px'
-              }}
-            >
-              {item.category_name}
-            </span>
-          )}
-          <span style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-300)' }}>{formatDueLabel(item.due_date, todayKey)}</span>
-          <span style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>{formatMinutes(normalizeDuration(item.estimated_minutes))}</span>
-        </div>
-      </div>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'stretch' }}>
-        <button
-          onClick={(event) => {
-            event.stopPropagation()
-            onSchedule({
-              source: 'planItem',
-              id: item.id,
-              title: item.title,
-              durationMinutes: normalizeDuration(item.estimated_minutes)
-            })
-          }}
-          style={actionBtn(placementActive ? 'var(--blue-700)' : 'var(--slate-800)', 'var(--blue-100)', placementActive ? 'var(--blue-400)' : 'var(--slate-700)')}
-          aria-label={placementActive ? `「${item.title}」を置く時刻を選んでいます` : `「${item.title}」を時間割に置く`}
-        >
-          {placementActive ? '配置中' : '時間に置く'}
-        </button>
-        <button
-          onClick={(event) => {
-            event.stopPropagation()
-            void onRemove(item.id)
-          }}
-          style={actionBtn('var(--slate-800)', 'var(--slate-300)', 'var(--slate-700)')}
-          title="今日の計画から外す（タスクは消えません）"
-          aria-label={`「${item.title}」を計画から外す（タスクは消えません）`}
-        >
-          外す
-        </button>
-      </div>
-    </div>
-  )
-}
-function HoldReviewList({ todos, currentUserId, date, onSelectTodo, onShowToast }:
-  Pick<Props, 'todos' | 'currentUserId' | 'date' | 'onSelectTodo' | 'onShowToast'>
-): React.JSX.Element | null {
-  const revision = useHoldReviewRevision()
-  const today = getTodayKey()
-  const reviews = useMemo(() => dueHoldReviews(todos, currentUserId, date, today), [todos, currentUserId, date, today, revision])
-  if (!reviews.length) return null
-
-  const changeReview = (todo: Todo, next: string | null): void => {
-    if (setHoldReviewDate(todo, currentUserId, next)) {
-      onShowToast?.(next ? '再確認日を明日に延期しました' : '再確認日を解除しました')
-    } else {
-      onShowToast?.('この端末に再確認日を保存できませんでした', 'error')
-    }
-  }
-  return (
-    <Section title={`保留中の再確認（${reviews.length}件）`} subtitle="タスク名から再開や日付の変更ができます。">
-      <div style={{ display: 'grid', gap: 10 }}>
-        {reviews.map(({ todo, date: reviewDate }) => (
-          <div key={todo.id} style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
-            <button type="button" data-open-task={todo.id} onClick={() => onSelectTodo(todo.id)}
-              style={{ flex: '1 1 140px', minWidth: 0, textAlign: 'left', overflowWrap: 'anywhere', cursor: 'pointer', background: 'none', border: 0, padding: 0, color: 'var(--blue-300)', fontSize: 'var(--font-control)', fontWeight: 700 }}>
-              {todo.title}
-            </button>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-              <time dateTime={reviewDate} style={{ color: 'var(--purple-300)', fontSize: 'var(--font-caption)' }}>{reviewDate === today ? '今日' : formatShortDate(reviewDate)}</time>
-              <button type="button" aria-label={`「${todo.title}」の再確認を明日に延期`} onClick={() => changeReview(todo, shiftDateKey(getTodayKey(), 1))} style={miniActionBtn('var(--purple-950)', 'var(--purple-300)')}>明日へ</button>
-              <button type="button" aria-label={`「${todo.title}」の再確認日を解除`} onClick={() => changeReview(todo, null)} style={miniActionBtn('var(--slate-800)', 'var(--slate-300)')}>解除</button>
-            </span>
-          </div>
-        ))}
-      </div>
-    </Section>
-  )
-}
-
 export function PlanView({
   date,
+  today,
   planItems,
-  todos,
-  visibleTodos = todos,
-  currentUserId,
-  runningTodoId,
-  onSelectTodo,
+  loading,
+  users,
   onAddTodo,
   onRemoveItem,
   onShowToast,
@@ -693,15 +306,18 @@ export function PlanView({
   onShiftFollowing,
   onReorder,
   onDateChange,
+  scopeLens,
+  onLoadPrevious,
   onCarryOver,
-  listFilters,
-  checklistSummaries
+  ...source
 }: Props): React.JSX.Element {
+  const { todos, todayGroups, currentUserId, runningTodoId, onSelectTodo } = source
+  const isToday = date === today
   const [actionError, setActionError] = useState<string | null>(null)
   const [actionPending, setActionPending] = useState(false)
   const actionPendingRef = useRef(false)
   const reportActionError = useCallback((error: unknown): void => {
-    setActionError(error instanceof Error ? error.message : '計画を変更できませんでした')
+    setActionError(error instanceof Error ? error.message : '予定を変更できませんでした')
   }, [])
   const runAction = useCallback(async (action: () => Promise<unknown>): Promise<void> => {
     if (actionPendingRef.current) return
@@ -710,46 +326,28 @@ export function PlanView({
     try { await action(); setActionError(null) } catch (error) { reportActionError(error) }
     finally { actionPendingRef.current = false; setActionPending(false) }
   }, [reportActionError])
-  useEffect(() => setActionError(null), [date])
-  // 時刻未定で追加したら、そのことを知らせ、次にすること（時刻を決める）のボタンへフォーカスを移す。
-  // 押したボタンは候補から消えることがあり、そのままだとフォーカスが迷子になる
-  const [addedNotice, setAddedNotice] = useState<string | null>(null)
-  const [focusUnscheduledId, setFocusUnscheduledId] = useState<string | null>(null)
+  // 時刻を決めた・時刻を外したら、動かした予定へフォーカスを移す（一覧と時間割のどちらにあるかはセレクターで指す）
+  const [focusNext, setFocusNext] = useState<{ date: string; selector: string } | null>(null)
   useEffect(() => {
-    if (!addedNotice) return
-    const timer = window.setTimeout(() => setAddedNotice(null), 5000)
-    return () => window.clearTimeout(timer)
-  }, [addedNotice])
+    if (!focusNext) return
+    const target = focusNext.date === date ? document.querySelector<HTMLElement>(focusNext.selector) : null
+    if (!target && focusNext.date === date) return
+    setFocusNext(null)
+    target?.focus({ preventScroll: true })
+    target?.scrollIntoView({ block: 'nearest' })
+  }, [date, focusNext, planItems])
+  const rootRef = useRef<HTMLDivElement>(null)
+  const [wide, setWide] = useState(true)
+  const [timelineOpen, setTimelineOpen] = useState(() => window.localStorage.getItem(TIMELINE_KEY) !== 'closed')
+  const [answering, setAnswering] = useState<Todo | null>(null)
+  // 今の時刻の線と「空き」を、何も操作しなくても進める
+  const [, tick] = useState(0)
   useEffect(() => {
-    if (!focusUnscheduledId) return
-    const button = document.querySelector<HTMLElement>(`[data-plan-unscheduled-id="${CSS.escape(focusUnscheduledId)}"] button[aria-label$="を時間割に置く"]`)
-    if (button) {
-      button.focus()
-      button.scrollIntoView({ block: 'nearest' })
-      setFocusUnscheduledId(null)
-    }
-  }, [focusUnscheduledId, planItems])
-  // 時刻を決めて置いたら、置いた予定（時間割のブロック）のタスク名へフォーカスを移す
-  const [focusBlockId, setFocusBlockId] = useState<string | null>(null)
-  useEffect(() => {
-    if (!focusBlockId) return
-    const button = document.querySelector<HTMLElement>(`[data-plan-block-id="${CSS.escape(focusBlockId)}"] button[data-plan-block-title]`)
-    if (button) {
-      button.focus({ preventScroll: true })
-      button.scrollIntoView({ block: 'nearest' })
-      setFocusBlockId(null)
-    }
-  }, [focusBlockId, planItems])
-  const addUnscheduled = useCallback(async (todoId: string): Promise<void> => {
-    await runAction(async () => {
-      const created = await onAddTodo(todoId)
-      setAddedNotice(`「${created.title ?? ''}」を時刻未定に追加しました。「時間に置く」で時刻を決められます。`)
-      setFocusUnscheduledId(created.id)
-    })
-  }, [onAddTodo, runAction])
+    if (!isToday) return
+    const timer = window.setInterval(() => tick((count) => count + 1), 60000)
+    return () => window.clearInterval(timer)
+  }, [isToday])
   const timelineRef = useRef<HTMLDivElement>(null)
-  // ブロックが狭いと、操作ボタンが2段になってタスク名が隠れる。狭いブロックでは −15・+15 以外を「⋯」にまとめる
-  const [timelineWidth, setTimelineWidth] = useState(0)
   // 文字の大きさの設定（ルートの文字の px / 16）。ブロックの中身を詰める基準に使う
   const [textScale, setTextScale] = useState(1)
   const [openMenuItemId, setOpenMenuItemId] = useState<string | null>(null)
@@ -765,29 +363,37 @@ export function PlanView({
     document.addEventListener('pointerdown', handlePointerDown, true)
     return () => document.removeEventListener('pointerdown', handlePointerDown, true)
   }, [openMenuItemId])
-  useEffect(() => {
-    const element = timelineRef.current
-    if (!element || typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(([entry]) => {
-      setTimelineWidth(entry.contentRect.width)
-      setTextScale(Math.max(1, (Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16) / 16))
-    })
-    observer.observe(element)
+  // 時間割の下の端でメニューを開いたら、メニューの終わりまで見えるように送る
+  useLayoutEffect(() => {
+    if (openMenuItemId) document.querySelector('details.hakobi-plan-block-menu[open] > div')?.scrollIntoView({ block: 'nearest' })
+  }, [openMenuItemId])
+  useLayoutEffect(() => {
+    const root = rootRef.current!
+    const measure = (): void => {
+      const scale = Math.max(1, (Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16) / 16)
+      setTextScale(scale)
+      setWide(root.clientWidth >= MIN_SIDE_BY_SIDE * scale)
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(root)
     return () => observer.disconnect()
   }, [])
   const scrollContainerRef = useRef<HTMLDivElement>(null)
   const interactionRef = useRef<InteractionState | null>(null)
 
-  const [searchQuery, setSearchQuery] = useState('')
   const [dragOverMinutes, setDragOverMinutes] = useState<number | null>(null)
   const [dragOverLane, setDragOverLane] = useState<number | null>(null)
-  const [dragPreview, setDragPreview] = useState<DragPreview | null>(null)
-  const [placementDraft, setPlacementDraft] = useState<PlacementDraft | null>(null)
+  const [dragPreview, setDragPreview] = useState<PlacementDraft | null>(null)
+  // 一覧からドラッグしている行。ドラッグ中は dataTransfer の中身を読めないので、ここに控える
+  const draggedRef = useRef<PlacementDraft | null>(null)
+  /** 置こうとしているもの。since は、始めたときの様子（placeableState） */
+  const [placementDraft, setPlacementDraft] = useState<(PlacementDraft & { since: string | null }) | null>(null)
   // 配置中に出す時刻の欄。始めたときに、今日なら次の15分区切り、ほかの日は 9:00 を入れてフォーカスする
   const [placementTime, setPlacementTime] = useState('09:00')
   const placementTimeInputRef = useRef<HTMLInputElement>(null)
   const placementKey = placementDraft ? `${placementDraft.source}:${placementDraft.id}` : null
-  // 置き終わった・やめたときに戻すフォーカスの先（「時間に置く」のボタン。消えていれば時間割）
+  // 置き終わった・やめたときに戻すフォーカスの先（行の時計のボタン。消えていれば時間割）
   const placementReturnRef = useRef<HTMLElement | null>(null)
   const previousPlacementKeyRef = useRef<string | null>(null)
   useEffect(() => {
@@ -803,85 +409,57 @@ export function PlanView({
   useEffect(() => {
     if (!placementKey) return
     if (document.activeElement instanceof HTMLElement && document.activeElement !== placementTimeInputRef.current) placementReturnRef.current = document.activeElement
-    const start = date === getTodayKey()
+    // 時刻のある予定を選んだときは、今の時刻から直せるようにする
+    const current = placementDraft?.source === 'planItem' ? planItems.find((item) => item.id === placementDraft.id)?.scheduled_start : null
+    const start = current ? clockToOffset(current) ?? 0 : isToday
       ? clamp(Math.ceil(nowOffsetMinutes() / SNAP_MINUTES) * SNAP_MINUTES, 0, (TIMELINE_END_HOUR - TIMELINE_START_HOUR) * 60 - SNAP_MINUTES)
       : clamp((9 - TIMELINE_START_HOUR) * 60, 0, (TIMELINE_END_HOUR - TIMELINE_START_HOUR) * 60 - SNAP_MINUTES)
     setPlacementTime(offsetToClock(start))
     placementTimeInputRef.current?.focus()
-  }, [placementKey, date])
+  }, [placementKey, isToday])
   const [placementTarget, setPlacementTarget] = useState<PlacementTarget | null>(null)
   const [interaction, setInteraction] = useState<InteractionState | null>(null)
 
   interactionRef.current = interaction
 
-  // 同じタスクを複数回置けるので、配置済みかどうかではなく「何個置いたか」を持つ
-  const plannedCountByTodoId = useMemo(() => {
-    const counts = new Map<string, number>()
-    for (const item of planItems) counts.set(item.todo_id, (counts.get(item.todo_id) ?? 0) + 1)
-    return counts
-  }, [planItems])
-
-  const availableTodos = useMemo(() => (
-    todos
-      .filter((todo) => todo.status !== 'done' && todo.status !== 'archived' && todo.status !== 'on_hold')
-      .sort((a, b) => {
-        // 未配置のタスクを先に出しつつ、配置済みも再配置できるよう一覧には残す
-        const aPlanned = (plannedCountByTodoId.get(a.id) ?? 0) > 0 ? 1 : 0
-        const bPlanned = (plannedCountByTodoId.get(b.id) ?? 0) > 0 ? 1 : 0
-        if (aPlanned !== bPlanned) return aPlanned - bPlanned
-        if (a.due_date && b.due_date && a.due_date !== b.due_date) return a.due_date.localeCompare(b.due_date)
-        if (a.due_date && !b.due_date) return -1
-        if (!a.due_date && b.due_date) return 1
-        if (b.priority !== a.priority) return b.priority - a.priority
-        return a.title.localeCompare(b.title, 'ja')
-      })
-  ), [plannedCountByTodoId, todos])
-
-  // おすすめ候補は「次に何を計画するか」の提案なので、まだ置いていないタスクだけを対象にする
-  const unplannedTodos = useMemo(
-    () => availableTodos.filter((todo) => (plannedCountByTodoId.get(todo.id) ?? 0) === 0),
-    [availableTodos, plannedCountByTodoId]
+  const edges = useLoaded('edges', () => window.api.todoDependencyGetAll(), 'todo')
+  // 予定のある日が見つからなかったときは空にする（null は読み込めなかったときに使う）
+  const previous = useLoaded(date < today ? null : `${date} ${scopeLens}`, async () => (await onLoadPrevious(date)) ?? { dateKey: null, items: [] }, 'plan')
+  const discussions = useLoaded(isToday && currentUserId ? currentUserId : null, () => window.api.progressNoteGetOpenDiscussions(), 'progress')
+  const agenda = useMemo(
+    () => buildPlanAgenda({
+      date, today, todos, userId: currentUserId, edges: edges.value ?? null, planItems, previousItems: previous.value?.items ?? [],
+      listedIds: new Set(date === today ? todayGroups.map((group) => group.todo.id) : [])
+    }),
+    [currentUserId, date, edges.value, planItems, previous.value, today, todayGroups, todos]
   )
-
-  const [edges, setEdges] = useState<TodoDependency[] | null | undefined>(undefined)
-  const [retry, setRetry] = useState(0)
-  useEffect(() => {
-    let request = 0
-    const load = async (): Promise<void> => {
-      const id = ++request
-      try {
-        const result = await window.api.todoDependencyGetAll()
-        if (id === request) setEdges(result)
-      } catch { if (id === request) setEdges(null) }
+  const agendaItems = useMemo(() => sortByTime(planItems), [planItems])
+  // 自分が答える番の相談。同じタスクに何件かあるときは、いちばん新しいものを1行で出す
+  const answers = useMemo(() => {
+    const byId = new Map(todos.map((todo) => [todo.id, todo]))
+    const latest = new Map<string, WaitingAnswer>()
+    for (const note of discussions.value ?? []) {
+      const todo = byId.get(note.todo_id)
+      if (note.responder !== currentUserId || !todo || todo.status === 'archived') continue
+      if ((latest.get(todo.id)?.at ?? '') < note.created_at) latest.set(todo.id, { todo, from: note.author_name ?? '不明', at: note.created_at })
     }
-    void load()
-    const unsubscribe = window.api.onDataChanged(scope => { if (scope === 'todo') void load() })
-    return () => { request++; unsubscribe() }
-  }, [retry])
-  const today = getTodayKey()
-  const { ready, waiting } = useMemo(() => planSuggestions(edges ? unplannedTodos : [], visibleTodos, edges ?? [], date, today, checklistSummaries),
-    [edges, unplannedTodos, visibleTodos, date, today, checklistSummaries])
-  const candidate = ({ todo, reason }: typeof ready[number]): React.JSX.Element => (
-    <CandidateCard key={todo.id} todo={todo} todayKey={date}
-      note={todo.list_mode && checklistSummaries?.get(todo.id) && date === today ? reason + ' ・ ' + checklistBadgeText(checklistSummaries.get(todo.id)!) : reason}
-      onAdd={addUnscheduled}
-      onSchedule={(draft) => { setPlacementDraft(draft); setPlacementTarget(null) }}
-      onPrepareDrag={clearPlacement}
-      placementActive={placementDraft?.source === 'todo' && placementDraft.id === todo.id} />
-  )
-
-  const filteredBacklog = useMemo(() => {
-    const query = searchQuery.trim().toLowerCase()
-    if (!query) return availableTodos.slice(0, 12)
-
-    return availableTodos
-      .filter((todo) => {
-        return todo.title.toLowerCase().includes(query)
-          || todo.description.toLowerCase().includes(query)
-          || (todo.category_name?.toLowerCase().includes(query) ?? false)
-      })
-      .slice(0, 20)
-  }, [availableTodos, searchQuery])
+    return [...latest.values()].sort((a, b) => a.at.localeCompare(b.at))
+  }, [currentUserId, discussions.value, todos])
+  const reviewRevision = useHoldReviewRevision()
+  const reviews = useMemo(() => dueHoldReviews(todos, currentUserId, date, today), [todos, currentUserId, date, today, reviewRevision])
+  const changeReview = (todo: Todo, next: string | null): void => {
+    const before = holdReviewDate(todo, currentUserId)
+    if (!setHoldReviewDate(todo, currentUserId, next)) { onShowToast('この端末に再確認日を保存できませんでした', 'error'); return }
+    onShowToast(next ? '再確認日を明日に延ばしました' : '再確認をやめました（保留のままです）', 'success', {
+      label: '元に戻す',
+      run: () => { if (!setHoldReviewDate(todo, currentUserId, before)) onShowToast('元に戻せませんでした', 'error') }
+    })
+  }
+  const failures: LoadFailure[] = [
+    ...(edges.value === null && date >= today ? [{ message: '先行のタスクを確かめられないため、候補を出せません', retry: edges.reload }] : []),
+    ...(previous.value === null ? [{ message: '前回の予定を読み込めないため、残りを出せません', retry: previous.reload }] : []),
+    ...(discussions.value === null ? [{ message: '回答待ちの相談を読み込めませんでした', retry: discussions.reload }] : [])
+  ]
 
   const effectivePlanItems = useMemo(() => {
     if (!interaction) return planItems
@@ -899,24 +477,19 @@ export function PlanView({
 
   const timelineBlocks = useMemo(() => buildTimelineBlocks(effectivePlanItems), [effectivePlanItems])
   const columnMap = useMemo(() => packColumns(timelineBlocks), [timelineBlocks])
-  const unscheduledItems = useMemo(() => (
-    effectivePlanItems
-      .filter((item) => !item.scheduled_start)
-      .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0))
-  ), [effectivePlanItems])
-
-  const totalPlannedMinutes = effectivePlanItems.reduce((sum, item) => sum + normalizeDuration(item.estimated_minutes), 0)
-  const timedCount = timelineBlocks.length
+  const plannedMinutes = planItems.reduce((sum, item) => sum + (item.estimated_minutes ?? 0), 0)
+  const load = planLoad(planItems.map((item) => ({ done: isFinished(item), minutes: item.estimated_minutes })))
+  const workHours = useWorkHours()
+  const workLeft = workMinutesLeft(workHours, date, new Date())
+  const room = workLeft === null ? null : workLeft - load.minutes
   const currentOffset = nowOffsetMinutes()
 
-  const activePreview = dragPreview ?? (placementDraft ? { title: placementDraft.title, durationMinutes: placementDraft.durationMinutes } : null)
+  const activePreview = dragPreview ?? placementDraft
   const previewTarget = dragOverMinutes != null && dragOverLane != null ? { minutes: dragOverMinutes, lane: dragOverLane } : placementTarget
 
   useLayoutEffect(() => {
-    const todayKey = getTodayKey()
-
     const scrollContainer = scrollContainerRef.current
-    if (!scrollContainer) return
+    if (!scrollContainer || loading) return
 
     const earliestScheduled = planItems
       .filter((item) => item.scheduled_start)
@@ -925,7 +498,7 @@ export function PlanView({
     const otherDayStart = Math.min(earliestScheduled ?? Number.POSITIVE_INFINITY, WORKDAY_START_HOUR * 60 - TIMELINE_START_HOUR * 60) - 30
 
     const applyScroll = (): void => {
-      const startOffset = date === todayKey
+      const startOffset = isToday
         ? clamp(nowOffsetMinutes() - AUTO_SCROLL_LEAD_MINUTES, 0, TIMELINE_TOTAL_MINUTES)
         : clamp(otherDayStart, 0, TIMELINE_TOTAL_MINUTES)
       const targetTop = startOffset * PIXELS_PER_MINUTE
@@ -943,21 +516,48 @@ export function PlanView({
       window.clearTimeout(timer2)
       window.clearTimeout(timer3)
     }
-  }, [date])
+  }, [date, loading, timelineOpen])
+
+  const clearPlacement = useCallback((): void => {
+    setPlacementDraft(null)
+    setPlacementTarget(null)
+  }, [])
+
+  // 日付を動かしたら、前の日の途中の操作は持ち越さない（返信の小窓は、書いている途中で0時をまたいでも閉じない）
+  useEffect(() => {
+    setActionError(null)
+    setOpenMenuItemId(null)
+    clearPlacement()
+  }, [clearPlacement, date])
+
+  /** 置く相手の今の様子。予定は完了したか、一覧のタスクはこの日の予定に何件あるか。もう置けなければ null */
+  const placeableState = (draft: PlacementDraft): string | null => {
+    if (draft.source === 'planItem') {
+      const item = planItems.find(({ id }) => id === draft.id)
+      return item ? String(isFinished(item)) : null
+    }
+    if (!todos.some((todo) => todo.id === draft.id && isPlannable(todo))) return null
+    return String(planItems.filter((item) => item.todo_id === draft.id).length)
+  }
+  // 置く途中で、外された・完了した・「＋」などで先に予定へ入ったときは、置くのをやめる（続けて置くと同じタスクが2件になる）
+  const placementState = placementDraft && placeableState(placementDraft)
+  const placementGone = placementDraft !== null && (placementState === null || placementState !== placementDraft.since)
+  useEffect(() => { if (placementGone) clearPlacement() }, [clearPlacement, placementGone])
 
   useEffect(() => {
     if (!placementDraft) return undefined
 
     const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.isComposing) return
-      if (event.key !== 'Escape') return
-      setPlacementDraft(null)
-      setPlacementTarget(null)
+      if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return
+      // 小窓・上のメニュー・右のパネルで押した Esc では、置くのをやめない
+      const active = document.activeElement
+      const here = !active || rootRef.current?.contains(active) || active.contains(rootRef.current)
+      if (here && !isDialogOpen()) clearPlacement()
     }
 
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [placementDraft])
+  }, [clearPlacement, placementDraft])
 
   useEffect(() => {
     if (!interaction) return undefined
@@ -1017,7 +617,7 @@ export function PlanView({
         scheduled_start: offsetToClock(current.previewStart),
         estimated_minutes: current.previewDuration,
         lane: current.previewLane
-      }).then(() => onReorder(reorderIdsByTime(nextItems))))
+      }).then(() => onReorder(idsByTime(nextItems))))
     }
 
     window.addEventListener('pointermove', handlePointerMove)
@@ -1029,13 +629,81 @@ export function PlanView({
     }
   }, [interaction, onReorder, onUpdateItem, planItems, runAction])
 
-  const clearPlacement = (): void => {
-    setPlacementDraft(null)
-    setPlacementTarget(null)
+  /** 一覧の行のドラッグを始めた・終えた（null） */
+  const handleDrag = (draft: PlacementDraft | null): void => {
+    draggedRef.current = draft
+    if (draft) clearPlacement()
+    else clearDragPreview()
   }
+  const startPlacement = (draft: PlacementDraft): void => {
+    // 時計のボタンは、もう一度押すとやめる
+    if (placementKey === `${draft.source}:${draft.id}`) { clearPlacement(); return }
+    setPlacementDraft({ ...draft, since: placeableState(draft) })
+    setPlacementTarget(null)
+    setTimelineOpen(true)
+  }
+  const toggleTimeline = (): void => {
+    if (timelineOpen) clearPlacement()
+    setTimelineOpen(!timelineOpen)
+    window.localStorage.setItem(TIMELINE_KEY, timelineOpen ? 'closed' : 'open')
+  }
+
+  // 知らせの「元に戻す」は、別の日へ移ってからでも、いくつか続けてでも押せる。どの順で押しても元の並びになるように、
+  // 時刻なしの予定の並びを日付ごとに覚えておき、1つずつ順に戻す。外して戻した予定は id が変わるので、今の id を引けるようにする
+  const knownOrders = useRef(new Map<string, string[]>()).current
+  const renewedIds = useRef(new Map<string, string>()).current
+  const undoing = useRef(Promise.resolve())
+  const currentId = (id: string): string => {
+    const renewed = renewedIds.get(id)
+    return renewed ? currentId(renewed) : id
+  }
+  /** 予定を外す・動かす前に、今の並びを覚える */
+  const rememberDay = (): void => { knownOrders.set(date, rememberOrder(knownOrders.get(date) ?? [], planItems)) }
+  /** 予定1件を、覚えている並びの位置に戻す */
+  const putBack = async (id: string): Promise<void> => {
+    await onReorder(restoreOrder(await window.api.dailyPlanGetByDate(date), knownOrders.get(date) ?? [], id))
+  }
+  const isPlanned = async (id: string): Promise<boolean> => (await window.api.dailyPlanGetByDate(date)).some((item) => item.id === id)
+  const undoAction = (run: () => Promise<void>): { label: string; run: () => void } => ({
+    label: '元に戻す',
+    run: () => {
+      undoing.current = undoing.current.then(run).catch((error) => onShowToast(error instanceof Error ? error.message : '元に戻せませんでした', 'error'))
+    }
+  })
+  /** 入れた予定を外す「元に戻す」。もう外してあれば何もしない */
+  const undoAdd = (id: string): ReturnType<typeof undoAction> => undoAction(async () => {
+    if (await isPlanned(currentId(id))) await onRemoveItem(currentId(id))
+  })
+  /** 置くときの長さ。置く途中で見積もりを変えたら、変えたあとの長さにする */
+  const durationOf = (draft: PlacementDraft): number => {
+    const item = draft.source === 'planItem' && planItems.find((planItem) => planItem.id === draft.id)
+    return item ? item.estimated_minutes ?? DEFAULT_DURATION : draft.durationMinutes
+  }
+  /** 時刻を決めずに予定へ入れる */
+  const addToDay = async (todo: Todo, estimate: number | null): Promise<void> => {
+    const created = await onAddTodo(todo.id, { estimated_minutes: estimate })
+    onShowToast(`「${todo.title}」を${isToday ? '今日' : 'この日'}の予定に入れました`, 'success', { ...undoAdd(created.id), key: 'plan-add' })
+  }
+
+  // −15・+15 で動かした予定。動いた分だけ時間割を送り、同じボタンがマウスの下に残るようにする（続けて押せる）
+  const shiftedRef = useRef<{ id: string; from: number } | null>(null)
+  const shiftBlock = (item: TimelineBlock, minutes: number): void => {
+    void runAction(async () => {
+      shiftedRef.current = { id: item.id, from: item.startMinutes }
+      try { await onShiftItem(item.id, minutes) } catch (error) { shiftedRef.current = null; throw error }
+    })
+  }
+  useLayoutEffect(() => {
+    const shifted = shiftedRef.current
+    const block = shifted && timelineBlocks.find(({ id }) => id === shifted.id)
+    if (!shifted || block?.startMinutes === shifted.from) return
+    shiftedRef.current = null
+    if (block && scrollContainerRef.current) scrollContainerRef.current.scrollTop += (block.startMinutes - shifted.from) * PIXELS_PER_MINUTE
+  }, [timelineBlocks])
 
   const beginInteraction = (mode: 'move' | 'resize', item: TimelineBlock, clientY: number): void => {
     clearPlacement()
+    shiftedRef.current = null
     setInteraction({
       mode,
       itemId: item.id,
@@ -1068,6 +736,7 @@ export function PlanView({
   }
   const schedulePlanItem = async (planItemId: string, startMinutes: number, lane: number, durationMinutes?: number): Promise<void> => {
     const normalizedDuration = durationMinutes == null ? undefined : normalizeDuration(durationMinutes)
+    rememberDay()
     const nextItems = planItems.map((item) => {
       if (item.id !== planItemId) return item
       return {
@@ -1083,7 +752,7 @@ export function PlanView({
       estimated_minutes: normalizedDuration,
       lane
     })
-    await onReorder(reorderIdsByTime(nextItems))
+    await onReorder(idsByTime(nextItems))
   }
 
   const scheduleTodo = async (todoId: string, startMinutes: number, lane: number, durationMinutes?: number): Promise<string> => {
@@ -1096,7 +765,7 @@ export function PlanView({
       lane
     })
 
-    await onReorder(reorderIdsByTime([...planItems, created]))
+    await onReorder(idsByTime([...planItems, created]))
     return created.id
   }
 
@@ -1110,9 +779,14 @@ export function PlanView({
       lane: block.lane
     })
 
-    await onReorder(reorderIdsByTime([...planItems, created]))
+    await onReorder(idsByTime([...planItems, created]))
   }
 
+  const clearDragPreview = (): void => {
+    setDragOverMinutes(null)
+    setDragOverLane(null)
+    setDragPreview(null)
+  }
   const handleTimelineDragLeave = (event: React.DragEvent<HTMLDivElement>): void => {
     const rect = timelineRef.current?.getBoundingClientRect()
     if (
@@ -1125,11 +799,10 @@ export function PlanView({
       return
     }
 
-    setDragOverMinutes(null)
-    setDragOverLane(null)
-    setDragPreview(null)
+    clearDragPreview()
   }
 
+  const focusBlock = (id: string): void => setFocusNext({ date, selector: `[data-plan-block-id="${CSS.escape(id)}"] [data-plan-block-title]` })
   const handlePlaceDraft = async (minutes: number, lane: number): Promise<void> => {
     const currentDraft = placementDraft
     if (!currentDraft) return
@@ -1137,761 +810,555 @@ export function PlanView({
     // 置けたあとで配置をやめる（失敗したときに、選んだ時刻の欄が消えてやり直しにならないように）
     const placedLabel = `「${currentDraft.title}」を ${offsetToClock(minutes)} に置きました`
     if (currentDraft.source === 'planItem') {
-      await schedulePlanItem(currentDraft.id, minutes, lane, currentDraft.durationMinutes)
+      const before = planItems.find((item) => item.id === currentDraft.id)
+      await schedulePlanItem(currentDraft.id, minutes, lane, durationOf(currentDraft))
       clearPlacement()
-      setFocusBlockId(currentDraft.id)
-      // 置いたことと、時刻未定へ戻す「元に戻す」を知らせる
-      onShowToast?.(placedLabel, 'success', {
-        label: '元に戻す',
-        run: () => { void onUpdateItem(currentDraft.id, { scheduled_start: null }).catch((error: unknown) => onShowToast?.(error instanceof Error ? error.message : '元に戻せませんでした', 'error')) }
-      })
+      focusBlock(currentDraft.id)
+      // 置いたことと、置く前の時刻・長さ・順番への「元に戻す」を知らせる
+      onShowToast(placedLabel, 'success', before && undoAction(async () => {
+        const id = currentId(before.id)
+        if (!(await isPlanned(id))) throw new Error(`「${before.title}」はもう予定にありません`)
+        await onUpdateItem(id, { scheduled_start: before.scheduled_start, estimated_minutes: before.estimated_minutes, lane: before.lane })
+        await putBack(id)
+      }))
       return
     }
 
     const createdId = await scheduleTodo(currentDraft.id, minutes, lane, currentDraft.durationMinutes)
     clearPlacement()
-    setFocusBlockId(createdId)
-    onShowToast?.(placedLabel, 'success', {
-      label: '元に戻す',
-      run: () => { void onRemoveItem(createdId).catch((error: unknown) => onShowToast?.(error instanceof Error ? error.message : '元に戻せませんでした', 'error')) }
-    })
+    focusBlock(createdId)
+    onShowToast(placedLabel, 'success', undoAdd(createdId))
   }
 
   // 予定を外す。タスクは消えないが、時刻と長さは消えるので、知らせから同じ時刻・長さで戻せるようにする。
-  // 外したボタンは消えるので、フォーカスは時間割へ移す（区分けの先頭へ飛ばないように）
+  // 時間割のブロックから外したときは、フォーカスを時間割へ移す（一覧の行は PlanAgenda が隣の行へ移す）
   const removeItemWithUndo = async (item: DailyPlanItem): Promise<void> => {
-    // 時刻が未定のカードから外したときは、隣のカードの「時間に置く」へフォーカスを移す（なければ時間割へ）
-    const card = item.scheduled_start ? null : document.querySelector<HTMLElement>(`[data-plan-unscheduled-id="${CSS.escape(item.id)}"]`)
-    const neighbor = (card?.nextElementSibling ?? card?.previousElementSibling) as HTMLElement | null | undefined
-    const neighborButton = neighbor?.querySelector<HTMLElement>('button[aria-label$="を時間割に置く"]') ?? null
+    const fromTimeline = timelineRef.current?.contains(document.activeElement) ?? false
+    rememberDay()
     await onRemoveItem(item.id)
-    if (neighborButton?.isConnected) neighborButton.focus({ preventScroll: true })
-    else timelineRef.current?.focus({ preventScroll: true })
-    onShowToast?.(`「${item.title}」を計画から外しました（タスクは消えません）`, 'success', {
-      label: '元に戻す',
-      run: () => {
-        void onAddTodo(item.todo_id, {
-          allowDuplicate: true,
-          scheduled_start: item.scheduled_start ?? undefined,
-          estimated_minutes: item.estimated_minutes ?? undefined,
-          lane: item.lane ?? undefined
-        }).then(
-          () => onShowToast?.(`「${item.title}」を計画に戻しました`),
-          (error: unknown) => onShowToast?.(error instanceof Error ? error.message : '計画に戻せませんでした', 'error')
-        )
-      }
-    })
+    if (fromTimeline) timelineRef.current?.focus({ preventScroll: true })
+    onShowToast(`「${item.title}」を予定から外しました（タスクは消えません）`, 'success', undoAction(async () => {
+      const created = await onAddTodo(item.todo_id, {
+        allowDuplicate: true,
+        scheduled_start: item.scheduled_start,
+        estimated_minutes: item.estimated_minutes,
+        lane: item.lane
+      })
+      renewedIds.set(item.id, created.id)
+      knownOrders.set(date, (knownOrders.get(date) ?? []).map((id) => id === item.id ? created.id : id))
+      await putBack(created.id)
+      onShowToast(`「${item.title}」を予定に戻しました`)
+    }))
+  }
+  /** 時刻を外して、一覧の「時刻なし」の元の場所に戻す。フォーカスは、一覧の同じ予定の時計へ移す */
+  const unschedule = async (item: DailyPlanItem): Promise<void> => {
+    rememberDay()
+    await onUpdateItem(item.id, { scheduled_start: null })
+    await putBack(item.id)
+    setFocusNext({ date, selector: `[data-agenda-item="${CSS.escape(item.id)}"] [data-action="place"]` })
   }
 
   const handleTimelineDrop = async (event: React.DragEvent<HTMLDivElement>): Promise<void> => {
     event.preventDefault()
-    setDragOverMinutes(null)
-    setDragOverLane(null)
-    setDragPreview(null)
+    clearDragPreview()
+    const dragged = draggedRef.current
+    if (!dragged) return
 
     const dropMinutes = getDropMinutes(event.clientY)
     const dropLane = getDropLane(event.clientX)
     if (dropMinutes == null || dropLane == null) return
 
-    const preview = readDragPreview(event)
-    const planItemId = event.dataTransfer.getData('application/x-plan-item-id')
-    if (planItemId) {
-      await schedulePlanItem(planItemId, dropMinutes, dropLane, preview?.durationMinutes)
-      return
-    }
-
-    const todoId = event.dataTransfer.getData('application/x-todo-id')
-    if (todoId) {
-      await scheduleTodo(todoId, dropMinutes, dropLane, preview?.durationMinutes)
-    }
+    if (dragged.source === 'planItem') await schedulePlanItem(dragged.id, dropMinutes, dropLane, durationOf(dragged))
+    else await scheduleTodo(dragged.id, dropMinutes, dropLane, dragged.durationMinutes)
   }
 
-  return (
-    <div aria-busy={actionPending} style={{ height: '100%', overflowY: 'auto', padding: 20 }}>
-      {actionPending && <div role="status" style={{ position: 'sticky', top: 0, zIndex: 11, padding: 10, background: 'var(--slate-800)', color: 'var(--slate-100)', borderRadius: 8, marginBottom: 10 }}>計画を更新中…</div>}
-      {actionError && <div role="alert" style={{ position: 'sticky', top: 0, zIndex: 10, marginBottom: 12, padding: 12, borderRadius: 10, border: '1px solid var(--red-500)', background: 'var(--slate-900)', color: 'var(--slate-100)' }}>
-        <p>計画の操作を完了できませんでした。{actionError}</p>
-        <p style={{ marginTop: 6, fontSize: 'var(--font-control)' }}>社内LANへの接続と表示中の予定を確認し、同じ操作をもう一度お試しください。</p>
-        <button onClick={() => setActionError(null)} style={{ ...miniActionBtn('var(--slate-800)', 'var(--slate-200)'), marginTop: 8 }}>閉じる</button>
-      </div>}
-      {onDateChange && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
-          <button onClick={() => onDateChange(shiftDateKey(date, -1))} style={miniActionBtn('var(--slate-800)', 'var(--slate-300)')}>← 前日</button>
-          <input type="date" aria-label="計画の日付" disabled={actionPending} value={date} onChange={(event) => { if (event.target.value) onDateChange(event.target.value) }} style={{ padding: '7px 9px', borderRadius: 7, border: '1px solid var(--slate-700)', background: 'var(--slate-900)', color: 'var(--slate-200)' }} />
-          <button onClick={() => onDateChange(shiftDateKey(date, 1))} style={miniActionBtn('var(--slate-800)', 'var(--slate-300)')}>翌日 →</button>
-          <button onClick={() => onDateChange(getTodayKey())} style={miniActionBtn('var(--blue-950)', 'var(--blue-100)')}>今日</button>
-          {onCarryOver && <button title="直前に予定のあった日（14日前まで）から、終わっていない予定を入れます" onClick={() => void runAction(onCarryOver)} style={miniActionBtn('var(--green-900)', 'var(--green-100)')}>前回の未完了を繰り越す</button>}
-          {listFilters && <span style={{ marginLeft: 'auto' }}>{listFilters}</span>}
-        </div>
-      )}
-      {/* 2列（時間割と候補）。狭いときは候補を時間割の下へ回す（時間割が細くならないように） */}
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, alignItems: 'flex-start' }}>
-        <div style={{ flex: '1.5 1 400px', display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}>
-            {/* 日付と件数は1行にまとめる（時間割を上に寄せる） */}
-            <div
-              title="今日の時間割をまとめて調整できます"
-              style={{
-                display: 'flex',
-                flexWrap: 'wrap',
-                alignItems: 'baseline',
-                gap: '6px 18px',
-              background: 'var(--gray-900)',
-              border: '1px solid var(--gray-800)',
-              borderRadius: 12,
-              padding: '8px 14px'
-            }}
-            >
-              <div style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
-              <span style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>日付</span>
-              <span style={{ fontSize: 'var(--font-title)', color: 'var(--slate-50)', fontWeight: 700 }}>{date}</span>
-            </div>
-            <SummaryCard label="予定" value={`${timedCount}件`} detail="時間あり" tone="var(--blue-400)" />
-            <SummaryCard label="未定" value={`${unscheduledItems.length}件`} detail="まだ時刻なし" tone="var(--amber-400)" />
-            <SummaryCard label="合計" value={formatMinutes(totalPlannedMinutes)} detail="見積もり時間" tone="var(--green-400)" />
+  const placementForm = placementDraft && (
+    // キーボードでも置けるように、時刻の欄を出す（↑↓ で15分ずつ。Enter で置く）
+    <form
+      onSubmit={(event) => {
+        event.preventDefault()
+        const minutes = clockToOffset(placementTime)
+        if (minutes == null) return
+        void runAction(() => handlePlaceDraft(minutes, 0))
+      }}
+      style={{ display: 'flex', alignItems: 'center', gap: '6px 10px', flexWrap: 'wrap', padding: '8px 16px', background: 'var(--blue-950)', color: 'var(--blue-100)', fontSize: 'var(--font-note)' }}
+    >
+      <strong style={{ maxWidth: '24em', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{placementDraft.title}</strong>
+      <span>時間割の空いている所を押すか、時刻を入れて置きます</span>
+      <input
+        ref={placementTimeInputRef} type="time" step={SNAP_MINUTES * 60} required aria-label="置く時刻" value={placementTime} onChange={(event) => setPlacementTime(event.target.value)}
+        style={{ marginLeft: 'auto', padding: '4px 8px', borderRadius: 7, border: '1px solid var(--blue-600)', background: 'var(--slate-900)', color: 'var(--slate-100)', fontSize: 'var(--font-control)' }}
+      />
+      <button type="submit" style={{ ...mainButtonStyle(), padding: '4px 12px' }}>この時刻に置く</button>
+      <button type="button" onClick={clearPlacement} title="やめる（Esc）" style={dayButtonStyle}>やめる</button>
+    </form>
+  )
+
+  const timeline = timelineOpen && (
+    <div style={{ flex: '1 1 0', minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column', [wide ? 'borderLeft' : 'borderTop']: '1px solid var(--slate-800)' }}>
+      {placementForm}
+      <div ref={scrollContainerRef} style={{ flex: 1, minHeight: 0, overflowY: 'auto', background: 'var(--c-0b1220)' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '72px minmax(0, 1fr)', gap: 12 }}>
+          <div style={{ position: 'relative', height: TIMELINE_HEIGHT, borderRadius: 14, overflow: 'hidden' }}>
+            {Array.from({ length: TIMELINE_END_HOUR - TIMELINE_START_HOUR + 1 }, (_, index) => {
+              const hour = TIMELINE_START_HOUR + index
+              return (
+                <div
+                  key={hour}
+                  style={{
+                    position: 'absolute',
+                    top: index * HOUR_HEIGHT - 8,
+                    left: 0,
+                    right: 0,
+                    textAlign: 'right',
+                    fontSize: 'var(--font-caption)',
+                    color: 'var(--text-subtle)'
+                  }}
+                >
+                  {String(hour).padStart(2, '0')}:00
+                </div>
+              )
+            })}
           </div>
 
-          <Section
-            title="時間割"
-            subtitle="ドラッグで時刻、下端のドラッグで長さを変えられます。候補や時刻が未定のタスクは、ドラッグかクリックで置けます。"
+          <div
+            ref={timelineRef}
+            role="group"
+            tabIndex={-1}
+            aria-label="計画の時間割"
+            onMouseMove={(event) => {
+              if (!placementDraft || interaction) return
+
+              const minutes = getDropMinutes(event.clientY)
+              const lane = getDropLane(event.clientX)
+              if (minutes == null || lane == null) {
+                setPlacementTarget(null)
+                return
+              }
+
+              setPlacementTarget({ minutes, lane })
+            }}
+            onMouseLeave={() => {
+              if (placementDraft) {
+                setPlacementTarget(null)
+              }
+            }}
+            onClick={(event) => {
+              if (!placementDraft) return
+              const target = event.target as HTMLElement
+              if (target.closest('[data-plan-block="true"]')) return
+
+              const minutes = getDropMinutes(event.clientY)
+              const lane = getDropLane(event.clientX)
+              if (minutes == null || lane == null) return
+
+              void runAction(() => handlePlaceDraft(minutes, lane))
+            }}
+            onDragOver={(event) => {
+              if (!draggedRef.current) return
+              event.preventDefault()
+
+              const scrollContainer = scrollContainerRef.current
+              if (scrollContainer) {
+                const rect = scrollContainer.getBoundingClientRect()
+                if (event.clientY < rect.top + EDGE_SCROLL_THRESHOLD) {
+                  scrollContainer.scrollTop -= EDGE_SCROLL_PIXELS
+                } else if (event.clientY > rect.bottom - EDGE_SCROLL_THRESHOLD) {
+                  scrollContainer.scrollTop += EDGE_SCROLL_PIXELS
+                }
+              }
+
+              setDragOverMinutes(getDropMinutes(event.clientY))
+              setDragOverLane(getDropLane(event.clientX))
+              setDragPreview(draggedRef.current)
+            }}
+            onDragLeave={handleTimelineDragLeave}
+            onDrop={(event) => void runAction(() => handleTimelineDrop(event))}
+            style={{ position: 'relative', height: TIMELINE_HEIGHT, cursor: placementDraft ? 'copy' : 'default' }}
           >
-            {placementDraft && (
+            {Array.from({ length: TIMELINE_END_HOUR - TIMELINE_START_HOUR }, (_, index) => (
+              <div
+                key={TIMELINE_START_HOUR + index}
+                style={{
+                  position: 'absolute',
+                  top: index * HOUR_HEIGHT,
+                  left: 0,
+                  right: 0,
+                  height: HOUR_HEIGHT,
+                  borderTop: '1px solid var(--gray-800)',
+                  background: index % 2 === 0 ? 'var(--c-0b1220)' : 'var(--c-0d1525)'
+                }}
+              />
+            ))}
+
+            {Array.from({ length: (TIMELINE_END_HOUR - TIMELINE_START_HOUR) * 4 }, (_, index) => (
+              <div
+                key={`quarter-${index}`}
+                style={{
+                  position: 'absolute',
+                  top: index * SNAP_MINUTES * PIXELS_PER_MINUTE,
+                  left: 0,
+                  right: 0,
+                  borderTop: index % 4 === 0 ? 'none' : '1px dashed var(--c-132033)'
+                }}
+              />
+            ))}
+
+            {isToday && currentOffset >= 0 && currentOffset <= TIMELINE_TOTAL_MINUTES && (
               <div
                 style={{
-                  marginBottom: 12,
-                  background: 'var(--blue-950)',
-                  border: '1px solid var(--blue-600)',
-                  borderRadius: 12,
-                  padding: '10px 12px',
-                  color: 'var(--blue-100)',
-                  fontSize: 'var(--font-note)',
-                  lineHeight: 1.6
+                  position: 'absolute',
+                  top: currentOffset * PIXELS_PER_MINUTE,
+                  left: 0,
+                  right: 0,
+                  borderTop: '2px solid var(--orange-500)',
+                  zIndex: 3
                 }}
               >
-                <div><strong>{placementDraft.title}</strong> を配置中です。時間割の空いている場所をクリックするか、時刻を選んで「この時刻に置く」を押します。Esc でキャンセルできます。</div>
-                {/* キーボードでも置けるように、時刻の欄を出す（↑↓ で15分ずつ。Enter で置く） */}
-                <form
-                  onSubmit={(event) => {
-                    event.preventDefault()
-                    const minutes = clockToOffset(placementTime)
-                    if (minutes == null) return
-                    void runAction(() => handlePlaceDraft(minutes, 0))
+                {/* 印は時刻の列（左の余白）に出す。時間割の中に出すと、予定のタスク名や時刻を隠してしまう */}
+                <span
+                  title="現在時刻"
+                  style={{
+                    position: 'absolute',
+                    top: '-0.7em',
+                    // 時刻の列（幅72px＋間12px）の左端に置き、右寄せの「18:00」などの時刻と重ならないようにする
+                    left: -84,
+                    fontSize: 'var(--font-caption)',
+                    lineHeight: 1.2,
+                    whiteSpace: 'nowrap',
+                    color: 'var(--orange-200)',
+                    background: 'var(--orange-900)',
+                    borderRadius: 999,
+                    padding: '1px 6px'
                   }}
-                  style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 8 }}
                 >
-                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                    時刻
-                    <input
-                      ref={placementTimeInputRef}
-                      type="time"
-                      step={SNAP_MINUTES * 60}
-                      required
-                      value={placementTime}
-                      onChange={(event) => setPlacementTime(event.target.value)}
-                      style={{ padding: '4px 8px', borderRadius: 8, border: '1px solid var(--blue-600)', background: 'var(--slate-900)', color: 'var(--slate-100)', fontSize: 'var(--font-note)' }}
-                    />
-                  </label>
-                  <button type="submit" style={{ padding: '5px 12px', borderRadius: 8, border: '1px solid var(--blue-600)', background: 'var(--blue-700)', color: 'var(--on-fill-blue-50)', cursor: 'pointer', fontSize: 'var(--font-caption)', fontWeight: 700 }}>
-                    この時刻に置く
-                  </button>
-                  <button type="button" onClick={clearPlacement} style={{ padding: '5px 12px', borderRadius: 8, border: '1px solid var(--slate-600)', background: 'transparent', color: 'var(--slate-200)', cursor: 'pointer', fontSize: 'var(--font-caption)' }}>
-                    やめる
-                  </button>
-                </form>
+                  今
+                </span>
+              </div>
+            )}
+            {dragOverMinutes != null && (
+              <div
+                style={{
+                  position: 'absolute',
+                  top: dragOverMinutes * PIXELS_PER_MINUTE,
+                  left: 0,
+                  right: 0,
+                  borderTop: '2px dashed var(--blue-400)',
+                  zIndex: 4
+                }}
+              >
+                <span
+                  style={{
+                    position: 'absolute',
+                    top: -10,
+                    left: 10,
+                    fontSize: 'var(--font-caption)',
+                    color: 'var(--blue-200)',
+                    background: 'var(--blue-950)',
+                    borderRadius: 999,
+                    padding: '2px 8px'
+                  }}
+                >
+                  {offsetToClock(dragOverMinutes)}
+                </span>
               </div>
             )}
 
-            {LANE_COUNT > 1 && (
-              <div style={{ display: 'grid', gridTemplateColumns: '72px minmax(0, 1fr)', gap: 12, marginBottom: 10 }}>
-                <div />
-                <div style={{ display: 'grid', gridTemplateColumns: `repeat(${LANE_COUNT}, 1fr)`, gap: BLOCK_GAP }}>
-                  <div style={laneHeaderStyle}>左</div>
-                  <div style={laneHeaderStyle}>中央</div>
-                  <div style={laneHeaderStyle}>右</div>
-                </div>
-              </div>
-            )}
-
-            <div
-              ref={scrollContainerRef}
-              style={{
-                height: '70vh',
-                overflowY: 'auto',
-                borderRadius: 14,
-                border: '1px solid var(--gray-800)',
-                background: 'var(--c-0b1220)'
-              }}
-            >
-              <div style={{ display: 'grid', gridTemplateColumns: '72px minmax(0, 1fr)', gap: 12 }}>
-                <div style={{ position: 'relative', height: TIMELINE_HEIGHT, borderRadius: 14, overflow: 'hidden' }}>
-                  {Array.from({ length: TIMELINE_END_HOUR - TIMELINE_START_HOUR + 1 }, (_, index) => {
-                    const hour = TIMELINE_START_HOUR + index
-                    return (
-                      <div
-                        key={hour}
-                        style={{
-                          position: 'absolute',
-                          top: index * HOUR_HEIGHT - 8,
-                          left: 0,
-                          right: 0,
-                          textAlign: 'right',
-                          fontSize: 'var(--font-caption)',
-                          color: 'var(--text-subtle)'
-                        }}
-                      >
-                        {String(hour).padStart(2, '0')}:00
-                      </div>
-                    )
-                  })}
-                </div>
-
-                <div
-                  ref={timelineRef}
-                  role="group"
-                  tabIndex={-1}
-                  aria-label="計画の時間割"
-                  onMouseMove={(event) => {
-                    if (!placementDraft || interaction) return
-
-                    const minutes = getDropMinutes(event.clientY)
-                    const lane = getDropLane(event.clientX)
-                    if (minutes == null || lane == null) {
-                      setPlacementTarget(null)
-                      return
-                    }
-
-                    setPlacementTarget({ minutes, lane })
-                  }}
-                  onMouseLeave={() => {
-                    if (placementDraft) {
-                      setPlacementTarget(null)
-                    }
-                  }}
-                  onClick={(event) => {
-                    if (!placementDraft) return
-                    const target = event.target as HTMLElement
-                    if (target.closest('[data-plan-block="true"]')) return
-
-                    const minutes = getDropMinutes(event.clientY)
-                    const lane = getDropLane(event.clientX)
-                    if (minutes == null || lane == null) return
-
-                    void runAction(() => handlePlaceDraft(minutes, lane))
-                  }}
-                  onDragOver={(event) => {
-                    const types = Array.from(event.dataTransfer.types)
-                    if (!types.includes('application/x-plan-item-id') && !types.includes('application/x-todo-id')) {
-                      return
-                    }
-                    event.preventDefault()
-
-                    const scrollContainer = scrollContainerRef.current
-                    if (scrollContainer) {
-                      const rect = scrollContainer.getBoundingClientRect()
-                      if (event.clientY < rect.top + EDGE_SCROLL_THRESHOLD) {
-                        scrollContainer.scrollTop -= EDGE_SCROLL_PIXELS
-                      } else if (event.clientY > rect.bottom - EDGE_SCROLL_THRESHOLD) {
-                        scrollContainer.scrollTop += EDGE_SCROLL_PIXELS
-                      }
-                    }
-
-                    setDragOverMinutes(getDropMinutes(event.clientY))
-                    setDragOverLane(getDropLane(event.clientX))
-                    setDragPreview(readDragPreview(event))
-                  }}
-                  onDragLeave={handleTimelineDragLeave}
-                  onDrop={(event) => void runAction(() => handleTimelineDrop(event))}
-                  style={{ position: 'relative', height: TIMELINE_HEIGHT, cursor: placementDraft ? 'copy' : 'default' }}
-                >
-                  {Array.from({ length: TIMELINE_END_HOUR - TIMELINE_START_HOUR }, (_, index) => (
-                    <div
-                      key={TIMELINE_START_HOUR + index}
-                      style={{
-                        position: 'absolute',
-                        top: index * HOUR_HEIGHT,
-                        left: 0,
-                        right: 0,
-                        height: HOUR_HEIGHT,
-                        borderTop: '1px solid var(--gray-800)',
-                        background: index % 2 === 0 ? 'var(--c-0b1220)' : 'var(--c-0d1525)'
-                      }}
-                    />
-                  ))}
-
-                  {Array.from({ length: (TIMELINE_END_HOUR - TIMELINE_START_HOUR) * 4 }, (_, index) => (
-                    <div
-                      key={`quarter-${index}`}
-                      style={{
-                        position: 'absolute',
-                        top: index * SNAP_MINUTES * PIXELS_PER_MINUTE,
-                        left: 0,
-                        right: 0,
-                        borderTop: index % 4 === 0 ? 'none' : '1px dashed var(--c-132033)'
-                      }}
-                    />
-                  ))}
-
-                  {date === getTodayKey() && currentOffset >= 0 && currentOffset <= TIMELINE_TOTAL_MINUTES && (
-                    <div
-                      style={{
-                        position: 'absolute',
-                        top: currentOffset * PIXELS_PER_MINUTE,
-                        left: 0,
-                        right: 0,
-                        borderTop: '2px solid var(--orange-500)',
-                        zIndex: 3
-                      }}
-                    >
-                      {/* 印は時刻の列（左の余白）に出す。時間割の中に出すと、予定のタスク名や時刻を隠してしまう */}
-                      <span
-                        title="現在時刻"
-                        style={{
-                          position: 'absolute',
-                          top: '-0.7em',
-                          // 時刻の列（幅72px＋間12px）の左端に置き、右寄せの「18:00」などの時刻と重ならないようにする
-                          left: -84,
-                          fontSize: 'var(--font-caption)',
-                          lineHeight: 1.2,
-                          whiteSpace: 'nowrap',
-                          color: 'var(--orange-200)',
-                          background: 'var(--orange-900)',
-                          borderRadius: 999,
-                          padding: '1px 6px'
-                        }}
-                      >
-                        今
-                      </span>
-                    </div>
-                  )}
-                  {dragOverMinutes != null && (
-                    <div
-                      style={{
-                        position: 'absolute',
-                        top: dragOverMinutes * PIXELS_PER_MINUTE,
-                        left: 0,
-                        right: 0,
-                        borderTop: '2px dashed var(--blue-400)',
-                        zIndex: 4
-                      }}
-                    >
-                      <span
-                        style={{
-                          position: 'absolute',
-                          top: -10,
-                          left: 10,
-                          fontSize: 'var(--font-caption)',
-                          color: 'var(--blue-200)',
-                          background: 'var(--blue-950)',
-                          borderRadius: 999,
-                          padding: '2px 8px'
-                        }}
-                      >
-                        {offsetToClock(dragOverMinutes)}
-                      </span>
-                    </div>
-                  )}
-
-                  {dragOverLane != null && (
-                    <div
-                      style={{
-                        position: 'absolute',
-                        top: 0,
-                        bottom: 0,
-                        ...getLaneLayout(dragOverLane),
-                        background: 'color-mix(in srgb, var(--blue-400) 7.1%, transparent)',
-                        borderLeft: '1px dashed color-mix(in srgb, var(--blue-400) 33.3%, transparent)',
-                        borderRight: '1px dashed color-mix(in srgb, var(--blue-400) 33.3%, transparent)',
-                        zIndex: 1
-                      }}
-                    />
-                  )}
-
-                  {activePreview && previewTarget && (
-                    (() => {
-                      const previewHeight = activePreview.durationMinutes * PIXELS_PER_MINUTE
-                      const compactPreview = previewHeight < COMPACT_BLOCK_THRESHOLD
-
-                      return (
-                        <div
-                          style={{
-                            position: 'absolute',
-                            top: previewTarget.minutes * PIXELS_PER_MINUTE,
-                            height: previewHeight,
-                            minHeight: compactPreview ? 34 : 44,
-                            ...getLaneLayout(previewTarget.lane),
-                            background: 'color-mix(in srgb, var(--blue-600) 13.3%, transparent)',
-                            border: '1px dashed var(--blue-400)',
-                            borderRadius: 12,
-                            boxSizing: 'border-box',
-                            padding: compactPreview ? '7px 10px' : '10px 10px 8px',
-                            color: 'var(--blue-100)',
-                            zIndex: 4,
-                            pointerEvents: 'none',
-                            overflow: 'hidden'
-                          }}
-                        >
-                          {compactPreview ? (
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--font-caption)', fontWeight: 700 }}>
-                              <span style={{ color: 'var(--blue-200)', whiteSpace: 'nowrap' }}>{offsetToClock(previewTarget.minutes)}</span>
-                              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{activePreview.title}</span>
-                            </div>
-                          ) : (
-                            <>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--font-caption)', fontWeight: 700 }}>
-                                <span>
-                                  {offsetToClock(previewTarget.minutes)} - {offsetToClock(Math.min(previewTarget.minutes + activePreview.durationMinutes, TIMELINE_TOTAL_MINUTES))}
-                                </span>
-                                <span style={{ fontWeight: 500, color: 'var(--blue-200)' }}>{formatMinutes(activePreview.durationMinutes)}</span>
-                              </div>
-                              <div style={{ marginTop: 6, fontSize: 'var(--font-note)', fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                {activePreview.title}
-                              </div>
-                            </>
-                          )}
-                        </div>
-                      )
-                    })()
-                  )}
-
-                  {timelineBlocks.map((item) => {
-                    const placement = columnMap.get(item.id) ?? { col: 0, cols: 1 }
-                    const categoryColor = item.category_color ?? 'var(--indigo-500)'
-                    const dueLabel = formatDueLabel(item.due_date, date)
-                    const blockHeight = item.durationMinutes * PIXELS_PER_MINUTE
-                    // 時間割の高さは文字の大きさによらず同じなので、文字を大きくしているときは早めに詰める
-                    const compactBlock = blockHeight < COMPACT_BLOCK_THRESHOLD * textScale
-                    const blockWidth = (timelineWidth - BLOCK_GAP * (placement.cols - 1)) / Math.max(1, placement.cols)
-                    const narrowBlocks = timelineWidth > 0 && blockWidth < NARROW_BLOCK_WIDTH * textScale
-                    // 補足の行（カテゴリ・期限・長さ）は、時刻の行とタスク名の下に収まるときだけ出す
-                    const showBlockMeta = !compactBlock && blockHeight >= META_BLOCK_THRESHOLD * textScale
-
-                    return (
-                      <div
-                        key={item.id}
-                        data-plan-block="true"
-                        data-plan-block-id={item.id}
-                        style={{
-                          position: 'absolute',
-                          top: item.startMinutes * PIXELS_PER_MINUTE,
-                          ...getColumnLayout(placement),
-                          height: blockHeight,
-                          minHeight: compactBlock ? 34 : 44,
-                          background: `color-mix(in srgb, ${categoryColor} 12.5%, transparent)`,
-                          border: `1px solid ${runningTodoId === item.todo_id ? 'var(--green-500)' : `color-mix(in srgb, ${categoryColor} 43.9%, transparent)`}`,
-                          borderRadius: 12,
-                          boxSizing: 'border-box',
-                          // 「⋯」のメニューを開いている間は、ブロックの外へはみ出して出す
-                          overflow: openMenuItemId === item.id ? 'visible' : 'hidden',
-                          zIndex: interaction?.itemId === item.id || openMenuItemId === item.id ? 5 : 2,
-                          transition: interaction?.itemId === item.id ? 'none' : 'top 120ms ease, left 120ms ease, height 120ms ease, box-shadow 120ms ease',
-                          boxShadow: interaction?.itemId === item.id ? '0 16px 32px color-mix(in srgb, var(--slate-900) 28%, transparent)' : 'none'
-                        }}
-                        onDoubleClick={() => onSelectTodo(item.todo_id)}
-                      >
-                        <div
-                          onPointerDown={(event) => {
-                            if (event.button !== 0) return
-                            beginInteraction('move', item, event.clientY)
-                          }}
-                          style={{
-                            height: 'calc(100% - 10px)',
-                            padding: compactBlock ? '7px 10px 6px' : '10px 10px 8px',
-                            display: 'flex',
-                            flexDirection: 'column',
-                            gap: compactBlock ? 4 : 6,
-                            cursor: 'grab',
-                            userSelect: 'none'
-                          }}
-                        >
-                          {/* 時刻とボタンの行は折り返さない（折り返すと、低いブロックでタスク名が押し出されて消える）。狭いときは時刻を省略する */}
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flexShrink: 0 }}>
-                            <span style={{ fontSize: 'var(--font-caption)', color: 'var(--blue-100)', fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>
-                              {offsetToClock(item.startMinutes)} - {offsetToClock(item.endMinutes)}
-                            </span>
-                            {!compactBlock && item.status === 'done' && (
-                              <span style={{ fontSize: 'var(--font-caption)', color: 'var(--green-300)', background: 'var(--green-950)', borderRadius: 999, padding: '1px 6px' }}>
-                                完了
-                              </span>
-                            )}
-                            {!compactBlock && runningTodoId === item.todo_id && (
-                              <span style={{ fontSize: 'var(--font-caption)', color: 'var(--green-300)', background: 'var(--green-950)', borderRadius: 999, padding: '1px 6px' }}>
-                                計測中
-                              </span>
-                            )}
-                            {!compactBlock && <div style={{ marginLeft: 'auto', display: 'flex', gap: 4, flexShrink: 0 }}>
-                              <button onPointerDown={(event) => event.stopPropagation()} onClick={() => void runAction(() => onShiftItem(item.id, -15))} style={miniActionBtn('var(--slate-800)', 'var(--slate-300)')} title="15分早める" aria-label={`「${item.title}」を15分早める`}>−15</button>
-                              <button onPointerDown={(event) => event.stopPropagation()} onClick={() => void runAction(() => onShiftItem(item.id, 15))} style={miniActionBtn('var(--slate-800)', 'var(--slate-300)')} title="15分遅らせる" aria-label={`「${item.title}」を15分遅らせる`}>+15</button>
-                              {narrowBlocks ? (
-                                <details
-                                  className="hakobi-plan-block-menu"
-                                  onToggle={(event) => {
-                                    const open = event.currentTarget.open
-                                    setOpenMenuItemId((previous) => open ? item.id : previous === item.id ? null : previous)
-                                  }}
-                                  onPointerDown={(event) => event.stopPropagation()}
-                                  onKeyDown={(event) => {
-                                    if (event.key !== 'Escape') return
-                                    const details = event.currentTarget
-                                    if (!details.open) return
-                                    event.stopPropagation()
-                                    details.open = false
-                                    details.querySelector('summary')?.focus()
-                                  }}
-                                  style={{ position: 'relative' }}
-                                >
-                                  <summary aria-label={`「${item.title}」のほかの操作`} title="ほかの操作（以降+15・複製・未定・外す）" style={{ ...miniActionBtn('var(--slate-800)', 'var(--slate-300)'), listStyle: 'none' }}>⋯</summary>
-                                  <div
-                                    onClick={(event) => { const details = event.currentTarget.parentElement as HTMLDetailsElement | null; if (details && (event.target as HTMLElement).closest('button')) details.open = false }}
-                                    style={{ position: 'absolute', right: 0, top: 'calc(100% + 4px)', zIndex: 20, display: 'flex', flexDirection: 'column', gap: 4, padding: 6, borderRadius: 8, background: 'var(--slate-900)', border: '1px solid var(--slate-700)', boxShadow: '0 8px 20px rgba(0,0,0,0.35)' }}
-                                  >
-                                    {onShiftFollowing && (
-                                <button
-                                  onPointerDown={(event) => event.stopPropagation()}
-                                  onClick={() => void runAction(() => onShiftFollowing!(item.id, 15))}
-                                  style={miniActionBtn('var(--blue-950)', 'var(--blue-200)')}
-                                  title="この予定と、これ以降の予定を15分遅らせる"
-                                  aria-label={`「${item.title}」とこれ以降の予定を15分遅らせる`}
-                                >
-                                  以降+15
-                                </button>
-                              )}
-                              <button
-                                onPointerDown={(event) => event.stopPropagation()}
-                                onClick={() => void runAction(() => duplicateBlock(item))}
-                                style={miniActionBtn('var(--slate-800)', 'var(--slate-300)')}
-                                title="同じタスクをこの直後にもう1つ置く"
-                                aria-label={`「${item.title}」を複製して直後に置く`}
-                              >
-                                複製
-                              </button>
-                              <button
-                                onPointerDown={(event) => event.stopPropagation()}
-                                onClick={() => {
-                                  const nextItems = planItems.map((planItem) => {
-                                    if (planItem.id !== item.id) return planItem
-                                    return { ...planItem, scheduled_start: null }
-                                  })
-                                  void runAction(() => onUpdateItem(item.id, { scheduled_start: null }).then(() => onReorder(reorderIdsByTime(nextItems))))
-                                }}
-                                style={miniActionBtn('var(--slate-800)', 'var(--slate-300)')}
-                                title="未定に戻す"
-                                aria-label={`「${item.title}」の時刻を未定に戻す`}
-                              >
-                                未定
-                              </button>
-                              <button
-                                onPointerDown={(event) => event.stopPropagation()}
-                                onClick={() => void runAction(() => removeItemWithUndo(item))}
-                                style={miniActionBtn('var(--slate-800)', 'var(--slate-300)')}
-                                title="今日の計画から外す（タスクは消えません）"
-                                aria-label={`「${item.title}」を計画から外す（タスクは消えません）`}
-                              >
-                                外す
-                              </button>
-                                  </div>
-                                </details>
-                              ) : (
-                                <>
-                                  {onShiftFollowing && (
-                                <button
-                                  onPointerDown={(event) => event.stopPropagation()}
-                                  onClick={() => void runAction(() => onShiftFollowing!(item.id, 15))}
-                                  style={miniActionBtn('var(--blue-950)', 'var(--blue-200)')}
-                                  title="この予定と、これ以降の予定を15分遅らせる"
-                                  aria-label={`「${item.title}」とこれ以降の予定を15分遅らせる`}
-                                >
-                                  以降+15
-                                </button>
-                              )}
-                              <button
-                                onPointerDown={(event) => event.stopPropagation()}
-                                onClick={() => void runAction(() => duplicateBlock(item))}
-                                style={miniActionBtn('var(--slate-800)', 'var(--slate-300)')}
-                                title="同じタスクをこの直後にもう1つ置く"
-                                aria-label={`「${item.title}」を複製して直後に置く`}
-                              >
-                                複製
-                              </button>
-                              <button
-                                onPointerDown={(event) => event.stopPropagation()}
-                                onClick={() => {
-                                  const nextItems = planItems.map((planItem) => {
-                                    if (planItem.id !== item.id) return planItem
-                                    return { ...planItem, scheduled_start: null }
-                                  })
-                                  void runAction(() => onUpdateItem(item.id, { scheduled_start: null }).then(() => onReorder(reorderIdsByTime(nextItems))))
-                                }}
-                                style={miniActionBtn('var(--slate-800)', 'var(--slate-300)')}
-                                title="未定に戻す"
-                                aria-label={`「${item.title}」の時刻を未定に戻す`}
-                              >
-                                未定
-                              </button>
-                              <button
-                                onPointerDown={(event) => event.stopPropagation()}
-                                onClick={() => void runAction(() => removeItemWithUndo(item))}
-                                style={miniActionBtn('var(--slate-800)', 'var(--slate-300)')}
-                                title="今日の計画から外す（タスクは消えません）"
-                                aria-label={`「${item.title}」を計画から外す（タスクは消えません）`}
-                              >
-                                外す
-                              </button>
-                                </>
-                              )}
-                            </div>}
-                          </div>
-
-                          <button
-                            onPointerDown={(event) => event.stopPropagation()}
-                            data-plan-block-title=""
-                            data-open-task={item.todo_id}
-                            onClick={() => onSelectTodo(item.todo_id)}
-                            title={item.title}
-                            style={{
-                              flexShrink: 0,
-                              background: 'transparent',
-                              border: 'none',
-                              padding: 0,
-                              color: 'var(--slate-50)',
-                              cursor: 'pointer',
-                              fontSize: 'var(--font-note)',
-                              fontWeight: 700,
-                              textAlign: 'left',
-                              overflow: 'hidden',
-                              textOverflow: 'ellipsis',
-                              whiteSpace: 'nowrap'
-                            }}
-                          >
-                            {item.status === 'on_hold' && <span style={{ color: 'var(--purple-300)' }}>保留中 · </span>}{item.title}
-                          </button>
-
-                          {showBlockMeta && (
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 'var(--font-caption)', color: 'var(--slate-300)', minHeight: 0, overflow: 'hidden' }}>
-                              {item.category_name && <span>{item.category_name}</span>}
-                              <span>{dueLabel}</span>
-                              <span>{formatMinutes(item.durationMinutes)}</span>
-                            </div>
-                          )}
-                        </div>
-
-                        <div
-                          onPointerDown={(event) => {
-                            if (event.button !== 0) return
-                            event.stopPropagation()
-                            beginInteraction('resize', item, event.clientY)
-                          }}
-                          style={{
-                            position: 'absolute',
-                            left: 0,
-                            right: 0,
-                            bottom: 0,
-                            height: 10,
-                            cursor: 'ns-resize',
-                            background: `color-mix(in srgb, ${categoryColor} 33.3%, transparent)`
-                          }}
-                        />
-                      </div>
-                    )
-                  })}
-                </div>
-              </div>
-            </div>
-          </Section>
-        </div>
-        <div style={{ flex: '0.9 1 270px', display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}>
-          <HoldReviewList todos={todos} currentUserId={currentUserId} date={date} onSelectTodo={onSelectTodo} onShowToast={onShowToast} />
-          <Section title="時刻が未定のタスク" subtitle="まだ時刻を決めていないタスクです。ドラッグかクリックで時間割に置けます。">
-            <div role="status" style={addedNotice ? { marginBottom: 10, padding: '6px 10px', borderRadius: 8, background: 'var(--green-950)', border: '1px solid var(--green-700)', color: 'var(--green-200)', fontSize: 'var(--font-caption)', lineHeight: 1.5 } : { position: 'fixed', top: 0, left: 0, width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>
-              {addedNotice}
-            </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              {unscheduledItems.length === 0 ? (
-                <EmptyState label="時刻が未定のタスクはありません。候補や「タスクを探す」から追加して時刻を決めてください。" />
-              ) : (
-                unscheduledItems.map((item) => (
-                  <UnscheduledCard
-                    key={item.id}
-                    item={item}
-                    todayKey={date}
-                    onSelect={onSelectTodo}
-                    onRemove={async () => { await runAction(() => removeItemWithUndo(item)) }}
-                    onSchedule={(draft) => {
-                      setPlacementDraft(draft)
-                      setPlacementTarget(null)
-                    }}
-                    onPrepareDrag={clearPlacement}
-                    placementActive={placementDraft?.source === 'planItem' && placementDraft.id === item.id}
-                  />
-                ))
-              )}
-            </div>
-          </Section>
-
-          <Section title="候補" subtitle={`「${addToDayLabel(date)}」は時刻未定で追加。「時間に置く」は押したあと、時間割の空き時間を選びます。`}>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              {edges === undefined ? <span>先行を確認中…</span> : edges === null ? (
-                <div role="alert">先行を確認できません。「タスクを探す」から手動で追加できます。
-                  <button onClick={() => setRetry(value => value + 1)} style={miniActionBtn('var(--slate-800)', 'var(--slate-300)')}>再試行</button>
-                </div>
-              ) : ready.length === 0 ? <EmptyState label="今の候補はありません。「タスクを探す」から追加できます。" /> : ready.slice(0, 3).map(candidate)}
-              {ready.length > 3 && <details>
-                <summary style={{ cursor: 'pointer' }}>ほかの候補（{ready.length - 3}件）{ready.slice(3).some(item => item.overdue) && '・期限超過あり'}</summary>
-                <div style={{ display: 'grid', gap: 8, marginTop: 8 }}>{ready.slice(3).map(candidate)}</div>
-              </details>}
-              {waiting.length > 0 && <details>
-                <summary style={{ cursor: 'pointer' }}>待ち・先行を確認（{waiting.length}件）{waiting.some(item => item.overdue) && '・期限超過あり'}</summary>
-                {waiting.map(({ todo, reason, predecessor, overdue }) => (
-                  <div key={todo.id} style={{ marginTop: 10, fontSize: 'var(--font-control)', overflowWrap: 'anywhere' }}>
-                    <button data-open-task={todo.id} onClick={() => onSelectTodo(todo.id)} style={miniActionBtn('var(--slate-800)', 'var(--slate-200)')}>{todo.title}</button>
-                    <div style={{ color: overdue ? 'var(--amber-300)' : 'var(--text-subtle)' }}>
-                      {overdue && '期限超過 ・ '}{reason}
-                      {predecessor && <button data-open-task={predecessor.id} onClick={() => onSelectTodo(predecessor.id)} style={miniActionBtn('var(--blue-950)', 'var(--blue-200)')}>先行を開く　{predecessor.title}</button>}
-                    </div>
-                  </div>
-                ))}
-              </details>}
-            </div>
-          </Section>
-
-          <Section title="タスクを探す" subtitle={`未着手・進行中のタスク${availableTodos.length}件から検索できます。配置済みのタスクも、もう一度置けます。`}>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <input
-                value={searchQuery}
-                onChange={(event) => setSearchQuery(event.target.value)}
-                placeholder="追加したいタスクを検索..."
-                style={inputStyle}
+            {dragOverLane != null && (
+              <div
+                style={{
+                  position: 'absolute',
+                  top: 0,
+                  bottom: 0,
+                  ...getLaneLayout(dragOverLane),
+                  background: 'color-mix(in srgb, var(--blue-400) 7.1%, transparent)',
+                  borderLeft: '1px dashed color-mix(in srgb, var(--blue-400) 33.3%, transparent)',
+                  borderRight: '1px dashed color-mix(in srgb, var(--blue-400) 33.3%, transparent)',
+                  zIndex: 1
+                }}
               />
-              {filteredBacklog.length === 0 ? (
-                <EmptyState label={searchQuery ? '検索条件に合うタスクはありません。' : '未着手・進行中のタスクはありません。'} />
-              ) : (
-                filteredBacklog.map((todo) => (
-                  <CandidateCard
-                    key={todo.id}
-                    todo={todo}
-                    todayKey={date}
-                    plannedCount={plannedCountByTodoId.get(todo.id) ?? 0}
-                    onAdd={addUnscheduled}
-                    onSchedule={(draft) => {
-                      setPlacementDraft(draft)
-                      setPlacementTarget(null)
-                    }}
-                    onPrepareDrag={clearPlacement}
-                    placementActive={placementDraft?.source === 'todo' && placementDraft.id === todo.id}
-                  />
-                ))
-              )}
-            </div>
-          </Section>
+            )}
 
-          <Section title="使い方">
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, color: 'var(--slate-400)', fontSize: 'var(--font-note)', lineHeight: 1.6 }}>
-              <div>候補や時刻が未定のタスクは、ドラッグして時間割へ落とすか、「時間に置く」を押してから空き時間をクリックすると配置できます。</div>
-              <div>時間割のブロックは、ドラッグで開始時刻、下端ドラッグで長さを調整できます。</div>
-              <div>同じタスクは1日に何個でも置けます。ブロックの「複製」を押すか、「タスクを探す」から同じタスクをもう一度ドラッグしてください。</div>
-              <div>クリックで置いている途中は、Esc でキャンセルできます。</div>
-            </div>
-          </Section>
+            {activePreview && previewTarget && (
+              (() => {
+                const previewDuration = durationOf(activePreview)
+                const previewHeight = previewDuration * PIXELS_PER_MINUTE
+                const compactPreview = previewHeight < COMPACT_BLOCK_THRESHOLD
+
+                return (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      top: previewTarget.minutes * PIXELS_PER_MINUTE,
+                      height: previewHeight,
+                      minHeight: compactPreview ? 34 : 44,
+                      ...getLaneLayout(previewTarget.lane),
+                      background: 'color-mix(in srgb, var(--blue-600) 13.3%, transparent)',
+                      border: '1px dashed var(--blue-400)',
+                      borderRadius: 12,
+                      boxSizing: 'border-box',
+                      padding: compactPreview ? '7px 10px' : '10px 10px 8px',
+                      color: 'var(--blue-100)',
+                      zIndex: 4,
+                      pointerEvents: 'none',
+                      overflow: 'hidden'
+                    }}
+                  >
+                    {compactPreview ? (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--font-caption)', fontWeight: 700 }}>
+                        <span style={{ color: 'var(--blue-200)', whiteSpace: 'nowrap' }}>{offsetToClock(previewTarget.minutes)}</span>
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{activePreview.title}</span>
+                      </div>
+                    ) : (
+                      <>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--font-caption)', fontWeight: 700 }}>
+                          <span>
+                            {offsetToClock(previewTarget.minutes)} - {offsetToClock(Math.min(previewTarget.minutes + previewDuration, TIMELINE_TOTAL_MINUTES))}
+                          </span>
+                          <span style={{ fontWeight: 500, color: 'var(--blue-200)' }}>{formatMinutes(previewDuration)}</span>
+                        </div>
+                        <div style={{ marginTop: 6, fontSize: 'var(--font-note)', fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {activePreview.title}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )
+              })()
+            )}
+
+            {timelineBlocks.map((item) => {
+              const placement = columnMap.get(item.id) ?? { col: 0, cols: 1 }
+              const categoryColor = item.category_color ?? 'var(--indigo-500)'
+              const blockHeight = item.durationMinutes * PIXELS_PER_MINUTE
+              // 時間割の高さは文字の大きさによらず同じなので、文字を大きくしているときは早めに詰める
+              const compactBlock = blockHeight < COMPACT_BLOCK_THRESHOLD * textScale
+              // 15分の予定など、2行を出せない低い枠は、時刻とタスク名を1行にする
+              const lowBlock = blockHeight < LOW_BLOCK_THRESHOLD * textScale
+              // 補足の行（カテゴリ・期限・長さ）は、時刻の行とタスク名の下に収まるときだけ出す
+              const showBlockMeta = !compactBlock && blockHeight >= META_BLOCK_THRESHOLD * textScale
+
+              return (
+                <div
+                  key={item.id}
+                  className="hakobi-plan-block"
+                  data-plan-block="true"
+                  data-plan-block-id={item.id}
+                  style={{
+                    position: 'absolute',
+                    top: item.startMinutes * PIXELS_PER_MINUTE,
+                    ...getColumnLayout(placement),
+                    height: blockHeight,
+                    // 重なったときに下の枠の文字が透けないよう、時間割の地の色と混ぜる
+                    background: `color-mix(in srgb, ${categoryColor} 12.5%, var(--c-0b1220))`,
+                    border: `1px solid ${runningTodoId === item.todo_id ? 'var(--green-500)' : `color-mix(in srgb, ${categoryColor} 43.9%, transparent)`}`,
+                    borderRadius: lowBlock ? 7 : 12,
+                    boxSizing: 'border-box',
+                    // 「⋯」のメニューを開いている間は、ブロックの外へはみ出して出す
+                    overflow: openMenuItemId === item.id ? 'visible' : 'hidden',
+                    zIndex: interaction?.itemId === item.id || openMenuItemId === item.id ? 5 : 2,
+                    boxShadow: interaction?.itemId === item.id ? '0 16px 32px color-mix(in srgb, var(--slate-900) 28%, transparent)' : 'none'
+                  }}
+                  onDoubleClick={(event) => { if (!(event.target as Element).closest('button, summary')) onSelectTodo(item.todo_id) }}
+                >
+                  <div
+                    onPointerDown={(event) => {
+                      if (event.button !== 0) return
+                      beginInteraction('move', item, event.clientY)
+                    }}
+                    style={{
+                      height: lowBlock ? '100%' : 'calc(100% - 10px)',
+                      boxSizing: lowBlock ? 'border-box' : undefined,
+                      padding: lowBlock ? '0 10px' : compactBlock ? '7px 10px 6px' : '10px 10px 8px',
+                      display: 'flex',
+                      flexDirection: lowBlock ? 'row' : 'column',
+                      alignItems: lowBlock ? 'center' : undefined,
+                      gap: lowBlock ? 8 : compactBlock ? 4 : 6,
+                      cursor: 'grab',
+                      userSelect: 'none'
+                    }}
+                  >
+                    {/* 時刻とボタンの行は折り返さない（折り返すと、低いブロックでタスク名が押し出されて消える）。狭いときは時刻を省略する */}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flexShrink: 0 }}>
+                      <span style={{ fontSize: 'var(--font-caption)', color: 'var(--blue-100)', fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>
+                        {offsetToClock(item.startMinutes)}{!lowBlock && ` - ${offsetToClock(item.endMinutes)}`}
+                      </span>
+                      {!compactBlock && item.status === 'done' && <span style={blockMarkStyle}>完了</span>}
+                      {!compactBlock && runningTodoId === item.todo_id && <span style={blockMarkStyle}>計測中</span>}
+                      {!compactBlock && <div style={{ marginLeft: 'auto', display: 'flex', gap: 4, flexShrink: 0 }}>
+                        <button className="hakobi-plan-shift" onPointerDown={(event) => event.stopPropagation()} onClick={() => shiftBlock(item, -15)} style={miniActionBtn('var(--slate-800)', 'var(--slate-300)')} title="15分早める" aria-label={`「${item.title}」を15分早める`}>−15</button>
+                        <button className="hakobi-plan-shift" onPointerDown={(event) => event.stopPropagation()} onClick={() => shiftBlock(item, 15)} style={miniActionBtn('var(--slate-800)', 'var(--slate-300)')} title="15分遅らせる" aria-label={`「${item.title}」を15分遅らせる`}>+15</button>
+                        <details
+                          className="hakobi-plan-block-menu"
+                          onToggle={(event) => {
+                            const open = event.currentTarget.open
+                            setOpenMenuItemId((previous) => open ? item.id : previous === item.id ? null : previous)
+                          }}
+                          onPointerDown={(event) => event.stopPropagation()}
+                          onKeyDown={(event) => {
+                            if (event.key !== 'Escape') return
+                            const details = event.currentTarget
+                            if (!details.open) return
+                            event.stopPropagation()
+                            details.open = false
+                            details.querySelector('summary')?.focus()
+                          }}
+                          style={{ position: 'relative' }}
+                        >
+                          <summary aria-label={`「${item.title}」のほかの操作`} title="ほかの操作" style={{ ...miniActionBtn('var(--slate-800)', 'var(--slate-300)'), listStyle: 'none' }}>⋯</summary>
+                          <div
+                            onClick={(event) => {
+                              const details = event.currentTarget.parentElement as HTMLDetailsElement
+                              if (!(event.target as Element).closest('button')) return
+                              details.open = false
+                              details.querySelector('summary')?.focus()
+                            }}
+                            style={{ position: 'absolute', right: 0, [item.startMinutes >= MENU_UP_MINUTES ? 'bottom' : 'top']: 'calc(100% + 4px)', zIndex: 20, display: 'flex', flexDirection: 'column', gap: 4, padding: 6, borderRadius: 8, background: 'var(--slate-900)', border: '1px solid var(--slate-700)', boxShadow: '0 8px 20px rgba(0,0,0,0.35)' }}
+                          >
+                            <button className="hakobi-plan-shift-menu" onClick={() => shiftBlock(item, -15)} style={menuButtonStyle}>15分早める</button>
+                            <button className="hakobi-plan-shift-menu" onClick={() => shiftBlock(item, 15)} style={menuButtonStyle}>15分遅らせる</button>
+                            <button onClick={() => void runAction(() => onShiftFollowing(item.id, 15))} style={menuButtonStyle} aria-label={`「${item.title}」とこれ以降の予定を15分遅らせる`}>これ以降を15分遅らせる</button>
+                            <button onClick={() => void runAction(() => duplicateBlock(item))} style={menuButtonStyle} aria-label={`「${item.title}」を複製して直後に置く`}>複製して直後に置く</button>
+                            <button onClick={() => void runAction(() => unschedule(item))} style={menuButtonStyle} aria-label={`「${item.title}」の時刻を未定に戻す`}>時刻を未定に戻す</button>
+                            <button onClick={() => void runAction(() => removeItemWithUndo(item))} style={menuButtonStyle} aria-label={`「${item.title}」を予定から外す（タスクは消えません）`} title="タスクは消えません">予定から外す</button>
+                          </div>
+                        </details>
+                      </div>}
+                    </div>
+
+                    <button
+                      onPointerDown={(event) => event.stopPropagation()}
+                      data-plan-block-title=""
+                      data-open-task={item.todo_id}
+                      // −15 などを続けて押したときに、動いてきた名前に当たっても開かない
+                      onClick={(event) => { if (event.detail <= 1) onSelectTodo(item.todo_id) }}
+                      title={item.title}
+                      style={{
+                        flexShrink: lowBlock ? 1 : 0,
+                        minWidth: 0,
+                        background: 'transparent',
+                        border: 'none',
+                        padding: 0,
+                        color: 'var(--slate-50)',
+                        cursor: 'pointer',
+                        fontSize: 'var(--font-note)',
+                        fontWeight: 700,
+                        textAlign: 'left',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap'
+                      }}
+                    >
+                      {compactBlock && item.status === 'done' && <span style={{ color: 'var(--green-300)' }}>完了 · </span>}
+                      {item.status === 'on_hold' && <span style={{ color: 'var(--purple-300)' }}>保留中 · </span>}
+                      {item.status === 'archived' && <span style={{ color: 'var(--slate-300)' }}>アーカイブ済み · </span>}
+                      {item.title}
+                    </button>
+
+                    {showBlockMeta && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 'var(--font-caption)', color: 'var(--slate-300)', minHeight: 0, overflow: 'hidden' }}>
+                        {item.category_name && <span>{item.category_name}</span>}
+                        {item.due_date && !isFinished(item) && <span>{dueLabel(item.due_date, date)}</span>}
+                        <span>{formatMinutes(item.durationMinutes)}</span>
+                      </div>
+                    )}
+                  </div>
+
+                  <div
+                    onPointerDown={(event) => {
+                      if (event.button !== 0) return
+                      event.stopPropagation()
+                      beginInteraction('resize', item, event.clientY)
+                    }}
+                    style={{
+                      position: 'absolute',
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      height: lowBlock ? 6 : 10,
+                      cursor: 'ns-resize',
+                      background: `color-mix(in srgb, ${categoryColor} 33.3%, transparent)`
+                    }}
+                  />
+                </div>
+              )
+            })}
+          </div>
         </div>
       </div>
     </div>
   )
+
+  return (
+    <div
+      ref={rootRef} aria-busy={actionPending} style={{ height: '100%', display: 'flex', flexDirection: 'column' }}
+      // Enter を押したままにしても、ボタンは1回だけ動かす（行が消えると次の行の同じボタンへフォーカスが移るので、次々と当たる）
+      onKeyDown={(event) => { if (event.repeat && event.key === 'Enter' && !(event.target instanceof HTMLTextAreaElement)) event.preventDefault() }}
+    >
+      <header style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '6px 8px', padding: '12px 16px 8px', color: 'var(--slate-300)', fontSize: 'var(--font-note)' }}>
+        <button type="button" onClick={() => onDateChange(shiftDateKey(date, -1))} style={dayButtonStyle}>← 前日</button>
+        <input type="date" aria-label="計画の日付" disabled={actionPending} value={date} onChange={(event) => { if (event.target.value) onDateChange(event.target.value) }}
+          style={{ padding: '5px 8px', borderRadius: 7, border: '1px solid var(--slate-700)', background: 'var(--slate-900)', color: 'var(--slate-100)', fontSize: 'var(--font-control)' }} />
+        <span>（{'日月火水木金土'[parseDateOnly(date).getDay()]}）</span>
+        <button type="button" onClick={() => onDateChange(shiftDateKey(date, 1))} style={dayButtonStyle}>翌日 →</button>
+        <button type="button" aria-pressed={isToday} onClick={() => onDateChange(today)} style={isToday ? { ...dayButtonStyle, background: 'var(--slate-700)' } : dayButtonStyle}>今日</button>
+        {!loading && <span style={{ marginLeft: 8 }}>予定 {planItems.length}件{plannedMinutes > 0 && `・${formatMinutes(plannedMinutes)}`}</span>}
+        {!loading && room !== null && (
+          <span
+            title={`${isToday ? `${workHours.to} まで` : '1日'}の ${formatMinutes(workLeft!)}（昼休みを除く）から、終わっていない予定の見積もり ${formatMinutes(load.minutes)}を引いた時間です。勤務時間は「設定」で変えられます`}
+            style={room < 0 ? { color: 'var(--amber-300)', fontWeight: 700 } : undefined}
+          >
+            {room < 0 ? `${formatMinutes(-room)}あふれ` : room === 0 ? '空きなし' : `空き ${formatMinutes(room)}`}
+          </span>
+        )}
+        {load.unestimated > 0 && <span style={{ color: 'var(--text-subtle)' }}>見積もりなし {load.unestimated}件</span>}
+        {/* 場所はいつも取っておく（出たときに見出しが2段になると、一覧が1行ぶん動いて押し間違える） */}
+        <span role="status" style={{ marginLeft: 'auto', minWidth: '5em', textAlign: 'right', color: 'var(--text-subtle)' }}>{actionPending ? '更新中…' : ''}</span>
+        <button type="button" aria-expanded={timelineOpen} onClick={toggleTimeline} style={dayButtonStyle}>{timelineOpen ? '時間割を閉じる' : '時間割を開く'}</button>
+      </header>
+      {actionError && (
+        <div role="alert" style={{ margin: '0 16px 8px', padding: '8px 12px', borderRadius: 8, border: '1px solid var(--red-500)', background: 'var(--red-950)', color: 'var(--slate-100)', fontSize: 'var(--font-control)', display: 'flex', alignItems: 'center', gap: 12 }}>
+          <span style={{ flex: 1 }}>予定を変えられませんでした。{actionError}</span>
+          <button type="button" onClick={() => setActionError(null)} style={dayButtonStyle}>閉じる</button>
+        </div>
+      )}
+      {/* 右のパネルを開いて狭くなっても、一覧と時間割は同じ部品のまま上下に並べ替える（作り直すと、送った位置とフォーカスが消える） */}
+      <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: wide ? 'row' : 'column' }}>
+        <div style={{ flex: '1.25 1 0', minWidth: 0, minHeight: 0, overflowY: 'auto', padding: '0 16px 32px' }}>
+          <div style={{ maxWidth: 960 }}>
+            {loading ? <p role="status" style={{ color: 'var(--text-subtle)', fontSize: 'var(--font-note)' }}>予定を読み込んでいます…</p> : (
+              <PlanAgenda
+                key={date}
+                {...source}
+                date={date}
+                today={today}
+                planItems={agendaItems}
+                agenda={agenda}
+                previousDate={previous.value?.dateKey ?? null}
+                failures={failures}
+                answers={answers}
+                onAnswer={setAnswering}
+                reviews={reviews}
+                onChangeReview={changeReview}
+                placement={placementDraft}
+                onPlace={startPlacement}
+                onDrag={handleDrag}
+                onAdd={(todo, estimate) => void runAction(() => addToDay(todo, estimate))}
+                onCarryOver={() => void runAction(() => onCarryOver(agenda.leftovers.map(({ item }) => item)))}
+                onRemove={(item) => void runAction(() => removeItemWithUndo(item))}
+                onEstimate={(item, minutes) => void runAction(() => onUpdateItem(item.id, { estimated_minutes: minutes }))}
+                onError={(message) => onShowToast(message, 'error')}
+              />
+            )}
+          </div>
+        </div>
+        {timeline}
+      </div>
+      {answering && <Discussions todo={answering} users={users} edges={edges.value ?? []} visible={todos} close={() => setAnswering(null)} />}
+    </div>
+  )
 }
+
+const dayButtonStyle: React.CSSProperties = { ...plainButtonStyle, padding: '4px 10px', fontSize: 'var(--font-note)' }
+const blockMarkStyle: React.CSSProperties = { flexShrink: 0, whiteSpace: 'nowrap', fontSize: 'var(--font-caption)', color: 'var(--green-300)', background: 'var(--green-950)', borderRadius: 999, padding: '1px 6px' }
+const menuButtonStyle: React.CSSProperties = { ...miniActionBtn('transparent', 'var(--slate-200)'), padding: '6px 10px', fontSize: 'var(--font-note)', textAlign: 'left' }

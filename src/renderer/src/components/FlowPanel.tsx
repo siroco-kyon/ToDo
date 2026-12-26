@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react'
+import React, { useLayoutEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 
 export function FlowPanel({
@@ -13,7 +13,8 @@ export function FlowPanel({
   wide?: boolean
 }): React.JSX.Element {
   const dialog = useRef<HTMLDialogElement>(null)
-  useEffect(() => {
+  // 外れる前に閉じる（外れたあとに閉じると、開いたボタンへフォーカスが戻らない）
+  useLayoutEffect(() => {
     const node = dialog.current!
     node.showModal()
     return () => node.close()

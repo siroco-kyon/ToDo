@@ -78,7 +78,8 @@ src/renderer/src/components/TodoDetail.tsx    タスク詳細
 src/renderer/src/components/TaskSidePanel.tsx どの画面でも右側にタスクの詳細を開くパネル
 src/renderer/src/lib/taskOpener.ts            開いているタスクの目印・フォーカスの戻し先・押した行の位置（data-open-task を付けたボタンやカードが対象）
 src/renderer/src/hooks/useAutosaveText.ts     詳細の説明・メモの自動保存（離れる前に保存を終える。文の持ち方は useTextDraft.ts、保存前の入力の知らせは useDraftGuard.ts）
-src/renderer/src/components/PlanView.tsx      今日の計画
+src/renderer/src/components/PlanView.tsx      計画（その日の一覧と時間割）
+src/renderer/src/components/PlanAgenda.tsx    計画の左の一覧（並びの決まりは lib/planAgenda.ts、「空き」の計算は lib/workHours.ts）
 src/renderer/src/components/WorkLogSummary.tsx 作業ログ
 src/renderer/src/components/ReportView.tsx    報告タブ（定例用。担当者別に進捗ログを返信まで全文表示・鮮度判定）
 src/renderer/src/components/ReportAttentionRow.tsx 報告タブの1行表示（並びの区分は lib/reportAttention.ts）

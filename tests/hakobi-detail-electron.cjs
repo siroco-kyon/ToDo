@@ -607,7 +607,7 @@ async function runElectron() {
     await js('document.querySelector("#hakobi-side-panel button[aria-label=その他の操作]").click();void 0')
     await until('Boolean(document.querySelector("[role=menu]"))', 'Detail menu did not open')
     // 狭いパネルでは、たまに使う操作を「⋯」に入れる
-    assert.equal(await js('Array.from(document.querySelectorAll("[role=menuitem]")).filter(e=>/今日の計画に追加|更新通知をオンにする/.test(e.textContent)).length'), 2)
+    assert.equal(await js('Array.from(document.querySelectorAll("[role=menuitem]")).filter(e=>/今日の予定に入れる|更新通知をオンにする/.test(e.textContent)).length'), 2)
     await js('Array.from(document.querySelectorAll("[role=menuitem]")).find(e=>e.textContent.startsWith("アーカイブする")).click();void 0')
     await until('!!document.getElementById("hakobi-side-panel")&&new URLSearchParams(location.search).get("task")===' + JSON.stringify(neighbor), 'Archiving did not move to the neighbor')
     await js('Promise.all(' + JSON.stringify([throwaway.id, ...extras]) + '.map(id=>window.api.todoDelete(id))).then(()=>undefined)')

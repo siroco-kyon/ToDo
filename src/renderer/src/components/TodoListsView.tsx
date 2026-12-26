@@ -1,4 +1,4 @@
-import { StepButton, TodaySteps, useSteps } from './WorkSteps'
+import { StepButton, TodaySteps, todayStepRows, useSteps } from './WorkSteps'
 import React, { useMemo, useState } from 'react'
 import type { PublicUser, SubTask, Todo } from '../types'
 import { getDueDateColor, toDateKey } from '../lib/dueDate'
@@ -148,7 +148,7 @@ export function TodoListsView({ todos, childrenList, itemsByTodo, users, current
           <NewListForm onCreate={onCreateList} onCreateWithDetails={onCreateListWithDetails} multiUser={users.length > 0} />
         </div>
 
-        <TodaySteps store={stepStore} todos={todos} childrenList={childrenList} today={todayKey} />
+        <TodaySteps store={stepStore} rows={todayStepRows(stepStore.byTodo, todos, todayKey)} childrenList={childrenList} onError={(message) => onShowToast(message, 'error')} />
         {showIntro && (
           <section aria-label="ToDoリストとは" style={{ ...cardStyle, display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ fontSize: 'var(--font-control)', fontWeight: 800, color: 'var(--indigo-100)' }}>ToDoリストを使ってみる</div>
