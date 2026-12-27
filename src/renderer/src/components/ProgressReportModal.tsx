@@ -405,13 +405,16 @@ export function ProgressReportModal({ users, onClose, onShowToast, selfOnly = fa
   // サーバー版の個人サマリーでは、自分のログがないタスクを既定で出さない
   const [showOnlyActiveTasks, setShowOnlyActiveTasks] = useState(() => selfOnly && currentUser != null)
 
-  const loadDigest = useCallback(async (query: ProgressDigestQuery): Promise<void> => {
+  const loadDigest = useCallback(async (query: ProgressDigestQuery, background = false): Promise<void> => {
     const version = ++requestVersion.current
     reportReady.current = false
-    setDigest(null)
-    setDigestAt(null)
-    setTaskNotes(null)
-    setTaskSubTasks(null)
+    // 同じ条件での同期中は表示位置を保つ。条件・公開範囲を変えた場合は以前の結果を引き継がない
+    if (!background) {
+      setDigest(null)
+      setDigestAt(null)
+      setTaskNotes(null)
+      setTaskSubTasks(null)
+    }
     setLoading(true)
     try {
       const [result, notes, subTasks] = await Promise.all([
@@ -463,7 +466,7 @@ export function ProgressReportModal({ users, onClose, onShowToast, selfOnly = fa
 
   useEffect(() => {
     const unsubscribe = window.api.onDataChanged((scope) => {
-      if ((scope === 'todo' || scope === 'user') && lastQuery.current) void loadDigest(lastQuery.current)
+      if ((scope === 'todo' || scope === 'user' || scope === 'progress' || scope === 'subtask') && lastQuery.current) void loadDigest(lastQuery.current, true)
     })
     return () => { unsubscribe(); requestVersion.current++; reportReady.current = false }
   }, [loadDigest])
@@ -488,9 +491,24 @@ export function ProgressReportModal({ users, onClose, onShowToast, selfOnly = fa
     return [...visibleTodos.filter(relevant), ...allTodos.filter((todo) => !visibleIds.has(todo.id) && relevant(todo))]
   }, [allTodos, reportAuthorIds, reportNotes, visibleTodos])
   const reportIncludesPersonal = canIncludePersonal && includePersonal
-  const perTaskReport = buildPerTaskReport(reportTodos.filter((todo) => !todo.legacy_excluded && (
+  const inScope = (todo: Todo): boolean => !todo.legacy_excluded && (
     !todo.is_personal || (reportIncludesPersonal && (canIncludeTeamPersonal || (todo.personal_owner_id ?? null) === (currentUser?.id ?? null)))
-  )), reportNotes, taskSubTasks ?? [])
+  )
+  const perTaskReport = buildPerTaskReport(reportTodos.filter(inScope), reportNotes, taskSubTasks ?? [])
+  // 同期中・失敗時にも、共有を外したタスクを前回のメンバー別集計に残さない
+  const allowed = !reportReady.current && allTodos && new Set(allTodos.filter(inScope).map((todo) => todo.id))
+  const displayedUsers = allowed ? digest?.users.map((user) => {
+    const visible = (entry: { todo_id: string }): boolean => allowed.has(entry.todo_id)
+    return {
+      ...user,
+      added_todos: user.added_todos.filter((todo) => allowed.has(todo.id)),
+      completed_todos: user.completed_todos.filter((todo) => allowed.has(todo.id)),
+      added_subtasks: user.added_subtasks.filter(visible),
+      task_changes: user.task_changes.filter(visible),
+      notes: user.notes.filter(visible),
+      comments: user.comments.filter(visible)
+    }
+  }) : digest?.users
   const displayedTaskReport = showOnlyActiveTasks ? perTaskReport.filter((row) => row.notes.length > 0) : perTaskReport
 
   const handleCopyMarkdown = useCallback(async (): Promise<void> => {
@@ -590,7 +608,12 @@ export function ProgressReportModal({ users, onClose, onShowToast, selfOnly = fa
             {selfOnly ? '自分の進捗レポート' : '進捗レポート'}
           </h2>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            {digest && <button onClick={() => void handleCopyMarkdown()} style={copyBtn}><LineIcon name="copy" size="0.875rem" />Markdownをコピー</button>}
+            {digest && (
+              <button disabled={!reportReady.current} onClick={() => void handleCopyMarkdown()} style={copyBtn}>
+                <LineIcon name="copy" size="0.875rem" />
+                {reportReady.current ? 'Markdownをコピー' : loading ? '更新中…' : '更新後にコピーできます'}
+              </button>
+            )}
             <button onClick={onClose} aria-label="閉じる" title="閉じる（Esc）" style={closeBtnStyle}><LineIcon name="close" /></button>
           </div>
         </div>
@@ -660,6 +683,7 @@ export function ProgressReportModal({ users, onClose, onShowToast, selfOnly = fa
           <button onClick={() => void fetchDigest()} disabled={loading} style={primaryBtn}>
             {loading ? '集計中…' : digest ? '集計し直す' : '集計する'}
           </button>
+          {digest && !loading && !reportReady.current && <span role="status" className="hakobi-head-text">更新できなかったため前回の集計を表示しています</span>}
           {digestAt && !loading && (
             <span role="status" style={{ alignSelf: 'center', fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>
               {digestAt.getHours()}:{String(digestAt.getMinutes()).padStart(2, '0')} に集計しました
@@ -683,7 +707,7 @@ export function ProgressReportModal({ users, onClose, onShowToast, selfOnly = fa
                   活動があったタスクのみ表示
                 </label>
                 {!reportIncludesPersonal && (
-                  <button onClick={() => void handleOpenTaskReportWindow()} style={copyBtn}>
+                  <button disabled={!reportReady.current} onClick={() => void handleOpenTaskReportWindow()} style={copyBtn}>
                     <LineIcon name="newWindow" size="0.875rem" />別ウィンドウで開く
                   </button>
                 )}
@@ -733,7 +757,7 @@ export function ProgressReportModal({ users, onClose, onShowToast, selfOnly = fa
           {digest && digest.users.length === 0 && (
             <div style={{ color: 'var(--text-subtle)', fontSize: 'var(--font-note)' }}>対象メンバーがいません。</div>
           )}
-          {digest && digest.users.map((user) => (
+          {displayedUsers?.map((user) => (
             <UserDigestCard key={user.user_id ?? user.display_name} user={user} />
           ))}
         </section>

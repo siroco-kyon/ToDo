@@ -5,6 +5,7 @@ interface SavedDraft {
   text: string
   base: string
   discussion: boolean
+  requestId?: string
 }
 
 type DraftKind = 'note' | 'comment' | 'tweet' | 'tweet-reply' | 'report' | 'memo'
@@ -52,12 +53,16 @@ export function useSessionDraft(userId: string | null, kind: DraftKind, id: stri
   useUnloadGuard(() => text !== original || discussion)
   const change = (next: string, flag = discussion, from = base): void => {
     const clean = next === original && !flag
-    write(key, clean ? null : JSON.stringify({ text: next, base: from, discussion: flag }))
+    // LAN の HTTP でも使える送信番号。書き直すまでは同じ番号で再試行する
+    const requestId = !clean && kind === 'report'
+      ? Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('')
+      : undefined
+    write(key, clean ? null : JSON.stringify({ text: next, base: from, discussion: flag, requestId }))
   }
   // 保存を待つ間に別の欄から書き直した場合、古い応答で消さない
   const clear = (): void => { if (read(key) === raw) write(key, null) }
   return {
-    text, base, discussion, change, clear,
+    text, base, discussion, change, clear, requestId: saved?.requestId,
     dirty: text !== original || discussion,
     conflict: base !== original && text !== original,
     acceptBase: () => change(text, discussion, original)

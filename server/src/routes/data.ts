@@ -548,11 +548,10 @@ dataRouter.get('/todos/:id/changes', (req, res) =>
 dataRouter.get('/todo-changes', (req, res) =>
   run(res, () => visibleRows(req.user!, getTodoChangesByRange(String(req.query.from ?? ''), String(req.query.to ?? '')))))
 dataRouter.post('/todos/:todoId/progress-notes', (req, res) =>
-  run(res, () => {
-    const created = createProgressNote(req.params.todoId, req.user!.id, req.body.body)
-    notifyProgress(req.user!.id, created, req.body.body)
-    return created
-  }, 'progress'))
+  run(res, () => getDb().transaction(() => createProgressNote(
+    req.params.todoId, req.user!.id, req.body.body, req.body,
+    (created) => notifyProgress(req.user!.id, created, created.body)
+  ))(), 'progress'))
 dataRouter.put('/progress-notes/:id', (req, res) =>
   run(res, () => {
     const note = getProgressNote(req.params.id, req.user!.id)

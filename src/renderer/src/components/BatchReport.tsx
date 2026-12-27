@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useUnloadGuard } from '../hooks/useUnloadGuard'
+import { readStoredDrafts, useStoredDrafts } from '../hooks/useStoredDrafts'
 import { changesSince, latestOwnNote, nextActionOf, sendReports, type ChangesSince, type SendState } from '../lib/batchReport'
 import { formatShortDate, isoToDateKey, toDateKey } from '../lib/dueDate'
 import { restAfterSent } from '../lib/draftText'
@@ -49,6 +51,14 @@ function writeDraft(userId: string, todoId: string, value: string): void {
   } catch { /* 残せなくても、このまま書いて投稿できる */ }
 }
 
+const discussionKey = (userId: string): string => 'batch-discussion:' + userId
+
+/** 未報告が0件でも、報告済みの行や完了後の書きかけに戻れるようにする */
+export function canReopenBatch(rows: BatchReportRow[], userId: string): boolean {
+  const discussion = readStoredDrafts(discussionKey(userId))
+  return rows.some(({ todo, reported }) => reported || discussion[todo.id] || (todo.status === 'done' && readDraft(userId, todo.id)))
+}
+
 /** 自分の担当で、まだ報告していないタスクを1枚に並べ、書いた分だけをまとめて投稿する */
 export function BatchReport({ rows, startAt, userId, mentionUsers, periodText, onUpdateTask, onSelectTodo, onSendingChange, onSent, onClose }: {
   rows: BatchReportRow[]
@@ -65,7 +75,16 @@ export function BatchReport({ rows, startAt, userId, mentionUsers, periodText, o
 }): React.JSX.Element {
   const [showReported, setShowReported] = useState(false)
   const [drafts, setDrafts] = useState<Record<string, string>>({})
-  const [discussionIds, setDiscussionIds] = useState<ReadonlySet<string>>(() => new Set())
+  const [discussion, setDiscussion] = useStoredDrafts(discussionKey(userId))
+  const checkDiscussion = (id: string, checked: boolean): void => {
+    setDiscussion((current) => {
+      const next = { ...current }
+      if (checked) next[id] = '1'
+      else delete next[id]
+      return next
+    })
+  }
+  useUnloadGuard(() => Object.values(drafts).some((text) => text.trim() !== ''))
   const [states, setStates] = useState<Record<string, SendState>>({})
   const [previous, setPrevious] = useState<Record<string, PreviousInfo | 'error'>>({})
   const [completedFrom, setCompletedFrom] = useState<Record<string, UpdateTodoInput>>({})
@@ -73,12 +92,22 @@ export function BatchReport({ rows, startAt, userId, mentionUsers, periodText, o
   const rootRef = useRef<HTMLDivElement>(null)
 
   // 開いたときの順に留める。進捗を変えたり投稿したりして区分が変わっても、行を動かしたり消したりしない
-  const orderRef = useRef<string[]>([])
+  const order = useRef(new Map<string, 'pending' | 'extra'>()).current
   const byId = useMemo(() => new Map(rows.map((row) => [row.todo.id, row])), [rows])
-  for (const row of rows) if (row.pending && !orderRef.current.includes(row.todo.id)) orderRef.current.push(row.todo.id)
-  const pinned = orderRef.current.flatMap((id) => byId.get(id) ?? [])
-  const reported = rows.filter((row) => row.reported && !orderRef.current.includes(row.todo.id))
-  const shown = showReported ? [...pinned, ...reported] : pinned
+  for (const { todo, pending, reported } of rows) {
+    const id = todo.id
+    if (order.has(id)) continue
+    if (pending || discussion[id] || (todo.status === 'done' && readDraft(userId, id))) order.set(id, 'pending')
+    else if (reported && showReported) order.set(id, 'extra')
+  }
+  const reported = rows.filter((row) => row.reported && order.get(row.todo.id) !== 'pending')
+  const shown = [...order].flatMap(([id, source]) => {
+    const row = byId.get(id)
+    if (!row) return []
+    // 自分で「報告済みも出す」を外したときだけ、追加で出した未編集の行を隠す
+    if (source === 'extra' && !showReported && row.reported && !discussion[id] && !drafts[id]) return []
+    return [row]
+  })
   const shownKey = shown.map((row) => row.todo.id).join('|')
 
   // 開いたあとに、右のパネルなどから自分で投稿したタスク
@@ -153,9 +182,9 @@ export function BatchReport({ rows, startAt, userId, mentionUsers, periodText, o
   const toSend = shown.filter((row) => {
     const { status } = stateOf(row.todo.id)
     if (!sending && isProgressDraftSending(draftKey(userId, row.todo.id))) return false
-    return status === 'flagFailed' || (status !== 'sent' && cleanProgressNote(drafts[row.todo.id] ?? '') !== '')
+    return status !== 'sent' && cleanProgressNote(drafts[row.todo.id] ?? '') !== ''
   })
-  const failedCount = toSend.filter((row) => ['failed', 'flagFailed'].includes(stateOf(row.todo.id).status)).length
+  const failedCount = toSend.filter((row) => stateOf(row.todo.id).status === 'failed').length
   const sentCount = shown.filter((row) => stateOf(row.todo.id).status === 'sent').length
 
   const submit = async (): Promise<void> => {
@@ -171,19 +200,21 @@ export function BatchReport({ rows, startAt, userId, mentionUsers, periodText, o
         return {
           todoId: row.todo.id,
           body: cleanProgressNote(drafts[row.todo.id] ?? ''),
-          needsDiscussion: discussionIds.has(row.todo.id),
+          needsDiscussion: Boolean(discussion[row.todo.id]),
           state: stateOf(row.todo.id),
           knownNoteIds: info && info !== 'error' ? info.noteIds : null
         }
       }), {
         userId,
-        create: (todoId, body) => window.api.progressNoteCreate(todoId, body),
-        setNeedsDiscussion: (noteId) => window.api.progressNoteSetNeedsDiscussion(noteId, true),
+        create: (todoId, body, needsDiscussion) => window.api.progressNoteCreate(todoId, body, { needsDiscussion }),
         listNotes: (todoId) => window.api.progressNoteGetByTodo(todoId)
       }, (id, state) => {
         setStates((current) => ({ ...current, [id]: state }))
-        // 投稿できた文だけ下書きから消す（要相談の印だけ失敗したときも、文は載っている）
-        if (state.status === 'sent' || state.status === 'flagFailed') writeDraft(userId, id, restAfterSent(readDraft(userId, id), sentDrafts.get(id) ?? ''))
+        if (state.status === 'sent') {
+          const rest = restAfterSent(readDraft(userId, id), sentDrafts.get(id) ?? '')
+          writeDraft(userId, id, rest)
+          if (!rest) checkDiscussion(id, false)
+        }
       })
     } finally {
       unlock()
@@ -198,7 +229,7 @@ export function BatchReport({ rows, startAt, userId, mentionUsers, periodText, o
     const { id } = row.todo
     // 投稿したあとの読み直しが遅れて届いても、「投稿済み」に戻さない
     firstOwnReportRef.current.set(id, new Date(serverNow()).toISOString())
-    setDiscussionIds((current) => new Set([...current].filter((item) => item !== id)))
+    checkDiscussion(id, false)
     setStates((current) => ({ ...current, [id]: { status: 'idle' } }))
     void loadPrevious([id])
     window.requestAnimationFrame(() => rootRef.current?.querySelector<HTMLElement>(`[data-batch-row="${CSS.escape(id)}"] textarea`)?.focus())
@@ -239,7 +270,7 @@ export function BatchReport({ rows, startAt, userId, mentionUsers, periodText, o
           const state = stateOf(id)
           const draft = drafts[id] ?? ''
           const postedInPanel = ['idle', 'failed'].includes(state.status) && draft.trim() === '' && postedElsewhere(row)
-          const posted = state.status === 'sent' || state.status === 'flagFailed' || postedInPanel
+          const posted = state.status === 'sent' || postedInPanel
           const sendingInPanel = !sending && isProgressDraftSending(draftKey(userId, id))
           const locked = sending || sendingInPanel
           const undo = todo.status === 'done' ? completedFrom[id] : undefined
@@ -267,7 +298,7 @@ export function BatchReport({ rows, startAt, userId, mentionUsers, periodText, o
                 {posted ? (
                   <div style={{ display: 'flex', alignItems: 'center', gap: 12, fontSize: 'var(--font-control)' }}>
                     <span role="status" style={{ color: 'var(--green-200)' }}>✓ 投稿済み</span>
-                    {state.status !== 'flagFailed' && <button type="button" onClick={() => writeMore(row)} disabled={sending} style={linkStyle}>続けて書く</button>}
+                    <button type="button" onClick={() => writeMore(row)} disabled={sending} style={linkStyle}>続けて書く</button>
                   </div>
                 ) : (
                   <>
@@ -290,17 +321,9 @@ export function BatchReport({ rows, startAt, userId, mentionUsers, periodText, o
                       <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 'var(--font-note)', color: 'var(--slate-300)', cursor: 'pointer' }}>
                         <input
                           type="checkbox"
-                          checked={discussionIds.has(id)}
+                          checked={Boolean(discussion[id])}
                           disabled={locked}
-                          onChange={(event) => {
-                            const checked = event.target.checked
-                            setDiscussionIds((current) => {
-                              const next = new Set(current)
-                              if (checked) next.add(id)
-                              else next.delete(id)
-                              return next
-                            })
-                          }}
+                          onChange={(event) => checkDiscussion(id, event.target.checked)}
                         />
                         要相談（定例で話したい）
                       </label>
@@ -309,7 +332,6 @@ export function BatchReport({ rows, startAt, userId, mentionUsers, periodText, o
                   </>
                 )}
                 {state.status === 'failed' && draft.trim() !== '' && <div role="alert" style={errorStyle}>送れませんでした。{state.message}</div>}
-                {state.status === 'flagFailed' && <div role="alert" style={errorStyle}>「要相談」を付けられませんでした。{state.message}</div>}
               </div>
             </article>
           )

@@ -1,3 +1,4 @@
+import { insertProgressNote, type ProgressPostOptions } from '../../server/src/shared/progress-create'
 import { recurrenceDates, recurringCopyExists } from '../../server/src/shared/recurrence-copy'
 import { runBatch, type BatchRequest, type BatchPreview } from '../../server/src/shared/batch'
 import { resetRecurringSteps, applyStepDecision, installSteps } from '../../server/src/shared/steps'
@@ -2059,18 +2060,8 @@ export function getProgressNote(id: string): ProgressNote | undefined {
   return note ? hydrateProgressNotes([note])[0] : undefined
 }
 
-export function createProgressNote(todoId: string, body: string): ProgressNote {
-  const trimmed = body.trim()
-  if (!trimmed) throw new Error('進捗ログの内容を入力してください')
-  const id = crypto.randomUUID()
-  const now = new Date().toISOString()
-  db.prepare('INSERT INTO ProgressNotes (id, todo_id, user_id, body, created_at, updated_at) VALUES (?, ?, NULL, ?, ?, ?)').run(
-    id,
-    todoId,
-    trimmed,
-    now,
-    now
-  )
+export function createProgressNote(todoId: string, body: string, options?: ProgressPostOptions): ProgressNote {
+  const { id } = insertProgressNote(db, todoId, null, body, options)
   return getProgressNote(id) as ProgressNote
 }
 

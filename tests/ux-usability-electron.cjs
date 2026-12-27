@@ -53,6 +53,16 @@ async function runElectron() {
     assert.equal(await js('(()=>{const b=Array.from(document.querySelectorAll("button")).find(e=>e.textContent==="変更を保存");const r=b.getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight})()'),true,'Save action must remain visible at 1024px')
     await js('(()=>{const i=document.querySelector("input[aria-label=タスク名]");Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(i,"UX保存済み");i.dispatchEvent(new Event("input",{bubbles:true}));})()')
     await delay(50)
+    // Ctrl+K の移動で確認中に本文へフォーカスを奪われない
+    await js('document.dispatchEvent(new KeyboardEvent("keydown",{key:"k",ctrlKey:true,bubbles:true,cancelable:true}));void 0')
+    const reportCommand = 'Array.from(document.querySelectorAll("#hakobi-command-palette-list [role=option]")).find(b=>b.textContent.includes("報告を開く"))'
+    await until('Boolean('+reportCommand+')','Report in command palette')
+    await js(reportCommand+'.dispatchEvent(new MouseEvent("mousedown",{bubbles:true,cancelable:true}));void 0')
+    await until('Boolean(document.querySelector("[role=alertdialog]"))','Confirm leaving the dirty editor')
+    await delay(120)
+    assert.equal(await js('Boolean(document.activeElement.closest("[role=alertdialog]"))'),true,'Leave focus in the dialog')
+    await js('document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true,cancelable:true}));void 0')
+    await until('!document.querySelector("[role=alertdialog]")&&document.querySelector("input[aria-label=タスク名]")?.value==="UX保存済み"','Escape preserves the draft')
     await js('document.querySelector("input[aria-label=タスク名]").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",ctrlKey:true,bubbles:true}))')
     await until('Array.from(document.querySelectorAll("h2")).some(e=>e.textContent==="UX保存済み")', 'Ctrl+Enter saves')
     const saved = await js('window.api.todoGetAll()')
@@ -77,6 +87,17 @@ async function runElectron() {
     await delay(100)
     assert.equal(await js('document.body.innerText.includes("古い応答")'),false,'Older period response must not overwrite latest')
     assert.deepEqual(await js('window.unhandled'),[])
+    // 同じ期間を裏で更新しているあいだも一覧を外さない
+    await click('7日')
+    await until('Boolean(window.summaryResolvers[7])','Summary for the scroll test')
+    await js('window.workRows=Array.from({length:30},(_,i)=>({todo_id:"row-"+i,title:"作業記録"+i,start_time:new Date().toISOString(),duration_seconds:1800}));window.summaryResolvers[7](window.workRows);delete window.summaryResolvers[7];void 0')
+    await until('document.body.innerText.includes("作業記録29")','Long summary')
+    await js('window.workScroll=Array.from(document.querySelectorAll("main div")).find(e=>getComputedStyle(e).overflowY==="auto"&&e.scrollHeight>e.clientHeight+250);window.workScroll.scrollTop=200;void 0')
+    await js('window.api.todoUpdate('+JSON.stringify(task.id)+',{memo:"裏で変更"})')
+    await until('Boolean(window.summaryResolvers[7])','Background work log request')
+    await delay(60)
+    assert.equal(await js('window.workScroll.scrollTop'),200,'Keep the previous work log while refreshing')
+    await js('window.summaryResolvers[7](window.workRows);void 0')
     await main.loadURL(fixture.origin+'/?view=kanban')
     await until('Boolean(document.querySelector("button[aria-label=未着手にタスクを追加]"))','Kanban ready')
     await js('document.querySelector("button[aria-label=未着手にタスクを追加]").click();void 0')
@@ -214,6 +235,20 @@ async function runElectron() {
     assert.equal(await js('document.querySelector("[role=tab][aria-selected=true]").textContent'),'報告')
     await main.loadURL(fixture.origin+'/?view=progress')
     await until('Boolean(document.querySelector("main details summary"))','Timeline ready')
+    const nextDay = `window.RealDate=Date;window.Date=class extends RealDate{
+      constructor(...args){super(...(args.length?args:[RealDate.now()+86400000]))}
+    };window.dispatchEvent(new Event("focus"));void 0`
+    const resetDay = 'window.Date=window.RealDate;window.dispatchEvent(new Event("focus"));void 0'
+    const checkDay = async (label) => {
+      const dateLabel = 'document.querySelector("button[aria-label^='+label+']")?.getAttribute("aria-label")'
+      const before = await js(dateLabel)
+      assert.ok(before)
+      await js(nextDay)
+      await until(dateLabel+'!=='+JSON.stringify(before), 'Moving period follows midnight')
+      await js(resetDay)
+      await until(dateLabel+'==='+JSON.stringify(before), 'Period returns to today')
+    }
+    await checkDay('表示期間')
     await js('document.querySelector("main details summary").click();(()=>{const s=document.querySelector("select[aria-label=進捗を書くタスク]");s.value=s.querySelectorAll("option")[1].value;s.dispatchEvent(new Event("change",{bubbles:true}));})();void 0')
     await delay(50)
     await click('ひな形')
@@ -306,10 +341,15 @@ async function runElectron() {
     }
     // 前の手順で選んだ「先週」には今日が入らないので、直近7日に戻す（今日を含まない期間では出さない）
     await js('localStorage.setItem("report.periodPreset","7");void 0')
+    await main.loadURL(fixture.origin+'/?view=report')
+    await until('Boolean(document.querySelector("[data-batch-open]"))','Report with current period')
+    await checkDay('報告期間')
     await openBatch()
     assert.equal(await js('document.querySelector("main").innerText.includes("散歩が気持ちいい")'),false,'Tweets stay out of the report')
     await batchType(batchIds[0],'まとめAの報告')
     await batchType(batchIds[1],'まとめBの報告')
+    // 再読み込み時の未保存確認では、この検証用の窓だけ続行を選ぶ
+    main.webContents.once('will-prevent-unload', event => event.preventDefault())
     await openBatch()
     assert.equal(await js('document.querySelector("[data-batch-row=\\"'+batchIds[0]+'\\"] textarea").value'),'まとめAの報告','Draft survives leaving the screen')
     // 隣に開いた詳細とは同じ書きかけを使う。どちらで書いても、もう一方がすぐ同じになる
@@ -339,6 +379,10 @@ async function runElectron() {
     const clickBatch = (label) => js('Array.from(document.querySelectorAll("button")).find(b=>'+label+'&&!b.disabled).click();void 0')
     await js(batchDiscussion+'.click();void 0')
     await batchType(batchIds[2],'まとめCの相談')
+    await click('← 報告に戻る')
+    await until('Boolean(document.querySelector("[data-batch-open]"))','Back from batch')
+    await js('document.querySelector("[data-batch-open]").click();void 0')
+    await until(batchDiscussion+'?.checked&&document.querySelector("'+batchRow+' textarea").value==="まとめCの相談"','The flag and the draft survive reopening')
     await js('window.originalRangeNotes=window.api.progressNoteGetByRange;window.api.progressNoteGetByRange=async(...a)=>{await new Promise(r=>setTimeout(r,400));return window.originalRangeNotes(...a)};void 0')
     await clickBatch('b.textContent==="1件を投稿"')
     await until(batchText+'.includes("投稿済み")','The discussion was posted')
@@ -360,6 +404,21 @@ async function runElectron() {
     await until(batchText+'.includes("投稿済み")','Posting from the detail settles the failed row')
     assert.equal(await js('/送れませんでした|件が残っています/.test(document.querySelector("[aria-label=まとめて報告]").innerText)'),false,'A settled row is not counted as left')
     await js('document.querySelector("#hakobi-side-panel button[aria-label=詳細を閉じる]").click();void 0')
+    // 報告済みから出した行は、完了しても文とチェックを保つ
+    await click('← 報告に戻る')
+    await until('Boolean(document.querySelector("[data-batch-open]"))','Return after sending')
+    await js('document.querySelector("[data-batch-open]").click();void 0')
+    const extras = 'Array.from(document.querySelectorAll("label")).find(el=>el.textContent.includes("報告済みも出す"))'
+    await until('Boolean('+extras+')','Additional reported tasks')
+    await js(extras+'.querySelector("input").click();void 0')
+    await until('Boolean('+batchDiscussion+')','Reported task is editable')
+    await batchType(batchIds[2],'完了後にも残す')
+    await js(batchDiscussion+'.click();document.querySelector("'+batchRow+' [role=slider]").dispatchEvent(new KeyboardEvent("keydown",{key:"End",bubbles:true}));void 0')
+    await until('window.api.todoGetAll().then(rows=>rows.find(r=>r.id==='+JSON.stringify(batchIds[2])+').status==="done")','Complete a reported task')
+    await delay(150)
+    assert.equal(await js(batchDiscussion+'?.checked&&document.querySelector("'+batchRow+' textarea")?.value==="完了後にも残す"'),true,'Completing a task must not remove its report')
+    await batchType(batchIds[2],'')
+    await js(batchDiscussion+'.click();void 0')
     // 前回の報告が遅れて入って上の行が伸びても、書いている行は動かない
     await js('(async()=>{const me=(await window.api.authGetCurrentUser()).id;const start=(await window.api.todoGetAll()).find(t=>t.title==="まとめA").start_date;for(let i=0;i<5;i++)await window.api.todoCreate({title:"まとめ長い"+i,status:"active",assignee_id:me,start_date:start})})()')
     await main.loadURL(fixture.origin+'/?view=report')
@@ -545,6 +604,34 @@ async function runElectron() {
     await click('まとめて繰り越す')
     await until(toastShown('前回の残り1件を予定に入れました'),'Carry over from Friday')
     assert.deepEqual(await planOn('2030-03-04','[i.title,i.scheduled_start,i.estimated_minutes]'),[['UX金曜の残り','10:00',45]],'A task planned twice on Friday is carried over once')
+    // 同じ高さのまま時間割の端でポインターを動かしても、送った分だけ時刻が動く
+    await until('Boolean(document.querySelector("[data-plan-block]"))','Timed plan ready')
+    await js(`(() => {
+      const timeline = document.querySelector('[aria-label=予定の時間割]')
+      const scroll = timeline.parentElement.parentElement
+      scroll.scrollTop = 900
+      window.edgeY = Math.floor(scroll.getBoundingClientRect().bottom - 3)
+      window.beforeScroll = scroll.scrollTop
+      timeline.querySelector('[data-plan-block]').firstElementChild.dispatchEvent(
+        new PointerEvent('pointerdown', { bubbles: true, clientY: window.edgeY, button: 0 }))
+    })()`)
+    await delay(80)
+    const movedPixels = await js(`(() => {
+      const scroll = document.querySelector('[aria-label=予定の時間割]').parentElement.parentElement
+      for (let i = 0; i < 9; i++) window.dispatchEvent(new PointerEvent('pointermove', { clientX: 500+i, clientY: window.edgeY }))
+      window.dispatchEvent(new PointerEvent('pointerup', { clientY: window.edgeY }))
+      return scroll.scrollTop - window.beforeScroll
+    })()`)
+    assert.ok(movedPixels > 27)
+    const expectedMinutes = 600 + Math.round(movedPixels / 1.8 / 15) * 15
+    const newTime = Math.floor(expectedMinutes / 60) + ':' + String(expectedMinutes % 60).padStart(2, '0')
+    await until('window.api.dailyPlanGetByDate("2030-03-04").then(rows=>rows[0]?.scheduled_start==='+JSON.stringify(newTime)+')','Edge scroll changes the saved time')
+    await until('!document.querySelector("main [aria-busy=true]")','The drag has settled')
+    // 一度外して戻すと予定のIDが変わる。繰り越しを取り消すと新しいIDの方が外れる
+    await js('document.querySelector("[data-agenda-item] [data-action=remove]").click();void 0')
+    await until(toastShown('予定から外しました'),'Remove carried item')
+    await pressUndo('予定から外しました')
+    await until(toastShown('予定に戻しました'),'Restore carried item')
     await pressUndo('前回の残り1件')
     await until('Boolean(document.querySelector("section[aria-label=前回の残り]"))','Undo brings the leftovers back')
     assert.deepEqual(await planOn('2030-03-04','i.title'),[],'Undo removes everything that was carried over')

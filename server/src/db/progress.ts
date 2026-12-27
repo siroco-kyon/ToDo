@@ -1,3 +1,4 @@
+import { insertProgressNote, type ProgressPostOptions } from '../shared/progress-create'
 import crypto from 'crypto'
 import { CHANGES_BY_RANGE_SQL } from '../shared/change-history'
 import { getDb } from './connection'
@@ -266,15 +267,13 @@ export function getProgressNote(id: string, currentUserId?: string | null): Prog
   return note ? hydrateNotes([note], currentUserId)[0] : undefined
 }
 
-export function createProgressNote(todoId: string, userId: string, body: string): ProgressNote {
-  const trimmed = body.trim()
-  if (!trimmed) throw new Error('進捗ログの内容を入力してください')
-  const id = crypto.randomUUID()
-  const now = new Date().toISOString()
-  getDb()
-    .prepare('INSERT INTO ProgressNotes (id, todo_id, user_id, body, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
-    .run(id, todoId, userId, trimmed, now, now)
-  return getProgressNote(id, userId) as ProgressNote
+export function createProgressNote(
+  todoId: string, userId: string, body: string, options?: ProgressPostOptions, onCreated?: (note: ProgressNote) => void
+): ProgressNote {
+  const { id, inserted } = insertProgressNote(getDb(), todoId, userId, body, options)
+  const note = getProgressNote(id, userId) as ProgressNote
+  if (inserted) onCreated?.(note)
+  return note
 }
 
 export function updateProgressNote(id: string, body: string, currentUserId: string): ProgressNote {

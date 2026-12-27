@@ -48,6 +48,8 @@ import { CommandPalette, type PaletteCommand } from './components/CommandPalette
 import { confirmAction } from './lib/confirm'
 import { findPreviousPlannedDay } from './lib/planCarryOver'
 import { parseRecentTasks, pushRecentTask, recentTasksKey } from './lib/recentTasks'
+import { isDialogOpen } from './lib/openDialog'
+import { planUndoHistory } from './lib/planOrder'
 import { ConfirmHost } from './components/ConfirmDialog'
 
 interface QuickAddDefaults {
@@ -1151,12 +1153,13 @@ export function App(): React.JSX.Element {
   // 上部のタブで画面を切り替える。表示中のタブをもう一度押しても、ほかの画面には移らない
   // handOver は、開く画面へ一度だけ渡す値を入れる処理。画面と同時に変える（先に入れると、開く前に消える）
   const toggleCenterView = useCallback(async (view: CenterView, handOver?: () => void) => {
-    if (view === activeView) return
-    if (!(await confirmLeaveDetail('別の画面へ移動しますか？'))) return
+    if (view === activeView) return true
+    if (!(await confirmLeaveDetail('別の画面へ移動しますか？'))) return false
     handOver?.()
     setDetailReturnView(null)
     setActiveView(view)
     setDetailPanelOpen(false)
+    return true
   }, [activeView, confirmLeaveDetail])
 
   const tabs = useMemo(() => viewTabs(multiUser, classicTabs), [classicTabs, multiUser])
@@ -1773,6 +1776,7 @@ export function App(): React.JSX.Element {
     return scopeLens === 'personal' ? items : items.filter((item) => !hiddenPrivateTodoIds.has(item.todo_id))
   }), [hiddenPrivateTodoIds, scopeLens])
 
+  const [planUndo] = useState(planUndoHistory)
   /** 前回の残り（一覧に出しているもの）を、時刻と見積もりもそのままで入れる */
   const handleCarryOverPlan = useCallback(async (items: DailyPlanItem[]): Promise<void> => {
     const added: string[] = []
@@ -1796,14 +1800,14 @@ export function App(): React.JSX.Element {
       try {
         // そのあとに外したものは飛ばす
         const current = await plannedIds()
-        for (const id of added) if (current.has(id)) await window.api.dailyPlanDelete(id)
+        for (const id of added.map(planUndo.current)) if (current.has(id)) await window.api.dailyPlanDelete(id)
       } finally { await refreshSelectedPlan() }
     }
     showToast(`前回の残り${added.length}件を予定に入れました`, 'success', {
       label: '元に戻す', key: 'plan-carry',
-      run: () => { void undo().catch((error) => showToast(error instanceof Error ? error.message : '元に戻せませんでした', 'error')) }
+      run: () => { planUndo.enqueue(undo, (error) => showToast(error instanceof Error ? error.message : '元に戻せませんでした', 'error')) }
     })
-  }, [planDate, refreshSelectedPlan, showToast])
+  }, [planDate, planUndo, refreshSelectedPlan, showToast])
 
   const standaloneSortOptions: { key: SortField; label: string }[] = [
     { key: 'sort_order', label: '手動' },
@@ -2039,8 +2043,11 @@ export function App(): React.JSX.Element {
     ...paletteViews.map(({ view, keywords }) => ({
       key: `view:${view}`, group: '画面' as const, label: `${VIEW_LABELS[view]}を開く`, keywords,
       run: () => {
-        toggleCenterView(view)
-        window.setTimeout(() => document.getElementById('hakobi-main')?.focus({ preventScroll: true }), 30)
+        void toggleCenterView(view).then((opened) => {
+          if (opened) window.requestAnimationFrame(() => {
+            if (!isDialogOpen()) document.getElementById('hakobi-main')?.focus({ preventScroll: true })
+          })
+        })
       }
     })),
     { key: 'add', group: '操作', label: 'タスクを追加', keywords: 'new add 新規', run: () => openQuickAdd() },
@@ -2059,8 +2066,8 @@ export function App(): React.JSX.Element {
       { key: 'assignee', label: 'ガントを担当者別にする', keywords: 'assignee 担当 たんとう べつ', request: { groupMode: 'assignee' } }
     ] satisfies Array<{ key: string; label: string; keywords: string; request: GanttViewRequest }>).map((item) => ({
       key: `gantt:${item.key}`, group: '操作' as const, label: item.label, keywords: `ガント がんと gantt ${item.keywords}`,
-      run: () => {
-        if (activeView !== 'gantt') toggleCenterView('gantt')
+      run: async () => {
+        if (!(await toggleCenterView('gantt'))) return
         window.setTimeout(() => window.dispatchEvent(new CustomEvent<GanttViewRequest>(GANTT_VIEW_EVENT, { detail: item.request })), 30)
       }
     })),
@@ -2394,6 +2401,7 @@ export function App(): React.JSX.Element {
               onDateChange={(date) => setPickedPlanDate(date === todayKey ? null : date)}
               scopeLens={scopeLens}
               onLoadPrevious={loadPreviousPlan}
+              undoHistory={planUndo}
               onCarryOver={handleCarryOverPlan}
             />
           ) : activeView === 'log' ? (
