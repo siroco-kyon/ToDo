@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 
 // マウスで左右にドラッグして進捗率を変えられるバー。
 // ドラッグ中は表示だけ動かし、指を離したときに1回だけ保存する（途中の値で何度も保存しない）。
@@ -43,9 +43,15 @@ export function ProgressSlider({
   const keyTimerRef = useRef<number | null>(null)
   const shown = pending ?? value
 
-  useEffect(() => () => {
+  const keyCommit = useRef<(() => void) | null>(null)
+  const flushKey = useCallback(() => {
     if (keyTimerRef.current !== null) window.clearTimeout(keyTimerRef.current)
+    keyTimerRef.current = null
+    const run = keyCommit.current
+    keyCommit.current = null
+    run?.()
   }, [])
+  useEffect(() => flushKey, [flushKey])
 
   const valueFromClientX = (clientX: number): number => {
     const rect = trackRef.current?.getBoundingClientRect()
@@ -76,6 +82,8 @@ export function ProgressSlider({
     event.preventDefault()
     // バーの外へ出ても追えるようにつかむ。つかめない環境（合成イベントなど）でもドラッグ自体は続ける
     try { event.currentTarget.setPointerCapture(event.pointerId) } catch { /* noop */ }
+    keyCommit.current = null
+    flushKey()
     event.currentTarget.focus()
     commitIdRef.current += 1
     setDragging(true)
@@ -110,13 +118,12 @@ export function ProgressSlider({
     if (next === null) return
     event.preventDefault()
     const target = next
+    commitIdRef.current += 1
     setPending(target)
     // 連打のたびに保存しないよう、キー操作が止まってからまとめて保存する
     if (keyTimerRef.current !== null) window.clearTimeout(keyTimerRef.current)
-    keyTimerRef.current = window.setTimeout(() => {
-      keyTimerRef.current = null
-      void commit(target)
-    }, KEY_COMMIT_DELAY_MS)
+    keyCommit.current = () => { void commit(target) }
+    keyTimerRef.current = window.setTimeout(flushKey, KEY_COMMIT_DELAY_MS)
   }
 
   const active = dragging || hovered
@@ -142,6 +149,7 @@ export function ProgressSlider({
         onPointerEnter={() => setHovered(true)}
         onPointerLeave={() => setHovered(false)}
         onKeyDown={handleKeyDown}
+        onBlur={flushKey}
         style={{
           flex: 1,
           minWidth: 0,

@@ -2,7 +2,7 @@ import { Responder } from './GanttFocus'
 import { withSteps } from '../lib/stepCompletion'
 import { StepButton, useSteps } from './WorkSteps'
 import { LinkedText, TextLinks } from './LinkedText'
-import React, { useCallback, useEffect, useId, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { Category, CreateSubTaskInput, DailyPlanItem, ProgressNote, PublicUser, SubTask, Todo, TodoDependency, TodoHistoryEntry, UpdateSubTaskInput, UpdateTodoInput, WorkLog } from '../types'
 import { RunningTimerDisplay, TimerDisplay } from './TimerDisplay'
 import { useAutosaveText, type AutosaveText } from '../hooks/useAutosaveText'
@@ -16,6 +16,7 @@ import { announceProgressDraftChanges, subscribeProgressDraftChanges } from '../
 import { restAfterSent } from '../lib/draftText'
 import { isProgressDraftSending, lockProgressDrafts } from '../lib/progressDraftLock'
 import { SaveTemplateDialog } from './SaveTemplateDialog'
+import { mergeText } from '../lib/mergeText'
 import { buildEditPatch } from '../lib/editChanges'
 import { ProgressSlider } from './ProgressSlider'
 import { NoteMenu, ProgressNoteThread } from './ProgressNoteThread'
@@ -27,7 +28,7 @@ import { DuePicker } from './DatePresets'
 import { HoldReviewDate } from './HoldReview'
 import { isListTodo } from '../lib/todoList'
 import { autoScrollNearEdge, dropTargetAt, moveIdBy, moveIdTo, scrollParentOf, type DropPosition } from '../lib/reorder'
-import { useSubtaskQueue } from '../hooks/useSubtaskQueue'
+import { createSubtaskQueue, useSubtaskQueue } from '../hooks/useSubtaskQueue'
 import { FailedAdds } from './FailedAdds'
 import { collapseOnBlur, goToAddBar, revealAboveAddBar } from '../lib/addBar'
 import { copyTextToClipboard } from '../lib/clipboard'
@@ -58,8 +59,8 @@ interface Props {
   onStopTimer: (note?: string) => Promise<void>
   onAddToTodayPlan: (todoId: string) => Promise<DailyPlanItem>
   onShowToast: (message: string, type?: 'success' | 'error', action?: { label?: string; run?: () => void; key?: string }) => void
-  /** この詳細から離れる前に呼ぶ関数を入れる。説明・メモの書きかけを保存し終え、まだ保存していない編集が残っていれば true を返す */
-  leaveGuardRef?: React.MutableRefObject<(() => Promise<boolean>) | null>
+  /** この詳細から離れる前に呼ぶ関数を入れる。説明・メモの書きかけを保存し終え、未保存なら破棄を確定するための関数を返す */
+  leaveGuardRef?: React.MutableRefObject<(() => Promise<(() => void) | null>) | null>
   /** 「⋯」から片付ける（一覧から外す。あとで戻せる。完全な削除はアーカイブの中から） */
   onArchive?: (id: string) => Promise<void>
   /** アーカイブしたタスクを完全に消す（「⋯」から。確かめてから） */
@@ -251,6 +252,7 @@ export function TodoDetail({
   const [noteSaving, setNoteSaving] = useState(false)
   const noteComposer = useComposerFocus()
   const [editing, setEditing] = useState(false)
+  const duplicatingRef = useRef(false)
   const [templateOpen, setTemplateOpen] = useState(false)
   // 説明の自動保存が終わったときに、全体の編集を始めていたかを見る（保存の途中で「編集」を押すことがある）
   const editingRef = useRef(false)
@@ -289,16 +291,26 @@ export function TodoDetail({
   }, [])
   const [sectionLoadError, setSectionLoadError] = useState<string | null>(null)
   // 説明・メモは自動で保存する（入力が止まって1.5秒後・欄から離れたとき・Ctrl+Enter・この詳細から離れる前）
-  const saveText = async (field: 'description' | 'memo', draft: string, base: string): Promise<void> => {
+  const [editConflict, setEditConflict] = useState<string | null>(null)
+  const readConflict = async (field: 'description' | 'memo', base: string): Promise<string | undefined> => {
+    // 通知より先に保存の失敗が届くことがある。実際に保存されている文を選択肢にする。
+    const rows = await window.api.todoGetAll().catch(() => [])
+    const latest = rows.find((row) => row.id === todoId)
+    return latest && (latest[field] ?? '') !== base ? latest[field] ?? '' : undefined
+  }
+  const saveText = async (field: 'description' | 'memo', draft: string, base: string): Promise<string | void> => {
     try {
       await onUpdate(todoId!, { [field]: draft, expected_values: { [field]: base } })
     } catch (error) {
+      const remote = await readConflict(field, base)
+      if (remote !== undefined) return remote
       onShowToast(error instanceof Error ? error.message : `${field === 'memo' ? 'メモ' : '説明'}を保存できませんでした`, 'error')
       throw error
     }
   }
   const description = useAutosaveText(Boolean(todo) && !editing, async (draft, base) => {
-    await saveText('description', draft, base)
+    const remote = await saveText('description', draft, base)
+    if (typeof remote === 'string' && remote !== draft) return remote
     if (editingRef.current) {
       // 保存の途中で全体の編集を始めていたら、編集中の内容は上書きしない。
       // 変更前の値（基準）だけを保存した値に合わせ、あとで全体を保存したときにぶつからないようにする
@@ -306,6 +318,7 @@ export function TodoDetail({
     } else {
       setEditData((previous) => ({ ...previous, description: draft }))
     }
+    return undefined
   })
   const memo = useAutosaveText(Boolean(todo) && !editing, (draft, base) => saveText('memo', draft, base))
   const { load: loadDescription, sync: syncDescription } = description
@@ -451,6 +464,7 @@ export function TodoDetail({
   ), [])
 
   const startEdited = useRef(false)
+  const [addQueue] = useState(createSubtaskQueue)
   const { enqueue, pending, failures, dismissFailure } = useSubtaskQueue(todoId ?? '', (created) => {
     setSubTasks((previous) => previous.some((item) => item.id === created.id) ? previous : [...previous, created])
     setAddedSubTaskId(created.id)
@@ -461,7 +475,7 @@ export function TodoDetail({
     }
     setSubTaskAnnouncement(`サブタスク「${created.title}」を追加しました`)
     if (created.parent_due_date_extended_to) onShowToast(`サブタスクに合わせて親タスクの期限を${created.parent_due_date_extended_to}まで延長しました`)
-  }, onShowToast)
+  }, onShowToast, addQueue)
 
   const editFormChanged = (): boolean => Object.keys(buildEditPatch(editBaseRef.current, editData)).length > 0
     || editableSubTasks.some((draft) => {
@@ -469,16 +483,16 @@ export function TodoDetail({
       return base ? Object.keys(buildEditPatch(base, draft)).length > 0 : false
     })
   const hasUnsavedEdits = (): boolean => Boolean(todo) && ((editing && editFormChanged()) || openDraftsRef.current.size > 0
-    || pending || failures.length > 0 || description.hasUnsaved() || memo.hasUnsaved() || Boolean(newSubTask.title || newSubTask.description)
+    || addQueue.snapshot().failures.length > 0 || description.hasUnsaved() || memo.hasUnsaved() || Boolean(newSubTask.title || newSubTask.description)
     // 停止メモは、計測中だけ欄が出る
     || (runningTodoId === todoId && Boolean(stopNote.trim())))
   const hasUnsavedEditsRef = useRef(hasUnsavedEdits)
   hasUnsavedEditsRef.current = hasUnsavedEdits
-  const { settle: settleDescription } = description
-  const { settle: settleMemo } = memo
+  const { settle: settleDescription, discard: discardDescription } = description
+  const { settle: settleMemo, discard: discardMemo } = memo
   useEffect(() => {
     if (!leaveGuardRef) return undefined
-    const guard = async (): Promise<boolean> => {
+    const guard = async (): Promise<(() => void) | null> => {
       // 全体の編集中は自動保存を止めている。編集をまとめて捨てるかを聞くので、先に保存しない
       if (!editingRef.current) {
         await Promise.race([
@@ -486,11 +500,14 @@ export function TodoDetail({
           new Promise((resolve) => { window.setTimeout(resolve, LEAVE_SAVE_LIMIT_MS) })
         ])
       }
-      return hasUnsavedEditsRef.current()
+      // 送信済みの追加が残っているだけなら、完了を待つ。失敗した分は破棄を確認する。
+      await addQueue.waitForAdds()
+      if (!hasUnsavedEditsRef.current()) return null
+      return () => { discardDescription(); discardMemo() }
     }
     leaveGuardRef.current = guard
     return () => { if (leaveGuardRef.current === guard) leaveGuardRef.current = null }
-  }, [leaveGuardRef, settleDescription, settleMemo])
+  }, [addQueue, leaveGuardRef, settleDescription, settleMemo, discardDescription, discardMemo])
 
   const loadSection = useCallback(async <T,>(section: string, id: string, get: () => Promise<T>, apply: (value: T) => void, failure: string): Promise<void> => {
     const request = (sectionRequestsRef.current[section] ?? 0) + 1
@@ -557,8 +574,8 @@ export function TodoDetail({
   // 読み直した説明・メモを欄に入れる。書きかけが無くなったとき（元の文に戻したときなど）にも、もう一度確かめる
   const savedDescription = todo?.description ?? ''
   const savedMemo = todo?.memo ?? ''
-  useEffect(() => { if (!editingRef.current) syncDescription(savedDescription) }, [description.base, description.draft, editing, savedDescription, syncDescription])
-  useEffect(() => { if (!editingRef.current) syncMemo(savedMemo) }, [editing, memo.base, memo.draft, savedMemo, syncMemo])
+  useEffect(() => { if (!editingRef.current && description.theirs === null) syncDescription(savedDescription) }, [description.base, description.draft, description.theirs, editing, savedDescription, syncDescription])
+  useEffect(() => { if (!editingRef.current && memo.theirs === null) syncMemo(savedMemo) }, [editing, memo.base, memo.draft, memo.theirs, savedMemo, syncMemo])
 
   useEffect(() => {
     if (!editing) setEditableSubTasks(createEditableSubTasks(subTasks))
@@ -609,16 +626,15 @@ export function TodoDetail({
   // 進捗の保存は順番に送る。続けて操作したとき、前の保存が画面に反映される前の値を「変更前」として送ると、
   // 自分の変更をほかの人の変更と取り違えて弾かれるため、直前に保存した値を「変更前」に使う
   const progressSaveChainRef = useRef<Promise<void>>(Promise.resolve())
-  const lastSavedProgressRef = useRef<{ todoId: string; progress: number; status: Todo['status'] } | null>(null)
-  // 画面の値が保存した値に追いついたら、画面の値を使う（そのあとのほかの人の変更を正しく見分けるため）
-  useEffect(() => {
-    const saved = lastSavedProgressRef.current
-    if (saved && saved.todoId === todo?.id && saved.progress === todo?.progress) lastSavedProgressRef.current = null
-  }, [todo?.id, todo?.progress])
+  // 同じ表示値から連続操作したときだけ直前の保存を引き継ぐ。保存完了より先に再読込が届く場合もある。
+  const progressSource = useMemo(() => ({
+    todoId: todo?.id, progress: todo?.progress ?? 0, status: todo?.status ?? 'not_started'
+  }), [todo?.id, todo?.progress, todo?.status])
+  const lastSavedProgressRef = useRef<{ source: typeof progressSource; progress: number; status: Todo['status'] } | null>(null)
   // サブタスクをチェックする前の進捗（チェックを外したときに戻す）
   const progressBeforeDoneRef = useRef(new Map<string, number>())
   // 続けて進捗を変えたときは、知らせを1枚にまとめ、「元に戻す」で最初の値まで戻す
-  const progressUndoBaseRef = useRef<{ todoId: string; progress: number; status: Todo['status']; at: number } | null>(null)
+  const progressUndoBaseRef = useRef<{ todoId: string; progress: number; status: Todo['status']; at: number; after: number; afterStatus: Todo['status'] } | null>(null)
   const handleProgressCommit = (progress: number): Promise<void> => {
     const run = progressSaveChainRef.current.then(() => commitProgress(progress))
     progressSaveChainRef.current = run.catch(() => undefined)
@@ -626,27 +642,28 @@ export function TodoDetail({
   }
   const commitProgress = async (progress: number): Promise<void> => {
     if (!todoId) return
-    const saved = lastSavedProgressRef.current?.todoId === todoId ? lastSavedProgressRef.current : null
-    const previous = saved ?? { progress: todo?.progress ?? 0, status: todo?.status ?? 'not_started' }
+    const saved = lastSavedProgressRef.current
+    const previous = saved?.source === progressSource ? saved : progressSource
     if (progress === previous.progress) return
     try {
       await onUpdate(todoId, { progress, expected_values: { progress: previous.progress } })
-      lastSavedProgressRef.current = { todoId, progress, status: progress >= 100 && previous.status !== 'on_hold' ? 'done' : previous.status === 'not_started' && progress > 0 ? 'active' : previous.status }
+      const afterStatus = progress >= 100 && previous.status !== 'on_hold' ? 'done' : previous.status === 'not_started' && progress > 0 ? 'active' : previous.status
+      lastSavedProgressRef.current = { source: progressSource, progress, status: afterStatus }
       // バーを押し間違えたときにすぐ戻せるようにする（状態が自動で変わった分も戻す）。
       // 12秒以内に続けて変えたときは、最初に変える前の値へ戻す
       const recentBase = progressUndoBaseRef.current
-      const base = recentBase && recentBase.todoId === todoId && Date.now() - recentBase.at < 12000
+      const base = recentBase && recentBase.todoId === todoId && recentBase.after === previous.progress && recentBase.afterStatus === previous.status && Date.now() - recentBase.at < 12000
         ? recentBase
         : { todoId, progress: previous.progress, status: previous.status, at: 0 }
-      progressUndoBaseRef.current = { ...base, at: Date.now() }
+      progressUndoBaseRef.current = { ...base, after: progress, afterStatus, at: Date.now() }
       const undo = {
         label: '元に戻す',
         key: `progress:${todoId}`,
         run: () => {
           progressUndoBaseRef.current = null
-          void onUpdate(todoId, { progress: base.progress, status: base.status }).then(
+          void onUpdate(todoId, { progress: base.progress, status: base.status, expected_values: { progress, status: afterStatus } }).then(
             () => {
-              lastSavedProgressRef.current = { todoId, progress: base.progress, status: base.status }
+              lastSavedProgressRef.current = null
               onShowToast(`進捗を${base.progress}%に戻しました`)
             },
             (error: unknown) => onShowToast(error instanceof Error ? error.message : '元に戻せませんでした', 'error')
@@ -869,6 +886,10 @@ export function TodoDetail({
     setFieldError(null)
 
     const nextEditData = { ...editData, title: editData.title!.trim() }
+    if (editConflict !== null || description.theirs !== null) {
+      onShowToast('説明で残す内容を選んでください', 'error')
+      return
+    }
     const taskPatch = buildEditPatch(editBaseRef.current, nextEditData)
     if (todo?.is_personal && taskPatch.is_personal === 0 && currentUser && !(await confirmAction('共有にすると、これまでの進捗ログや作業ログもチームに表示されます。共有しますか？', { confirmLabel: '共有する' }))) return
     const changedSubTasks = editableSubTasks.flatMap((draft) => {
@@ -917,6 +938,14 @@ export function TodoDetail({
       if (writesComplete) {
         if (mountedRef.current) { setEditing(false); onShowToast(`変更は保存しましたが、表示を更新できませんでした: ${failure}`, 'error') }
         return
+      }
+      if (!savedTask && taskPatch.description !== undefined) {
+        const remote = await readConflict('description', editBaseRef.current.description ?? '')
+        if (remote !== undefined && mountedRef.current) {
+          setEditConflict(remote)
+          setSaveError('説明をほかの人も変更しました。残す内容を選んでから保存してください。')
+          return
+        }
       }
       const summary = savedTask || savedChildren ? `タスク${savedTask ? 'の変更は保存済み' : 'は未変更'}、サブタスク${savedChildren}件は保存済みです。残りの編集内容は保持しています。` : '編集内容は保持しています。'
       if (mountedRef.current) { setSaveError(`${failure} ${summary}`); onShowToast(`${failure} ${summary}`, 'error') }
@@ -1132,6 +1161,7 @@ export function TodoDetail({
     const childBases = createEditableSubTasks(subTasks)
     editBaseRef.current = description.draft !== description.base ? { ...base, description: description.base } : base
     subTaskBasesRef.current = new Map(childBases.map((item) => [item.id, item]))
+    setEditConflict(null)
     setEditData({ ...base, description: description.draft })
     setEditableSubTasks(childBases)
     setSaveError('')
@@ -1141,28 +1171,49 @@ export function TodoDetail({
   const cancelEditing = async (): Promise<void> => {
     if (savingRef.current) return
     if (editFormChanged() && !(await confirmAction('未保存の変更があります。編集をやめますか？\n入力した変更は消えます。', { confirmLabel: '変更を捨てる', cancelLabel: '編集を続ける', danger: true }))) return
+    setEditConflict(null)
     setEditData(createEditData(todo))
     setEditableSubTasks(createEditableSubTasks(subTasks))
     setEditing(false)
     setSaveError('')
   }
 
-  const duplicateTodo = async (): Promise<void> => {
-    const created = await window.api.todoCreate({
-      title: `${todo.title}（コピー）`, description: todo.description, memo: todo.memo,
-      category_id: todo.category_id, assignee_id: todo.assignee_id, priority: todo.priority,
-      status: 'not_started', progress: 0, start_date: todo.start_date, due_date: todo.due_date,
-      list_mode: todo.list_mode,
-      is_personal: todo.is_personal
-    })
-    for (const subTask of subTasks) {
-      await window.api.subtaskCreate(created.id, {
-        title: subTask.title, description: subTask.description, assignee_id: subTask.assignee_id,
-        start_date: subTask.start_date, due_date: subTask.due_date, progress: 0,
-        recurrence: subTask.recurrence, recurrence_workdays: subTask.recurrence_workdays, recurrence_day: subTask.recurrence_day
-      })
+  const editTheirs = editConflict ?? description.theirs
+  const addToToday = async (): Promise<void> => {
+    try {
+      await onAddToTodayPlan(todo.id)
+    } catch (error) {
+      onShowToast(error instanceof Error ? error.message : '今日の予定に入れられませんでした', 'error')
     }
-    onShowToast(`「${created.title}」を作成しました`)
+  }
+
+  const duplicateTodo = async (): Promise<void> => {
+    if (duplicatingRef.current) return
+    duplicatingRef.current = true
+    let copied = false
+    try {
+      const created = await window.api.todoCreate({
+        title: `${todo.title}（コピー）`, description: todo.description, memo: todo.memo,
+        category_id: todo.category_id, assignee_id: todo.assignee_id, priority: todo.priority,
+        status: 'not_started', progress: 0, start_date: todo.start_date, due_date: todo.due_date,
+        list_mode: todo.list_mode,
+        is_personal: todo.is_personal
+      })
+      copied = true
+      for (const subTask of subTasks) {
+        await window.api.subtaskCreate(created.id, {
+          title: subTask.title, description: subTask.description, assignee_id: subTask.assignee_id,
+          start_date: subTask.start_date, due_date: subTask.due_date, progress: 0,
+          recurrence: subTask.recurrence, recurrence_workdays: subTask.recurrence_workdays, recurrence_day: subTask.recurrence_day
+        })
+      }
+      onShowToast(`「${created.title}」を作成しました`)
+    } catch (error) {
+      const message = copied ? 'タスクは複製しましたが、サブタスクをすべて追加できませんでした。' : 'タスクを複製できませんでした。'
+      onShowToast(message + (error instanceof Error ? error.message : ''), 'error')
+    } finally {
+      duplicatingRef.current = false
+    }
   }
 
   const copyTaskLink = async (): Promise<void> => {
@@ -1195,6 +1246,7 @@ export function TodoDetail({
           {/* ToDoリストは中の項目を毎日使うので、いちばん上に出す */}
           {listMode && (
             <TodoChecklist
+              addQueue={addQueue}
               stepStore={stepStore}
               viewer={currentUser?.id}
               addInputRef={subTaskInputRef}
@@ -1290,7 +1342,18 @@ export function TodoDetail({
                 }} />
                 {currentUser ? '自分だけ（自分と管理者に表示。報告・集計の対象外）' : '自分だけ（報告・集計の対象外）'}
               </label>
-              <div><label style={labelStyle}>説明</label><textarea aria-label="説明" value={editData.description ?? ''} onChange={(event) => setEditData((previous) => ({ ...previous, description: event.target.value }))} rows={4} style={{ ...inputStyle, resize: 'vertical' }} /></div>
+              <div><label style={labelStyle}>説明</label><textarea aria-label="説明" value={editData.description ?? ''} onChange={(event) => setEditData((previous) => ({ ...previous, description: event.target.value }))} rows={4} style={{ ...inputStyle, resize: 'vertical' }} />
+                {editTheirs !== null && (
+                  <TextConflict base={editBaseRef.current.description ?? ''} mine={editData.description ?? ''} theirs={editTheirs}
+                    choose={(value) => {
+                      editBaseRef.current = { ...editBaseRef.current, description: editTheirs }
+                      description.load(editTheirs)
+                      setEditData((previous) => ({ ...previous, description: value }))
+                      setEditConflict(null)
+                      setSaveError('')
+                    }} />
+                )}
+              </div>
               <div style={{ ...dateRowStyle, gap: 10 }}><div><label style={labelStyle}>開始日</label><DateInput draft ref={editStartDateInputRef} aria-label="開始日" aria-invalid={fieldError?.field === 'dates' || undefined} aria-describedby={fieldError?.field === 'dates' ? 'detail-dates-error' : undefined} value={editData.start_date?.slice(0, 10) ?? ''} onDateChange={(value) => { setEditData((previous) => ({ ...previous, start_date: value || null })); if (fieldError?.field === 'dates') setFieldError(null) }} style={fieldError?.field === 'dates' ? { ...inputStyle, borderColor: 'var(--red-500)' } : inputStyle} /></div><div><label style={labelStyle}>{editingListMode ? '期限（空にすると期限なし）' : '期限'}</label><DateInput draft aria-label="期限" aria-invalid={fieldError?.field === 'dates' || undefined} aria-describedby={fieldError?.field === 'dates' ? 'detail-dates-error' : undefined} value={editData.due_date?.slice(0, 10) ?? ''} onDateChange={(value) => { setEditData((previous) => ({ ...previous, due_date: value || null })); if (fieldError?.field === 'dates') setFieldError(null) }} style={fieldError?.field === 'dates' ? { ...inputStyle, borderColor: 'var(--red-500)' } : inputStyle} /></div></div>
               {fieldError?.field === 'dates' && <div id="detail-dates-error" role="alert" style={fieldErrorStyle}>{fieldError?.message}</div>}
               <div style={{ display: 'flex', gap: 10 }}><div style={{ flex: 1 }}><label style={labelStyle}>カテゴリ</label><select aria-label="カテゴリ" value={editData.category_id ?? ''} onChange={(event) => setEditData((previous) => ({ ...previous, category_id: event.target.value || null }))} style={inputStyle}><option value="">なし</option>{categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></div><div style={{ flex: 1 }}><label style={labelStyle}>優先度</label><select aria-label="優先度" value={editData.priority ?? 3} onChange={(event) => setEditData((previous) => ({ ...previous, priority: Number(event.target.value) }))} style={inputStyle}><option value={1}>最低</option><option value={2}>低</option><option value={3}>中</option><option value={4}>高</option><option value={5}>最高</option></select></div></div>
@@ -1830,7 +1893,7 @@ export function TodoDetail({
             </button>
           )}
           {!editing && !isDone && !isArchived && !narrowHeader && (
-            <button onClick={() => void onAddToTodayPlan(todo.id)} disabled={isInTodayPlan} title="今日の予定に入れます" style={isInTodayPlan ? { ...plainButtonStyle, color: 'var(--slate-500)' } : plainButtonStyle}>
+            <button onClick={() => void addToToday()} disabled={isInTodayPlan} title="今日の予定に入れます" style={isInTodayPlan ? { ...plainButtonStyle, color: 'var(--slate-500)' } : plainButtonStyle}>
               {isInTodayPlan ? '今日の予定に入っています' : '今日の予定に入れる'}
             </button>
           )}
@@ -1853,7 +1916,7 @@ export function TodoDetail({
           {!editing && (
             <NoteMenu
               items={[
-                ...(narrowHeader && !isDone && !isArchived && !isInTodayPlan ? [{ label: '今日の予定に入れる', onSelect: () => void onAddToTodayPlan(todo.id) }] : []),
+                ...(narrowHeader && !isDone && !isArchived && !isInTodayPlan ? [{ label: '今日の予定に入れる', onSelect: () => void addToToday() }] : []),
                 ...(narrowHeader && currentUser ? [{ label: subscribed ? '🔔 更新通知をオフにする' : '🔕 更新通知をオンにする', onSelect: () => void toggleSubscription() }] : []),
                 // サーバー版だけ。チャットなどに貼ると、このタスクの詳細を開ける（個人用のデスクトップ版はファイルの URL なので出さない）
                 ...(users.length > 0 ? [{ label: 'リンクをコピー', onSelect: () => void copyTaskLink() }] : []),
@@ -1916,7 +1979,7 @@ export function TodoDetail({
       <SaveTemplateDialog
         userId={currentUser?.id ?? null}
         todoId={todo.id}
-        todo={{ ...createEditData(todo), title: todo.title, status: todo.status === 'archived' ? 'not_started' : todo.status }}
+        todo={{ ...createEditData(todo), title: todo.title, memo: todo.memo, status: 'not_started', progress: 0 }}
         onClose={() => setTemplateOpen(false)}
         onSaved={(name) => { setTemplateOpen(false); onShowToast(`テンプレート「${name}」を保存しました`) }}
       />
@@ -1930,9 +1993,31 @@ const dateRowStyle: React.CSSProperties = { display: 'grid', gridTemplateColumns
 
 const detailColumnStyle: React.CSSProperties = { display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }
 
+function TextConflict({ base, mine, theirs, choose }: {
+  base: string
+  mine: string
+  theirs: string
+  choose: (value: string) => void
+}): React.JSX.Element {
+  return (
+    <div role="alert" style={{ padding: 10, marginTop: 6, border: '1px solid var(--amber-400)', borderRadius: 8, fontSize: 'var(--font-control)' }}>
+      <strong>ほかの人も変更しました。残す内容を選んでください。</strong>
+      <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: '12em', overflow: 'auto', margin: '8px 0' }}>
+        相手の内容　{theirs || '（空欄）'}
+      </div>
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+        <button type="button" style={buttonStyle('var(--blue-600)')} onClick={() => choose(mergeText(base, theirs, mine))}>両方を残す</button>
+        <button type="button" style={buttonStyle('var(--slate-700)')} onClick={() => choose(theirs)}>相手の内容</button>
+        <button type="button" style={buttonStyle('var(--slate-700)')} onClick={() => choose(mine)}>自分の内容</button>
+      </div>
+    </div>
+  )
+}
+
 // 説明・メモの下に出す保存の状態
 function AutosaveStatus({ field }: { field: AutosaveText }): React.JSX.Element {
   const { draft, saving, failed } = field
+  if (field.theirs !== null) return <TextConflict base={field.base} mine={draft} theirs={field.theirs} choose={field.resolve} />
   const dirty = draft !== field.base
   return (
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
@@ -2477,6 +2562,14 @@ function dueRemainingLabel(dueDate: string): string {
   return `あと${diff}日`
 }
 
+function scheduleOf(todo: Todo) {
+  return {
+    start_date: todo.start_date?.slice(0, 10) ?? null,
+    due_date: todo.due_date?.slice(0, 10) ?? null,
+    recurrence: todo.recurrence ?? null
+  }
+}
+
 // 「編集」を押さなくても、よく変える項目（状態・優先度・カテゴリ・担当・日程）をその場で変えられる欄。
 // 選択肢はその場で保存する。日付は年の入力途中で保存すると依存関係の再計算が走るので、「変更」→「保存」の明示操作にする。
 function QuickProperties({ todo, categories, users, onUpdate, onShowToast }: {
@@ -2491,10 +2584,15 @@ function QuickProperties({ todo, categories, users, onUpdate, onShowToast }: {
   const [startDraft, setStartDraft] = useState('')
   const [dueDraft, setDueDraft] = useState('')
   const [recurrenceDraft, setRecurrenceDraft] = useState<Todo['recurrence']>(null)
-  useDraftGuard(editingSchedule && (startDraft !== (todo.start_date?.slice(0, 10) ?? '') || dueDraft !== (todo.due_date?.slice(0, 10) ?? '')
-    || (recurrenceDraft ?? null) !== (todo.recurrence ?? null)))
-  const isArchived = todo.status === 'archived'
+  const [scheduleBase, setScheduleBase] = useState(() => scheduleOf(todo))
   const listMode = isListTodo(todo)
+  const scheduleDraft = {
+    start_date: startDraft || null, due_date: dueDraft || null,
+    recurrence: listMode ? scheduleBase.recurrence : recurrenceDraft
+  }
+  const schedulePatch = buildEditPatch(scheduleBase, scheduleDraft)
+  useDraftGuard(editingSchedule && Boolean(schedulePatch.expected_values))
+  const isArchived = todo.status === 'archived'
   const scheduleErrorId = useId()
   const { inputRef: startInputRef, buttonRef: scheduleButtonRef } = useEditorFocus(editingSchedule)
   const statusTone = STATUS_OPTIONS.find((option) => option.value === todo.status)?.color ?? 'var(--slate-400)'
@@ -2526,6 +2624,7 @@ function QuickProperties({ todo, categories, users, onUpdate, onShowToast }: {
   }
 
   const openScheduleEditor = (): void => {
+    setScheduleBase(scheduleOf(todo))
     setStartDraft(todo.start_date?.slice(0, 10) ?? '')
     setDueDraft(todo.due_date?.slice(0, 10) ?? '')
     setRecurrenceDraft(todo.recurrence ?? null)
@@ -2533,32 +2632,23 @@ function QuickProperties({ todo, categories, users, onUpdate, onShowToast }: {
   }
 
   // 開始日が期限より後なら、その場で知らせて保存させない
-  const scheduleInvalid = Boolean(startDraft && dueDraft && startDraft > dueDraft)
+  const start = schedulePatch.start_date === undefined ? todo.start_date : schedulePatch.start_date
+  const due = schedulePatch.due_date === undefined ? todo.due_date : schedulePatch.due_date
+  const scheduleInvalid = Boolean(start && due && start > due)
 
   const saveSchedule = async (event: React.FormEvent): Promise<void> => {
     event.preventDefault()
     if (scheduleInvalid || saving) return
-    const data: UpdateTodoInput = {}
-    const undo: UpdateTodoInput = {}
-    if (!listMode && (recurrenceDraft ?? null) !== (todo.recurrence ?? null)) {
-      data.recurrence = recurrenceDraft
-      undo.recurrence = todo.recurrence ?? null
-    }
-    if ((startDraft || null) !== (todo.start_date?.slice(0, 10) ?? null)) {
-      data.start_date = startDraft || null
-      undo.start_date = todo.start_date?.slice(0, 10) ?? null
-    }
-    if ((dueDraft || null) !== (todo.due_date?.slice(0, 10) ?? null)) {
-      data.due_date = dueDraft || null
-      undo.due_date = todo.due_date?.slice(0, 10) ?? null
-    }
-    if (Object.keys(data).length === 0) {
+    // 開いたときから自分が変えた欄だけを送る。元に戻すときも、送った値を照合する。
+    const data = schedulePatch
+    const undo = buildEditPatch(scheduleDraft, scheduleBase)
+    if (!data.expected_values) {
       setEditingSchedule(false)
       return
     }
     const message = data.due_date !== undefined && data.due_date
       ? `期限を${formatShortDate(data.due_date)}にしました`
-      : data.recurrence !== undefined && Object.keys(data).length === 1
+      : data.recurrence !== undefined && Object.keys(data.expected_values).length === 1
         ? `繰り返しを「${recurrenceKindLabel(data.recurrence) ?? 'なし'}」にしました`
         : '日程を変更しました'
     if (await save(data, message, undo)) setEditingSchedule(false)

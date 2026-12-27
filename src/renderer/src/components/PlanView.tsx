@@ -1368,7 +1368,7 @@ export function PlanView({
         </div>
         {timeline}
       </div>
-      {answering && <Discussions todo={answering} users={users} edges={edges.value ?? []} visible={todos} close={() => setAnswering(null)} />}
+      {answering && <Discussions userId={currentUserId ?? null} todo={answering} users={users} edges={edges.value ?? []} visible={todos} close={() => setAnswering(null)} />}
     </div>
   )
 }

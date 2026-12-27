@@ -5,7 +5,7 @@ import { withSteps } from '../lib/stepCompletion'
 import type { CreateSubTaskInput, PublicUser, SubTask, Todo, UpdateSubTaskInput } from '../types'
 import { getDueDateColor, toDateKey } from '../lib/dueDate'
 import { collapseOnBlur, revealAboveAddBar } from '../lib/addBar'
-import { useSubtaskQueue } from '../hooks/useSubtaskQueue'
+import { type createSubtaskQueue, useSubtaskQueue } from '../hooks/useSubtaskQueue'
 import { FailedAdds } from './FailedAdds'
 import { dropPositionOf, moveIdTo, type DropPosition } from '../lib/reorder'
 import {
@@ -35,6 +35,7 @@ import { useDraftGuard } from '../hooks/useDraftGuard'
 // 繰り返しの項目は周期が変わると未チェックに戻り、繰り返さない項目はチェックすると「済み」に移る。
 
 interface Props {
+  addQueue?: ReturnType<typeof createSubtaskQueue>
   stepStore: ReturnType<typeof useSteps>
   viewer?: string | null
   todo: Todo
@@ -84,7 +85,7 @@ function orderOpenItems(items: SubTask[], todayKey: string): SubTask[] {
   return [...overdue, ...items.filter((item) => !overdueIds.has(item.id))]
 }
 
-export function TodoChecklist({ stepStore, viewer, todo, items, users, disabled = false, compact = false, addInputRef, onItemsChange, onDelete, onShowToast }: Props): React.JSX.Element {
+export function TodoChecklist({ addQueue, stepStore, viewer, todo, items, users, disabled = false, compact = false, addInputRef, onItemsChange, onDelete, onShowToast }: Props): React.JSX.Element {
   const [title, setTitle] = useState('')
   const [repeat, setRepeat] = useState<ItemRepeatChoice>('')
   const [repeatDay, setRepeatDay] = useState<number | null>(null)
@@ -93,6 +94,13 @@ export function TodoChecklist({ stepStore, viewer, todo, items, users, disabled 
   const [assigneeId, setAssigneeId] = useState<string>(todo.assignee_id ?? '')
   const lastSelection = useRef({ repeat, repeatDay, assigneeId })
   const [editingId, setEditingId] = useState<string | null>(null)
+  const [editorDirty, setEditorDirty] = useState(false)
+  const changeEditor = async (id: string | null): Promise<void> => {
+    if (editorDirty && !(await confirmAction('編集中の項目の変更を破棄しますか？', {
+      confirmLabel: '破棄する', cancelLabel: '編集を続ける', danger: true
+    }))) return
+    setEditingId(id)
+  }
   const [pendingIds, setPendingIds] = useState<Set<string>>(() => new Set())
   const [reordering, setReordering] = useState(false)
   const [dragging, setDragging] = useState<{ id: string; group: Group } | null>(null)
@@ -110,10 +118,10 @@ export function TodoChecklist({ stepStore, viewer, todo, items, users, disabled 
     // 同期の通知で、追加した項目が先に届いていることもある
     onItemsChange((previous) => previous.some((item) => item.id === created.id) ? previous : [...previous, created])
     setAddedId(created.id)
-  }, onShowToast)
+  }, onShowToast, addQueue)
   const hasDraft = Boolean(title.trim() || startDate || dueDate)
     || repeat !== lastSelection.current.repeat || repeatDay !== lastSelection.current.repeatDay || assigneeId !== lastSelection.current.assigneeId
-  useDraftGuard(hasDraft || pending || failures.length > 0)
+  useDraftGuard(hasDraft || (!addQueue && (pending || failures.length > 0)))
   const activeUsers = users.filter((user) => user.is_active === 1 || user.id === assigneeId)
 
   const todayKey = toDateKey(new Date())
@@ -274,9 +282,10 @@ export function TodoChecklist({ stepStore, viewer, todo, items, users, disabled 
           canMoveUp={groupOf(item) !== 'done' && index > 0}
           canMoveDown={groupOf(item) !== 'done' && index < groupItems.length - 1}
           onMove={(direction) => move(item, direction)}
-          onCancel={() => setEditingId(null)}
+          onDirtyChange={setEditorDirty}
+          onCancel={() => void changeEditor(null)}
           onSave={async (data) => {
-            if (await update(item, data, '項目を保存できませんでした')) setEditingId(null)
+            if (await update(item, data, '項目を保存できませんでした')) setEditingId((id) => id === item.id ? null : id)
           }}
           onDelete={() => { setEditingId(null); onDelete(item.id) }}
           onShowToast={onShowToast}
@@ -333,7 +342,7 @@ export function TodoChecklist({ stepStore, viewer, todo, items, users, disabled 
           draggable={draggable}
           disabled={disabled || pendingIds.has(item.id)}
           onToggle={() => toggle(item)}
-          onEdit={() => setEditingId(item.id)}
+          onEdit={() => void changeEditor(item.id)}
         />
       </div>
     )
@@ -670,7 +679,8 @@ export function QuickCheckItem({ steps, item, pending, todayKey, listTitle, show
   )
 }
 
-function ItemEditor({ item, users, canMoveUp, canMoveDown, onMove, onCancel, onSave, onDelete, onShowToast }: {
+function ItemEditor({ item, users, canMoveUp, canMoveDown, onMove, onDirtyChange, onCancel, onSave, onDelete, onShowToast }: {
+  onDirtyChange: (value: boolean) => void
   item: SubTask
   users: PublicUser[]
   canMoveUp: boolean
@@ -701,8 +711,13 @@ function ItemEditor({ item, users, canMoveUp, canMoveDown, onMove, onCancel, onS
     assignee_id: item.assignee_id ?? null
   }))
 
-  useDraftGuard(title !== base.title || description !== base.description || startDate !== (base.start_date ?? '') || dueDate !== (base.due_date ?? '')
-    || assigneeId !== (base.assignee_id ?? '') || repeat !== repeatChoiceOf(base) || repeatDay !== repeatDayOf(repeatChoiceOf(base), base.recurrence_day))
+  const dirty = title !== base.title || description !== base.description || startDate !== (base.start_date ?? '') || dueDate !== (base.due_date ?? '')
+    || assigneeId !== (base.assignee_id ?? '') || repeat !== repeatChoiceOf(base) || repeatDay !== repeatDayOf(repeatChoiceOf(base), base.recurrence_day)
+  useDraftGuard(dirty)
+  useEffect(() => {
+    onDirtyChange(dirty)
+    return () => onDirtyChange(false)
+  }, [dirty, onDirtyChange])
 
   const save = async (): Promise<void> => {
     if (!title.trim()) {
@@ -745,7 +760,7 @@ function ItemEditor({ item, users, canMoveUp, canMoveDown, onMove, onCancel, onS
   return (
     <form
       onSubmit={(event) => { event.preventDefault(); if (!saving) void save() }}
-      onKeyDown={(event) => { if (event.key === 'Escape' && !event.nativeEvent.isComposing) { event.preventDefault(); onCancel() } }}
+      onKeyDown={(event) => { if (event.key === 'Escape' && !event.nativeEvent.isComposing) { event.preventDefault(); event.stopPropagation(); onCancel() } }}
       style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: 8, borderRadius: 8, border: '1px solid var(--slate-700)', background: 'var(--slate-900)' }}
     >
       <input

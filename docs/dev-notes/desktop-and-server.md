@@ -22,3 +22,4 @@
 - `/download` はログイン不要のページ。`web/main.tsx` で `AuthGate` より前に分岐して描画する
 - 更新のお知らせ（`DesktopUpdateNotice`）はデスクトップ版のメイン画面（`isDesktopMain`）だけで出し、`App.tsx` には入れない。「後で」で閉じた版は localStorage の `hakobi-desktop-update-dismissed` に保存する
 - 自動バックアップは `TODO_BACKUP_DIR`（既定はデータフォルダの backups）に1日1つ `hakobi-YYYY-MM-DD.db`。`TODO_BACKUP_KEEP`（既定14、0で止める）を超えたら古いものから消す。管理者は設定の「チーム管理」から今の DB をダウンロードできる（`/api/admin/backup`）。画面からは戻さない（手順は docs/HAKOBI.md）
+- タスク作成の `CreateTodoInput.co_assignee_ids` は任意。チームではサブ担当の検査と親の作成を同じトランザクションで行い、自分だけのタスクにサブ担当は付けない。個人用は利用者一覧が空でサブ担当を持たない。DBの列は変えない。

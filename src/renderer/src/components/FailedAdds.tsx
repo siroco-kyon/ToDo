@@ -20,8 +20,9 @@ export function FailedAdds({ failures, onRestore, onDismiss }: Props): React.JSX
       <span role="alert" title={first.title} style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
         未確認 {failures.length}件　{first.title}
       </span>
-      <button type="button" style={action} onClick={() => { if (onRestore(first)) onDismiss(first) }}>入力欄に戻す</button>
-      <button type="button" style={action} aria-label="この下書きを破棄" onClick={async () => {
+      {/* マウスで押した瞬間に親の追加欄が開き、ボタンが指の下から動くのを防ぐ。 */}
+      <button type="button" style={action} onMouseDown={(event) => event.preventDefault()} onClick={() => { if (onRestore(first)) onDismiss(first) }}>入力欄に戻す</button>
+      <button type="button" style={action} onMouseDown={(event) => event.preventDefault()} aria-label="この下書きを破棄" onClick={async () => {
         if (await confirmAction('この下書きを破棄しますか？', { confirmLabel: '破棄', danger: true })) onDismiss(first)
       }}>×</button>
     </div>

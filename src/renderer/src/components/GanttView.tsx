@@ -3679,7 +3679,7 @@ function GanttViewContent({
           {openNotes.filter(n=>n.todo_id===t.id&&n.responder===currentUserId).map(n=><p key={n.id}>{n.body}</p>)}
         </div>)}
       </FlowPanel>}
-      {discussionTodo&&<Discussions key={discussionTodo.id} todo={discussionTodo} visible={visibleTodos} users={users} edges={dependencies} close={()=>setDiscussionTask('')}/>}
+      {discussionTodo&&<Discussions userId={currentUserId ?? null} key={discussionTodo.id} todo={discussionTodo} visible={visibleTodos} users={users} edges={dependencies} close={()=>setDiscussionTask('')}/>}
       {batch&&<BatchPanel tasks={chartGroups.map(group=>group.todo).filter(t=>!t.personal_owner_id||t.personal_owner_id===currentUserId)} categories={categories} users={users}
         close={()=>setBatch(false)} finish={n=>{setBatch(false);setLastUndoEntry(null);onShowToast?.(n+'件を変更しました','success')}}/>}
       {interaction?.targetType === 'todo' && interaction.moved && (

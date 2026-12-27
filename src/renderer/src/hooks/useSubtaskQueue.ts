@@ -36,6 +36,18 @@ export function createSubtaskQueue() {
       return () => { listeners.delete(listener) }
     },
     snapshot: () => state,
+    async waitForAdds(): Promise<void> {
+      while (state.pending) {
+        await new Promise<void>((resolve) => {
+          const done = (): void => {
+            if (state.pending) return
+            listeners.delete(done)
+            resolve()
+          }
+          listeners.add(done)
+        })
+      }
+    },
     enqueue(inputs: CreateSubTaskInput[], todoId: string, onCreated: OnCreated, notify: Notify) {
       if (!inputs.length) return
       queue.push(...inputs)
