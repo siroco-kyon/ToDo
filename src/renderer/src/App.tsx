@@ -18,7 +18,7 @@ import './styles/theme.css'
 import { installButtonFeedback } from './lib/buttonFeedback'
 import { keepFocusInPlace } from './lib/focusKeeper'
 import type { ProgressTimelineFocusTarget } from './components/ProgressTimeline'
-import { GanttView } from './components/GanttView'
+import { createGanttAddSession, GanttView } from './components/GanttView'
 import { NotificationPanel } from './components/NotificationPanel'
 import { ViewBoundary } from './components/ViewBoundary'
 import { loadPaneLayouts, paneScreenFor, PANE_LAYOUTS_STORAGE_KEY, type PaneLayout, type PaneLayouts, type PaneVisibility } from './lib/paneVisibility'
@@ -1656,15 +1656,22 @@ export function App(): React.JSX.Element {
     showToast(result.message, result.success ? 'success' : 'error')
   }, [showToast])
 
+  const ganttAdd = useMemo(createGanttAddSession, [currentUser?.id])
+  const startManualOrder = useCallback(() => {
+    if (sortField === 'sort_order') return
+    setSortField('sort_order')
+    showToast(currentUser ? '並びを「手動」に切り替えました。並べ替えた順番はチームで共有されます。' : '並びを「手動」に切り替えました。', 'info')
+  }, [currentUser, showToast, sortField])
   // 一覧・ガントの並べ替えは、見えているタスクだけの並びで呼ばれる（絞り込み中など）。DB は渡した順に番号を振り直すので、
   // 全タスクの並びの中で見えている分が占めていた位置に入れ直してから保存し、隠れているタスクと番号が重ならないようにする
   const handleReorder = useCallback(async (orderedIds: string[]) => {
+    if (sortField !== 'sort_order') throw new Error('並びを「手動」にしてから並べ替えてください。')
     const allIds = todos.filter((todo) => !todo.personal_owner_id || todo.personal_owner_id === currentUser?.id)
       .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0)).map((todo) => todo.id)
     const writable = new Set(allIds)
     await window.api.todoReorder(mergeSubsetOrder(allIds, orderedIds.filter((id) => writable.has(id))))
     await loadTodos()
-  }, [currentUser?.id, loadTodos, todos])
+  }, [currentUser?.id, loadTodos, sortField, todos])
 
   const handleAddToTodayPlan = useCallback(async (todoId: string) => {
     // 見積もりは決めずに入れる（計画の「＋」と同じ）
@@ -1848,6 +1855,7 @@ export function App(): React.JSX.Element {
         </div>
         <div style={{ flex: 1, minHeight: 0 }}>
           <GanttView
+            key={currentUser?.id ?? 'local'}
             visibleTodos={lensTodos}
             categories={categories}
             users={users}
@@ -1857,7 +1865,7 @@ export function App(): React.JSX.Element {
               void window.api.windowOpenTodo(id)
             }}
             onUpdateTodo={handleUpdate}
-            onReorderTodos={handleReorder}
+            onReorderTodos={handleReorder} onStartReorder={startManualOrder} addSession={ganttAdd}
             groupByCategory={categoryFilter.length !== 1}
             textScale={(Number.parseFloat(fontScale) || 100) / 100}
             onShowToast={showToast}
@@ -2279,6 +2287,7 @@ export function App(): React.JSX.Element {
             />
           ) : activeView === 'gantt' ? (
             <GanttView
+              key={currentUser?.id ?? 'local'}
               visibleTodos={lensTodos}
               categories={categories}
               users={users}
@@ -2286,7 +2295,7 @@ export function App(): React.JSX.Element {
               todos={filteredTodos}
               onSelectTodo={selectTodoStable}
               onUpdateTodo={handleUpdate}
-              onReorderTodos={handleReorder}
+              onReorderTodos={handleReorder} onStartReorder={startManualOrder} addSession={ganttAdd}
               focusTodoId={showDetailPanel ? selectedTodoId : null}
               onOpenSeparateWindow={handleOpenGanttWindow}
               onAddTodo={openQuickAdd}

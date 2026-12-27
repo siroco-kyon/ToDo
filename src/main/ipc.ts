@@ -1,3 +1,4 @@
+import { changeGantt, moveGanttChild, type GanttChange } from '../../server/src/shared/gantt-undo'
 import { batchTodos, getDb as stepDb } from './db'
 import { steps, editSteps, type StepEdit } from '../../server/src/shared/steps'
 import { createTweet, deleteTweet, getTweet, toggleTweetReaction, tweetTimeline, updateTweet } from '../../server/src/shared/tweets'
@@ -133,13 +134,18 @@ export function registerIpcHandlers(
   ipcMain.handle('todo:update', (_, id: string, data: Parameters<typeof updateTodo>[1]) => {
     const updated = updateTodo(id, data)
     broadcastDataChange('todo')
-    if (data.stepDecision) broadcastDataChange('subtask')
+    if (data.stepDecision || data.gantt_schedule || data.list_mode !== undefined) broadcastDataChange('subtask')
     return updated
   })
   ipcMain.handle('todo:archive', handleMutation('todo', (id: string) => archiveTodo(id)))
   ipcMain.handle('todo:unarchive', handleMutation('todo', (id: string, status?: 'not_started' | 'active' | 'on_hold' | 'done') => unarchiveTodo(id, status)))
   ipcMain.handle('todo:delete', handleMutation('todo', (id: string) => deleteTodo(id)))
   ipcMain.handle('todo:reorder', handleMutation('todo', (orderedIds: string[]) => reorderTodos(orderedIds)))
+  ipcMain.handle('gantt:change', handleMutation(['todo', 'subtask'], (action: GanttChange) =>
+    changeGantt(stepDb(), 'local', action, {
+      access: () => {}, create: createTodoDependency, lag: updateTodoDependency, remove: deleteTodoDependency,
+      task: updateTodo, child: updateSubTask
+    })))
   ipcMain.handle('todoDependency:getAll', () => getAllTodoDependencies())
   ipcMain.handle('todoDependency:create', handleMutation('todo', (predecessorTodoId: string, successorTodoId: string, lagDays: number) => createTodoDependency(predecessorTodoId, successorTodoId, lagDays)))
   ipcMain.handle('todoDependency:update', handleMutation('todo', (id: string, lagDays: number) => updateTodoDependency(id, lagDays)))
@@ -159,7 +165,8 @@ export function registerIpcHandlers(
   ipcMain.handle('subtask:getForCalendar', () => getSubTasksForCalendar())
   ipcMain.handle('subtask:reorder', handleMutation('subtask', (todoId: string, orderedIds: string[]) => reorderSubTasks(todoId, orderedIds)))
   ipcMain.handle('subtask:create', handleMutation(['subtask', 'todo'], (todoId: string, data: CreateSubTaskInput) => createSubTask(todoId, data)))
-  ipcMain.handle('subtask:update', handleMutation(['subtask', 'todo'], (id: string, data: UpdateSubTaskInput) => updateSubTask(id, data)))
+  ipcMain.handle('subtask:update', handleMutation(['subtask', 'todo'], (id: string, data: UpdateSubTaskInput) =>
+    data.gantt_move ? moveGanttChild(stepDb(), 'local', id, () => updateSubTask(id, data)) : updateSubTask(id, data)))
   ipcMain.handle('subtask:delete', handleMutation('subtask', (id: string) => deleteSubTask(id)))
 
   // Timer

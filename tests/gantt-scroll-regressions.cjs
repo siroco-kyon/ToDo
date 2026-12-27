@@ -461,6 +461,19 @@ async function main() {
       await js(\`document.querySelector('div[title*="子の予定"][style*="cursor: grab"] > div[style*="cursor: grab"]').dispatchEvent(new PointerEvent("pointerdown",{bubbles:true,clientX:100}))\`)
       await settle(); await release(3)
       assert.equal(await js('window.childChange?.due_date'),'2026-10-12')
+      assert.deepEqual(await js('window.childChange.expected_values'),{ start_date:'2026-10-08', due_date:'2026-10-09' })
+      // 一度失敗しても前の行を残し、自動で読み直す。
+      await js(\`(() => {
+        window.attempts = 0
+        window.api.todoDependencyGetAll = async () => {
+          if (++window.attempts === 1) throw new Error('読み直し検査')
+          return []
+        }
+        for (const callback of window.listeners) callback('subtask')
+      })()\`)
+      await settle()
+      assert.equal(await js('document.body.innerText.includes("子の予定")'),true)
+      await until('window.attempts >= 2', 'No retry after failed reload')
       await click('月')
       await js('window.resizeBar("end",0)');await settle();await release(1)
       assert.equal(await js('window.rows[0].due_date'),'2027-02-28')

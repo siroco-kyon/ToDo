@@ -371,6 +371,7 @@ export const api: Api = {
   todoUnarchive: (id, status) => post<void>(`/todos/${id}/unarchive`, status ? { status } : {}),
   todoDelete: (id) => del<void>(`/todos/${id}`),
   todoReorder: (orderedIds) => post<void>('/todos/reorder', { orderedIds }),
+  ganttChange: (action) => post<string | null>('/gantt/change', action),
   todoDependencyGetAll: () => get<TodoDependency[]>('/dependencies'),
   todoDependencyCreate: (predecessorTodoId, successorTodoId, lagDays) =>
     post<TodoDependency>('/dependencies', { predecessorTodoId, successorTodoId, lagDays }),

@@ -1,3 +1,4 @@
+import { changeGantt, moveGanttChild } from '../shared/gantt-undo'
 import { steps, editSteps } from '../shared/steps'
 import { createTweet, deleteTweet, getTweet, toggleTweetReaction, tweetTimeline, updateTweet } from '../shared/tweets'
 import fs from 'fs'
@@ -307,7 +308,7 @@ dataRouter.put('/todos/:id', (req, res) =>
     const updated = updateTodo(req.params.id, req.body, req.user!.id)
     notifyNewAssignments(req.user!.id, before, updated)
     return updated
-  }, req.body?.stepDecision ? ['todo', 'subtask'] : 'todo'))
+  }, req.body?.stepDecision || req.body?.gantt_schedule || req.body?.list_mode !== undefined ? ['todo', 'subtask'] : 'todo'))
 dataRouter.post('/todos/reorder', (req, res) => run(res, () => {
   for (const id of req.body.orderedIds) requireTodoAccess(req.user!, id, true)
   return reorderTodos(req.body.orderedIds)
@@ -320,6 +321,17 @@ dataRouter.post('/todos/:id/unarchive', (req, res) => run(res, () => {
 dataRouter.delete('/todos/:id', (req, res) => run(res, () => deleteTodo(req.params.id), 'todo'))
 
 // ─── Dependencies ─────────────────────────────────────────────
+dataRouter.post('/gantt/change', (req, res) => run(res, () => {
+  const actor = req.user!
+  return changeGantt(getDb(), actor.id, req.body, {
+    access: id => requireTodoAccess(actor, id, true),
+    create: (from, to, lag) => createTodoDependency(from, to, lag, actor.id),
+    lag: (id, lag) => updateTodoDependency(id, lag, actor.id),
+    remove: id => deleteTodoDependency(id, actor.id),
+    task: (id, dates) => updateTodo(id, dates, actor.id),
+    child: (id, dates) => updateSubTask(id, dates, actor.id)
+  })
+}, ['todo', 'subtask']))
 dataRouter.get('/dependencies', (req, res) => run(res, () => {
   const hidden = hiddenTodoIds(req.user!)
   return getAllTodoDependencies().filter((edge) => !hidden.has(edge.predecessor_todo_id) && !hidden.has(edge.successor_todo_id))
@@ -373,7 +385,10 @@ dataRouter.post('/todos/:todoId/subtasks/reorder', (req, res) =>
   run(res, () => reorderSubTasks(req.params.todoId, req.body.orderedIds), 'subtask'))
 dataRouter.post('/todos/:todoId/subtasks', (req, res) =>
   run(res, () => createSubTask(req.params.todoId, req.body, req.user!.id), ['subtask', 'todo']))
-dataRouter.put('/subtasks/:id', (req, res) => run(res, () => updateSubTask(req.params.id, req.body, req.user!.id), ['subtask', 'todo']))
+dataRouter.put('/subtasks/:id', (req, res) => run(res, () => {
+  const save = () => updateSubTask(req.params.id, req.body, req.user!.id)
+  return req.body?.gantt_move ? moveGanttChild(getDb(), req.user!.id, req.params.id, save) : save()
+}, ['subtask', 'todo']))
 dataRouter.delete('/subtasks/:id', (req, res) => run(res, () => deleteSubTask(req.params.id), 'subtask'))
 
 // ─── Timer (per-user) ─────────────────────────────────────────

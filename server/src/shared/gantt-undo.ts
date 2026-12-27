@@ -1,0 +1,120 @@
+import type Database from 'better-sqlite3'
+import { randomUUID } from 'node:crypto'
+import { dependencyCascadeOrder } from './dependency-order'
+
+export type GanttChange =
+  | { kind: 'create'; from: string; to: string; lag: number }
+  | { kind: 'lag'; id: string; previous: number; lag: number }
+  | { kind: 'remove'; id: string; previous: number }
+  | { kind: 'undo'; id: string }
+
+type Db = Database.Database
+type Dates = { start_date: string | null; due_date: string | null }
+type Edge = { id: string; predecessor_todo_id: string; successor_todo_id: string; lag_days: number }
+type Actions = {
+  access: (id: string) => void
+  create: (from: string, to: string, lag: number) => Edge
+  lag: (id: string, lag: number) => void
+  remove: (id: string) => void
+  task: (id: string, dates: Dates) => void
+  child: (id: string, dates: Dates) => void
+}
+type Reverse = { kind: 'child'; id: string; dates: Dates } | Exclude<GanttChange, { kind: 'undo' }>
+
+const conflict = '日程または依存関係が変更されたため元に戻せません。最新の予定を確認してください。'
+
+// 先行条件と、予定が連鎖する範囲だけを照合する。タスク名などの編集は妨げない。
+function snapshot(db: Db, root: string) {
+  const edges = db.prepare('SELECT id, predecessor_todo_id, successor_todo_id, lag_days FROM TodoDependencies ORDER BY id').all() as Edge[]
+  const ids = new Set(dependencyCascadeOrder(root, edges))
+  const task = db.prepare('SELECT id, start_date, due_date, list_mode FROM Todos WHERE id = ?')
+  const children = db.prepare('SELECT id, start_date, due_date FROM SubTasks WHERE todo_id = ? ORDER BY id')
+  const tasks = [...ids].map(id => {
+    const row = task.get(id) as (Dates & { id: string; list_mode: number }) | undefined
+    if (!row) throw new Error(conflict)
+    return row
+  })
+  return {
+    tasks,
+    children: [...ids].map(id => children.all(id)),
+    edges: edges.filter(edge => ids.has(edge.successor_todo_id))
+  }
+}
+
+type Snapshot = ReturnType<typeof snapshot>
+type Entry = { owner: string; root: string; before: Snapshot; after: Snapshot; reverse: Reverse }
+// 画面には操作IDだけを返す。DBを替えたときや再起動後は以前の控えを使わない。
+const history = new WeakMap<Db, Map<string, Entry>>()
+
+function remember(db: Db, owner: string, root: string, before: Snapshot, reverse: Reverse): string {
+  const entries = history.get(db) ?? new Map<string, Entry>()
+  history.set(db, entries)
+  const key = randomUUID()
+  entries.set(key, { owner, root, before, after: snapshot(db, root), reverse })
+  if (entries.size > 64) entries.delete(entries.keys().next().value!)
+  return key
+}
+
+export function moveGanttChild<T extends object>(db: Db, owner: string, id: string, save: () => T): T & { gantt_undo_id: string } {
+  return db.transaction(() => {
+    const row = db.prepare('SELECT todo_id, start_date, due_date FROM SubTasks WHERE id = ?').get(id) as (Dates & { todo_id: string }) | undefined
+    if (!row) throw new Error('サブタスクが見つかりません。再読み込みしてください')
+    const { todo_id, ...dates } = row
+    const before = snapshot(db, todo_id)
+    const updated = save()
+    return { ...updated, gantt_undo_id: remember(db, owner, todo_id, before, { kind: 'child', id, dates }) }
+  })()
+}
+
+function changeEdge(db: Db, action: Exclude<GanttChange, { kind: 'undo' }>, ops: Actions): Reverse {
+  if (action.kind === 'create') {
+    ops.access(action.from)
+    ops.access(action.to)
+    const saved = ops.create(action.from, action.to, action.lag)
+    return { kind: 'remove', id: saved.id, previous: saved.lag_days }
+  }
+  const edge = db.prepare('SELECT * FROM TodoDependencies WHERE id = ?').get(action.id) as Edge | undefined
+  if (!edge || edge.lag_days !== action.previous) throw new Error('依存関係が変更されました。最新の予定を確認してください。')
+  ops.access(edge.predecessor_todo_id)
+  ops.access(edge.successor_todo_id)
+  if (action.kind === 'lag') {
+    ops.lag(action.id, action.lag)
+    return { kind: 'lag', id: edge.id, previous: action.lag, lag: edge.lag_days }
+  }
+  if (action.kind !== 'remove') throw new Error('不正な操作です')
+  ops.remove(edge.id)
+  return { kind: 'create', from: edge.predecessor_todo_id, to: edge.successor_todo_id, lag: edge.lag_days }
+}
+
+export function changeGantt(db: Db, owner: string, action: GanttChange, ops: Actions): string | null {
+  return db.transaction(() => {
+    if (action.kind !== 'undo') {
+      const root = action.kind === 'create' ? action.to : (db.prepare('SELECT successor_todo_id FROM TodoDependencies WHERE id = ?')
+        .get(action.id) as Edge | undefined)?.successor_todo_id
+      if (!root) throw new Error('依存関係が見つかりません')
+      ops.access(root)
+      const before = snapshot(db, root)
+      return remember(db, owner, root, before, changeEdge(db, action, ops))
+    }
+
+    const entry = history.get(db)?.get(action.id)
+    if (!entry || entry.owner !== owner) throw new Error('変更直後の日程を確認できないため元に戻せません。')
+    const { root, before, after, reverse } = entry
+    for (const task of after.tasks) ops.access(task.id)
+    if (JSON.stringify(snapshot(db, root)) !== JSON.stringify(after)) throw new Error(conflict)
+
+    // 逆操作でも連鎖する。起点から順に、まだ元と異なる日程だけを戻す。
+    if (reverse.kind === 'child') ops.child(reverse.id, reverse.dates)
+    else changeEdge(db, reverse, ops)
+    const lookup = db.prepare('SELECT start_date, due_date FROM Todos WHERE id = ?')
+    for (const { id, start_date, due_date } of before.tasks) {
+      const current = lookup.get(id) as Dates
+      if (current.start_date !== start_date || current.due_date !== due_date) ops.task(id, { start_date, due_date })
+    }
+    const restored = snapshot(db, root)
+    if (JSON.stringify(restored.tasks) !== JSON.stringify(before.tasks) ||
+        JSON.stringify(restored.children) !== JSON.stringify(before.children)) throw new Error(conflict)
+    history.get(db)?.delete(action.id)
+    return null
+  })()
+}
