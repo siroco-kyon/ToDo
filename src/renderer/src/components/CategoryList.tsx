@@ -1,3 +1,4 @@
+import { useUnloadGuard } from '../hooks/useUnloadGuard'
 import React, { useState, useRef } from 'react'
 import type { Category } from '../types'
 import { textOnFill } from '../lib/theme'
@@ -24,6 +25,11 @@ export function CategoryList({ categories, selectedIds, onSelect, onAdd, onUpdat
   const [editName, setEditName] = useState('')
   const [editColor, setEditColor] = useState(COLORS[0])
   const [editDesc, setEditDesc] = useState('')
+  useUnloadGuard(() => {
+    const category = categories.find(item => item.id === editingId)
+    return Boolean((adding && newName.trim()) || (category &&
+      (category.name !== editName || category.color !== editColor || (category.description ?? '') !== editDesc)))
+  })
   const [hoveredId, setHoveredId] = useState<string | null>(null)
 
   // ─── ドラッグ並び替え ──────────────────────────────────────

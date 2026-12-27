@@ -17,7 +17,7 @@ async function main() {
     assert.ok(fs.existsSync(path.join(root, file)), `Build first: missing ${file}`)
   }
   const bundled = await build({
-    stdin: { contents: "export { DesktopController } from './desktop-controller'", resolveDir: path.join(root, 'src/main'), loader: 'ts' },
+    stdin: { contents: "export { DesktopController } from './desktop-controller'; export { guardWindow, guardQuit } from './unload'", resolveDir: path.join(root, 'src/main'), loader: 'ts' },
     bundle: true, platform: 'node', format: 'cjs', packages: 'external', write: false,
     plugins: [{ name: 'isolated-native-boundary', setup(builder) {
       builder.onResolve({ filter: /^electron$/ }, () => ({ path: 'electron', namespace: 'fixture' }))
@@ -82,13 +82,15 @@ globalThis.__hakobiNative = {
   ...electron, BrowserWindow: HiddenWindow, Tray: FixtureTray, Notification: FixtureNotification,
   ipcMain: { handle: (channel, handler) => { ownedIpcChannels.add(channel); electron.ipcMain.handle(channel, handler) } },
   globalShortcut: { register: () => true, unregisterAll: () => {} },
-  dialog: { showMessageBox: async (...args) => { dialogs.push(args.at(-1)); return { response: 1 } } }
+  dialog: { showMessageBoxSync: options => { dialogs.push(options); return discard }, showMessageBox: async (...args) => { dialogs.push(args.at(-1)); return { response: 1 } } }
 }
 const controllerModule = new Module(path.join(root, 'out/main/hakobi-native-fixture.cjs'), module)
 controllerModule.filename = path.join(root, 'out/main/hakobi-native-fixture.cjs')
 controllerModule.paths = Module._nodeModulePaths(path.join(root, 'out/main'))
 controllerModule._compile(fs.readFileSync(path.join(temporary, 'controller.cjs'), 'utf8'), controllerModule.filename)
-const { DesktopController } = controllerModule.exports
+const { DesktopController, guardWindow, guardQuit } = controllerModule.exports
+let discard = 0
+HiddenWindow.getAllWindows = () => BrowserWindow.getAllWindows()
 let documentRequests = 0
 let holdDocument = true
 let failDocuments = false
@@ -152,6 +154,30 @@ async function run() {
   await loaded(main, 'Main after navigation')
   console.log('PASS group title: initial HTML, dynamic page titles and same-origin navigation keep the native group label')
   console.log('PASS B4: initial renderer crash unlocks connection form and actual launcher retry loads a fresh main')
+
+  guardWindow(main)
+  await main.webContents.executeJavaScript(\`for (const name of ['beforeunload','hakobi-check-drafts']) window.addEventListener(name,e=>{e.preventDefault();e.returnValue=true})\`, true)
+  const confirmCount = dialogs.length
+  main.reload()
+  await until(() => dialogs.length > confirmCount, 'beforeunload needs an Electron confirmation')
+  assert.equal(await main.webContents.executeJavaScript('document.title'), 'Task-specific title')
+  let prevented = false
+  guardQuit({ preventDefault() { prevented = true } })
+  await until(() => dialogs.length === confirmCount + 2, 'tray quit must confirm before closing any window')
+  assert.equal(prevented, true)
+  assert.ok(!main.isDestroyed() && !app.isQuitting && controller.tray)
+  discard = 1
+  failDocuments = true
+  const failure = new Promise(resolve => main.webContents.once('did-fail-load', resolve))
+  main.reload()
+  await failure
+  const requestCount = documentRequests
+  failDocuments = false
+  await until(() => documentRequests > requestCount && !main.webContents.isLoadingMainFrame(), 'no automatic retry')
+  await loaded(main, 'Recovered in place')
+  assert.equal(main.webContents.getURL(), origin + '/same-origin-navigation')
+  assert.equal(controller.windows.get('main'), main)
+  console.log('PASS unsaved reload and quit cancellation, confirmed reload and automatic recovery')
 
   failDocuments = true
   await main.webContents.executeJavaScript('window.desktop.publishState(' + JSON.stringify({ userId: 'native-fixture-user', taskId: null, taskTitle: '', startTime: null, online: true }) + ')')

@@ -2,8 +2,8 @@ import React, { useEffect, useState } from 'react'
 import { fetchDesktopRelease, type DesktopReleaseInfo } from '@renderer/lib/desktopRelease'
 import { login, type CurrentUser } from './session'
 
-export function LoginScreen({ onSuccess }: { onSuccess: (user: CurrentUser) => void }): React.JSX.Element {
-  const [username, setUsername] = useState('')
+export function LoginScreen({ onSuccess, resume }: { resume?: CurrentUser; onSuccess: (user: CurrentUser) => void }): React.JSX.Element {
+  const [username, setUsername] = useState(resume?.username ?? '')
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
@@ -11,13 +11,13 @@ export function LoginScreen({ onSuccess }: { onSuccess: (user: CurrentUser) => v
 
   useEffect(() => {
     // Inside the desktop app the member already has it; the app itself announces newer versions.
-    if (window.desktop) return undefined
+    if (window.desktop || resume) return undefined
     const controller = new AbortController()
     void fetchDesktopRelease(controller.signal).then((status) => {
       if (!controller.signal.aborted) setDesktopRelease(status?.release ?? null)
     })
     return () => controller.abort()
-  }, [])
+  }, [resume])
 
   const handleSubmit = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault()
@@ -25,29 +25,30 @@ export function LoginScreen({ onSuccess }: { onSuccess: (user: CurrentUser) => v
     setError(null)
     setSubmitting(true)
     try {
-      const user = await login(username.trim(), password)
+      const user = await login(username.trim(), password, resume?.id)
+      if (resume && user.id !== resume.id) throw new Error('元のアカウントでログインしてください')
       onSuccess(user)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'ログインに失敗しました')
+      setError(err instanceof TypeError || err instanceof DOMException ? 'サーバーに接続できません。もう一度お試しください。' : err instanceof Error ? err.message : 'ログインに失敗しました')
       setSubmitting(false)
     }
   }
 
   return (
-    <div style={styles.screen}>
+    <div style={resume ? undefined : styles.screen}>
       <form onSubmit={handleSubmit} style={styles.card}>
         <div style={styles.brand}>
-          <div style={styles.logo}>
+          {!resume && <div style={styles.logo}>
             <svg width="44" height="44" viewBox="0 0 128 128" aria-hidden>
               <rect x="9" y="9" width="110" height="110" rx="23" fill="var(--slate-900)" />
               <rect x="28" y="35" width="51" height="15" rx="4.5" fill="var(--teal-400)" />
               <rect x="42" y="56" width="56" height="15" rx="4.5" fill="var(--teal-300)" />
               <rect x="56" y="78" width="35" height="15" rx="4.5" fill="var(--amber-400)" />
             </svg>
-          </div>
+          </div>}
           <div>
-            <div style={styles.title}>HAKOBI</div>
-            <div style={styles.subtitle}>チームの仕事を、前へ。</div>
+            <div style={styles.title}>{resume ? 'もう一度ログインしてください' : 'HAKOBI'}</div>
+            <div style={styles.subtitle}>{resume ? '同じアカウントで入力を続けられます。' : 'チームの仕事を、前へ。'}</div>
           </div>
         </div>
 
@@ -57,7 +58,8 @@ export function LoginScreen({ onSuccess }: { onSuccess: (user: CurrentUser) => v
             style={styles.input}
             value={username}
             onChange={(e) => setUsername(e.target.value)}
-            autoFocus
+            autoFocus={!resume}
+            readOnly={Boolean(resume)}
             autoComplete="username"
             disabled={submitting}
           />
@@ -68,6 +70,7 @@ export function LoginScreen({ onSuccess }: { onSuccess: (user: CurrentUser) => v
           <input
             style={styles.input}
             type="password"
+            autoFocus={Boolean(resume)}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             autoComplete="current-password"
@@ -81,9 +84,9 @@ export function LoginScreen({ onSuccess }: { onSuccess: (user: CurrentUser) => v
           {submitting ? 'サインイン中…' : 'サインイン'}
         </button>
 
-        <div style={styles.hint}>
+        {!resume && <div style={styles.hint}>
           アカウントは管理者が発行します。ログインできない場合は管理者にお問い合わせください。
-        </div>
+        </div>}
 
         {desktopRelease && <a href="/download" style={styles.link}>デスクトップ版（Windows）をダウンロード</a>}
       </form>
@@ -104,6 +107,7 @@ const styles: Record<string, React.CSSProperties> = {
   card: {
     width: '100%',
     maxWidth: 380,
+    boxSizing: 'border-box',
     display: 'flex',
     flexDirection: 'column',
     gap: 16,

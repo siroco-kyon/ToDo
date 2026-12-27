@@ -1,3 +1,4 @@
+import { useUnloadGuard } from '../hooks/useUnloadGuard'
 import { Discussions, useGanttFocus } from './GanttFocus'
 import { FlowPanel } from './FlowPanel'
 import { GanttDependencyLines, type DependencyPath } from './GanttDependencyLines'
@@ -443,6 +444,7 @@ interface EditingTodoCell {
   original: string | number | null | undefined
   todoId: string
   field: EditableTodoField
+  initial: string
   value: string
 }
 
@@ -450,6 +452,7 @@ interface EditingSubTaskCell {
   original: string | number | boolean | null | undefined
   subTaskId: string
   field: EditableSubTaskField
+  initial: string
   value: string
 }
 
@@ -1096,6 +1099,7 @@ function GanttViewContent({
   const [editingTodoCell, setEditingTodoCell] = useState<EditingTodoCell | null>(null)
   const [editingTodoCellSaving, setEditingTodoCellSaving] = useState(false)
   const [editingSubTaskCell, setEditingSubTaskCell] = useState<EditingSubTaskCell | null>(null)
+  useUnloadGuard(() => [editingTodoCell, editingSubTaskCell].some(cell => cell && cell.value !== cell.initial))
   const [editingSubTaskCellSaving, setEditingSubTaskCellSaving] = useState(false)
   const [collapsedCategoryKeys, setCollapsedCategoryKeys] = useState<CategoryFilterKey[]>([])
   const [addingSubTaskTodoId, setAddingSubTaskTodoId] = useState<string | null>(addSession?.parent ?? null)
@@ -1633,7 +1637,7 @@ function GanttViewContent({
             : todo.assignee_id ?? ''
 
     setEditingSubTaskCell(null)
-    setEditingTodoCell({ todoId: todo.id, field, value, original: todo[field] })
+    setEditingTodoCell({ todoId: todo.id, field, value, initial: value, original: todo[field] })
   }, [dateError, editingTodoCellSaving, isReorderMode])
 
   const cancelTodoCellEdit = useCallback((): void => {
@@ -1747,7 +1751,7 @@ function GanttViewContent({
             : subTask.assignee_id ?? ''
 
     setEditingTodoCell(null)
-    setEditingSubTaskCell({ subTaskId: subTask.id, field, value, original: subTask[field] })
+    setEditingSubTaskCell({ subTaskId: subTask.id, field, value, initial: value, original: subTask[field] })
   }, [dateError, editingSubTaskCellSaving, isReorderMode])
 
   const cancelSubTaskCellEdit = useCallback((): void => {

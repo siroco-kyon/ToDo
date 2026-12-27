@@ -1,3 +1,4 @@
+import { useUnloadGuard } from '@renderer/hooks/useUnloadGuard'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useCurrentUser } from '../auth/UserContext'
 import { copyTextToClipboard } from '@renderer/lib/clipboard'
@@ -27,6 +28,7 @@ export function ProgressWindow(): React.JSX.Element {
   const draftRef = useRef<ProgressDraft>(readProgressDraft(localStorage, user.id, selectedId))
   const [body, setBody] = useState(draftRef.current.body)
   const [pending, setPending] = useState(false)
+  useUnloadGuard(() => pending || Boolean(body.trim()))
   const pendingRef = useRef(false)
   const queuedTarget = useRef<string | null>(null)
   const active = useRef(true)

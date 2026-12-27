@@ -1,3 +1,4 @@
+import { useUnloadGuard } from '../hooks/useUnloadGuard'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Category, Todo, TodoStatus } from '../types'
 import { checklistBadgeText, checklistBadgeTitle, type ChecklistSummary } from '../lib/todoList'
@@ -223,6 +224,7 @@ export function KanbanView({
   const [dragOverStatus, setDragOverStatus] = useState<TodoStatus | null>(null)
   const [addingStatus, setAddingStatus] = useState<TodoStatus | null>(null)
   const [drafts, setDrafts] = useState<Partial<Record<TodoStatus, string>>>({})
+  useUnloadGuard(() => Object.values(drafts).some(title => Boolean(title?.trim())))
   const addTitle = addingStatus ? drafts[addingStatus] ?? '' : ''
   const setDraft = (status: TodoStatus, title: string): void => setDrafts((previous) => ({ ...previous, [status]: title }))
   const addInputRef = useRef<HTMLInputElement>(null)

@@ -46,6 +46,7 @@ export function useDialogFocus(ref: RefObject<HTMLElement | null>): void {
     }
 
     const handleKeyDown = (event: KeyboardEvent): void => {
+      if (event.target instanceof Element && event.target.closest('dialog:modal') && !dialog.contains(event.target)) return
       if (event.key !== 'Tab' || openDialogs[openDialogs.length - 1] !== dialog) return
       const items = focusableIn(dialog)
       if (items.length === 0) {

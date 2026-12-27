@@ -1,3 +1,4 @@
+import { useUnloadGuard } from '../hooks/useUnloadGuard'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 
 // マウスで左右にドラッグして進捗率を変えられるバー。
@@ -42,6 +43,7 @@ export function ProgressSlider({
   const trackRef = useRef<HTMLDivElement>(null)
   const keyTimerRef = useRef<number | null>(null)
   const shown = pending ?? value
+  useUnloadGuard(() => pending !== null && pending !== value)
 
   const keyCommit = useRef<(() => void) | null>(null)
   const flushKey = useCallback(() => {

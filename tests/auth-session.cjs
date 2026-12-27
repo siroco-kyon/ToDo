@@ -13,7 +13,7 @@ async function compile() {
     builder.onLoad({ filter: /.*/, namespace: 'mock' }, ({ path: name }) => ({ loader: 'js', contents:
       name === 'react' ? 'module.exports = globalThis.__authHarness.React' :
       name === 'react/jsx-runtime' ? 'export const jsx = (type, props) => ({ type, props }); export const jsxs = jsx' :
-      name === '../lib/client' ? 'export const connectRealtime = () => {}; export const disconnectRealtime = () => {}' :
+      name === '../lib/client' ? 'export const bindSession = () => () => {}; export const api = {authLogout: () => {}}' :
       name === '@renderer/lib/serverClock' ? 'export const startServerClockSync = () => () => {}' :
       name === './LoginScreen' ? 'export const LoginScreen = () => null' : 'export const UserProvider = () => null'
     }))

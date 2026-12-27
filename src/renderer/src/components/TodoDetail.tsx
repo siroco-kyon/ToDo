@@ -1,3 +1,4 @@
+import { useUnloadGuard } from '../hooks/useUnloadGuard'
 import { Responder } from './GanttFocus'
 import { withSteps } from '../lib/stepCompletion'
 import { StepButton, useSteps } from './WorkSteps'
@@ -486,6 +487,7 @@ export function TodoDetail({
     || addQueue.snapshot().failures.length > 0 || description.hasUnsaved() || memo.hasUnsaved() || Boolean(newSubTask.title || newSubTask.description)
     // 停止メモは、計測中だけ欄が出る
     || (runningTodoId === todoId && Boolean(stopNote.trim())))
+  useUnloadGuard(() => hasUnsavedEdits() || addQueue.snapshot().pending || Boolean(noteDraft.trim()))
   const hasUnsavedEditsRef = useRef(hasUnsavedEdits)
   hasUnsavedEditsRef.current = hasUnsavedEdits
   const { settle: settleDescription, discard: discardDescription } = description

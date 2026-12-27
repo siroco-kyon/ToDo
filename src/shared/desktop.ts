@@ -105,6 +105,8 @@ export interface DesktopBridge {
   openConnectionSettings(): Promise<void>
   hideWindow(): Promise<void>
   resizeTimer(compact: boolean): Promise<void>
+  /** ほかの窓の入力も失われるログアウト前に確認する。 */
+  otherWindowHasDraft?(): Promise<boolean>
   publishState(state: DesktopState): Promise<void>
   onCommand(listener: (command: DesktopCommand) => void): () => void
   // The Web UI is served by the team server, so it may run inside an older app without these.

@@ -1045,6 +1045,14 @@ async function runElectron() {
     assert.equal(await js('Array.from(document.querySelectorAll("input")).some(e=>e.value==="通知から移動しても残す下書き")'), true)
     await js('window.api.notificationList=window.originalNotificationList;window.api.notificationUnreadCount=window.originalUnread;Array.from(document.querySelectorAll("section[aria-labelledby=notification-title] button")).find(e=>e.getAttribute("aria-label")==="閉じる").click();void 0;')
     assert.deepEqual(await js('window.unhandled'), [])
+    await runDOM(async () => {
+      await fetch('/api/auth/logout', { method: 'POST' })
+      await window.api.todoGetAll().catch(() => {})
+    })
+    await untilDOM(() => !!document.querySelector('dialog[aria-label="再ログイン"]'), 'Session expired without a login dialog')
+    await main.webContents.executeJavaScript('(async()=>{const response=await fetch("/api/auth/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(' + JSON.stringify({ username: fixture.username, password: fixture.password }) + ')});if(!response.ok)throw new Error("Fixture login"); window.dispatchEvent(new Event("focus"))})()')
+    await untilDOM(() => !document.querySelector('dialog[aria-label="再ログイン"]'), 'Same account could not resume')
+    assert.equal(await runDOM(() => Array.from(document.querySelectorAll('input')).some(e => e.value === '通知から移動しても残す下書き')), true)
     assert.equal(await runDOM(async () => {
       const headers = { 'Content-Type': 'application/json' }
       const credentials = { username: 'privacy_member', password: 'fixture-privacy-member-only' }
@@ -1053,8 +1061,13 @@ async function runElectron() {
       await fetch('/api/auth/logout', { method: 'POST' })
       return (await fetch('/api/auth/login', { method: 'POST', headers, body: JSON.stringify(credentials) })).status
     }), 200)
+    // この試験の窓にはアプリ本体の終了確認がない。ここでは明示的に破棄する。
+    await main.webContents.executeJavaScript('void 0', true) // Chromium はユーザー操作のない画面では再読み込みを止めない
+    let prevented = false
+    main.webContents.once('will-prevent-unload', event => { prevented = true; event.preventDefault() })
     main.reload()
     await untilDOM(() => document.body.innerText.includes('別アカウント確認'), 'Second account did not start')
+    assert.equal(prevented, true, 'the pending edit must prevent a silent reload')
     await openQuickAdd()
     await untilDOM(() => !!document.querySelector('#quick-add-input'), 'Second account quick add did not open')
     assert.equal(await runDOM(() => document.querySelector('#quick-add-input').value), '', 'Second account saw the previous account draft')

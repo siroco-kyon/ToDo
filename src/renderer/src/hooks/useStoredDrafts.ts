@@ -1,3 +1,4 @@
+import { useUnloadGuard } from './useUnloadGuard'
 import React, { useEffect, useState } from 'react'
 import { announceProgressDraftChanges, subscribeProgressDraftChanges } from '../lib/legacyProgressDrafts'
 
@@ -38,6 +39,7 @@ export function useStoredDrafts(key: string): [Record<string, string>, React.Dis
   const [state, setState] = useState(() => ({ key, values: readStoredDrafts(key) }))
   useEffect(() => { setState((value) => value.key === key ? value : { key, values: readStoredDrafts(key) }) }, [key])
   useEffect(() => subscribeProgressDraftChanges(key, () => setState({ key, values: readStoredDrafts(key) })), [key])
+  useUnloadGuard(() => Object.values(state.values).some(value => typeof value === 'string' && value.trim().length > 0))
   const update: React.Dispatch<React.SetStateAction<Record<string, string>>> = (value) => {
     const values = typeof value === 'function' ? value(readStoredDrafts(key)) : value
     setState({ key, values })

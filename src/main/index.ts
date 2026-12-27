@@ -1,5 +1,6 @@
 import { app, BrowserWindow, dialog, shell } from 'electron'
 import fs from 'fs'
+import { guardQuit, guardWindow } from './unload'
 import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import { initDb } from './db'
@@ -337,6 +338,7 @@ if (!gotSingleInstanceLock) {
 
     app.on('browser-window-created', (_, window) => {
       debugLog('browser-window-created', { id: window.id })
+      guardWindow(window)
       optimizer.watchWindowShortcuts(window)
     })
 
@@ -385,14 +387,11 @@ if (!gotSingleInstanceLock) {
   })
 }
 
-app.on('before-quit', () => {
-  debugLog('before-quit')
-  app.isQuitting = true
-  desktopController?.dispose()
-})
+app.on('before-quit', guardQuit)
 
 app.on('will-quit', () => {
   debugLog('will-quit')
+  desktopController?.dispose()
   unregisterShortcuts()
   destroyTray()
 })

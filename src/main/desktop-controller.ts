@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, net, Notification, powerMonitor, screen, session, shell, Tray } from 'electron'
 import type { IpcMainInvokeEvent } from 'electron'
 import { join } from 'path'
+import { hasDraft } from './unload'
 import { is } from '@electron-toolkit/utils'
 import { activityStore, AWAY_CHECK_MS, AwayWatch } from './away'
 import { generateDefaultIconBuffer } from './icon'
@@ -373,6 +374,55 @@ export class DesktopController {
     window.webContents.on('will-navigate', guard)
     window.webContents.on('will-redirect', guard)
     window.webContents.on('will-attach-webview', (event) => event.preventDefault())
+    // loadURL の Promise は最初の読み込みだけ。Ctrl+R で失敗した窓も同じ URL に戻す。
+    let recovery: AbortController | null = null
+    const cancelRecovery = (): void => {
+      recovery?.abort()
+      recovery = null
+      this.clearLoadTimeout(window)
+    }
+    window.on('closed', cancelRecovery)
+    window.webContents.on('did-start-navigation', (_event, _url, inPlace, mainFrame) => {
+      if (recovery && mainFrame && !inPlace) cancelRecovery()
+    })
+    window.webContents.on('did-fail-load', (_event, code, _description, url, mainFrame) => {
+      if (!mainFrame || code === -3 || this.shuttingDown || window.isDestroyed()) return
+      // 補助窓を初めて開くときは、既存の失敗案内と手動の再試行を使う。
+      if (kind !== 'main' && this.windowStatus.get(window) === 'loading') return
+      cancelRecovery()
+      const controller = new AbortController()
+      recovery = controller
+      const location = this.isGroupUrl(url) ? url : this.remoteUrl(kind, target)
+      const retry = async (): Promise<void> => {
+        const active = () => recovery === controller && !this.shuttingDown && !window.isDestroyed()
+        if (!active()) return
+        const attempt = new AbortController()
+        const abort = () => attempt.abort()
+        controller.signal.addEventListener('abort', abort)
+        const deadline = setTimeout(abort, 5000)
+        let ready = false
+        try {
+          const response = await net.fetch(profile.url + '/api/health', {
+            cache: 'no-store', redirect: 'error', signal: attempt.signal
+          })
+          const status = response.ok && await response.json() as { ok?: boolean; webReady?: boolean }
+          ready = Boolean(status && status.ok && status.webReady !== false)
+        } catch {
+          // サーバーが戻るまで同じ窓で待つ。
+        } finally {
+          controller.signal.removeEventListener('abort', abort)
+          clearTimeout(deadline)
+        }
+        if (!active()) return
+        if (ready) {
+          cancelRecovery()
+          void window.loadURL(location).catch(() => { /* 次の did-fail-load で再試行する */ })
+        } else {
+          this.loadTimeouts.set(window, setTimeout(retry, 3000))
+        }
+      }
+      this.loadTimeouts.set(window, setTimeout(retry, 3000))
+    })
     window.once('ready-to-show', () => {
       if (window.isDestroyed() || this.shuttingDown || this.windowStatus.get(window) === 'failed') return
       if (kind === 'timer') {
@@ -390,7 +440,7 @@ export class DesktopController {
       }
     })
     window.webContents.on('did-finish-load', () => {
-      if (window.isDestroyed() || this.windowStatus.get(window) === 'failed') return
+      if (window.isDestroyed() || recovery || this.windowStatus.get(window) === 'failed') return
       this.clearLoadTimeout(window)
       this.windowStatus.set(window, 'ready')
       // メイン画面を読み直したら（サーバーの更新のあとなど）、開いたままのタイマーも同じ版の画面にそろえる
@@ -408,7 +458,8 @@ export class DesktopController {
     this.loadTimeouts.set(window, setTimeout(() => {
       this.failRemoteWindow(kind, window, target, '画面の読み込みに時間がかかっています。接続先とサーバーの状態を確認して再接続してください。')
     }, REMOTE_LOAD_TIMEOUT_MS))
-    void window.loadURL(this.remoteUrl(kind, target)).catch(() => {
+    void window.loadURL(this.remoteUrl(kind, target)).catch((error) => {
+      if (recovery || error?.errno === -3) return
       this.failRemoteWindow(kind, window, target, 'サーバーの画面を読み込めません。Web版をビルド済みか確認して再接続してください。')
     })
     return window
@@ -864,6 +915,7 @@ export class DesktopController {
     })
     remote('hakobi:gantt', () => { this.createRemoteWindow('gantt') })
     remote('hakobi:report', () => { this.createRemoteWindow('report') })
+    remote('hakobi:other-draft', event => hasDraft([...this.windows.values()], event.sender))
     remote('hakobi:connection', () => this.showConnectionSettings())
     remote('hakobi:hide', (event) => {
       const kind = this.assertRemote(event)

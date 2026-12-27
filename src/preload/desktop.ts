@@ -18,6 +18,7 @@ const bridge: DesktopBridge = {
   openConnectionSettings: () => invoke('hakobi:connection'),
   hideWindow: () => invoke('hakobi:hide'),
   resizeTimer: (compact) => invoke('hakobi:resize-timer', compact),
+  otherWindowHasDraft: () => invoke('hakobi:other-draft'),
   publishState: (state) => invoke('hakobi:state', state),
   notify: (notification) => invoke('hakobi:notify', notification),
   showError: (message) => invoke('hakobi:error', message),

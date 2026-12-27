@@ -24,6 +24,10 @@ authRouter.post('/login', (req, res) => {
     return
   }
 
+  if (req.body.expectedUserId && req.body.expectedUserId !== user.id) {
+    res.status(403).json({ error: '入力を続けるには元のアカウントでログインしてください' })
+    return
+  }
   const token = createSession(user.id)
   setSessionCookie(res, token)
   res.json({ user: toPublicUser(user) })
