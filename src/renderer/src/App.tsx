@@ -1400,20 +1400,25 @@ export function App(): React.JSX.Element {
     setScopeLens('personal')
   }, [])
 
-  const handleUpdate = useCallback(async (id: string, data: UpdateTodoInput) => {
+  const handleDetailUpdate = useCallback(async (id: string, data: UpdateTodoInput) => {
     // 日程を変えたときは、依存関係でほかのタスクが動いたかを読み込み後に確かめて知らせる
     if (data.start_date !== undefined || data.due_date !== undefined) {
       scheduleWatchRef.current = { editedId: id, before: new Map(todosRef.current.map((todo) => [todo.id, scheduleKeyOf(todo)])) }
     }
+    let saved: Todo
     try {
-      await window.api.todoUpdate(id, await withSteps(id,null,data))
+      saved = await window.api.todoUpdate(id, await withSteps(id,null,data))
     } catch (error) {
       scheduleWatchRef.current = null
       throw error
     }
     try { await Promise.all([loadTodos(), loadSelectedPlan(planDate), syncTimer()]) }
     catch (error) { showToast(`変更は保存しましたが、表示を更新できませんでした: ${error instanceof Error ? error.message : '再読み込みしてください'}`, 'error') }
+    return saved
   }, [loadTodos, loadSelectedPlan, planDate, showToast, syncTimer])
+  const handleUpdate = useCallback(async (id: string, data: UpdateTodoInput) => {
+    await handleDetailUpdate(id, data)
+  }, [handleDetailUpdate])
 
   // 依存関係の後続が自動で動いたことの知らせ（後続はほかの人のタスクのこともあり、気づかないと計画を読み違える）
   useEffect(() => {
@@ -1567,9 +1572,9 @@ export function App(): React.JSX.Element {
       ? (todo.progress > 0 ? 'active' : 'not_started')
       : 'done'
     // 繰り返しタスクの次回分はDB層が完了時に自動生成する
-    const changedAt = new Date().toISOString()
+    let saved: Todo
     try {
-      await window.api.todoUpdate(todo.id, await withSteps(todo.id,null,{ status: newStatus }))
+      saved = await window.api.todoUpdate(todo.id, await withSteps(todo.id,null,{ status: newStatus }))
     } catch (error) {
       // 進捗ログと同じく、知らせからそのまま送り直せるようにする
       showToast(error instanceof Error ? error.message : '状態を変えられませんでした', 'error', { label: '再試行', run: () => { void handleToggleDoneRef.current(todo) } })
@@ -1577,7 +1582,7 @@ export function App(): React.JSX.Element {
     }
 
     // 一覧の丸は小さく押し間違えやすいので、完了にしたときは元に戻せるようにする
-    const recurrenceMessage = newStatus === 'done' ? recurrenceDoneMessage(todo) : recurrenceReopenMessage(todo)
+    const recurrenceMessage = newStatus === 'done' ? recurrenceDoneMessage(saved) : recurrenceReopenMessage(todo)
     if (newStatus === 'done') {
       const previousStatus = todo.status
       // サブタスクが残ったまま完了にしたときは、知らせに件数を書き添える（止めはしない。元に戻すで戻せる）
@@ -1593,7 +1598,7 @@ export function App(): React.JSX.Element {
         key: `status:${todo.id}`,
         run: () => {
           void window.api.todoUpdate(todo.id, { status: previousStatus }).then(
-            () => { void loadTodos(); void notifyReopenedRecurrence(todo, changedAt, showToast, loadTodos) },
+            () => { void loadTodos(); void notifyReopenedRecurrence(todo, saved.recurrence_created_id, showToast, loadTodos) },
             (error: unknown) => showToast(error instanceof Error ? error.message : '元に戻せませんでした', 'error')
           )
         }
@@ -1611,14 +1616,15 @@ export function App(): React.JSX.Element {
   // 繰り返しタスクの次回分作成（DB層が自動生成）を通知する。
   const handleKanbanMove = useCallback(async (todo: Todo, status: Todo['status']) => {
     if (todo.status === status) return
+    let saved: Todo
     try {
-      await window.api.todoUpdate(todo.id, await withSteps(todo.id,null,{ status }))
+      saved = await window.api.todoUpdate(todo.id, await withSteps(todo.id,null,{ status }))
     } catch (error) {
       showToast(error instanceof Error ? error.message : '状態を変えられませんでした', 'error')
       return
     }
     // 列を移したことを知らせ、その場で戻せるようにする（キーボードで移したときの読み上げにもなる）
-    const recurrenceMessage = status === 'done' ? recurrenceDoneMessage(todo) : null
+    const recurrenceMessage = status === 'done' ? recurrenceDoneMessage(saved) : null
     const previousStatus = todo.status
     showToast(`「${todo.title}」を${KANBAN_STATUS_LABELS[status]}にしました${recurrenceMessage ? `。${recurrenceMessage}` : ''}`, 'success', {
       label: '元に戻す',
@@ -2103,7 +2109,7 @@ export function App(): React.JSX.Element {
     todayPlanItems: lensPlanItems,
     runningTodoId,
     timerStartTime,
-    onUpdate: handleUpdate,
+    onUpdate: handleDetailUpdate,
     onStartTimer: start,
     onStopTimer: stop,
     onAddToTodayPlan: handleAddToTodayPlan,

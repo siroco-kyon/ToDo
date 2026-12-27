@@ -35,6 +35,13 @@ try {
         installTodoRecurrenceConstraint: require('./todo-recurrence.cjs').installTodoRecurrenceConstraint,
         getTodoById: (id) => db.getAllTodos().find((todo) => todo.id === id)
       })
+      const kept = db.createTodo({ title: '完了して保管' })
+      db.updateTodo(kept.id, { status: 'done' })
+      db.archiveTodo(kept.id)
+      const pending = db.createTodo({ title: '未完了で保管' })
+      db.archiveTodo(pending.id)
+      const done = db.getProgressDigest({ from:'2000-01-01', to:'2099-12-31' }).users[0].completed_todos
+      require('node:assert/strict').ok(done.some(item => item.id === kept.id) && !done.some(item => item.id === pending.id))
       console.log('Desktop yearly recurrence checks passed')
     } finally { db.getDb().close() }
   `)

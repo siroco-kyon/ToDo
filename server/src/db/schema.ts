@@ -379,6 +379,12 @@ export function runMigrations(db: Database.Database): void {
   if (!todoColumns.some((c) => c.name === 'created_by')) {
     db.prepare('ALTER TABLE Todos ADD COLUMN created_by TEXT').run()
   }
+  if (!todoColumns.some((c) => c.name === 'recurrence_source_id')) {
+    db.prepare('ALTER TABLE Todos ADD COLUMN recurrence_source_id TEXT').run()
+  }
+  if (!todoColumns.some((c) => c.name === 'recurrence_basis')) {
+    db.prepare('ALTER TABLE Todos ADD COLUMN recurrence_basis TEXT').run()
+  }
   if (!todoColumns.some((c) => c.name === 'recurrence_copy_subtasks')) {
     db.prepare('ALTER TABLE Todos ADD COLUMN recurrence_copy_subtasks INTEGER DEFAULT 0').run()
   }
@@ -427,6 +433,9 @@ export function runMigrations(db: Database.Database): void {
     db.prepare('ALTER TABLE SubTasks ADD COLUMN created_by TEXT').run()
   }
   // ToDoリストの繰り返しの項目
+  if (!subTaskColumns.some((c) => c.name === 'recurrence_basis')) {
+    db.prepare('ALTER TABLE SubTasks ADD COLUMN recurrence_basis TEXT').run()
+  }
   if (!subTaskColumns.some((c) => c.name === 'recurrence')) {
     db.prepare('ALTER TABLE SubTasks ADD COLUMN recurrence TEXT DEFAULT NULL').run()
   }

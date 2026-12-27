@@ -1,0 +1,36 @@
+import type Database from 'better-sqlite3'
+import HolidayJp from '@holiday-jp/holiday_jp'
+import { nextRecurrenceDateKey, nextRecurrenceDates, type TodoRecurrence } from './todo-recurrence'
+
+type Source = {
+  id: string; title: string; category_id: string | null
+  assignee_id?: string | null; personal_owner_id?: string | null; is_personal?: number
+  recurrence_skip_weekends: number; recurrence_skip_holidays: number
+}
+
+export function recurrenceDates(source: Source, recurrence: TodoRecurrence) {
+  return (row: Parameters<typeof nextRecurrenceDates>[0]) => nextRecurrenceDates(row, recurrence, candidate => {
+    for (;;) {
+      const date = new Date(candidate + 'T00:00:00')
+      if (!(source.recurrence_skip_weekends && [0, 6].includes(date.getDay())) &&
+          !(source.recurrence_skip_holidays && HolidayJp.isHoliday(date))) return candidate
+      candidate = nextRecurrenceDateKey(candidate, 'daily')
+    }
+  })
+}
+
+// 新しい行は次回分の名前・日程が変わっても元の ID で見つける。
+// 旧版の行（基準の列も NULL）だけは元の行より後か、日程・担当・カテゴリなども同じかを確かめる。
+export function recurringCopyExists(db: Database.Database, team: boolean, source: Source,
+  recurrence: TodoRecurrence, dates: ReturnType<typeof nextRecurrenceDates>): boolean {
+  const owner = team ? 'personal_owner_id IS ? AND assignee_id IS ?' : 'is_personal = ?'
+  const args = team ? [source.personal_owner_id ?? null, source.assignee_id ?? null] : [source.is_personal ?? 0]
+  return Boolean(db.prepare(
+    `SELECT 1 FROM Todos WHERE recurrence_source_id = ? OR (
+       recurrence_source_id IS NULL AND recurrence_basis IS NULL
+       AND rowid > (SELECT rowid FROM Todos WHERE id = ?) AND title = ? AND recurrence = ?
+       AND COALESCE(substr(start_date, 1, 10), '') = ? AND COALESCE(substr(due_date, 1, 10), '') = ?
+       AND category_id IS ? AND ${owner}
+     ) LIMIT 1`
+  ).get(source.id, source.id, source.title, recurrence, dates.start_date ?? '', dates.due_date ?? '', source.category_id, ...args))
+}

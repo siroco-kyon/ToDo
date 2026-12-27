@@ -22,6 +22,7 @@ export type BatchPreview = {
 }
 type Dates = { start_date: string | null; due_date: string | null }
 type Task = Dates & {
+  status: string
   id: string
   title: string
   list_mode: number

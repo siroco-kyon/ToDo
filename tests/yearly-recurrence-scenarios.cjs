@@ -8,9 +8,11 @@ module.exports = function checkYearlyRecurrence(api) {
   /** 完了にして、作られた次回分を返す */
   const completeAndNext = (todo, data = { status: 'done' }) => {
     const before = new Set(api.getAllTodos().map((item) => item.id))
-    api.updateTodo(todo.id, data)
+    const result = api.updateTodo(todo.id, data)
     const created = api.getAllTodos().filter((item) => !before.has(item.id))
     assert.equal(created.length, 1, `「${todo.title}」の次回分が1件できる`)
+    assert.equal(result.recurrence_created_id, created[0].id)
+    assert.equal(created[0].recurrence_source_id, todo.id)
     return created[0]
   }
 
@@ -113,6 +115,49 @@ module.exports = function checkYearlyRecurrence(api) {
   const list = api.createTodo({ title: '毎年のリスト', status: 'active', list_mode: 1, recurrence: 'yearly' })
   assert.equal(list.recurrence, null)
   assert.equal(api.updateTodo(list.id, { recurrence: 'yearly' }).recurrence, null)
+
+  const first = api.createTodo({ title: '月末の親子', due_date: '2026-01-31', recurrence: 'monthly', recurrence_copy_subtasks: 1 })
+  api.createSubTask(first.id, { title: '月末の子', due_date: '2026-01-31' })
+  const march = completeAndNext(completeAndNext(first))
+  assert.equal(march.due_date, '2026-03-31')
+  assert.equal(api.getSubTasksByTodo(march.id)[0].due_date, '2026-03-31')
+  assert.equal(completeAndNext(completeAndNext(nextNextLeap)).due_date, '2032-02-29')
+  const weekly = { due_date: '2026-10-05', recurrence: 'weekly', recurrence_skip_holidays: 1 }
+  const monday = completeAndNext(api.createTodo({ title: '祝日の週', ...weekly }))
+  assert.equal(monday.due_date, '2026-10-13')
+  assert.equal(completeAndNext(monday).due_date, '2026-10-19')
+  const reset = completeAndNext(api.createTodo({ title: '日付の手直し', ...weekly }))
+  api.updateTodo(reset.id, { due_date: '2026-10-14' })
+  assert.equal(completeAndNext(reset).due_date, '2026-10-21')
+  const friday = api.createTodo({ title: '毎日', due_date: '2026-10-09', recurrence: 'daily', recurrence_skip_weekends: 1 })
+  assert.equal(completeAndNext(completeAndNext(friday)).due_date, '2026-10-13')
+  const pair = [1, 2].map(() => api.createTodo({ title: '同名の別系列', ...weekly }))
+  const copies = pair.map(task => completeAndNext(task))
+  api.updateTodo(copies[0].id, { title: '変更した次回分', due_date: '2026-11-01' })
+  api.updateTodo(pair[0].id, { status: 'active' })
+  assert.equal(api.updateTodo(pair[0].id, { status: 'done' }).recurrence_created_id, undefined)
+  const legacy = api.createTodo({ title: '以前の版', ...weekly })
+  const old = completeAndNext(legacy)
+  db.prepare('UPDATE Todos SET recurrence_source_id = NULL, recurrence_basis = NULL WHERE id = ?').run(old.id)
+  api.updateTodo(legacy.id, { status: 'active' })
+  assert.equal(api.updateTodo(legacy.id, { status: 'done' }).recurrence_created_id, undefined)
+  db.prepare("INSERT INTO Categories(id, name, created_at) VALUES ('other-category','別分類',?)").run(new Date().toISOString())
+  api.updateTodo(old.id, { category_id: 'other-category' })
+  api.updateTodo(legacy.id, { status: 'active' })
+  completeAndNext(legacy)
+
+  const prior = api.createTodo({ title: '先行', due_date: '2026-12-01' })
+  for (const status of ['done', 'archived', 'active']) {
+    const later = api.createTodo({ title: '後続' + status, due_date: '2026-12-02' })
+    api.createTodoDependency(prior.id, later.id)
+    if (status === 'archived') api.archiveTodo(later.id)
+    else api.updateTodo(later.id, { status })
+  }
+  api.updateTodo(prior.id, { due_date: '2026-12-17' })
+  const after = title => api.getAllTodos().find(t => t.title === '後続' + title).due_date
+  assert.equal(after('done'), '2026-12-02')
+  assert.equal(after('archived'), '2026-12-02')
+  assert.equal(after('active'), '2026-12-18')
 
   // 入力チェック: 知らない値は保存しない（作成・更新とも）。更新に失敗したときは元の値のまま
   assert.throws(() => api.createTodo({ title: '不正な繰り返し', recurrence: 'biweekly' }), /繰り返しの指定が正しくありません/)

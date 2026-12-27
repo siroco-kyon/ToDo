@@ -67,7 +67,7 @@ export function calculateSchedule(bar: ScheduleBar, todayKey: string, options: S
     effective = { ...options, workingDaysOnly: false }
     totalDays = countScheduleDays(bar.startDate, bar.endDate, effective)
   }
-  if (todayKey < bar.startDate) return { expectedProgress: 0, totalDays }
+  if (todayKey < bar.startDate || (bar.startDate === todayKey && bar.endDate === todayKey)) return { expectedProgress: 0, totalDays }
   if (todayKey > bar.endDate) return { expectedProgress: 100, totalDays }
   const passedDays = countScheduleDays(bar.startDate, addDays(todayKey, -1), effective) + (isCountedDay(todayKey, effective) ? 0.5 : 0)
   return { expectedProgress: Math.min(100, Math.max(0, Math.round((passedDays / totalDays) * 100))), totalDays }

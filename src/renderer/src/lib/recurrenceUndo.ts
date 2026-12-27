@@ -4,31 +4,22 @@
 // 消すのではなくアーカイブにして、知らせの「元に戻す」で戻せるようにする。
 import type { Todo } from '../types'
 import { formatShortDate } from './dueDate'
-import { recurrenceKindLabel } from './recurrence'
 
 type Toast = (message: string, type?: 'success' | 'error', action?: { label: string; run: () => void }) => void
-
-/** 完了にした時刻（ISO）より後に作られた、同じ名前・同じ繰り返しの未完了のタスク（＝そのとき作られた次回分） */
-export function findSpawnedNext(todos: Todo[], source: Pick<Todo, 'id' | 'title' | 'recurrence'>, completedAtIso: string): Todo | null {
-  if (!recurrenceKindLabel(source.recurrence)) return null
-  // 端末とサーバーの時計の差を見込んで、少し前から探す
-  const since = new Date(new Date(completedAtIso).getTime() - 60_000).toISOString()
-  return todos
-    .filter((todo) => todo.id !== source.id && todo.title === source.title && todo.recurrence === source.recurrence
-      && todo.status !== 'done' && todo.status !== 'archived' && todo.created_at >= since)
-    .sort((a, b) => b.created_at.localeCompare(a.created_at))[0] ?? null
-}
 
 /** 完了の取り消しのあとに出す知らせ。次回分が残っていれば、アーカイブする操作を付ける */
 export async function notifyReopenedRecurrence(
   source: Pick<Todo, 'id' | 'title' | 'recurrence'>,
-  completedAtIso: string,
+  createdId: string | undefined,
   showToast: Toast,
   reload: () => Promise<unknown> | void
 ): Promise<void> {
   let spawned: Todo | null = null
   try {
-    spawned = findSpawnedNext(await window.api.todoGetAll(), source, completedAtIso)
+    if (createdId) {
+      spawned = (await window.api.todoGetAll()).find(todo => todo.id === createdId && todo.recurrence_source_id === source.id
+        && todo.status !== 'done' && todo.status !== 'archived') ?? null
+    }
   } catch { /* 見つけられなくても取り消しの知らせは出す */ }
   if (!spawned) {
     showToast(`「${source.title}」の完了を取り消しました`)

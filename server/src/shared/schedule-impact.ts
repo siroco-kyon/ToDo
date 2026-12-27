@@ -1,7 +1,7 @@
 import { dependencyCascadeOrder } from './dependency-order'
 
 type Dates = { start_date: string | null; due_date: string | null }
-type Task = Dates & { id: string; list_mode: number }
+type Task = Dates & { id: string; status: string; list_mode: number }
 type Edge = { predecessor_todo_id: string; successor_todo_id: string; lag_days: number }
 export type DatedChild = Dates & { id: string; todo_id: string }
 export type ScheduleChange = { id: string; before: Dates; after: Dates }
@@ -48,6 +48,11 @@ export function scheduleImpact(
     const direct=edits?.get(id) ?? (id===root ? edit : undefined)
     const task = read(id)
     const before = dates(task)
+    // 完了・保管後の日程は後続の自動調整から外す。さらに先の依存は記録済みの日付から計算する。
+    if (!direct && (task.status === 'done' || task.status === 'archived')) {
+      calculated.set(id, before)
+      continue
+    }
     const after = direct ? dates(direct) : { ...before }
     let required: string | null = null
     for (const edge of incoming.get(id) ?? []) {
