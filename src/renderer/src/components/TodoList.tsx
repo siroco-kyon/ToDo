@@ -1,3 +1,4 @@
+import { LineIcon } from './LineIcon'
 import React, { useMemo, useState, useRef } from 'react'
 import type { SubTask, Todo } from '../types'
 import { RunningTimerDisplay } from './TimerDisplay'
@@ -133,7 +134,7 @@ function TodoItem({
   const canExpand = listMode && !isArchived && onToggleListItem != null && (listItems?.length ?? 0) > 0
   const todayKey = toDateKey(new Date())
   const shownItems = canExpand && expanded ? expandedItemsOf(listItems ?? [], todayKey) : []
-  // 読み上げ用の行の名前。見た目の記号（🔁・担当の頭文字など）ではなく、言葉で伝える
+  // 読み上げ用の行の名前。見た目の記号（繰り返し・担当の頭文字など）ではなく、言葉で伝える
   const rowLabel = [
     todo.title,
     isArchived ? 'アーカイブ済み' : todo.status === 'done' ? '完了' : todo.status === 'on_hold' ? '保留中' : null,
@@ -243,7 +244,7 @@ function TodoItem({
                 textDecoration: todo.status === 'done' || isArchived ? 'line-through' : 'none',
                 overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0
               }} title={todo.title}>
-                {todo.is_personal ? <span title="自分だけのタスク">🔒 </span> : null}<Highlight text={todo.title} query={searchQuery} />
+                {todo.is_personal ? <span title="自分だけのタスク"><LineIcon name="lock" size="0.875rem" inline /> </span> : null}<Highlight text={todo.title} query={searchQuery} />
               </span>
               {isRunning && (
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 'var(--font-caption)', background: 'color-mix(in srgb, var(--green-400) 12.5%, transparent)', color: 'var(--green-200)', padding: '1px 5px', borderRadius: 99, flexShrink: 0 }}>
@@ -252,7 +253,7 @@ function TodoItem({
               )}
               {todo.recurrence && !isArchived && (
                 <span title={`繰り返し: ${todoRecurrenceLabel(todo) ?? todo.recurrence}`}
-                  style={{ fontSize: 'var(--font-caption)', color: 'var(--indigo-400)', flexShrink: 0 }}>🔁</span>
+                  style={{ fontSize: 'var(--font-caption)', color: 'var(--indigo-400)', flexShrink: 0 }}><LineIcon name="repeat" size="0.875rem" /></span>
               )}
               {listMode && checklist && !isArchived && (
                 <span title={checklistBadgeTitle(checklist)} style={{ fontSize: 'var(--font-caption)', color: 'var(--indigo-300)', border: '1px solid var(--indigo-700)', borderRadius: 99, padding: '0 6px', flexShrink: 0, whiteSpace: 'nowrap' }}>

@@ -5,6 +5,10 @@ import React from 'react'
  * アイコンだけのボタンにするときは、ボタンに title と aria-label を付ける
  */
 const PATHS = {
+  repeat: 'M2 7V6a2 2 0 0 1 2-2h9m-2.5-2.5L13 4l-2.5 2.5M14 9v1a2 2 0 0 1-2 2H3m2.5 2.5L3 12l2.5-2.5',
+  lock: 'M4 7h8a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1ZM5 7V5a3 3 0 0 1 6 0v2M8 10v1',
+  bell: 'M3.8 6.4a4.2 4.2 0 1 1 8.4 0V9l1.5 2.5H2.3L3.8 9ZM6.6 13.5a1.7 1.7 0 0 0 2.8 0',
+  bellOff: 'M2 2l12 12M6 2.7a4.2 4.2 0 0 1 6.2 3.7V9l1.5 2.5M4 5.1l-.2 1.3V9l-1.5 2.5h9.2M6.6 13.5a1.7 1.7 0 0 0 2.8 0',
   search: 'M11 6.8a4.4 4.4 0 1 1-8.8 0 4.4 4.4 0 0 1 8.8 0Zm-1.1 3.1 3.8 3.8',
   copy: 'M6 5.5h6.5a1 1 0 0 1 1 1V13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6.5a1 1 0 0 1 1-1ZM10.5 3V2H3a1 1 0 0 0-1 1v7.5h1',
   plus: 'M8 3v10M3 8h10',
@@ -25,9 +29,9 @@ const PATHS = {
 
 export type LineIconName = keyof typeof PATHS
 
-export function LineIcon({ name, size = '1rem' }: { name: LineIconName; size?: string }): React.JSX.Element {
+export function LineIcon({ name, size = '1rem', inline = false }: { name: LineIconName; size?: string; inline?: boolean }): React.JSX.Element {
   return (
-    <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" style={{ width: size, height: size, flexShrink: 0, display: 'block' }}>
+    <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" style={{ width: size, height: size, flexShrink: 0, display: inline ? 'inline-block' : 'block', verticalAlign: 'middle' }}>
       <path d={PATHS[name]} />
     </svg>
   )

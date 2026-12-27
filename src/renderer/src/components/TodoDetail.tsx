@@ -1,3 +1,4 @@
+import { LineIcon } from './LineIcon'
 import { useUnloadGuard } from '../hooks/useUnloadGuard'
 import { Responder } from './GanttFocus'
 import { withSteps } from '../lib/stepCompletion'
@@ -175,12 +176,13 @@ const sectionTitleStyle: React.CSSProperties = {
 
 // 欄の見出し。何を書く欄かを短く添え、詳しい説明は ⓘ（マウスを乗せる・キーボードで選ぶ）で出す。
 // 以前は欄の上に毎回長い説明文を出していたが、慣れた人には縦の場所を取るだけだった
-function SectionHeading({ title, summary, detail }: { title: React.ReactNode; summary?: string; detail?: string }): React.JSX.Element {
+function SectionHeading({ title, summary, detail, action }: { action?: React.ReactNode; title: React.ReactNode; summary?: string; detail?: string }): React.JSX.Element {
   return (
-    <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
       <h3 style={{ ...sectionTitleStyle, marginBottom: 0 }}>{title}</h3>
       {summary && <span style={{ fontSize: 'var(--font-control)', color: 'var(--slate-400)' }}>{summary}</span>}
       {detail && <InfoTip text={detail} />}
+      {action && <div style={{ marginLeft: 'auto' }}>{action}</div>}
     </div>
   )
 }
@@ -349,6 +351,7 @@ export function TodoDetail({
     progress: 0
   })
   const [showSubTaskDetails, setShowSubTaskDetails] = useState(false)
+  const [addingDependency, setAddingDependency] = useState(false)
   const dependencyPending = useRef(false)
   const [linking, setLinking] = useState(false)
   const [dependencyDraft, setDependencyDraft] = useState<{
@@ -560,6 +563,8 @@ export function TodoDetail({
     initializedTodoIdRef.current = todoId
 
     if (selectedTodoChanged) {
+      setAddingDependency(false)
+      setDependencyDraft({ mode: 'predecessor', relatedTodoId: '', lagDays: '0' })
       setEditing(false)
       setSaveError('')
       setEditData(createEditData(todo))
@@ -1121,7 +1126,7 @@ export function TodoDetail({
   if (todo.personal_owner_id && todo.personal_owner_id !== currentUser?.id) {
     return <section style={{ padding: 20, display: 'grid', gap: 12, alignContent: 'start' }}>
       <h2>{todo.title}</h2>
-      <p>🔒 自分だけのタスク（閲覧のみ）</p>
+      <p><LineIcon name="lock" inline /> 自分だけのタスク（閲覧のみ）</p>
       {todo.description && <p style={{ whiteSpace: 'pre-wrap' }}>{todo.description}</p>}
       {todo.memo && <p style={{ whiteSpace: 'pre-wrap' }}>{todo.memo}</p>}
       {subTasks.length > 0 && <ul>{subTasks.map((item) => <li key={item.id}>{item.title}</li>)}</ul>}
@@ -1451,8 +1456,7 @@ export function TodoDetail({
             <div style={{ background: 'var(--slate-800)', borderRadius: 10, padding: '12px 16px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '4px 8px', marginBottom: 2 }}>
                 <span style={{ fontSize: 'var(--font-control)', color: 'var(--slate-400)' }}>
-                  進捗{' '}
-                  {todo.status !== 'done' && <span style={{ color: 'var(--text-subtle)', fontSize: 'var(--font-caption)' }}>100%で完了になります</span>}
+                  進捗 {todo.status !== 'done' && <InfoTip text="100%で完了になります" />}
                 </span>
                 {!isArchived && (
                   // 下の方にある入力欄へ、ここから移れるようにする
@@ -1492,8 +1496,8 @@ export function TodoDetail({
     <>
           {!editing && (
             <section>
-              <SectionHeading title="説明" summary="目的・やること（あまり変わらない内容）" />
-              <div style={{ background: 'var(--slate-800)', borderRadius: 10, padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <SectionHeading title="説明" detail={`あまり変わらない内容を書きます。入力が止まると自動保存します（${description.draft.length}文字）。`} />
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                 <textarea
                   value={description.draft}
                   onChange={(event) => description.setDraft(event.target.value)}
@@ -1505,7 +1509,7 @@ export function TodoDetail({
                     }
                   }}
                   aria-label="説明"
-                  placeholder="例: 〇〇の見積もりを作って、△△さんに確認してもらう"
+                  placeholder="目的・やること"
                   rows={description.draft ? 4 : 2}
                   style={{ ...inputStyle, lineHeight: 1.6, resize: 'vertical', minHeight: description.draft ? 100 : 56 }}
                 />
@@ -1521,15 +1525,15 @@ export function TodoDetail({
     <>
           {!editing && (
             <section>
-              <SectionHeading title="メモ" summary="今の状況・次にやること（上書き。履歴は残りません）" detail="引き継ぎにも使えます。日付つきで残したい報告は、下の進捗ログに書きます。" />
-              <div style={{ background: 'var(--slate-800)', borderRadius: 10, padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <SectionHeading title="メモ" detail={`上書きのため履歴は残りません。日付つきで残したい内容は進捗ログに書きます。入力が止まると自動保存します（${memo.draft.length}文字）。`} />
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                 <textarea
                   value={memo.draft}
                   onChange={(event) => memo.setDraft(event.target.value)}
                   onBlur={() => { if (!memo.failed) void memo.save() }}
                   onKeyDown={(event) => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); void memo.save() } }}
                   aria-label="メモ"
-                  placeholder="例: 〇〇待ち。返事が来たら△△に進む"
+                  placeholder="今の状況・次にやること"
                   rows={memo.draft ? 5 : 2}
                   style={{ ...inputStyle, lineHeight: 1.6, resize: 'vertical', minHeight: memo.draft ? 120 : 56 }}
                 />
@@ -1622,8 +1626,10 @@ export function TodoDetail({
           {!listMode && (
           <fieldset disabled={saving} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
             {stepStore.error&&<span role="alert">{stepStore.error}</span>}
-            <StepButton store={stepStore} todo={todo} childrenList={subTasks} viewer={currentUser?.id} />
-            <h3 style={sectionTitleStyle}>サブタスク {subTasks.length > 0 && `(${doneCount}/${subTasks.length})`}</h3>
+            <SectionHeading
+              title={<>サブタスク {subTasks.length > 0 && `(${doneCount}/${subTasks.length})`}</>}
+              action={<StepButton store={stepStore} todo={todo} childrenList={subTasks} viewer={currentUser?.id} />}
+            />
             <div role="status" style={visuallyHiddenStyle}>{subTaskAnnouncement}</div>
             <div className="hakobi-add-area">
             <div
@@ -1707,7 +1713,7 @@ export function TodoDetail({
                   title="Enterで追加・Shift+Enterで改行（複数行は1行ずつ追加します）"
                   placeholder="＋ サブタスクを追加"
                   rows={subTaskBarOpen && newSubTask.title.includes('\n') ? Math.min(6, newSubTask.title.split('\n').length + 1) : 1}
-                  style={{ ...inputStyle, fontSize: 'var(--font-note)', padding: '7px 9px', resize: 'vertical', flex: 1 }}
+                  style={{ ...inputStyle, fontSize: 'var(--font-note)', padding: '7px 9px', minWidth: 0, flex: 1 }}
                 />
                 {subTaskBarOpen && <button type="submit" disabled={!newSubTask.title.trim()} style={buttonStyle(newSubTask.title.trim() ? 'var(--blue-600)' : 'var(--slate-800)', newSubTask.title.trim() ? 'var(--on-fill-white)' : 'var(--slate-500)')}>追加</button>}
               </div>
@@ -1765,18 +1771,28 @@ export function TodoDetail({
           {/* ToDoリストは日程を持たないので、依存関係はすでにあるときだけ出す */}
           {(!listMode || dependencies.length > 0) && (
           <section>
-            <SectionHeading title="依存関係" summary="前後のタスク" detail="先行タスクが終わってから、このタスクを始めます。待機日数を増やすと、先行タスクの完了後に間を空けられます。" />
-            <div style={{ background: 'var(--slate-800)', borderRadius: 10, padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
-              {/* 右の列（狭いとき）は2段に折り返す */}<div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                <select aria-label="依存の向き" value={dependencyDraft.mode} onChange={(event) => setDependencyDraft((previous) => ({ ...previous, mode: event.target.value as 'predecessor' | 'successor', relatedTodoId: '' }))} style={{ ...inputStyle, flex: '0 0 auto', width: 'auto', maxWidth: '100%' }}>
-                  <option value="predecessor">先行タスク</option>
-                  <option value="successor">後続タスク</option>
-                </select>
-                <DependencyPicker label="依存させるタスク" tasks={candidates} value={dependencyDraft.relatedTodoId}
-                  onChange={(relatedTodoId) => setDependencyDraft((previous) => ({ ...previous, relatedTodoId }))} />
-                <input type="number" min={0} max={60} value={dependencyDraft.lagDays} onChange={(event) => setDependencyDraft((previous) => ({ ...previous, lagDays: event.target.value }))} placeholder="待機日数" aria-label="待機日数" title="先行タスクの完了から、何日空けて始めるか" style={{ ...inputStyle, flex: '0 0 88px', width: 88 }} />
-                <button disabled={!canLink} onClick={() => void handleCreateDependency()} style={mainButtonStyle(canLink)}>追加</button>
-              </div>
+            <SectionHeading title="依存関係" detail="先行タスクが終わってから、このタスクを始めます。待機日数を増やすと、先行タスクの完了後に間を空けられます。"
+              action={
+                <button type="button" aria-expanded={addingDependency} aria-label={addingDependency ? '依存関係の追加欄を閉じる' : '依存関係を追加'}
+                  title={addingDependency ? '追加欄を閉じる' : '依存関係を追加'} onClick={() => setAddingDependency(!addingDependency)}
+                  style={{ ...plainButtonStyle, padding: 5 }}>
+                  <LineIcon name={addingDependency ? 'close' : 'plus'} />
+                </button>
+              }
+            />
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {addingDependency && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  <select aria-label="依存の向き" value={dependencyDraft.mode} onChange={(event) => setDependencyDraft((previous) => ({ ...previous, mode: event.target.value as 'predecessor' | 'successor', relatedTodoId: '' }))} style={{ ...inputStyle, flex: '0 0 auto', width: 'auto', maxWidth: '100%' }}>
+                    <option value="predecessor">先行タスク</option>
+                    <option value="successor">後続タスク</option>
+                  </select>
+                  <DependencyPicker label="依存させるタスク" tasks={candidates} value={dependencyDraft.relatedTodoId}
+                    onChange={(relatedTodoId) => setDependencyDraft((previous) => ({ ...previous, relatedTodoId }))} />
+                  <input type="number" min={0} max={60} value={dependencyDraft.lagDays} onChange={(event) => setDependencyDraft((previous) => ({ ...previous, lagDays: event.target.value }))} placeholder="待機日数" aria-label="待機日数" title="先行タスクの完了から、何日空けて始めるか" style={{ ...inputStyle, flex: '0 0 88px', width: 88 }} />
+                  <button disabled={!canLink} onClick={() => void handleCreateDependency()} style={mainButtonStyle(canLink)}>追加</button>
+                </div>
+              )}
               <DependencyList title="先行タスク" items={predecessorDependencies} getTodoId={(item) => item.predecessor_todo_id} getTitle={(item) => allTodos.find((candidate) => candidate.id === item.predecessor_todo_id)?.title ?? '不明なタスク'} reload={() => todoId ? loadDependencies(todoId) : Promise.resolve()} onShowToast={onShowToast} />
               <DependencyList title="後続タスク" items={successorDependencies} getTodoId={(item) => item.successor_todo_id} getTitle={(item) => allTodos.find((candidate) => candidate.id === item.successor_todo_id)?.title ?? '不明なタスク'} reload={() => todoId ? loadDependencies(todoId) : Promise.resolve()} onShowToast={onShowToast} />
             </div>
@@ -1910,16 +1926,16 @@ export function TodoDetail({
               onClick={() => void toggleSubscription()}
               title={subscribed ? 'このタスクに進捗ログや返信が付くと通知が届きます。押すとオフにします' : 'このタスクに進捗ログや返信が付いたら通知を受け取ります'}
               aria-pressed={subscribed}
-              style={plainButtonStyle}
+              style={{ ...plainButtonStyle, display: 'inline-flex', alignItems: 'center', gap: 5 }}
             >
-              {subscribed ? '🔔 更新通知: オン' : '🔕 更新通知: オフ'}
+              <LineIcon name={subscribed ? 'bell' : 'bellOff'} />{subscribed ? '更新通知: オン' : '更新通知: オフ'}
             </button>
           )}
           {!editing && (
             <NoteMenu
               items={[
                 ...(narrowHeader && !isDone && !isArchived && !isInTodayPlan ? [{ label: '今日の予定に入れる', onSelect: () => void addToToday() }] : []),
-                ...(narrowHeader && currentUser ? [{ label: subscribed ? '🔔 更新通知をオフにする' : '🔕 更新通知をオンにする', onSelect: () => void toggleSubscription() }] : []),
+                ...(narrowHeader && currentUser ? [{ icon: subscribed ? 'bell' as const : 'bellOff' as const, label: subscribed ? '更新通知をオフにする' : '更新通知をオンにする', onSelect: () => void toggleSubscription() }] : []),
                 // サーバー版だけ。チャットなどに貼ると、このタスクの詳細を開ける（個人用のデスクトップ版はファイルの URL なので出さない）
                 ...(users.length > 0 ? [{ label: 'リンクをコピー', onSelect: () => void copyTaskLink() }] : []),
                 { label: '複製する（サブタスクも一緒に）', onSelect: () => void duplicateTodo() },
@@ -2017,19 +2033,16 @@ function TextConflict({ base, mine, theirs, choose }: {
 }
 
 // 説明・メモの下に出す保存の状態
-function AutosaveStatus({ field }: { field: AutosaveText }): React.JSX.Element {
+function AutosaveStatus({ field }: { field: AutosaveText }): React.JSX.Element | null {
   const { draft, saving, failed } = field
   if (field.theirs !== null) return <TextConflict base={field.base} mine={draft} theirs={field.theirs} choose={field.resolve} />
-  const dirty = draft !== field.base
+  if (!saving && !failed) return null
   return (
-    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-      <div role="status" style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--font-control)', color: failed ? 'var(--red-300)' : dirty || saving ? 'var(--blue-300)' : 'var(--slate-400)' }}>
-        {saving ? '保存中…' : failed ? '保存できませんでした' : dirty ? '入力が止まると保存します' : '保存済み'}
-        {failed && !saving && (
-          <button type="button" onClick={() => void field.save()} style={{ padding: '2px 8px', borderRadius: 6, border: '1px solid var(--red-500)', background: 'var(--red-950)', color: 'var(--red-200)', cursor: 'pointer', fontSize: 'var(--font-control)' }}>再試行</button>
-        )}
-      </div>
-      <div style={{ fontSize: 'var(--font-control)', color: 'var(--text-subtle)' }}>入力後に自動保存 · {draft.length}文字</div>
+    <div role="status" style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--font-control)', color: failed ? 'var(--red-300)' : 'var(--blue-300)' }}>
+      {saving ? '保存中…' : '保存できませんでした'}
+      {failed && !saving && (
+        <button type="button" onClick={() => void field.save()} style={{ padding: '2px 8px', borderRadius: 6, border: '1px solid var(--red-500)', background: 'var(--red-950)', color: 'var(--red-200)', cursor: 'pointer', fontSize: 'var(--font-control)' }}>再試行</button>
+      )}
     </div>
   )
 }
@@ -2139,7 +2152,8 @@ function TodoHistory({ todoId, refreshKey,notes,logs }: { todoId: string; refres
   )
 }
 
-function DependencyList({ title, items, getTodoId, getTitle, reload, onShowToast }: { title: string; items: TodoDependency[]; getTodoId: (item: TodoDependency) => string; getTitle: (item: TodoDependency) => string; reload: () => Promise<void>; onShowToast: Props['onShowToast'] }): React.JSX.Element {
+function DependencyList({ title, items, getTodoId, getTitle, reload, onShowToast }: { title: string; items: TodoDependency[]; getTodoId: (item: TodoDependency) => string; getTitle: (item: TodoDependency) => string; reload: () => Promise<void>; onShowToast: Props['onShowToast'] }): React.JSX.Element | null {
+  if (!items.length) return null
   // 待機日数を変える・依存関係を外すと、後続のタスクの日程が自動で動く。何件動いたかを知らせ、元に戻せるようにする
   // （期限の変更と同じ。黙って動くと、ほかの人のタスクの日程が変わったことに気付けない）
   const scheduleKey = (todo: Todo): string => `${todo.start_date?.slice(0, 10) ?? ''}/${todo.due_date?.slice(0, 10) ?? ''}`
@@ -2189,24 +2203,20 @@ function DependencyList({ title, items, getTodoId, getTitle, reload, onShowToast
   return (
     <div>
       <div style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)', marginBottom: 6 }}>{title}</div>
-      {items.length === 0 ? (
-        <div style={{ fontSize: 'var(--font-control)', color: 'var(--text-subtle)' }}>設定されていません</div>
-      ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          {items.map((item) => (
-            <div key={item.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px', borderRadius: 8, background: 'var(--slate-900)', flexWrap: 'wrap' }}>
-              <button onClick={() => void window.api.windowOpenTodo(getTodoId(item))} style={{ background: 'none', border: 'none', padding: 0, color: 'var(--slate-200)', cursor: 'pointer', fontSize: 'var(--font-note)', fontWeight: 700 }}>{getTitle(item)}</button>
-              <span style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>待機 {item.lag_days}日</span>
-              <div style={{ marginLeft: 'auto', display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                {/* 期限の「+1日」と見分けられるよう「待機」と書く */}
-                <button onClick={() => void changeLag(item, clampLag(item.lag_days - 1))} aria-label={`「${getTitle(item)}」との待機を1日減らす`} title="待機日数を1日減らします（後続の日程も動きます）" style={buttonStyle('var(--slate-700)')}>待機 -1日</button>
-                <button onClick={() => void changeLag(item, clampLag(item.lag_days + 1))} aria-label={`「${getTitle(item)}」との待機を1日増やす`} title="待機日数を1日増やします（後続の日程も動きます）" style={buttonStyle('var(--slate-700)')}>待機 +1日</button>
-                <button onClick={() => void removeDependency(item)} aria-label={`「${getTitle(item)}」との依存関係を外す`} style={buttonStyle('var(--red-900)')}>外す</button>
-              </div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        {items.map((item) => (
+          <div key={item.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px', borderRadius: 8, background: 'var(--slate-900)', flexWrap: 'wrap' }}>
+            <button onClick={() => void window.api.windowOpenTodo(getTodoId(item))} style={{ background: 'none', border: 'none', padding: 0, color: 'var(--slate-200)', cursor: 'pointer', fontSize: 'var(--font-note)', fontWeight: 700 }}>{getTitle(item)}</button>
+            <span style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>待機 {item.lag_days}日</span>
+            <div style={{ marginLeft: 'auto', display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {/* 期限の「+1日」と見分けられるよう「待機」と書く */}
+              <button onClick={() => void changeLag(item, clampLag(item.lag_days - 1))} aria-label={`「${getTitle(item)}」との待機を1日減らす`} title="待機日数を1日減らします（後続の日程も動きます）" style={buttonStyle('var(--slate-700)')}>待機 -1日</button>
+              <button onClick={() => void changeLag(item, clampLag(item.lag_days + 1))} aria-label={`「${getTitle(item)}」との待機を1日増やす`} title="待機日数を1日増やします（後続の日程も動きます）" style={buttonStyle('var(--slate-700)')}>待機 +1日</button>
+              <button onClick={() => void removeDependency(item)} aria-label={`「${getTitle(item)}」との依存関係を外す`} style={buttonStyle('var(--red-900)')}>外す</button>
             </div>
-          ))}
-        </div>
-      )}
+          </div>
+        ))}
+      </div>
     </div>
   )
 }
@@ -2834,7 +2844,7 @@ function QuickProperties({ todo, categories, users, onUpdate, onShowToast }: {
             )}
             {recurrenceLabel && (
               <span title="完了にすると次回分を自動で作ります。変えるときは「編集」から" style={{ fontSize: 'var(--font-caption)', color: 'var(--indigo-300)', border: '1px solid var(--indigo-700)', borderRadius: 99, padding: '1px 8px', whiteSpace: 'nowrap' }}>
-                🔁 {recurrenceLabel}
+                <LineIcon name="repeat" inline /> {recurrenceLabel}
               </span>
             )}
           </div>

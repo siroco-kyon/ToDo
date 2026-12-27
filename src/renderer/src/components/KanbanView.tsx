@@ -1,14 +1,17 @@
+import { LineIcon } from './LineIcon'
 import { useUnloadGuard } from '../hooks/useUnloadGuard'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Category, Todo, TodoStatus } from '../types'
 import { checklistBadgeText, checklistBadgeTitle, type ChecklistSummary } from '../lib/todoList'
-import { dataInk, inkOnData } from '../lib/theme'
+import { dataInk } from '../lib/theme'
 import { todoRecurrenceLabel } from '../lib/recurrence'
 import { dueStateSuffix, formatShortDate } from '../lib/dueDate'
 import { FilterPopover, type TaskFilterParts } from './TaskFilterBar'
 import { ViewHeader } from './ViewHeader'
+import { PersonMark } from './PersonMark'
 
 interface Props {
+  singleAssignee: boolean
   todos: Todo[]
   categories: Category[]
   runningTodoId: string | null
@@ -61,19 +64,10 @@ function sortForColumn(a: Todo, b: Todo): number {
   return (a.sort_order ?? 0) - (b.sort_order ?? 0)
 }
 
-function avatarStyle(color: string | null | undefined): React.CSSProperties {
-  return {
-    display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-    width: 16, height: 16, borderRadius: '50%', flexShrink: 0,
-    background: color ?? 'var(--slate-500)', border: '1px solid var(--slate-900)',
-    color: inkOnData(color), fontSize: 'var(--font-caption)', fontWeight: 800, textTransform: 'uppercase'
-  }
-}
-
 function KanbanCard({
-  todo, isRunning, isPrivate, checklist, columnLabel, autoFocus, onFocused, onSelect, onMove, onDragStart, onDragEnd
+  todo, isRunning, isPrivate, singleAssignee, checklist, columnLabel, autoFocus, onFocused, onSelect, onMove, onDragStart, onDragEnd
 }: {
-  todo: Todo; isRunning: boolean; isPrivate: boolean
+  todo: Todo; isRunning: boolean; isPrivate: boolean; singleAssignee: boolean
   checklist?: ChecklistSummary
   columnLabel: string
   /** 列を移した直後のカード。移った先でもフォーカスを保つ */
@@ -95,7 +89,7 @@ function KanbanCard({
   const prog = todo.list_mode || todo.status === 'done' ? 0 : todo.progress ?? 0
   const isDone = todo.status === 'done'
   const coAssignees = todo.co_assignees ?? []
-  // 読み上げ用のカードの名前。見た目の記号（!・🔁・担当の頭文字）ではなく言葉で伝える
+  // 読み上げ用のカードの名前。見た目の記号（!・繰り返し・担当の頭文字）ではなく言葉で伝える
   const cardLabel = [
     `${todo.title}（${columnLabel}）`,
     todo.priority >= 4 ? `優先度 ${todo.priority === 5 ? '最高' : '高'}` : null,
@@ -104,6 +98,8 @@ function KanbanCard({
     todo.due_date ? `期限 ${formatShortDate(todo.due_date)}${dueStateSuffix(todo.due_date, isDone)}` : null,
     prog > 0 ? `進捗 ${prog}%` : null,
     todo.assignee_name ? `担当 ${todo.assignee_name}` : null,
+    isPrivate ? '自分だけ' : null,
+    ...coAssignees.map((person) => `サブ担当 ${person.display_name}`),
     isRunning ? '計測中' : null
   ].filter(Boolean).join('、')
 
@@ -135,7 +131,7 @@ function KanbanCard({
         background: 'var(--gray-900)',
         // 集計外のカードは薄くせず（文字が読みにくくなる）、枠を点線にして区別する
         border: `1px ${isPrivate ? 'dashed' : 'solid'} ${isRunning ? 'var(--green-900)' : isPrivate ? 'var(--slate-600)' : 'var(--slate-800)'}`,
-        borderLeft: `3px solid ${isRunning ? 'var(--green-400)' : 'transparent'}`,
+        ...(isRunning && { borderLeft: '3px solid var(--green-400)' }),
         borderRadius: 8,
         padding: '8px 10px',
         cursor: 'grab'
@@ -156,7 +152,7 @@ function KanbanCard({
           </span>
         )}
         {todo.recurrence && (
-          <span title={`繰り返し: ${todoRecurrenceLabel(todo) ?? todo.recurrence}`} style={{ fontSize: 'var(--font-caption)', color: 'var(--indigo-400)' }}>🔁</span>
+          <span title={`繰り返し: ${todoRecurrenceLabel(todo) ?? todo.recurrence}`} style={{ fontSize: 'var(--font-caption)', color: 'var(--indigo-400)' }}><LineIcon name="repeat" size="0.875rem" /></span>
         )}
         {todo.list_mode === 1 && checklist && (
           <span title={checklistBadgeTitle(checklist)} style={{ fontSize: 'var(--font-caption)', color: 'var(--indigo-300)', border: '1px solid var(--indigo-700)', borderRadius: 99, padding: '0 5px' }}>
@@ -164,7 +160,7 @@ function KanbanCard({
           </span>
         )}
         {isPrivate && (
-          <span title="自分だけのタスク" style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)', border: '1px solid var(--slate-700)', borderRadius: 99, padding: '0 5px' }}>🔒 自分だけ</span>
+          <span title="自分だけのタスク" style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)', border: '1px solid var(--slate-700)', borderRadius: 99, padding: '0 5px' }}><LineIcon name="lock" size="0.875rem" inline /> 自分だけ</span>
         )}
         {isRunning && (
           <span style={{ fontSize: 'var(--font-caption)', background: 'color-mix(in srgb, var(--green-400) 12.5%, transparent)', color: 'var(--green-200)', padding: '1px 5px', borderRadius: 99 }}>計測中</span>
@@ -195,20 +191,20 @@ function KanbanCard({
         {prog > 0 && (
           <span style={{ fontSize: 'var(--font-caption)', color: progressColor(prog) }}>{prog}%</span>
         )}
-        {(todo.assignee_name || coAssignees.length > 0) && (
-          <span style={{ display: 'inline-flex', alignItems: 'center', marginLeft: 'auto' }}>
+        {((!singleAssignee && todo.assignee_name) || coAssignees.length > 0) && (
+          <span style={{ display: 'inline-flex', alignItems: 'center', marginLeft: 'auto', gap: 2 }}>
             {todo.assignee_name && (
-              <span title={`主担当: ${todo.assignee_name}`} style={avatarStyle(todo.assignee_color)}>
-                {todo.assignee_name.slice(0, 1)}
+              <span title={`主担当: ${todo.assignee_name}`} style={{ display: 'flex' }}>
+                <PersonMark name={todo.assignee_name} color={todo.assignee_color} />
               </span>
             )}
             {coAssignees.slice(0, 3).map((ca) => (
-              <span key={ca.user_id} title={`サブ担当: ${ca.display_name}`} style={{ ...avatarStyle(ca.color), marginLeft: todo.assignee_name ? -4 : 0 }}>
-                {ca.display_name.slice(0, 1)}
+              <span key={ca.user_id} title={`サブ担当: ${ca.display_name}`} style={{ display: 'flex' }}>
+                <PersonMark name={ca.display_name} color={ca.color} />
               </span>
             ))}
             {coAssignees.length > 3 && (
-              <span style={{ ...avatarStyle('var(--slate-600)'), marginLeft: -4 }}>+{coAssignees.length - 3}</span>
+              <span title={coAssignees.slice(3).map((ca) => ca.display_name).join('、')} style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>+{coAssignees.length - 3}</span>
             )}
           </span>
         )}
@@ -218,7 +214,7 @@ function KanbanCard({
 }
 
 export function KanbanView({
-  todos, runningTodoId, filters, onSelectTodo, onChangeStatus, onCreateInColumn, checklistSummaries
+  todos, runningTodoId, singleAssignee, filters, onSelectTodo, onChangeStatus, onCreateInColumn, checklistSummaries
 }: Props): React.JSX.Element {
   const [draggedId, setDraggedId] = useState<string | null>(null)
   const [dragOverStatus, setDragOverStatus] = useState<TodoStatus | null>(null)
@@ -372,6 +368,7 @@ export function KanbanView({
                   isRunning={runningTodoId === todo.id}
                   checklist={checklistSummaries?.get(todo.id)}
                   isPrivate={Boolean(todo.is_personal)}
+                  singleAssignee={singleAssignee}
                   columnLabel={col.label}
                   autoFocus={focusAfterMoveId === todo.id}
                   onFocused={clearFocusAfterMove}

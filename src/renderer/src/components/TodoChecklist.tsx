@@ -410,7 +410,7 @@ export function TodoChecklist({ addQueue, stepStore, viewer, todo, items, users,
                 title="Enterで追加・Shift+Enterで改行（複数行は1行ずつ追加します）"
                 placeholder={barOpen && items.length === 0 ? '例: メール確認（下で「毎日」を選ぶ）／ 見積もりを送る' : '＋ 項目を追加'}
                 rows={barOpen && title.includes('\n') ? Math.min(6, title.split('\n').length + 1) : 1}
-                style={{ ...inputStyle, flex: 1, minWidth: 0, resize: 'vertical' }}
+                style={{ ...inputStyle, flex: 1, minWidth: 0 }}
               />
               {barOpen && (
                 <button type="submit" disabled={!title.trim() || disabled} style={buttonStyle(title.trim() && !disabled ? 'var(--blue-600)' : 'var(--slate-800)', title.trim() && !disabled ? 'var(--on-fill-white)' : 'var(--slate-500)')}>

@@ -15,8 +15,8 @@
  * カテゴリ・担当者の色（利用者が選んだ色）はトークンにしない。文字に使うときは lib/theme.ts の dataInk() を通す。
  * トークンを足すときは、両方のテーマに値を書く。
  */
-/* ネイティブの日付選択アイコンも、両方のテーマで読める色にする。 */
-input[type="date"], input[type="time"], input[type="datetime-local"] { color-scheme: var(--native-scheme); }
+/* 日付の選択やチェック欄も、両方のテーマで読める色にする。 */
+input[type="date"], input[type="time"], input[type="datetime-local"], input[type="checkbox"] { color-scheme: var(--native-scheme); }
 /* 打ちかけのまま離れた日付（年だけ入れたなど）。直す場所が分かるように、枠を赤くする */
 input[type="date"]:user-invalid { border-color: var(--red-500) !important; }
 input[type="date"]:user-invalid:focus-visible { outline-color: var(--red-500) !important; }
@@ -525,6 +525,8 @@ button:enabled:not([aria-disabled="true"], [draggable="true"]):active {
 .hakobi-add-bar[data-loose] { position: static; }
 #hakobi-side-panel { --add-bar-background: var(--c-0b1220); }
 /* Tab で移った行が、留まっている欄の後ろに隠れないように */
+.hakobi-add-bar textarea { resize: vertical; }
+.hakobi-add-bar textarea[rows="1"] { resize: none; overflow: hidden; }
 .hakobi-add-area :is(button, input, textarea, select, [tabindex]):not(.hakobi-add-bar *) { scroll-margin-bottom: 4rem; }
 /* 右のパネルで開いているタスクの目印（どのボタンやカードかは lib/taskOpener.ts の openTaskMark が指す） */
 :root {
