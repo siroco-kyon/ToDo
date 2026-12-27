@@ -77,6 +77,9 @@ async function runElectron() {
     await click('再試行')
     await until('document.body.innerText.includes("この期間の作業ログはありません")', 'Retry recovers')
     await js('window.summaryResolvers={};window.api.worklogGetSummary=d=>new Promise(resolve=>window.summaryResolvers[d]=resolve);void 0')
+    await js('document.querySelector("[aria-label=集計期間] button").click()')
+    await until('Boolean(window.summaryResolvers[1])','今日だけの作業時間を取得')
+    await js('window.summaryResolvers[1]([])')
     await click('3日')
     await until('Boolean(window.summaryResolvers[3])','First period request')
     await click('30日')
@@ -141,6 +144,7 @@ async function runElectron() {
     await until('!document.querySelector("[aria-label=並び]")','Report settings close')
     await js('Array.from(document.querySelectorAll("main section h2 button[aria-expanded=false]")).forEach(b=>b.click());void 0')
     await until('Boolean(document.querySelector(".hakobi-report-row button[aria-expanded=false]"))','Attention rows visible')
+    assert.equal(await js('document.body.innerText.includes("確かめたいタスク")'),false)
     await js('document.querySelector(".hakobi-report-row button[aria-expanded]").click();void 0')
     await until('Boolean(document.querySelector("main article article"))','Row opens the full card')
     await js('document.querySelector(".hakobi-report-row button[aria-expanded=true]").click();void 0')
@@ -224,6 +228,7 @@ async function runElectron() {
     await js('window.api.teamGetDashboard=window.originalTeam;void 0')
     await click('再試行')
     await until('document.body.innerText.includes("メンバーの負荷")&&!document.body.innerText.includes("UXチーム取得失敗")','Team retry')
+    await until('Boolean(document.querySelector("table[aria-label=メンバーの負荷] tbody tr td:nth-child(7)"))','各メンバーの数字を同じ列に並べる')
     // 切り替えると画面ごと入れ替わるが、押した名前にフォーカスが残る。タブを押すと、最後に見ていた画面に戻る
     const switched = 'document.activeElement?.closest(".hakobi-view-switch")?document.activeElement.textContent:null'
     assert.equal(await js('Array.from(document.querySelectorAll("[role=tab]")).map(t=>t.textContent.replace(/[0-9]+$/,"")).join("・")'),'ガント・カンバン・今日・進捗・報告')
@@ -484,6 +489,17 @@ async function runElectron() {
     await js(blockOf('UXキー配置')+'.querySelector("details").open=true;void 0')
     await js('Array.from('+blockOf('UXキー配置')+'.querySelectorAll("button")).find(b=>b.textContent==="時刻を未定に戻す").click();void 0')
     await until('!'+blockOf('UXキー配置')+'&&document.activeElement?.getAttribute("aria-label")==="「UXキー配置」を時間割に置く"','Focus moves to the clock of the same item in the list')
+    // 名前からドラッグし、移動の直後のクリックで詳細を開かない。
+    await js(`window.dragTitle = ${blockOf('UX重なり')}.querySelector('[data-plan-block-title]')
+      window.dragTitle.scrollIntoView({block:'center'})
+      const rect = window.dragTitle.getBoundingClientRect()
+      window.startPoint = {clientX:rect.left+10, clientY:rect.top+5}
+      window.dragTitle.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,...window.startPoint}))`)
+    await delay(50)
+    await js('window.dispatchEvent(new PointerEvent("pointermove",{...window.startPoint,clientY:window.startPoint.clientY+54}))')
+    await js('window.dispatchEvent(new PointerEvent("pointerup"));window.dragTitle.dispatchEvent(new MouseEvent("click",{detail:1,bubbles:true}));void 0')
+    await until(blockOf('UX重なり')+'?.textContent.includes("17:30")','時間割の名前から30分移動')
+    assert.equal(await js('!!document.getElementById("hakobi-side-panel")'),false)
     // さらに狭い画面では、一覧の下に時間割が続く
     main.setSize(760, 768)
     await until('(()=>{const list=document.querySelector("section[aria-label=今日の予定]").getBoundingClientRect(),table=document.querySelector("[aria-label=予定の時間割]").getBoundingClientRect();return table.left<list.right&&Math.abs(table.right-list.right)<40})()','Timeline goes below the list')
@@ -496,15 +512,19 @@ async function runElectron() {
     await until('document.querySelectorAll("[data-todo-row]").length>1&&'+taskListOpen,'List rows')
     assert.equal(await js('Array.from(document.querySelectorAll("[data-todo-row]")).filter(r=>r.tabIndex===0).length'),1,'Single tab stop in the list')
     assert.equal(await js('Array.from(document.querySelectorAll("[data-todo-row] button")).filter(b=>b.tabIndex===0&&!b.closest("[data-todo-row]").matches("[tabindex=\\"0\\"]")).length'),0,'Other rows buttons are not tab stops')
-    // 高さの低い窓では未配置タスクの一覧を畳み、押すと開いて覚える
+    // 背の高い画面でも初回は畳み、上の「日付なし」ボタンから開いて覚える
+    main.setSize(1440, 1000)
     await js('(async()=>window.api.todoCreate({title:"UX日付なし",assignee_id:(await window.api.authGetCurrentUser()).id}))()')
     await js('localStorage.removeItem("hakobi-gantt-unscheduled-open");void 0')
     await main.loadURL(fixture.origin+'/?view=gantt')
     await until('Boolean(document.querySelector("button[aria-controls=gantt-unscheduled-list]"))','Unscheduled toggle')
-    assert.equal(await js('document.querySelector("button[aria-controls=gantt-unscheduled-list]").getAttribute("aria-expanded")'),'false','Collapsed on a short window')
-    await js('document.querySelector("button[aria-controls=gantt-unscheduled-list]").click();void 0')
+    assert.equal(await js('document.querySelector("button[aria-controls=gantt-unscheduled-list]").getAttribute("aria-expanded")'),'false','Collapsed by default')
+    await js('Array.from(document.querySelectorAll("button")).find(b=>b.textContent.trim().startsWith("日付なし ")).click()')
     await until('Boolean(document.getElementById("gantt-unscheduled-list"))','Unscheduled opens')
     assert.equal(await js('localStorage.getItem("hakobi-gantt-unscheduled-open")'),'1')
+    main.setSize(1024, 768)
+    await main.loadURL(fixture.origin+'/?view=gantt')
+    await until('Boolean(document.getElementById("gantt-unscheduled-list"))','低い窓でも開閉を保持')
     // 空のタスク名は欄の下に出し、欄へフォーカスを戻す
     await main.loadURL(fixture.origin+'/?view=detail&task='+task.id)
     await until('Array.from(document.querySelectorAll("h2")).some(e=>e.textContent==="UX保存済み")', 'Detail ready again')

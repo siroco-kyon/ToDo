@@ -13,6 +13,8 @@ export interface ReportReturn {
   index: number
   /** その行があった高さ（報告タブの上端から）。行がなかったときは null */
   offset: number | null
+  /** パネルの開閉で報告タブ自体の上端が動く場合に備え、見えていた行は画面でも位置を覚える */
+  viewportTop?: number
 }
 
 /** 報告タブの中の、このタスクの行（上から）。定例モードは報告の上に重ねて出るので、その中のタスク名は使わない */
@@ -26,11 +28,13 @@ export function markReportReturn(todoId: string, userId: string | null, pressed:
   const scroller = document.querySelector<HTMLElement>('[data-report-scroll]')
   const rows = reportRows(scroller, todoId)
   const row = rows.find((element) => element.contains(pressed)) ?? nearestToCenter(rows)
+  const rect = row?.getBoundingClientRect()
   const mark: ReportReturn = {
+    viewportTop: rect && rect.top >= 0 && rect.bottom <= window.innerHeight ? rect.top : undefined,
     userId,
     todoId,
     index: row ? rows.indexOf(row) : 0,
-    offset: scroller && row ? row.getBoundingClientRect().top - scroller.getBoundingClientRect().top : null
+    offset: scroller && rect ? rect.top - scroller.getBoundingClientRect().top : null
   }
   try { window.sessionStorage.setItem(RETURN_KEY, JSON.stringify(mark)) } catch { /* 位置は戻せなくてもよい */ }
 }

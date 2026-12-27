@@ -17,23 +17,28 @@ interface ItemsProps {
   onOpenList: (todoId: string) => void
   /** 項目の担当者名を出す（全員のリストを見ているとき） */
   showAssignee?: boolean
+  /** 予定画面では周期の見出しを省き、同じリストを1つにまとめる */
+  byList?: boolean
 }
 
-export function TodayTodoItems({ renderSteps, groups, pendingIds, onToggle, onOpenList, showAssignee = false }: ItemsProps): React.JSX.Element {
+export function TodayTodoItems({ renderSteps, groups, pendingIds, onToggle, onOpenList, byList = false, showAssignee = false }: ItemsProps): React.JSX.Element {
   const todayKey = toDateKey(new Date())
   if (groups.length === 0) {
     return <div style={{ fontSize: 'var(--font-control)', color: 'var(--text-subtle)', lineHeight: 1.5 }}>今日やる項目はありません。</div>
   }
+  const sections = byList
+    ? [{ section: null, entries: groups.flatMap(({ todo, items }) => items.map((item) => ({ todo, item }))) }]
+    : buildTodaySections(groups)
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-      {buildTodaySections(groups).map(({ section, entries }) => {
+      {sections.map(({ section, entries }) => {
         const done = entries.filter(({ item }) => item.done).length
         return (
-          <div key={section} style={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
-            <div title={TODAY_SECTION_LABEL[section].title} style={{ display: 'flex', alignItems: 'baseline', gap: 6, paddingBottom: 2 }}>
+          <div key={section ?? 'lists'} style={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
+            {section && <div title={TODAY_SECTION_LABEL[section].title} style={{ display: 'flex', alignItems: 'baseline', gap: 6, paddingBottom: 2 }}>
               <span style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)', fontWeight: 700 }}>{TODAY_SECTION_LABEL[section].label}</span>
               <span style={{ fontSize: 'var(--font-caption)', color: done === entries.length ? 'var(--green-400)' : 'var(--text-subtle)' }}>{done}/{entries.length}</span>
-            </div>
+            </div>}
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
               {groupEntriesByList(entries).map(({ todo, items }) => (
                 <div key={todo.id} style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>

@@ -927,13 +927,14 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
                     {hasNewReply && <span style={newBadgeStyle}>新しい返信</span>}
                     {note.todo_id === null
                       ? <span style={tweetMarkStyle}><LineIcon name="comment" size="0.875rem" />つぶやき</span>
-                      : <button data-open-task={note.todo_id} onClick={() => onSelectTodo(note.todo_id!)} style={{ ...taskLinkStyle, color: dataInk(note.category_color ?? 'var(--blue-300)') }}>{note.todo_title}</button>}
+                      : <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0, maxWidth: '100%' }}>
+                          <button data-open-task={note.todo_id} onClick={() => onSelectTodo(note.todo_id!)} title={note.todo_title ?? undefined}
+                            style={{ ...taskLinkStyle, color: dataInk(note.category_color ?? 'var(--blue-300)') }}>{note.todo_title}</button>
+                          {note.category_name && (
+                            <span title={note.category_name} style={{ ...categoryPillStyle, color: dataInk(note.category_color ?? 'var(--indigo-300)') }}>{note.category_name}</span>
+                          )}
+                        </span>}
                   </div>
-                  {note.category_name && (
-                    <div style={{ marginTop: 5 }}>
-                      <span style={{ ...categoryPillStyle, color: dataInk(note.category_color ?? 'var(--indigo-300)') }}>{note.category_name}</span>
-                    </div>
-                  )}
 
                   {editingNote && canModifyNote(note) ? (
                     <ProgressEditor
@@ -1067,8 +1068,8 @@ const newPostStyle: React.CSSProperties = {
 
 const postStyle: React.CSSProperties = {
   display: 'flex',
-  gap: 12,
-  padding: '14px 16px',
+  gap: 8,
+  padding: '10px 12px',
   borderBottom: '1px solid var(--slate-800)',
   background: 'var(--c-0b1220)'
 }
@@ -1121,11 +1122,11 @@ const ghostButtonStyle: React.CSSProperties = {
 }
 
 const postBodyStyle: React.CSSProperties = {
-  marginTop: 10,
+  marginTop: 5,
   whiteSpace: 'pre-wrap',
   lineHeight: 1.65,
   color: 'var(--slate-200)',
-  fontSize: 'var(--font-title)',
+  fontSize: 'var(--font-control)',
   wordBreak: 'break-word'
 }
 
@@ -1174,6 +1175,7 @@ const actionMetaStyle: React.CSSProperties = {
 }
 
 const taskLinkStyle: React.CSSProperties = {
+  minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
   background: 'transparent',
   border: 'none',
   padding: 0,
@@ -1192,8 +1194,8 @@ const tweetMarkStyle: React.CSSProperties = {
 }
 
 const categoryPillStyle: React.CSSProperties = {
-  display: 'inline-flex',
-  padding: '2px 8px',
+  flexShrink: 0, maxWidth: '40%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+  padding: '1px 6px',
   borderRadius: 999,
   background: 'var(--slate-900)',
   border: '1px solid var(--slate-700)',

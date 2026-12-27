@@ -186,7 +186,7 @@ export function PlanAgenda(props: Props): React.JSX.Element {
         <Section title="今日のToDo" count={`${checks.filter(Boolean).length}/${checks.length}`}>
           <div style={{ padding: '6px 4px 0' }}>
             {todayGroups.length > 0 && (
-              <TodayTodoItems groups={todayGroups} pendingIds={props.pendingItemIds} onToggle={props.onToggleItem} onOpenList={onSelectTodo}
+              <TodayTodoItems byList groups={todayGroups} pendingIds={props.pendingItemIds} onToggle={props.onToggleItem} onOpenList={onSelectTodo}
                 renderSteps={(todo, item) => steps.byTodo.get(todo.id)?.some((step) => step.subtask_id === item.id)
                   ? <StepButton store={steps} todo={todo} childrenList={props.subTasks} sub={item.id} viewer={currentUserId} compact /> : null} />
             )}

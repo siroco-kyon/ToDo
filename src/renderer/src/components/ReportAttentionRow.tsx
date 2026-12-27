@@ -30,7 +30,7 @@ export function ReportAttentionRow({ todoId, view, open, narrow, onToggle, onSel
   const reasons = view.reasons.length > 0 && <span style={reasonStyle}>{view.reasons.join('・')}</span>
   const latest = view.latest
     ? <><span style={ellipsisStyle} title={view.latest.text}>{view.latest.text}</span><span style={{ ...metaStyle, flexShrink: 0 }}>{view.latest.meta}</span></>
-    : <span style={metaStyle}>この期間の進捗ログなし</span>
+    : <span style={metaStyle}><span aria-hidden="true">—</span><span className="hakobi-visually-hidden">この期間の進捗ログなし</span></span>
   return (
     <article aria-label={view.title} style={{ borderBottom: '1px solid var(--gray-800)' }}>
       <div

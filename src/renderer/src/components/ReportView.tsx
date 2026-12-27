@@ -68,7 +68,7 @@ import { mainButtonStyle } from '../lib/buttonStyles'
 import { latestOwnNote } from '../lib/batchReport'
 import { clearReportReturn, findReportRow, readReportReturn, type ReportReturn } from '../lib/reportReturn'
 import { keepInPlace } from '../lib/taskOpener'
-import { attentionSectionOf, attentionSummary, groupByAttention, type AttentionSection } from '../lib/reportAttention'
+import { attentionSectionOf, groupByAttention, type AttentionSection } from '../lib/reportAttention'
 import { ReportAttentionRow, type AttentionRowView } from './ReportAttentionRow'
 import { BatchReport, canReopenBatch, type BatchReportRow } from './BatchReport'
 import { AssigneeFilterPicker, moveBetweenRows } from './AssigneeFilterPicker'
@@ -413,6 +413,7 @@ function sectionOfRow(row: ReportRow): AttentionSection {
     hasDate: Boolean(row.todo.start_date || row.todo.due_date),
     hasOpenDiscussion: row.discussions.length > 0,
     isOverdue: isOverdue(row.todo),
+    isDueToday: Boolean(row.todo.due_date && diffDaysFromToday(row.todo.due_date) === 0),
     isBehind: row.behind != null,
     needsReport: needsReport(row.freshness),
     isNotStarted: row.freshness === 'notStarted'
@@ -1085,9 +1086,14 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
     restoredRef.current = true
     scroller.scrollTop = returningView.scrollTop
     lastScrollTopRef.current = scroller.scrollTop
-    const { offset } = returningView.returning
+    const { offset, viewportTop } = returningView.returning
     const row = findReportRow(scroller, returningView.returning)
-    if (row && offset != null) keepInPlace(row, scroller.getBoundingClientRect().top + offset)
+    if (row && offset != null) {
+      const bounds = scroller.getBoundingClientRect()
+      const top = viewportTop == null ? bounds.top + offset
+        : Math.max(bounds.top, Math.min(viewportTop, bounds.bottom - row.offsetHeight))
+      keepInPlace(row, top)
+    }
   }, [loaded, returningView])
 
   useEffect(() => {
@@ -1285,7 +1291,6 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
       ? { ...section, rows: [...section.rows].sort((a, b) => (a.todo.on_hold_since ?? '9999').localeCompare(b.todo.on_hold_since ?? '9999')) }
       : section)
   }, [effectiveOrder, effectiveQuickFilter, openRows, rows])
-  const attention = useMemo(() => attentionSummary(baseRows.map(sectionOfRow)), [baseRows])
   const toggleRow = (row: ReportRow): void => {
     setOpenRows((previous) => {
       const next = new Map(previous)
@@ -1911,12 +1916,6 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
                 </button>
               )
             })}
-            {loaded && effectiveOrder === 'attention' && (
-              // 1件を、いちばん重い理由で1回だけ数える（左のボタンは、当てはまる数なので合計が違う）
-              <span role="status" title="1件を、いちばん重い理由で1回だけ数えています。左の件数のボタンは当てはまる数なので、数が違うことがあります" style={{ fontSize: 'var(--font-note)', color: 'var(--slate-300)', marginLeft: 4 }}>
-                {attention.count > 0 ? <>確かめたいタスク <strong>{attention.count}件</strong>（{attention.text}）</> : '確かめたいタスクはありません'}
-              </span>
-            )}
             {effectiveOrder !== 'attention' && !narrow && (
               <span style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', marginLeft: 4 }}>
                 {loaded ? `期間内に報告あり ${reportedCount}件 ・ 進捗ログ ${noteCount}件` : loadError ? 'この期間の件数は未取得です' : 'この期間の報告を取得しています'}
