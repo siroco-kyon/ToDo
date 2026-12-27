@@ -59,6 +59,7 @@ import type {
 } from '../types'
 import { dataInk } from '../lib/theme'
 import { confirmAction } from '../lib/confirm'
+import { useTodayKey } from '../hooks/useTodayKey'
 import { useSessionDraft } from '../hooks/useSessionDraft'
 import { DiscardDraft, DraftConflict } from './ProgressEditor'
 import { useEditorFocus } from '../hooks/useEditorFocus'
@@ -69,7 +70,7 @@ import { clearReportReturn, findReportRow, readReportReturn, type ReportReturn }
 import { keepInPlace } from '../lib/taskOpener'
 import { attentionSectionOf, attentionSummary, groupByAttention, type AttentionSection } from '../lib/reportAttention'
 import { ReportAttentionRow, type AttentionRowView } from './ReportAttentionRow'
-import { BatchReport, type BatchReportRow } from './BatchReport'
+import { BatchReport, canReopenBatch, type BatchReportRow } from './BatchReport'
 import { AssigneeFilterPicker, moveBetweenRows } from './AssigneeFilterPicker'
 import { HeaderPopover } from './HeaderPopover'
 import { LineIcon } from './LineIcon'
@@ -302,9 +303,8 @@ function loadAssigneeFilter(): AssigneeFilter {
   return readStorage(STORAGE_KEYS.onlyMine) === '1' ? 'mineWithSubTasks' : 'all'
 }
 
-function presetRange(preset: Exclude<PeriodPreset, 'custom'>): DateRange {
-  const today = new Date()
-  today.setHours(0, 0, 0, 0)
+function presetRange(preset: Exclude<PeriodPreset, 'custom'>, todayKey: string): DateRange {
+  const today = new Date(todayKey + 'T00:00:00')
   if (preset === 'thisWeek' || preset === 'lastWeek') {
     // 週は月曜始まり（ガントの週表示と同じ）
     const monday = new Date(today)
@@ -954,7 +954,9 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
   const [returningView] = useState(() => openBatchRequest != null ? null : loadReturningView(settingsUserId))
   useEffect(() => clearReportReturn(), [])
   const [preset, setPreset] = useState<PeriodPreset>(() => returningView?.preset ?? loadPreset())
-  const [range, setRange] = useState<DateRange>(() => returningView?.preset === 'custom' ? returningView.range : presetRange(returningView?.preset ?? loadPreset()))
+  const todayKey = useTodayKey()
+  const [customRange, setRange] = useState<DateRange>(() => returningView?.range ?? { from: todayKey, to: todayKey })
+  const range = useMemo(() => preset === 'custom' ? customRange : presetRange(preset, todayKey), [preset, customRange, todayKey])
   // 並びを選んだことがない人は「気になる順」で始める。選んだ人は、その並びのまま
   const [order, setOrder] = useState<ReportOrder>(() => {
     const stored = readStorage(STORAGE_KEYS.groupMode)
@@ -1022,9 +1024,10 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
   const [changes, setChanges] = useState<TodoChangeEntry[]>([])
   const [discussions, setDiscussions] = useState<ProgressNote[]>([])
   const [checkSummaries, setCheckSummaries] = useState<SubTaskCheckSummary[]>([])
-  const [hasLoaded, setLoaded] = useState(false)
+  const [loadedPreset, setLoadedPreset] = useState<PeriodPreset | null>(null)
   const [loadedRangeKey, setLoadedRangeKey] = useState('')
-  const loaded = hasLoaded && loadedRangeKey === `${range.from}|${range.to}`
+  const loaded = loadedRangeKey === `${range.from}|${range.to}`
+  const keepRows = loaded || (preset !== 'custom' && loadedPreset === preset)
   const [loading, setLoading] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
   const requestIdRef = useRef(0)
@@ -1060,14 +1063,14 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
       setCheckSummaries(nextCheckSummaries)
       setLoadError(null)
       setLoadedRangeKey(`${range.from}|${range.to}`)
-      setLoaded(true)
+      setLoadedPreset(preset)
     } catch (error) {
       if (requestId !== requestIdRef.current) return
       setLoadError(error instanceof Error ? error.message : '報告データを読み込めませんでした')
     } finally {
       if (requestId === requestIdRef.current) setLoading(false)
     }
-  }, [range.from, range.to])
+  }, [range.from, range.to, preset])
 
   useEffect(() => {
     void load()
@@ -1102,7 +1105,6 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
 
   const applyPreset = (value: Exclude<PeriodPreset, 'custom'>): void => {
     setPreset(value)
-    setRange(presetRange(value))
     writeStorage(STORAGE_KEYS.preset, value)
   }
 
@@ -1110,7 +1112,6 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
   useEffect(() => {
     if (openBatchRequest == null) return
     setPreset('7')
-    setRange(presetRange('7'))
     setBatchOpen(true)
   }, [openBatchRequest])
 
@@ -1209,7 +1210,6 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
       .catch(() => { /* 祝日が読めなくても土日だけ除いて数える */ })
     return () => { cancelled = true }
   }, [scheduleSettings.workingDaysOnly])
-  const todayKey = toDateKey(new Date())
   const behindOf = useCallback((todo: Todo): ReportRow['behind'] => {
     // 期限を過ぎたものは「期限超過」で出すので、ここでは期限前のものだけ
     if (!isScheduleTracked(todo) || !todo.start_date || !todo.due_date) return null
@@ -1345,7 +1345,7 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
   const myTaskCount = multiUser && currentUserId ? baseRows.filter((row) => isMyTask(row.todo, [], currentUserId)).length : 0
   // まとめて報告は、報告の担当・検索・カテゴリの選び方に関係なく、自分の担当（主・副）すべてを出す（「隠す」にしたものは除く）。
   // 今日を含まない期間では、今から書いてもその期間の報告にならないので出さない
-  const canBatch = multiUser && currentUserId != null && isInRange(todayKey, range)
+  const canBatch = multiUser && currentUserId != null && (batchOpen || isInRange(todayKey, range))
   const showingBatch = Boolean(batchOpen && currentUserId && canBatch)
   useEffect(() => {
     const element = scrollContainerRef.current
@@ -1437,12 +1437,11 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
     })
   }, [])
 
-  const createNote = useCallback(async (todo: Todo, body: string, needsDiscussion: boolean): Promise<boolean> => {
+  const createNote = useCallback(async (todo: Todo, body: string, needsDiscussion: boolean, requestId?: string): Promise<boolean> => {
     const trimmed = body.trim()
     if (!trimmed) return false
     try {
-      const created = await window.api.progressNoteCreate(todo.id, trimmed)
-      if (needsDiscussion) await window.api.progressNoteSetNeedsDiscussion(created.id, true)
+      await window.api.progressNoteCreate(todo.id, trimmed, { needsDiscussion, requestId })
       setReportedNowIds((previous) => new Set(previous).add(todo.id))
       await load()
       onShowToast('進捗ログを投稿しました')
@@ -1763,7 +1762,7 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
     return (
       <div ref={scrollContainerRef} data-report-scroll="" style={{ height: '100%', overflowY: 'auto', background: 'var(--slate-900)' }}>
         <div style={{ padding: '18px 20px 0' }}>
-          {!loaded && !loadError && <div style={emptyStyle}>読み込み中…</div>}
+          {!keepRows && !loadError && <div style={emptyStyle}>読み込み中…</div>}
           {!loaded && loadError && (
             <div role="alert" style={{ padding: '10px 14px', border: '1px solid var(--red-700)', borderRadius: 10, background: 'var(--red-950)', color: 'var(--red-200)', fontSize: 'var(--font-note)' }}>
               <p>報告データを読み込めませんでした。{loadError}</p>
@@ -1771,7 +1770,7 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
               <button onClick={closeBatch} style={{ ...secondaryButtonStyle, marginTop: 8, marginLeft: 8 }}>報告に戻る</button>
             </div>
           )}
-          {loaded && (
+          {keepRows && (
             <BatchReport
               rows={batchRows}
               startAt={batchStartRef.current}
@@ -1938,6 +1937,9 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
           {loaded && multiUser && currentUserId && reminderCount === 0 && myTaskCount > 0 && effectiveQuickFilter !== 'myNeedsReport' && (
             <div role="status" style={myDoneStyle}>
               <span>✓ この期間の自分の報告は済んでいます（担当 {myTaskCount}件）</span>
+              {canBatch && canReopenBatch(batchRows, currentUserId) && (
+                <button data-batch-open="" onClick={() => setBatchOpen(true)} style={secondaryButtonStyle}>まとめて報告</button>
+              )}
               {effectiveOrder === 'assignee' && groups.some((group) => group.key === currentUserId) && (
                 <button onClick={() => jumpToGroup(currentUserId)} style={{ ...secondaryButtonStyle, marginLeft: 'auto' }}>自分の欄へ</button>
               )}
@@ -2000,7 +2002,7 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
           </div>
         )}
 
-        {meeting && loaded && (
+        {meeting && keepRows && (
           <ReportMeeting
             users={users}
             categories={categories}
@@ -2034,7 +2036,7 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
           />
         )}
 
-        {loaded && attentionSections.map((section) => {
+        {keepRows && attentionSections.map((section) => {
           const title = section.key === 'filtered' ? quickFilterChips.find((chip) => chip.value === effectiveQuickFilter)?.label ?? '自分の未報告' : section.title
           const sectionOpen = section.key === 'filtered' || section.folded === toggledSections.has(section.key)
           return (
@@ -2054,7 +2056,7 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
           )
         })}
 
-        {loaded && effectiveOrder !== 'attention' && groups.map((group) => {
+        {keepRows && effectiveOrder !== 'attention' && groups.map((group) => {
           const groupNeeds = group.rows.filter((row) => needsReport(row.freshness)).length
           const groupReported = group.rows.filter((row) => row.reportedInPeriod).length
           const groupDiscussions = group.rows
@@ -2138,7 +2140,7 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
 interface ReportCardActions {
   userId: string | null
   canModifyNote: (note: ProgressNote) => boolean
-  onCreateNote: (todo: Todo, body: string, needsDiscussion: boolean) => Promise<boolean>
+  onCreateNote: (todo: Todo, body: string, needsDiscussion: boolean, requestId?: string) => Promise<boolean>
   onUpdateNote: (noteId: string, body: string) => Promise<boolean>
   onDeleteNote: (noteId: string) => void
   onToggleNoteReaction: (noteId: string, emoji: string) => void
@@ -2607,7 +2609,7 @@ function ReportTaskCard({
     postingRef.current = true
     setPosting(true)
     try {
-      if (await actions.onCreateNote(todo, cleanProgressNote(draft), draftNeedsDiscussion)) {
+      if (await actions.onCreateNote(todo, cleanProgressNote(draft), draftNeedsDiscussion, reportDraft.requestId)) {
         reportDraft.clear()
       }
     } finally {

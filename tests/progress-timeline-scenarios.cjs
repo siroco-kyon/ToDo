@@ -54,4 +54,16 @@ module.exports = function checkTimeline(api, userId = null) {
   assert.deepEqual(ids(timeline()), ['new', 'tie-a', 'tie-b', 'old'])
   assert.throws(() => timeline('invalid', '2026-10-06'))
   assert.throws(() => timeline('2026-10-07', '2026-10-06'))
+
+  const post = (body, options) => userId ? api.createProgressNote('task', userId, body, options) : api.createProgressNote('task', body, options)
+  const options = { needsDiscussion: true, requestId: '1'.repeat(32) }
+  const saved = post('相談します', options)
+  assert.equal(saved.needs_discussion, 1)
+  assert.equal(post('相談します', options).id, saved.id, '応答がなかったときは同じ投稿が返る')
+  assert.throws(() => post('別の内容', options))
+  assert.throws(() => post('送信番号が不正', { requestId: 'invalid' }))
+  const ordinary = post('これまでの呼び方')
+  assert.equal(ordinary.needs_discussion, 0)
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM ProgressNotes WHERE body = ?').get('相談します').n, 1)
+  db.prepare('DELETE FROM ProgressNotes WHERE id IN (?, ?)').run(saved.id, ordinary.id)
 }

@@ -250,8 +250,8 @@ const api = {
   /** ToDoリストの繰り返しの項目の、期間中の実施状況（報告タブ用） */
   subtaskCheckSummaryGetByRange: (from: string, to: string): Promise<SubTaskCheckSummary[]> =>
     ipcRenderer.invoke('subtaskCheck:getSummary', from, to),
-  progressNoteCreate: (todoId: string, body: string): Promise<ProgressNote> =>
-    ipcRenderer.invoke('progressNote:create', todoId, body),
+  progressNoteCreate: (todoId: string, body: string, options?: import('../../server/src/shared/progress-create').ProgressPostOptions): Promise<ProgressNote> =>
+    ipcRenderer.invoke('progressNote:create', todoId, body, options),
   progressNoteUpdate: (id: string, body: string): Promise<ProgressNote> =>
     ipcRenderer.invoke('progressNote:update', id, body),
   progressNoteDelete: (id: string): Promise<void> => ipcRenderer.invoke('progressNote:delete', id),

@@ -81,6 +81,14 @@ test('timeline includes recent replies, nested replies and deletion in activity 
       assert.equal(notes[0].comments[0].author_name, '返信者')
       const anonymous = await fetch(`${base}/api/progress-notes/activity-timeline?from=${key}&to=${key}`)
       assert.equal(anonymous.status, 401)
+      const post = (cookie: string) => fetch(`${base}/api/todos/task/progress-notes`, {
+        method: 'POST', headers: { Cookie: cookie, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ body: '明日の相談', needsDiscussion: true, requestId: '2'.repeat(32) })
+      })
+      const saved = await (await post(authorCookie)).json()
+      assert.equal(saved.needs_discussion, 1)
+      assert.equal((await (await post(authorCookie)).json()).id, saved.id)
+      assert.equal((await post(replierCookie)).ok, false, '他人の投稿を再送結果として返さない')
     } finally {
       const closed = once(socket, 'close')
       socket.close()

@@ -6,7 +6,7 @@ import { dueLabel, parseDateOnly, shiftDateKey } from '../lib/dueDate'
 import { dueHoldReviews, holdReviewDate, setHoldReviewDate } from '../lib/holdReview'
 import { isDialogOpen } from '../lib/openDialog'
 import { buildPlanAgenda, isFinished, isPlannable } from '../lib/planAgenda'
-import { rememberOrder, restoreOrder, sortByTime } from '../lib/planOrder'
+import { type planUndoHistory, rememberOrder, restoreOrder, sortByTime } from '../lib/planOrder'
 import { DEFAULT_WORK_HOURS, WORK_HOURS_SETTING, formatMinutes, parseWorkHours, planLoad, workMinutesLeft } from '../lib/workHours'
 import { Discussions } from './GanttFocus'
 import { useHoldReviewRevision } from './HoldReview'
@@ -35,6 +35,7 @@ interface Props extends AgendaSource {
   scopeLens: string
   /** 直前に予定のあった日と、その日の予定 */
   onLoadPrevious: (date: string) => Promise<{ dateKey: string; items: DailyPlanItem[] } | null>
+  undoHistory: ReturnType<typeof planUndoHistory>
   onCarryOver: (items: DailyPlanItem[]) => Promise<void>
 }
 
@@ -51,6 +52,7 @@ interface InteractionState {
   durationMinutes: number
   lane: number
   originClientY: number
+  originScrollTop: number
   previewStart: number
   previewDuration: number
   previewLane: number
@@ -313,6 +315,7 @@ export function PlanView({
   onDateChange,
   scopeLens,
   onLoadPrevious,
+  undoHistory,
   onCarryOver,
   ...source
 }: Props): React.JSX.Element {
@@ -578,24 +581,22 @@ export function PlanView({
         }
       }
 
-      setInteraction((prev) => {
-        if (!prev) return prev
-
-        const deltaMinutes = snapMinutes((event.clientY - prev.originClientY) / PIXELS_PER_MINUTE)
-        const timelineRect = timelineRef.current?.getBoundingClientRect()
-        const previewLane = timelineRect
-          ? clampLane(((event.clientX - timelineRect.left) / Math.max(timelineRect.width, 1)) * LANE_COUNT)
-          : prev.previewLane
-
-        if (prev.mode === 'move') {
-          const previewStart = clamp(prev.startMinutes + deltaMinutes, 0, TIMELINE_TOTAL_MINUTES - prev.durationMinutes)
-          return { ...prev, previewStart, previewDuration: prev.durationMinutes, previewLane }
-        }
-
+      const prev = interactionRef.current
+      if (!prev) return
+      const deltaScroll = (scrollContainer?.scrollTop ?? 0) - prev.originScrollTop
+      const deltaMinutes = snapMinutes((event.clientY - prev.originClientY + deltaScroll) / PIXELS_PER_MINUTE)
+      const timelineRect = timelineRef.current?.getBoundingClientRect()
+      const next = { ...prev }
+      if (prev.mode === 'move') {
+        next.previewStart = clamp(prev.startMinutes + deltaMinutes, 0, TIMELINE_TOTAL_MINUTES - prev.durationMinutes)
+        if (timelineRect) next.previewLane = clampLane(((event.clientX - timelineRect.left) / Math.max(timelineRect.width, 1)) * LANE_COUNT)
+      } else {
         const maxDuration = Math.min(MAX_DURATION, TIMELINE_TOTAL_MINUTES - prev.startMinutes)
-        const previewDuration = clamp(prev.durationMinutes + deltaMinutes, MIN_DURATION, maxDuration)
-        return { ...prev, previewDuration: snapMinutes(previewDuration), previewLane: prev.previewLane }
-      })
+        next.previewDuration = snapMinutes(clamp(prev.durationMinutes + deltaMinutes, MIN_DURATION, maxDuration))
+      }
+      // 描画を待たずに指を離しても最後の位置を保存する
+      interactionRef.current = next
+      setInteraction(next)
     }
 
     const handlePointerUp = (): void => {
@@ -656,12 +657,7 @@ export function PlanView({
   // 知らせの「元に戻す」は、別の日へ移ってからでも、いくつか続けてでも押せる。どの順で押しても元の並びになるように、
   // 時刻なしの予定の並びを日付ごとに覚えておき、1つずつ順に戻す。外して戻した予定は id が変わるので、今の id を引けるようにする
   const knownOrders = useRef(new Map<string, string[]>()).current
-  const renewedIds = useRef(new Map<string, string>()).current
-  const undoing = useRef(Promise.resolve())
-  const currentId = (id: string): string => {
-    const renewed = renewedIds.get(id)
-    return renewed ? currentId(renewed) : id
-  }
+  const currentId = undoHistory.current
   /** 予定を外す・動かす前に、今の並びを覚える */
   const rememberDay = (): void => { knownOrders.set(date, rememberOrder(knownOrders.get(date) ?? [], planItems)) }
   /** 予定1件を、覚えている並びの位置に戻す */
@@ -672,7 +668,7 @@ export function PlanView({
   const undoAction = (run: () => Promise<void>): { label: string; run: () => void } => ({
     label: '元に戻す',
     run: () => {
-      undoing.current = undoing.current.then(run).catch((error) => onShowToast(error instanceof Error ? error.message : '元に戻せませんでした', 'error'))
+      undoHistory.enqueue(run, (error) => onShowToast(error instanceof Error ? error.message : '元に戻せませんでした', 'error'))
     }
   })
   /** 入れた予定を外す「元に戻す」。もう外してあれば何もしない */
@@ -716,6 +712,7 @@ export function PlanView({
       durationMinutes: item.durationMinutes,
       lane: clampLane(item.lane ?? 0),
       originClientY: clientY,
+      originScrollTop: scrollContainerRef.current?.scrollTop ?? 0,
       previewStart: item.startMinutes,
       previewDuration: item.durationMinutes,
       previewLane: clampLane(item.lane ?? 0)
@@ -849,7 +846,7 @@ export function PlanView({
         estimated_minutes: item.estimated_minutes,
         lane: item.lane
       })
-      renewedIds.set(item.id, created.id)
+      undoHistory.replace(item.id, created.id)
       knownOrders.set(date, (knownOrders.get(date) ?? []).map((id) => id === item.id ? created.id : id))
       await putBack(created.id)
       onShowToast(`「${item.title}」を予定に戻しました`)

@@ -39,7 +39,7 @@ interface Props {
   onToggleMembersPersonal: () => void
   showCategoryPane: boolean
   showTaskPane: boolean
-  /** 「進捗」タブに出す新着の件数（前回見たあとにほかの人が書いた投稿・返信） */
+  /** 「進捗」タブに出す新着の件数（まだ見ていないほかの人の投稿・返信） */
   progressUnseenCount?: number
   /** ToDoリストのあるタブに出す、今日やる項目のうちまだの数 */
   todoRemainingCount?: number

@@ -36,3 +36,20 @@ export function restoreOrder(items: OrderedItem[], known: string[], id: string):
   const ids = (timed: boolean): string[] => others.filter((item) => Boolean(item.scheduled_start) === timed).map((item) => item.id)
   return [...ids(true), ...insertBack(ids(false), known, id)]
 }
+
+/** 外した予定を何度作り直しても、同じ予定の最新のIDだけをたどる。 */
+export function planUndoHistory() {
+  const renewed = new Map<string, string>()
+  let pending = Promise.resolve()
+  return {
+    replace: (before: string, after: string) => { if (before !== after) renewed.set(before, after) },
+    current: (id: string): string => {
+      while (renewed.has(id)) id = renewed.get(id)!
+      return id
+    },
+    // 戻した予定の採番を待ってから繰り越しを取り消す
+    enqueue: (run: () => Promise<void>, failed: (error: unknown) => void): void => {
+      pending = pending.then(run).catch(failed)
+    }
+  }
+}

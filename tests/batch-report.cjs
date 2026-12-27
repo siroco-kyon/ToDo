@@ -50,18 +50,18 @@ function fakeServer(plan = {}) {
     notes, flags, calls, plan,
     api: {
       userId: 'me',
-      create: async (todoId, body) => {
+      create: async (todoId, body, needsDiscussion) => {
         calls.push(`create:${todoId}`)
         const step = plan[todoId]?.shift()
         if (step === 'refuse') throw httpError(400)
         if (step === 'offline') throw new Error('サーバーに接続できませんでした')
         const created = { id: `n${notes.length + 1}`, todo_id: todoId, user_id: 'me', body }
         notes.push(created)
+        if (needsDiscussion) flags.push(created.id)
         if (step === 'lost') throw new Error('応答を確認できませんでした')
         if (step === 'lost500') throw httpError(502)
         return created
       },
-      setNeedsDiscussion: async (id) => { if (plan.flag?.shift()) throw httpError(500); flags.push(id) },
       listNotes: async (todoId) => { calls.push(`list:${todoId}`); return notes.filter((item) => item.todo_id === todoId) }
     }
   }
@@ -118,13 +118,14 @@ const item = (todoId, extra = {}) => ({ todoId, body: `${todoId}の報告`, need
   assert.equal(run.states.a.status, 'sent')
   assert.equal(server.notes.length, 1)
 
-  // 要相談だけ失敗したら、印だけをやり直す
-  server = fakeServer({ flag: [true] })
+  // 要相談の行も、投稿と印で1回の保存。失敗したら両方とも未保存
+  server = fakeServer({ a: ['refuse'] })
   run = await send(server, [item('a', { needsDiscussion: true })])
-  assert.equal(run.states.a.status, 'flagFailed')
+  assert.equal(run.states.a.status, 'failed')
+  assert.equal(server.notes.length, 0)
+  assert.equal(server.flags.length, 0)
   run = await send(server, [item('a', { needsDiscussion: true, state: run.states.a })])
   assert.equal(run.states.a.status, 'sent')
-  assert.equal(server.notes.length, 1)
-  assert.equal(server.flags.length, 1)
+  assert.deepEqual(server.flags, [server.notes[0].id])
   console.log('batch-report: ok')
 })().catch((error) => { console.error(error); process.exit(1) })

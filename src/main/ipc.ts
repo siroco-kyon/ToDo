@@ -231,7 +231,7 @@ export function registerIpcHandlers(
   ipcMain.handle('todoChange:getByRange', (_, from: string, to: string) => getTodoChangesByRange(from, to))
   ipcMain.handle('todoChange:getByTodo', (_, todoId: string, options?: { limit?: number; offset?: number }) => getTodoChangeHistory(todoId, options ?? {}))
   ipcMain.handle('subtaskCheck:getSummary', (_, from: string, to: string) => getSubTaskCheckSummaries(from, to))
-  ipcMain.handle('progressNote:create', handleMutation('progress', (todoId: string, body: string) => createProgressNote(todoId, body)))
+  ipcMain.handle('progressNote:create', handleMutation('progress', createProgressNote))
   ipcMain.handle('progressNote:update', handleMutation('progress', (id: string, body: string) => updateProgressNote(id, body)))
   ipcMain.handle('progressNote:delete', handleMutation('progress', (id: string) => deleteProgressNote(id)))
   ipcMain.handle('progressNoteComment:create', handleMutation('progress', (noteId: string, body: string, parentCommentId?: string | null) => createProgressNoteComment(noteId, body, parentCommentId)))

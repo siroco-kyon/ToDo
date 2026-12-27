@@ -7,8 +7,9 @@ import { MentionTextarea } from './MentionTextarea'
 import { TweetComposer } from './TweetComposer'
 import { ProgressNoteHelpers, cleanProgressNote } from './ProgressNoteHelpers'
 import { keepTyping, useComposerFocus } from '../hooks/useComposerFocus'
-import { isAddressedToUser, isUnseen, noteHasUnseen, readProgressSeenAt, writeProgressSeenAt } from '../lib/progressActivity'
-import { serverNow } from '../lib/serverClock'
+import { isAddressedToUser, isUnseen, noteHasUnseen, markProgressSeen, readProgressSeen } from '../lib/progressActivity'
+import { useTodayKey } from '../hooks/useTodayKey'
+import { isDialogOpen } from '../lib/openDialog'
 import { NoteMenu, discussionBadgeStyle } from './ProgressNoteThread'
 import { fromTweet, isTweet, loadTimeline, readShowTweets, timelineApi, writeShowTweets, type TimelineItem } from '../lib/timelineItems'
 import { ProgressEditor } from './ProgressEditor'
@@ -120,8 +121,7 @@ function addDays(dateKey: string, amount: number): string {
   return formatDateKey(date)
 }
 
-function getWeekRange(): TimelineRange {
-  const today = getTodayKey()
+function getWeekRange(today: string): TimelineRange {
   return { from: addDays(today, -6), to: today }
 }
 
@@ -205,7 +205,10 @@ function commentElementId(id: string): string {
 }
 
 export function ProgressTimeline({ todos, users = [], currentUser = null, focusTarget = null, onSelectTodo, onShowToast, hiddenTodoIds = NO_HIDDEN_TODOS }: Props): React.JSX.Element {
-  const [range, setRange] = useState<TimelineRange>(getWeekRange)
+  const today = useTodayKey()
+  const [period, setPeriod] = useState<'today' | 'week' | TimelineRange>('week')
+  const range = useMemo(() => period === 'today' ? { from: today, to: today }
+    : period === 'week' ? getWeekRange(today) : period, [today, period])
   const [notes, setNotes] = useState<TimelineItem[]>([])
   const [sortMode, setSortMode] = useState<SortMode>(loadSortMode)
   const [selectedAuthorId, setSelectedAuthorId] = useState('')
@@ -223,20 +226,11 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
   const [focusedNoteId, setFocusedNoteId] = useState<string | null>(null)
   const [focusedCommentId, setFocusedCommentId] = useState<string | null>(null)
   const [timelineFilter, setTimelineFilter] = useState<TimelineFilter>('all')
-  // 前回このタブを見た時刻。表示中は固定し、それより後にほかの人が書いたものに「新着」を付ける。
-  // 開いた時点と離れる時点で今の時刻（サーバーの時計）を覚えるので、次に開いたときは新しい分だけが新着になる
+  // 表示中は新着の印を固定する。新着に絞って読んでいる途中で行が消えないようにする
   const userId = currentUser?.id ?? null
-  const [seenBefore, setSeenBefore] = useState<string | null>(() => userId ? readProgressSeenAt(userId) : null)
+  const seenBefore = useMemo(() => userId ? readProgressSeen(userId) : null, [userId])
   const [showTweets, setShowTweets] = useState(() => readShowTweets(userId))
-  useEffect(() => {
-    if (!userId) return undefined
-    // 進捗タブで再読み込みしたときは、利用者があとから届く。届いたら、その人の「前回見た時刻」と設定を読む
-    setSeenBefore((previous) => previous ?? readProgressSeenAt(userId))
-    setShowTweets(readShowTweets(userId))
-    const markSeen = (): void => { writeProgressSeenAt(userId, new Date(serverNow()).toISOString()) }
-    markSeen()
-    return markSeen
-  }, [userId])
+  useEffect(() => { setShowTweets(readShowTweets(userId)) }, [userId])
   const draftSuffix = currentUser?.id ? `:${currentUser.id}` : ''
   const noteDraftsKey = `progress-timeline-note-drafts${draftSuffix}`
   const [noteDrafts, setNoteDrafts] = useStoredDrafts(noteDraftsKey)
@@ -355,7 +349,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
         }
       }
       if (cancelled) return
-      if (date) setRange({ from: date, to: date })
+      if (date) setPeriod({ from: date, to: date })
       if (focusTarget.todoId) setSelectedTodoId(focusTarget.todoId)
       setSelectedAuthorId('')
       // 通知から開いた投稿が件数チップで隠れないようにする
@@ -575,7 +569,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
   const filterChips: Array<{ value: TimelineFilter; label: string; title: string; color: string }> = [
     { value: 'all', label: 'すべて', title: '絞り込まずに表示', color: 'var(--slate-300)' },
     ...(userId ? [
-      { value: 'unseen' as const, label: '新着', title: '前回このタブを見たあとに、ほかの人が書いた投稿・返信があるもの', color: 'var(--blue-300)' },
+      { value: 'unseen' as const, label: '新着', title: 'ほかの人が書いた投稿・返信で、このタブを開くまでにまだ見ていなかったもの', color: 'var(--blue-300)' },
       { value: 'mine' as const, label: '自分宛て', title: '自分の投稿・返信への返信、または「@自分」でメンションされたもの', color: 'var(--pink-300)' },
       { value: 'myTasks' as const, label: '自分の担当タスク', title: '自分が主担当・サブ担当のタスクへの投稿', color: 'var(--green-300)' }
     ] : []),
@@ -592,10 +586,42 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
     if (sortMode === 'category') return isTweet(note) ? 'つぶやき' : note.category_name ?? '未分類'
     return getAuthorName(note.author_name)
   }
-  const today = getTodayKey()
-  const weekRange = getWeekRange()
-  const isTodayRange = range.from === today && range.to === today
-  const isWeekRange = range.from === weekRange.from && range.to === weekRange.to
+  // 本文と返信を個別に見る。記事全体を監視すると、下に隠れている返信まで既読になってしまう
+  const feedRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!userId || loading || !feedRef.current) return
+    const targets = feedRef.current.querySelectorAll<HTMLElement>('[data-unread]')
+    if (!targets.length) return
+    let covered = false
+    const observer = new IntersectionObserver((entries) => {
+      if (document.hidden || !document.hasFocus()) return
+      if (isDialogOpen()) { covered = true; return }
+      const visible: Array<{ id: string; created_at: string }> = []
+      for (const entry of entries) {
+        const el = entry.target as HTMLElement
+        if (!el.isConnected || !entry.isIntersecting || entry.intersectionRect.height < Math.min(12, entry.boundingClientRect.height / 2)) continue
+        visible.push({ id: el.dataset.unread!, created_at: el.dataset.posted! })
+        observer.unobserve(el)
+      }
+      if (visible.length) markProgressSeen(userId, visible)
+    }, { threshold: [0, 0.01, 0.1, 0.5, 1] })
+    const onFocus = (): void => { if (covered && !isDialogOpen()) observe() }
+    const observe = (): void => {
+      covered = false
+      observer.disconnect()
+      if (!document.hidden) targets.forEach((target) => observer.observe(target))
+    }
+    observe()
+    document.addEventListener('focusin', onFocus)
+    window.addEventListener('focus', observe)
+    document.addEventListener('visibilitychange', observe)
+    return () => {
+      observer.disconnect()
+      document.removeEventListener('focusin', onFocus)
+      window.removeEventListener('focus', observe)
+      document.removeEventListener('visibilitychange', observe)
+    }
+  }, [userId, loading, visibleNotes, effectiveFilter, myTaskIds, currentUser])
   // 「@」の候補（自分を呼んでも通知は届かないので外す）
   const mentionCandidates = useMemo(() => users.filter((user) => user.id !== userId), [userId, users])
   const currentAuthorName = currentUser?.display_name ?? '自分'
@@ -688,7 +714,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
               onClose={() => setEditingCommentId((id) => id === comment.id ? null : id)}
             />
           ) : (
-            <div style={commentBodyStyle}><LinkedText text={comment.body} /></div>
+            <div data-unread={userId && isUnseen(comment, userId, seenBefore) ? comment.id : undefined} data-posted={comment.created_at} style={commentBodyStyle}><LinkedText text={comment.body} /></div>
           )}
 
           {!editingThisComment && (
@@ -734,10 +760,10 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
         <PeriodPicker
           name="表示期間"
           presets={[{ value: 'today', label: '今日' }, { value: 'week', label: '1週間', title: '今日を含む7日間' }]}
-          selected={isTodayRange ? 'today' : isWeekRange ? 'week' : null}
+          selected={typeof period === 'string' ? period : null}
           range={range}
-          onSelect={(value) => setRange(value === 'today' ? { from: today, to: today } : weekRange)}
-          onRangeChange={setRange}
+          onSelect={(value) => setPeriod(value === 'today' ? 'today' : 'week')}
+          onRangeChange={setPeriod}
         />
         <HeaderPopover name="表示設定" label="表示設定" title="並び順と、つぶやきを出すかを選びます" width={18}>
           {() => (
@@ -779,7 +805,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
       </div>
 
       <div style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
-        <div style={feedStyle}>
+        <div ref={feedRef} style={feedStyle}>
           {showTweets && (
             <TweetComposer
               avatar={<Avatar name={currentAuthorName} color={currentAuthorColor} size={42} />}
@@ -917,7 +943,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
                       onClose={() => setEditingNoteId((id) => id === note.id ? null : id)}
                     />
                   ) : (
-                    <div style={postBodyStyle}><LinkedText text={note.body} /></div>
+                    <div data-unread={noteIsNew ? note.id : undefined} data-posted={note.created_at} style={postBodyStyle}><LinkedText text={note.body} /></div>
                   )}
 
                   {!editingNote && (

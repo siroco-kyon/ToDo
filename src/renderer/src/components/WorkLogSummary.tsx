@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react'
 import type { WorkLogSummaryRow } from '../types'
+import { useTodayKey } from '../hooks/useTodayKey'
 import { dataInk } from '../lib/theme'
 import { ViewHeader } from './ViewHeader'
 
@@ -77,27 +78,28 @@ function groupByTask(rows: WorkLogSummaryRow[]): TaskGroup[] {
 
 export function WorkLogSummary({ viewSwitch, hiddenTodoIds = NO_HIDDEN_TODOS }: Props): React.JSX.Element {
   const [days, setDays] = useState(7)
-  const [groups, setGroups] = useState<TaskGroup[]>([])
-  const [loading, setLoading] = useState(false)
+  const today = useTodayKey()
+  const [result, setResult] = useState<{ days: number; rows: WorkLogSummaryRow[] } | null>(null)
+  // 同じ期間の更新では一覧を外さず、公開範囲だけは新しい設定ですぐに絞り直す
+  const groups = React.useMemo(() => groupByTask(result?.days === days
+    ? result.rows.filter((row) => !hiddenTodoIds.has(row.todo_id)) : []), [result, days, hiddenTodoIds])
   const [error, setError] = useState<string | null>(null)
+  const loading = !error && result?.days !== days
   const requestRef = useRef(0)
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set())
 
   const load = useCallback(async (d: number) => {
     const request = ++requestRef.current
-    setLoading(true)
     setError(null)
     try {
       const rows = await window.api.worklogGetSummary(d)
-      if (request === requestRef.current) setGroups(groupByTask(rows.filter((row) => !hiddenTodoIds.has(row.todo_id))))
+      if (request === requestRef.current) setResult({ days: d, rows })
     } catch (failure) {
       if (request === requestRef.current) setError(failure instanceof Error ? failure.message : '作業ログを読み込めませんでした')
-    } finally {
-      if (request === requestRef.current) setLoading(false)
     }
-  }, [hiddenTodoIds])
+  }, [])
 
-  useEffect(() => { void load(days); return () => { requestRef.current++ } }, [days, load])
+  useEffect(() => { void load(days); return () => { requestRef.current++ } }, [days, today, hiddenTodoIds, load])
 
   const toggleExpand = (id: string): void => {
     setExpandedIds((prev) => {
@@ -142,7 +144,7 @@ export function WorkLogSummary({ viewSwitch, hiddenTodoIds = NO_HIDDEN_TODOS }: 
           </div>
         )}
 
-        {!loading && !error && groups.map((group) => {
+        {groups.map((group) => {
           const expanded = expandedIds.has(group.todo_id)
 
           // エントリを日付ごとにグループ化（表示用）

@@ -2,58 +2,72 @@ import { containsMention } from '../../../../server/src/shared/mention'
 import type { ProgressNoteComment, PublicUser } from '../types'
 import type { TimelineItem } from './timelineItems'
 
-// 進捗タブの「新着」と「自分宛て」の判定。
-// 前回進捗タブを見た時刻をユーザーごとに localStorage へ覚えておき、それより後に
-// ほかの人が書いた投稿（進捗ログ・つぶやき）・返信を新着とする（自分の書き込みは新着にしない）。
+import { serverNow } from './serverClock'
 
-const SEEN_KEY_PREFIX = 'progressTimeline.lastSeenAt'
+// 従来の最終閲覧時刻は初期値だけに使う。絞り込みや画面外で見なかった投稿を一括で既読にしない。
 const SEEN_EVENT = 'progress-timeline-seen-changed'
-
-function seenKey(userId: string): string {
-  return `${SEEN_KEY_PREFIX}:${userId}`
+const seenKey = (userId: string): string => 'progressTimeline.lastSeenAt:' + userId
+const itemsKey = (userId: string): string => 'progressTimeline.seenItems:' + userId
+interface SeenActivity {
+  since: string
+  items: Map<string, string>
 }
 
-export function readProgressSeenAt(userId: string): string | null {
+/** 初回より前の投稿と、上部の件数が対象にしていない30日より前の投稿は新着にしない。 */
+export function readProgressSeen(userId: string): SeenActivity {
+  const now = new Date(serverNow())
+  const earliest = new Date(now)
+  earliest.setDate(earliest.getDate() - 29)
+  earliest.setHours(0, 0, 0, 0)
+  let since = now.toISOString()
+  const items = new Map<string, string>()
   try {
-    return window.localStorage.getItem(seenKey(userId))
-  } catch {
-    return null
-  }
+    const start = localStorage.getItem(seenKey(userId))
+    if (start && Number.isFinite(Date.parse(start))) since = start < earliest.toISOString() ? earliest.toISOString() : start
+    else localStorage.setItem(seenKey(userId), since)
+    const saved = JSON.parse(localStorage.getItem(itemsKey(userId)) ?? '{}')
+    for (const [id, time] of Object.entries(saved)) if (typeof time === 'string' && time > since) items.set(id, time)
+  } catch { /* 保存できなくても進捗は読める */ }
+  return { since, items }
 }
 
-/** 覚えられたら true。覚えられなかったときは知らせない（読み直し→書き込みの繰り返しを起こさないため） */
-export function writeProgressSeenAt(userId: string, iso: string): boolean {
-  try {
-    window.localStorage.setItem(seenKey(userId), iso)
-  } catch {
-    // 覚えられなくても画面は使える（新着の印が出ないだけ）
-    return false
-  }
+export function markProgressSeen(userId: string, visible: Array<{ id: string; created_at: string }>): void {
+  const { since, items } = readProgressSeen(userId)
+  const before = items.size
+  for (const item of visible) if (item.created_at > since) items.set(item.id, item.created_at)
+  if (items.size === before) return
+  try { localStorage.setItem(itemsKey(userId), JSON.stringify(Object.fromEntries(items))) } catch { return }
   window.dispatchEvent(new CustomEvent(SEEN_EVENT))
-  return true
 }
 
 export function subscribeProgressSeenAt(callback: () => void): () => void {
+  const changed = (event: StorageEvent): void => {
+    if (event.key?.startsWith('progressTimeline.seenItems:')) callback()
+  }
   window.addEventListener(SEEN_EVENT, callback)
-  return () => window.removeEventListener(SEEN_EVENT, callback)
+  window.addEventListener('storage', changed)
+  return () => {
+    window.removeEventListener(SEEN_EVENT, callback)
+    window.removeEventListener('storage', changed)
+  }
 }
 
 export function flattenComments(comments: ProgressNoteComment[] = []): ProgressNoteComment[] {
   return comments.flatMap((comment) => [comment, ...flattenComments(comment.replies ?? [])])
 }
 
-/** ほかの人が seenAt より後に書いたものか */
-export function isUnseen(item: { user_id: string | null; created_at: string }, userId: string, seenAt: string | null): boolean {
+/** ほかの人が書いた、まだ画面に出ていないものか */
+export function isUnseen(item: { id: string; user_id: string | null; created_at: string }, userId: string, seenAt: SeenActivity | null): boolean {
   if (!seenAt) return false
-  return item.user_id !== userId && item.created_at > seenAt
+  return item.user_id !== userId && item.created_at > seenAt.since && !seenAt.items.has(item.id)
 }
 
-export function noteHasUnseen(note: TimelineItem, userId: string, seenAt: string | null): boolean {
+export function noteHasUnseen(note: TimelineItem, userId: string, seenAt: SeenActivity | null): boolean {
   return isUnseen(note, userId, seenAt) || flattenComments(note.comments).some((comment) => isUnseen(comment, userId, seenAt))
 }
 
 /** 新着の件数（投稿と返信をそれぞれ1件と数える） */
-export function countUnseenActivity(notes: TimelineItem[], userId: string, seenAt: string | null, hiddenTodoIds: Set<string>): number {
+export function countUnseenActivity(notes: TimelineItem[], userId: string, seenAt: SeenActivity | null, hiddenTodoIds: Set<string>): number {
   let count = 0
   for (const note of notes) {
     if (note.todo_id !== null && hiddenTodoIds.has(note.todo_id)) continue

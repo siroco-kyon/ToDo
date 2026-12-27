@@ -65,8 +65,6 @@ export type SendState =
   | { status: 'idle' }
   | { status: 'sending' }
   | { status: 'sent' }
-  /** 投稿はできたが、要相談の印だけ付けられなかった */
-  | { status: 'flagFailed'; noteId: string; message: string }
   /** attempted: 応答がなく、投稿できたか分からない文。送り直す前に、もう載っていないかを確かめる */
   | { status: 'failed'; message: string; attempted: string | null; knownNoteIds: readonly string[] | null }
 
@@ -81,8 +79,7 @@ export interface SendItem {
 
 export interface SendApi {
   userId: string
-  create: (todoId: string, body: string) => Promise<{ id: string }>
-  setNeedsDiscussion: (noteId: string) => Promise<unknown>
+  create: (todoId: string, body: string, needsDiscussion: boolean) => Promise<unknown>
   listNotes: (todoId: string) => Promise<ReadonlyArray<Pick<ProgressNote, 'id' | 'user_id' | 'body'>>>
 }
 
@@ -109,9 +106,9 @@ export async function sendReports(items: readonly SendItem[], api: SendApi, onSt
     }
     onState(item.todoId, { status: 'sending' })
 
-    let noteId = previous.status === 'flagFailed' ? previous.noteId : null
+    let alreadyPosted = false
     const attempted = previous.status === 'failed' ? previous.attempted : null
-    if (!noteId && (known == null || attempted != null)) {
+    if (known == null || attempted != null) {
       try {
         const notes = await api.listNotes(item.todoId)
         if (attempted != null && known != null) {
@@ -121,7 +118,7 @@ export async function sendReports(items: readonly SendItem[], api: SendApi, onSt
             fail('書き直す前の文は投稿できていました。書き直した文も送るときは、もう一度押してください', null)
             continue
           }
-          noteId = posted?.id ?? null
+          alreadyPosted = posted != null
         }
         known = notes.map((note) => note.id)
       } catch (error) {
@@ -130,9 +127,9 @@ export async function sendReports(items: readonly SendItem[], api: SendApi, onSt
       }
     }
 
-    if (!noteId) {
+    if (!alreadyPosted) {
       try {
-        noteId = (await api.create(item.todoId, item.body)).id
+        await api.create(item.todoId, item.body, item.needsDiscussion)
       } catch (error) {
         const status = httpStatusOf(error)
         const refused = status != null && status >= 400 && status < 500
@@ -142,16 +139,6 @@ export async function sendReports(items: readonly SendItem[], api: SendApi, onSt
       }
     }
 
-    if (item.needsDiscussion) {
-      try {
-        await api.setNeedsDiscussion(noteId)
-      } catch (error) {
-        failed += 1
-        onState(item.todoId, { status: 'flagFailed', noteId, message: messageOf(error) })
-        if (httpStatusOf(error) == null) break
-        continue
-      }
-    }
     sent.push(item.todoId)
     onState(item.todoId, { status: 'sent' })
   }

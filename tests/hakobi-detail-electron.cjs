@@ -229,6 +229,10 @@ async function runElectron() {
       await window.api.todoUpdate(window.reportTestTask.id, { is_personal: 1 })
     })
     await untilDOM(() => typeof window.resumePrivacyReport === 'function' && !document.querySelector('[aria-label="進捗レポート"]').textContent.includes('Markdownをコピー'), 'Stale report remained copyable while refreshing')
+    await untilDOM(() => {
+      const report = document.querySelector('[aria-label="進捗レポート"]')
+      return report?.textContent.includes('タスク別レポート') && !report.textContent.includes('共有解除するレポートテスト')
+    }, 'Keep the report mounted while hiding tasks that became personal')
     await runDOM(() => { window.fetch = window.originalFetch; window.resumePrivacyReport() })
     await untilDOM(() => {
       const report = document.querySelector('[aria-label="進捗レポート"]')
