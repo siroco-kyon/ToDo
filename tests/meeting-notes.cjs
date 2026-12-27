@@ -275,6 +275,17 @@ async function run() {
     lost.forget()
     assert.deepEqual(Object.keys(kept).map((key) => key.split(':')[2]), ['viewing', 'other'])
     assert.equal(await sendLeftNotes('me', ['viewing']), null)
+    const { previousMeetingMemo, readMeetingProgress, writeMeetingProgress } = load('meetingProgress')
+    const key = 'report.meeting:me'
+    const old = JSON.stringify({ index: 0, startedAt: 1, labels: { s: '佐藤' }, notes: { s: '議事録' }, createdTasks: { s: ['確認'] } })
+    kept.setItem(key, old)
+    assert.equal(previousMeetingMemo(key), '佐藤\n議事録\n・確認')
+    assert.equal(readMeetingProgress(key, 86400000), null)
+    writeMeetingProgress(key, createMeetingProgress('next', 86400000))
+    assert.equal(readMeetingProgress(key, 86400001).meetingId, 'next')
+    writeMeetingProgress(key, null)
+    assert.equal(kept.getItem(key), old)
+    assert.equal(previousMeetingMemo('report.meeting:other'), null)
     delete globalThis.window
   }
 

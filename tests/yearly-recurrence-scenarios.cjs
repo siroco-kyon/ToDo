@@ -68,8 +68,15 @@ module.exports = function checkYearlyRecurrence(api) {
   })
   api.createSubTask(withSubTasks.id, { title: '病院を予約', start_date: '2026-09-01', due_date: '2026-09-15' })
   api.createSubTask(withSubTasks.id, { title: '案内を送る', due_date: '2026-10-01' })
+  const childId = api.getSubTasksByTodo(withSubTasks.id)[1].id
+  const addStep = db.prepare('INSERT INTO WorkSteps(id,todo_id,subtask_id,title,done,rank,checked_at) VALUES (?,?,?,?,1,?,?)')
+  addStep.run('parent-check', withSubTasks.id, null, '親の確認', 1, '2026-10-10')
+  addStep.run('child-check', withSubTasks.id, childId, '子の確認', 2, '2026-10-10')
   const nextWithSubTasks = completeAndNext(withSubTasks)
   const copied = api.getSubTasksByTodo(nextWithSubTasks.id)
+  const checks = db.prepare('SELECT subtask_id,title,done,rank,checked_at FROM WorkSteps WHERE todo_id=? ORDER BY rank').raw()
+  assert.deepEqual(checks.all(nextWithSubTasks.id), [[null,'親の確認',0,1,null],[copied[1].id,'子の確認',0,2,null]])
+  assert.deepEqual(checks.all(withSubTasks.id).map(row => row[2]), [1,1])
   assert.deepEqual(copied.map((item) => [item.title, dateOf(item.start_date), dateOf(item.due_date), item.done]), [
     ['病院を予約', '2027-09-01', '2027-09-15', 0],
     ['案内を送る', null, '2027-10-01', 0]

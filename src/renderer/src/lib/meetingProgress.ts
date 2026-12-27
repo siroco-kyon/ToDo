@@ -72,9 +72,39 @@ export function resumeMeeting(progress: MeetingProgress, now = Date.now()): Meet
   return { ...progress, shownAt: now, pausedAt: null, pausedMs: progress.pausedMs + Math.max(0, now - progress.pausedAt) }
 }
 
+// 旧版の定例は page を持たず、名前・メモ・決まったタスクを端末にだけ保存していた。
+// 元の値は期限を過ぎても上書きせず、進行中の定例と別々に読み書きする。
+export function previousMeetingMemo(key: string): string | null {
+  try {
+    const old = JSON.parse(window.localStorage.getItem(key) ?? 'null') as {
+      page?: unknown; labels?: Record<string, string>; notes?: Record<string, string>; createdTasks?: Record<string, string[]>
+    } | null
+    if (!old || old.page !== undefined || (!old.notes && !old.createdTasks)) return null
+    const members = new Set([...Object.keys(old.notes ?? {}), ...Object.keys(old.createdTasks ?? {})])
+    const lines: string[] = []
+    for (const member of members) {
+      const note = old.notes?.[member]
+      const tasks = old.createdTasks?.[member]
+      const parts = typeof note === 'string' && note.trim() ? [note] : []
+      if (Array.isArray(tasks)) {
+        for (const title of tasks) if (typeof title === 'string' && title.trim()) parts.push(`・${title}`)
+      }
+      if (parts.length) lines.push([old.labels?.[member] || member, ...parts].join('\n'))
+    }
+    return lines.join('\n\n')
+  } catch {
+    // 読めなかったデータも保護する
+    return ''
+  }
+}
+
+function progressKey(key: string): string {
+  return previousMeetingMemo(key) == null ? key : `${key}:v2`
+}
+
 export function readMeetingProgress(key: string, now = Date.now()): MeetingProgress | null {
   try {
-    const progress = JSON.parse(window.localStorage.getItem(key) ?? 'null') as MeetingProgress | null
+    const progress = JSON.parse(window.localStorage.getItem(progressKey(key)) ?? 'null') as MeetingProgress | null
     if (!progress || !['start', 'person', 'end'].includes(progress.page) || !(now - progress.startedAt < KEEP_MS)) return null
     // 開いたまま離れた（閉じた時刻がない）ときは、読んだ時刻から止まっていたことにする
     return progress.pausedAt == null ? { ...progress, pausedAt: now } : progress
@@ -85,7 +115,8 @@ export function readMeetingProgress(key: string, now = Date.now()): MeetingProgr
 
 export function writeMeetingProgress(key: string, progress: MeetingProgress | null): void {
   try {
-    if (progress) window.localStorage.setItem(key, JSON.stringify(progress))
-    else window.localStorage.removeItem(key)
+    const destination = progressKey(key)
+    if (progress) window.localStorage.setItem(destination, JSON.stringify(progress))
+    else window.localStorage.removeItem(destination)
   } catch { /* 覚えられなくても定例は続けられる */ }
 }

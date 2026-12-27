@@ -119,6 +119,38 @@ test('personal tasks are visible only to their owner and read-only to admins', a
     assert.ok(migrate(['--apply', '--keep-shared', linked.id]).includes('共有・集計対象に設定済み'))
     assert.ok((await (await call('member', `/progress-digest${range}`)).text()).includes('共有維持'))
     assert.ok(!migrate([]).includes(linked.id))
+
+    // 一括の時刻変更でも他の人の予定や更新済みの予定を上書きしない。
+    const date = '2026-12-09'
+    const first = await create('/plan', { date, todoId: task.id, options: { scheduled_start: '10:00' } })
+    const late = await create('/plan', { date, todoId: shared.id, options: { scheduled_start: '23:45' } })
+    const moves = { date, changes: [{ id: first.id, from: '10:00', to: '10:15' }, { id: late.id, from: '23:30', to: '23:45' }] }
+    assert.equal((await call('owner', '/plan-moves', 'POST', moves)).status, 400)
+    moves.changes.pop()
+    assert.equal((await call('admin', '/plan-moves', 'POST', moves)).status, 400)
+    assert.equal((await call('owner', '/plan-moves', 'POST', moves)).status, 200)
+    for (const [deltaMinutes, time] of [[15, '23:45'], [-15, '23:30']]) {
+      const shifted = await call('owner', `/plan/${late.id}/shift`, 'POST', { deltaMinutes })
+      assert.equal((await shifted.json()).scheduled_start, time)
+    }
+    const duplicate = await call('owner', '/categories', 'POST', { name: '旧集計外', color: '#123456' })
+    assert.match((await duplicate.json()).error, /同じ名前のカテゴリ/)
+    const { deleteUser, updateUser, getUserById } = await import('../src/db/users')
+    const cleanup = await create('/todos', { title: '削除した人の個人タスク', is_personal: 1 })
+    const pathToTask = `/todos/${cleanup.id}`
+    for (const active of [true, false]) {
+      updateUser(owner.id, { is_active: active })
+      assert.equal((await call('admin', pathToTask + '/archive', 'POST')).status, 403)
+      assert.equal((await call('admin', pathToTask, 'DELETE')).status, 403)
+    }
+    deleteUser(owner.id, admin.id, getUserById(owner.id)!.username)
+    assert.equal((await call('member', pathToTask, 'DELETE')).status, 404)
+    assert.equal((await call('admin', pathToTask, 'PUT', { title: '上書き' })).status, 403)
+    assert.equal((await call('admin', pathToTask + '/subtasks', 'POST', { title: '子' })).status, 403)
+    assert.equal((await call('admin', pathToTask + '/archive', 'POST')).status, 200)
+    assert.equal((await call('admin', pathToTask + '/unarchive', 'POST')).status, 403)
+    assert.equal((await call('admin', pathToTask, 'DELETE')).status, 200)
+    assert.equal(readOwner.get(cleanup.id), undefined)
   } finally {
     await new Promise<void>((resolve, reject) => listener.close((err) => err ? reject(err) : resolve()))
     getDb().close()

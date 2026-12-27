@@ -1,3 +1,4 @@
+import { japanDateTime } from '../shared/japanTime'
 import { clipboard, dialog } from 'electron'
 import fs from 'fs'
 import { getTodayWorkLogs, getSetting } from './db'
@@ -80,8 +81,7 @@ export async function exportMarkdown(
     return { success: true, message: 'クリップボードにコピーしました' }
   }
 
-  const today = new Date()
-  const dateStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
+  const dateStr = japanDateTime(Date.now()).slice(0, 10)
 
   const result = await dialog.showSaveDialog({
     defaultPath: `worklog-${dateStr}.md`,

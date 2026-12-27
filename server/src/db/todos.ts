@@ -1,6 +1,6 @@
 import { recurrenceDates, recurringCopyExists } from '../shared/recurrence-copy'
 import { runBatch, type BatchRequest, type BatchPreview } from '../shared/batch'
-import { applyStepDecision } from '../shared/steps'
+import { copyUncheckedSteps, applyStepDecision } from '../shared/steps'
 import { createSubTask,updateSubTask,deleteSubTask } from './subtasks'
 import { assertAssignableUser } from './users'
 import crypto from 'crypto'
@@ -19,6 +19,7 @@ import type { CreateTodoInput, Todo, TodoCoAssignee, TodoDependency, UpdateTodoI
 
 const TODO_SELECT = `
   SELECT t.*, (t.personal_owner_id IS NOT NULL) AS is_personal,
+         EXISTS(SELECT 1 FROM Users owner WHERE owner.id = t.personal_owner_id AND owner.deleted_at IS NOT NULL) AS personal_owner_deleted,
          c.name AS category_name, c.color AS category_color,
          u.display_name AS assignee_name, u.color AS assignee_color
   FROM Todos t
@@ -329,6 +330,7 @@ function spawnNextRecurrence(source: Todo): string | undefined {
   }
 
   if (source.recurrence_copy_subtasks) {
+    const children = new Map<string, string>()
     const db = getDb()
     const now = new Date().toISOString()
     // 追加した人はタスク本体（created_by）と同じく元のサブタスクから引き継ぐ
@@ -337,12 +339,14 @@ function spawnNextRecurrence(source: Todo): string | undefined {
     )
     const subTasks = db
       .prepare('SELECT * FROM SubTasks WHERE todo_id = ? ORDER BY sort_order ASC, created_at ASC')
-      .all(source.id) as Array<{ recurrence_basis: string | null; title: string; description: string | null; assignee_id: string | null; start_date: string | null; due_date: string | null; sort_order: number; created_by: string | null; recurrence: string | null; recurrence_workdays: number; recurrence_day: number | null }>
+      .all(source.id) as Array<{ id: string; recurrence_basis: string | null; title: string; description: string | null; assignee_id: string | null; start_date: string | null; due_date: string | null; sort_order: number; created_by: string | null; recurrence: string | null; recurrence_workdays: number; recurrence_day: number | null }>
     for (const sub of subTasks) {
       const copy = calculate(sub)
+      const childId = crypto.randomUUID()
+      children.set(sub.id, childId)
       insert.run(
         copy.recurrence_basis,
-        crypto.randomUUID(),
+        childId,
         next.id,
         sub.title,
         sub.description ?? '',
@@ -357,6 +361,7 @@ function spawnNextRecurrence(source: Todo): string | undefined {
         sub.recurrence_day ?? null
       )
     }
+    copyUncheckedSteps(db, source.id, next.id, children)
   }
   return next.id
 }

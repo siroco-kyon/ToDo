@@ -999,7 +999,7 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
     meetingOpenRef.current = meetingOpen && !batchOpen
     return () => { meetingOpenRef.current = false }
   }, [batchOpen, meetingOpen, meetingOpenRef])
-  const [meetingProgress, updateMeetingProgress] = useMeetingProgress(settingsUserId)
+  const [meetingProgress, updateMeetingProgress, previousMemo] = useMeetingProgress(settingsUserId)
   const meetingOverview = useMeetingOverview(multiUser, meetingOpen)
   const leftMeetingNotes = useLeftMeetingNotes(settingsUserId, meetingOverview.overview, meetingOpen ? meetingProgress?.meetingId ?? null : null, onShowToast)
   // 折りたたんだ担当者（カテゴリ）の見出しキー。定例で話し終えた人を畳んでおける
@@ -1875,6 +1875,19 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
         {listFilters}
       </ViewHeader>
       <div ref={scrollContainerRef} data-report-scroll="" onScroll={(event) => { lastScrollTopRef.current = event.currentTarget.scrollTop }} style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
+      {!meetingOpen && previousMemo && (
+        <details style={{ margin: '12px 20px', fontSize: 'var(--font-control)', color: 'var(--slate-200)' }}>
+          <summary style={{ cursor: 'pointer' }}>前の版の定例メモがこの端末に残っています</summary>
+          <textarea aria-label="前の版の定例メモ" readOnly rows={5} value={previousMemo}
+            style={{ width: '100%', margin: '8px 0', font: 'inherit', background: 'var(--slate-900)', color: 'inherit' }} />
+          <button style={secondaryButtonStyle} onClick={() => {
+            void copyTextToClipboard(previousMemo).then(
+              () => onShowToast('前の版の定例メモをコピーしました'),
+              () => onShowToast('コピーできませんでした。メモを選択してコピーしてください', 'error')
+            )
+          }}>メモをコピー</button>
+        </details>
+      )}
       {!meetingOpen && leftMeetingNotes}
       <div style={{ padding: '12px 20px 40px', display: 'flex', flexDirection: 'column', gap: 14, maxWidth: 1400, margin: '0 auto' }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>

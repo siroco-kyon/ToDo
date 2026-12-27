@@ -26,6 +26,17 @@ export type StepAction =
   | { kind: 'remove' | 'promote'; id: string }
 export type StepEdit = { todo: string; sub: string | null; expected: string; action: StepAction }
 
+// 繰り返しで親と子を作った同じトランザクション内で呼ぶ。チェック日時と今日の印は移さない。
+export function copyUncheckedSteps(db: Database.Database, source: string, next: string, children: Map<string, string>): void {
+  const rows = db.prepare('SELECT subtask_id, title, rank FROM WorkSteps WHERE todo_id = ? ORDER BY rank, id')
+    .all(source) as Pick<Step, 'subtask_id' | 'title' | 'rank'>[]
+  const insert = db.prepare('INSERT INTO WorkSteps (id, todo_id, subtask_id, title, done, rank) VALUES (?, ?, ?, ?, 0, ?)')
+  for (const row of rows) {
+    const child = row.subtask_id == null ? null : children.get(row.subtask_id)
+    if (child !== undefined) insert.run(crypto.randomUUID(), next, child, row.title, row.rank)
+  }
+}
+
 export function installSteps(db: Database.Database): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS DiscussionState (

@@ -1,3 +1,4 @@
+import { japanDateTime } from '../../../shared/japanTime'
 import { useUnloadGuard } from '../hooks/useUnloadGuard'
 import { Discussions, useGanttFocus } from './GanttFocus'
 import { FlowPanel } from './FlowPanel'
@@ -3074,7 +3075,8 @@ function GanttViewContent({
       return summary
     }, { overdue: 0, behind: 0, healthy: 0, future: 0 })
   ), [scheduleHealthEntries])
-  const baselineCapturedLabel = baselineSnapshot ? shortDateLabel(baselineSnapshot.capturedAt.slice(0, 10)) : null
+  const capturedAt = baselineSnapshot ? japanDateTime(baselineSnapshot.capturedAt) : null
+  const baselineCapturedLabel = capturedAt && capturedAt !== '—' ? shortDateLabel(capturedAt.slice(0, 10)) : null
   const predecessors = useMemo(() => dependencyCandidates(rowTodos, dependencies, dependencyDraft.successorTodoId),
     [rowTodos, dependencies, dependencyDraft.successorTodoId])
   const successors = useMemo(() => dependencyCandidates(rowTodos, dependencies, dependencyDraft.predecessorTodoId),
@@ -3654,7 +3656,7 @@ function GanttViewContent({
         </div>
         <div style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>
           {baselineSnapshot
-            ? `保存日時 ${baselineSnapshot.capturedAt.slice(0, 10)} ${baselineSnapshot.capturedAt.slice(11, 16)}`
+            ? `保存日時 ${capturedAt}`
             : '保存済みの基準線はありません。'}
         </div>
       </SettingsGroup>

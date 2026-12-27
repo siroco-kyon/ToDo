@@ -1,4 +1,4 @@
-import { containsMention } from '../../../../server/src/shared/mention'
+import { mentionedIds } from '../../../../server/src/shared/mention'
 import type { ProgressNoteComment, PublicUser } from '../types'
 import type { TimelineItem } from './timelineItems'
 
@@ -77,22 +77,17 @@ export function countUnseenActivity(notes: TimelineItem[], userId: string, seenA
   return count
 }
 
-export { MENTION_BEFORE } from '../../../../server/src/shared/mention'
-
-/** 本文で名前を呼ばれているか（サーバーのメンション通知と同じ条件） */
-export function mentionsUser(body: string, user: Pick<PublicUser, 'display_name' | 'username'>): boolean {
-  return containsMention(body, user.display_name) || containsMention(body, user.username)
-}
+export { MENTION_BEFORE, matchMentions } from '../../../../server/src/shared/mention'
 
 /**
  * 自分宛ての動きがある投稿か。
  * 自分の投稿にほかの人が返信した・自分の返信にほかの人が返信した・本文や返信で自分がメンションされた、のどれか。
  */
-export function isAddressedToUser(note: TimelineItem, user: PublicUser): boolean {
-  if (note.user_id !== user.id && mentionsUser(note.body, user)) return true
+export function isAddressedToUser(note: TimelineItem, user: PublicUser, users: PublicUser[]): boolean {
+  if (note.user_id !== user.id && mentionedIds(note.body, users).has(user.id)) return true
   const walk = (comments: ProgressNoteComment[], parentAuthorId: string | null): boolean => comments.some((comment) => {
     const fromOther = comment.user_id !== user.id
-    if (fromOther && (parentAuthorId === user.id || mentionsUser(comment.body, user))) return true
+    if (fromOther && (parentAuthorId === user.id || mentionedIds(comment.body, users).has(user.id))) return true
     return walk(comment.replies ?? [], comment.user_id)
   })
   return walk(note.comments ?? [], note.user_id)

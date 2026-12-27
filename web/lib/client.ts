@@ -1,3 +1,5 @@
+import { japanDateTime } from '../../src/shared/japanTime'
+import { serverNow } from '../../src/renderer/src/lib/serverClock'
 import type {
   Api,
   ExportResult,
@@ -530,6 +532,7 @@ export const api: Api = {
   dailyPlanGetByDate: (dateStr) => get<DailyPlanItem[]>('/plan', { date: dateStr }),
   dailyPlanAdd: (dateStr, todoId, options) => post<DailyPlanItem>('/plan', { date: dateStr, todoId, options }),
   dailyPlanUpdate: (id, data: UpdateDailyPlanItemInput) => put<DailyPlanItem>(`/plan/${id}`, data),
+  dailyPlanMove: (date, changes) => post<void>('/plan-moves', { date, changes }),
   dailyPlanShift: (id, deltaMinutes) => post<DailyPlanItem>(`/plan/${id}/shift`, { deltaMinutes }),
   dailyPlanDelete: (id) => del<void>(`/plan/${id}`),
   dailyPlanReorder: (dateStr, orderedIds) => post<void>('/plan/reorder', { date: dateStr, orderedIds }),
@@ -542,7 +545,7 @@ export const api: Api = {
         await copyTextToClipboard(markdown)
         return { success: true, message: 'クリップボードにコピーしました' }
       }
-      downloadText(`worklog-${new Date().toISOString().slice(0, 10)}.md`, markdown)
+      downloadText(`worklog-${japanDateTime(serverNow()).slice(0, 10)}.md`, markdown)
       return { success: true, message: 'Markdownをダウンロードしました' }
     } catch (err) {
       return { success: false, message: err instanceof Error ? err.message : 'エクスポートに失敗しました' }

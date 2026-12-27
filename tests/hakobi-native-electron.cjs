@@ -13,7 +13,7 @@ const temporary = fs.mkdtempSync(path.join(modules, '.hakobi-native-electron-'))
 let child
 
 async function main() {
-  for (const file of ['out/preload/desktop.js', 'out/preload/launcher.js', 'out/renderer/index.html']) {
+  for (const file of ['out/preload/index.js', 'out/preload/desktop.js', 'out/preload/launcher.js', 'out/renderer/index.html']) {
     assert.ok(fs.existsSync(path.join(root, file)), `Build first: missing ${file}`)
   }
   const bundled = await build({
@@ -128,6 +128,20 @@ async function loaded(window, label) {
 }
 async function run() {
   await app.whenReady()
+  // 個人用の実際の preload を通す。DB は開かず、main が返す日本語の理由だけが画面に届くことを確認。
+  const local = new BrowserWindow({ show: false, webPreferences: {
+    sandbox: true, contextIsolation: true, preload: path.join(root, 'out/preload/index.js')
+  } })
+  const categoryError = '同じ名前のカテゴリがあります。別の名前を入力してください'
+  electron.ipcMain.handle('category:create', () => { throw new Error(categoryError) })
+  try {
+    await local.loadURL('data:text/html,<title>IPC</title>')
+    const message = await local.webContents.executeJavaScript('window.api.categoryCreate("作業", "#123456", false).catch(e=>e.message)')
+    assert.equal(message, categoryError)
+  } finally {
+    electron.ipcMain.removeHandler('category:create')
+    local.destroy()
+  }
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
   const origin = 'http://127.0.0.1:' + server.address().port
   controller = new DesktopController(() => { throw new Error('Must not start the personal DB') }, () => {})

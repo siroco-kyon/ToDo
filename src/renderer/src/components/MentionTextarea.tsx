@@ -1,6 +1,6 @@
 import React, { forwardRef, useId, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import type { PublicUser } from '../types'
-import { MENTION_BEFORE, mentionsUser } from '../lib/progressActivity'
+import { MENTION_BEFORE, matchMentions } from '../lib/progressActivity'
 
 // 「@」を打つとメンバーの候補を出す入力欄（進捗ログ・返信の入力で共通）。
 // 選ぶと「@表示名 」を差し込む。サーバーは本文中の「@表示名」「@ユーザー名」でメンション通知を送る。
@@ -35,18 +35,11 @@ function findMentionQuery(value: string, caret: number): MentionQuery | null {
  * 本文の「@〜」のうち、誰にも当てはまらないもの（途中までの名前など）。通知が届かないことを知らせるのに使う
  */
 export function unresolvedMentions(body: string, users: PublicUser[]): string[] {
-  const active = users.filter((user) => user.is_active === 1)
-  const normalized = body.replace(/＠/g, '@')
   const found: string[] = []
-  const pattern = new RegExp(`${MENTION_BEFORE}@([^\\s@、。,，]+)`, 'gu')
-  for (const match of normalized.matchAll(pattern)) {
-    const word = match[1]
-    // その「@」から始まる部分だけを見て、誰かへのメンションになっているかを確かめる
-    const from = (match.index ?? 0) + match[0].indexOf('@')
-    const rest = normalized.slice(from)
-    if (!active.some((user) => mentionsUser(rest.slice(0, user.display_name.length + user.username.length + 16), user) && (rest.startsWith(`@${user.display_name}`) || rest.toLowerCase().startsWith(`@${user.username.toLowerCase()}`)))) {
-      if (!found.includes(word)) found.push(word)
-    }
+  for (const { start, userId } of matchMentions(body, users)) {
+    if (userId) continue
+    const word = /^[^\s@＠、。,，]+/u.exec(body.slice(start + 1))?.[0]
+    if (word && !found.includes(word)) found.push(word)
   }
   return found
 }
@@ -96,7 +89,8 @@ export const MentionTextarea = forwardRef<HTMLTextAreaElement, Props>(function M
     const caret = element.selectionStart ?? value.length
     // 後ろがすでに空白なら空白を足さない（「@佐藤 美咲  確認」と2つ並んでいた）
     const after = value.slice(caret)
-    const inserted = /^\s/.test(after) ? `@${user.display_name}` : `@${user.display_name} `
+    const name = matchMentions(`@${user.display_name}`, users)[0]?.userId === user.id ? user.display_name : user.username
+    const inserted = /^\s/.test(after) ? `@${name}` : `@${name} `
     const next = value.slice(0, mention.start) + inserted + value.slice(caret)
     onValueChange(next)
     setMention(null)
