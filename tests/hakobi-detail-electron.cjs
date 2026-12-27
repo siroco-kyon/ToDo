@@ -145,6 +145,40 @@ async function runElectron() {
     assert.equal(await runDOM(() => Array.from(document.querySelectorAll('[role=dialog] label')).find(e => e.textContent.includes('自分だけ')).querySelector('input').checked), true, 'Draft lost its personal visibility')
     await cancelQuickAdd()
 
+    // 遅い追加を待たずに閉じたあと、前の送信の成功で次の窓と下書きが消えない。
+    await runDOM(() => {
+      window.realCreate = window.api.todoCreate
+      window.realTimer = window.setTimeout
+      window.setTimeout = (fn, ms, ...args) => window.realTimer(fn, ms === 8000 ? 20 : ms, ...args)
+      window.api.todoCreate = () => new Promise(resolve => { window.finishCreate = () => resolve(window.tasks.a) })
+    })
+    await openQuickAdd()
+    await untilDOM(() => !!document.querySelector('#quick-add-input'), 'Quick add did not reopen')
+    await runDOM(() => document.querySelector('#quick-add-input').form.requestSubmit())
+    await untilDOM(() => document.body.innerText.includes('待たずに閉じる'), 'No slow submit action')
+    await click('待たずに閉じる')
+    await untilDOM(() => !!document.querySelector('[role=alertdialog]'), 'Missing slow submit question')
+    await runDOM(() => Array.from(document.querySelectorAll('[role=alertdialog] button')).find(e => e.textContent === '待たずに閉じる').click())
+    await untilDOM(() => !document.querySelector('#quick-add-input'), 'Slow submit could not close')
+    await openQuickAdd()
+    await untilDOM(() => !!document.querySelector('#quick-add-input'), 'Next window did not open')
+    await runDOM(() => {
+      const input = document.querySelector('#quick-add-input')
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, '次の原稿')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const hasNextDraft = () => Object.keys(localStorage).some(key => key.startsWith('quick-add-draft:') && localStorage.getItem(key).includes('次の原稿'))
+    await untilDOM(hasNextDraft, 'Next draft not stored')
+    await runDOM(() => {
+      window.api.todoCreate = window.realCreate
+      window.setTimeout = window.realTimer
+      window.finishCreate()
+    })
+    await delay(250)
+    assert.equal(await runDOM(() => document.querySelector('#quick-add-input')?.value), '次の原稿')
+    assert.equal(await runDOM(hasNextDraft), true)
+    await cancelQuickAdd()
+
     await openView('今日', 'ToDoリスト')
     await untilDOM(() => !!document.querySelector('input[aria-label="新しい ToDoリストの名前"],button[aria-label="リストを作る"]'), 'ToDo view ready')
     await runDOM(() => document.querySelector('button[aria-label="リストを作る"]')?.click())
@@ -259,6 +293,9 @@ async function runElectron() {
     const getTemplates = () => runDOM(async () => JSON.parse(localStorage.getItem('todo-templates:' + (await window.api.authGetCurrentUser()).id)))
     const storedTemplates = await getTemplates()
     assert.equal(storedTemplates[0].name, tasks.b.title)
+    assert.equal(storedTemplates[0].todo.memo, tasks.b.memo)
+    assert.equal(storedTemplates[0].todo.status, 'not_started')
+    assert.equal(storedTemplates[0].todo.progress, 0)
     assert.equal(storedTemplates[0].subTasks[0].title, tasks.cb.title)
     await openTemplateDialog()
     await untilDOM(() => document.querySelector('dialog[open]')?.innerText.includes('上書きする'), 'Duplicate name was not detected')
@@ -541,6 +578,30 @@ async function runElectron() {
     await js('window.releasePut();void 0')
     await until('Array.from(document.querySelectorAll("h2")).some(e=>e.textContent===' + JSON.stringify(titleB) + ')', 'Did not leave after the save')
     assert.equal((await stored(tasks.a.id)).memo, '書きかけに書き足した')
+    // 先の保存の応答が遅れ、保存を諦めて移ったら、待っていた処理が書き足しを送らない。
+    await currentTask(tasks.a.id, titleA)
+    await answerConfirm(true)
+    await runDOM(() => {
+      window.realTimer = window.setTimeout
+      window.memoWrites = []
+      window.realUpdate = window.api.todoUpdate
+      window.setTimeout = (fn, ms, ...args) => window.realTimer(fn, ms === 5000 ? 500 : ms, ...args)
+      window.api.todoUpdate = async (_id, data) => {
+        window.memoWrites.push(data.memo)
+        if (window.memoWrites.length === 1) await new Promise(resolve => { window.finishMemo = resolve })
+      }
+    })
+    await write('メモ', '送信中の文')
+    navigate(tasks.b.id)
+    await untilDOM(() => !!window.finishMemo, 'First memo not pending')
+    await write('メモ', '移動するので破棄')
+    await untilDOM(() => window.confirmCount === 1 && Array.from(document.querySelectorAll('h2')).some(e => e.textContent === '別メンバーの変更'), 'Discard did not leave detail')
+    await runDOM(() => { window.finishMemo(); window.setTimeout = window.realTimer })
+    await delay(150)
+    assert.deepEqual(await js('window.memoWrites'), ['送信中の文'])
+    await runDOM(() => { window.api.todoUpdate = window.realUpdate })
+    await answerConfirm(false)
+
     // 保存できないときは移る前に聞き、やめれば書いた内容が残る。つながったら「再試行」で保存できる
     await js('void(window.fetch=window.originalFetch)')
     await currentTask(tasks.a.id, titleA)
@@ -880,15 +941,58 @@ async function runElectron() {
     await delay(150)
     // 説明・メモは自動で保存する。ここでは自動保存を待たずに Ctrl+Enter ですぐ保存する
     await js('document.querySelector("textarea[aria-label=\'説明\']").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",ctrlKey:true,bubbles:true}))')
-    await until('document.body.innerText.includes("「説明」が変更されています")', 'Inline description conflict was not shown')
+    await untilDOM(() => document.body.innerText.includes('両方を残す') && document.body.innerText.includes('別メンバーの説明'), 'Inline description conflict was not shown')
     assert.equal(await js('document.querySelector("textarea[aria-label=\'説明\']").value'), '手元の説明')
     assert.equal((await js('window.api.todoGetAll()')).find(todo => todo.id === tasks.a.id).description, '別メンバーの説明')
+    await click('両方を残す')
+    await untilDOM(async () => {
+      const saved = (await window.api.todoGetAll()).find(t => t.id === window.tasks.a.id)
+      return saved.description.includes('手元の説明') && saved.description.includes('別メンバーの説明')
+    }, 'Merge did not keep both texts')
     await js('(function(){const memo=document.querySelector("textarea[aria-label=\'メモ\']");Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(memo,"手元のメモ");memo.dispatchEvent(new Event("input",{bubbles:true}));})()')
     await otherUpdate(tasks.a.id, { memo: '別メンバーのメモ' })
     await delay(150)
     await js('document.querySelector("textarea[aria-label=\'メモ\']").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",ctrlKey:true,bubbles:true}))')
-    await until('document.body.innerText.includes("「メモ」が変更されています")', 'Inline memo conflict was not shown')
+    await untilDOM(() => document.body.innerText.includes('別メンバーのメモ') && document.body.innerText.includes('自分の内容'), 'Inline memo conflict was not shown')
     assert.equal((await js('window.api.todoGetAll()')).find(todo => todo.id === tasks.a.id).memo, '別メンバーのメモ')
+
+    await otherUpdate(tasks.a.id, { memo: 'さらに新しいメモ' })
+    await click('自分の内容')
+    await untilDOM(() => document.body.innerText.includes('さらに新しいメモ'), 'A new conflict replaced the other member’s memo')
+    await click('相手の内容')
+    await untilDOM(() => document.querySelector('textarea[aria-label=メモ]').value === 'さらに新しいメモ', 'Remote memo not selected')
+    assert.equal((await stored(tasks.a.id)).memo, 'さらに新しいメモ')
+
+    // 日程を開いた時点を基準に差分を作る。自分が変更していない期限を戻さない。
+    const beforeEdit = await stored(tasks.a.id)
+    await runDOM(() => document.querySelector('button[aria-label=日程を変更]').click())
+    await untilDOM(() => !!document.querySelector('select[aria-label=繰り返し]'), 'Schedule did not open')
+    await otherUpdate(tasks.a.id, { due_date: '2031-02-17' })
+    await delay(250)
+    await runDOM(() => {
+      const picker = document.querySelector('select[aria-label=繰り返し]')
+      picker.value = 'monthly'
+      picker.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await click('保存')
+    await untilDOM(() => !document.querySelector('select[aria-label=繰り返し]'), 'Schedule did not close')
+    const changed = await stored(tasks.a.id)
+    assert.equal(changed.due_date, '2031-02-17')
+    assert.equal(changed.recurrence, 'monthly')
+    await otherUpdate(tasks.a.id, { due_date: beforeEdit.due_date, recurrence: beforeEdit.recurrence, progress: 35, status: 'active' })
+    const stepProgress = () => runDOM(() => {
+      const slider = document.querySelector('[role=slider][aria-label=失敗しても残すAの進捗率]')
+      slider.focus()
+      slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+      slider.blur()
+    })
+    for (const percent of [35, 60]) {
+      if (percent === 60) await otherUpdate(tasks.a.id, { progress: percent })
+      await until('document.querySelector("[role=slider][aria-label=失敗しても残すAの進捗率]").getAttribute("aria-valuenow")==="' + percent + '"', 'Progress did not refresh')
+      await stepProgress()
+      await until('window.api.todoGetAll().then(rows=>rows.find(row=>row.id===window.tasks.a.id).progress===' + (percent + 5) + ')', 'Keyboard after a peer update was lost')
+    }
+    await otherUpdate(tasks.a.id, { progress: beforeEdit.progress, status: beforeEdit.status })
 
     // A failed timer stop keeps its memo, reports the failure and allows one retry.
     await js('window.api.todoUpdate(window.tasks.b.id,{status:"active"})')
@@ -994,6 +1098,21 @@ async function runElectron() {
     assert.ok(items.every(item => item.start_date && !item.due_date))
     navigate(list.id)
     await untilDOM(() => !!document.querySelector('button[aria-label="チェックリスト 品番を聞く"]'), 'Missing checklist for list item')
+    await click('品番を聞く')
+    await untilDOM(() => !!document.querySelector('input[aria-label=項目名]'), 'List item editor missing')
+    await runDOM(() => {
+      const input = document.querySelector('input[aria-label=項目名]')
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '変更中の品番')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await click('仕様を確認する')
+    await untilDOM(() => !!document.querySelector('[role=alertdialog]'), 'Item switch did not ask')
+    await click('編集を続ける')
+    assert.equal(await runDOM(() => document.querySelector('input[aria-label=項目名]').value), '変更中の品番')
+    await runDOM(() => document.querySelector('input[aria-label=項目名]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+    await untilDOM(() => !!document.querySelector('[role=alertdialog]'), 'Item Escape did not ask')
+    await click('破棄する')
+    await untilDOM(() => !document.querySelector('input[aria-label=項目名]'), 'Discard did not close item')
     await runDOM(() => document.querySelector('button[aria-label="チェックリスト 品番を聞く"]').click())
     await untilDOM(() => !!document.querySelector('dialog.hakobi-flow textarea'), 'Missing list step input')
     await runDOM(() => {
@@ -1001,6 +1120,15 @@ async function runElectron() {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(field, '担当を確認')
       field.dispatchEvent(new Event('input', { bubbles: true }))
     })
+    await runDOM(() => document.querySelector('dialog.hakobi-flow').dispatchEvent(new Event('cancel', { cancelable: true })))
+    await untilDOM(() => {
+      const button = [...document.querySelectorAll('dialog button')].find(el => el.textContent === '編集を続ける')
+      if (!button) return false
+      const rect = button.getBoundingClientRect()
+      return button.contains(document.elementFromPoint(rect.left + 5, rect.top + 5))
+    }, 'Step confirmation is behind its dialog')
+    await click('編集を続ける')
+    assert.equal(await runDOM(() => document.querySelector('dialog.hakobi-flow textarea').value), '担当を確認')
     await runDOM(() => document.querySelector('dialog.hakobi-flow .primary').click())
     await untilDOM(() => document.querySelector('dialog.hakobi-flow')?.innerText.includes('0/1 完了'), 'List step not saved')
     assert.equal(await runDOM(() => document.querySelector('dialog.hakobi-flow').innerText.includes('進捗率を自動計算')), false)
@@ -1117,7 +1245,6 @@ async function runElectron() {
         if (!document.hasFocus()) window.barTest.input.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: main }))
       })
       await untilDOM(isCompact, parent.title + 'の追加欄から離れても1行に戻りません')
-      await runDOM(() => { delete window.barTest })
       if (!parent.list_mode) {
         await runDOM(() => document.querySelector('[data-subtask-row] .steps').click())
         await untilDOM(() => !!document.querySelector('dialog.hakobi-flow textarea'), 'チェック項目の入力欄')
@@ -1138,6 +1265,27 @@ async function runElectron() {
         }, '長い手順の先頭でも追加できる')
         await runDOM(() => document.querySelector('dialog.hakobi-flow header button').click())
       }
+      // 追加中なら応答を待つ。保存できた項目を未保存扱いして破棄を尋ねない。
+      await runDOM(() => {
+        const bar = window.barTest
+        const wait = new Promise(resolve => { bar.release = resolve })
+        window.api.subtaskCreate = async (...args) => {
+          bar.pending = true
+          await wait
+          return bar.create(...args)
+        }
+        bar.type('移る直前の追加')
+      })
+      await runDOM(() => window.barTest.enter())
+      await untilDOM(() => window.barTest.pending, '追加の応答待ちになりません')
+      navigate(list.id)
+      await delay(120)
+      assert.equal(await runDOM(() => !!document.querySelector('[role=alertdialog]')), false)
+      await runDOM(() => { window.barTest.release(); window.api.subtaskCreate = window.barTest.create })
+      await untilDOM(() => !!document.querySelector('button[aria-label="チェックリスト 品番を聞く"]'), '追加完了後に詳細を移動できません')
+      const afterLeave = await js('window.api.subtaskGetByTodo(' + JSON.stringify(parent.id) + ')')
+      assert.equal(afterLeave.filter(item => item.title === '移る直前の追加').length, 1)
+      await runDOM(() => { delete window.barTest })
     }
     console.log('サブタスクとToDoリストの追加欄で18件・IME・連続入力・表示位置・フォーカスの確認に合格')
     console.log('HAKOBI detail Electron checks passed: progress menu visibility/light-theme colors/dismissal and delete cancel/failure/retry, target/same-task/global response ordering, subscription ordering, concurrent member edits, inline conflicts, native dirty navigation, drag cleanup, failed/partial save, stop retry and background sync failures')

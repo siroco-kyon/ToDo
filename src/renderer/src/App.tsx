@@ -258,8 +258,8 @@ export function App(): React.JSX.Element {
   // チームの数字からほかの人のタスクをガントで見るときは、絞り込みを一時的に借りる。ここには借りる前の条件を控える
   const borrowedFiltersRef = useRef<{ assignee: AssigneeFilterValue; categories: string[]; query: string } | null>(null)
   const [selectedTodoId, setSelectedTodoId] = useState<string | null>(initialUrlState.taskId)
-  // 詳細から離れる前に呼ぶ。説明・メモの書きかけは保存し終え、まだ保存していない編集が残っていれば true を返す
-  const detailLeaveGuardRef = useRef<(() => Promise<boolean>) | null>(null)
+  // 詳細から離れる前に呼ぶ。説明・メモと追加の保存を待ち、未保存の入力があれば破棄を確定する関数を返す
+  const detailLeaveGuardRef = useRef<(() => Promise<(() => void) | null>) | null>(null)
   const [showArchived, setShowArchived] = useState(false)
   const [initialListSort] = useState(loadListSort)
   const [sortField, setSortField] = useState<SortField>(initialListSort.field)
@@ -366,12 +366,16 @@ export function App(): React.JSX.Element {
     const request = ++leaveRequestRef.current
     // サーバーの応答が遅いと、押しても何も起きないように見える。少し待っても終わらなければ、待っている理由を知らせる
     const notice = window.setTimeout(() => showToast('書いた内容を保存しています。終わったら続けます', 'info', { key: LEAVE_TOAST_KEY }), 700)
-    const unsaved = await detailLeaveGuardRef.current?.()
+    const discard = await detailLeaveGuardRef.current?.()
     window.clearTimeout(notice)
     setToasts((prev) => prev.some((toast) => toast.key === LEAVE_TOAST_KEY) ? prev.filter((toast) => toast.key !== LEAVE_TOAST_KEY) : prev)
     // 待っているあいだに別の所を押したら、あとの移動だけに従う（アーカイブなど、移動でない操作は取り消さない）
     if (latestOnly && request !== leaveRequestRef.current) return false
-    return !unsaved || confirmAction(`未保存の変更があります。${question}\n${confirmLabel}と、詳細で入力中の変更は消えます。`, { confirmLabel, cancelLabel: '詳細に戻る', danger: true })
+    if (!discard) return true
+    const confirmed = await confirmAction(`未保存の変更があります。${question}\n${confirmLabel}と、詳細で入力中の変更は消えます。`, { confirmLabel, cancelLabel: '詳細に戻る', danger: true })
+    if (!confirmed || (latestOnly && request !== leaveRequestRef.current)) return false
+    discard()
+    return true
   }, [showToast])
 
   const loadResource = useCallback(async <T,>(resource: string, get: () => Promise<T>, apply: (value: T) => void): Promise<void> => {
@@ -1498,8 +1502,13 @@ export function App(): React.JSX.Element {
     const shown = navigationStateRef.current
     if (shown.selectedTodoId === id && (shown.activeView === 'detail' || shown.detailPanelOpen)
       && !(await confirmLeaveDetail('アーカイブしますか？', 'アーカイブする', false))) return
-    await window.api.todoArchive(id)
-    await loadTodos()
+    try {
+      await window.api.todoArchive(id)
+      await loadTodos()
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'アーカイブできませんでした', 'error')
+      return
+    }
     // 待っているあいだに別のタスクを開いていたら、そのまま見せておく。
     // パネルで見ていたタスクを片付けたら、続けて見られるように隣のタスクへ移る
     const stillShown = navigationStateRef.current.selectedTodoId === id
@@ -1521,13 +1530,25 @@ export function App(): React.JSX.Element {
         ;(document.querySelector<HTMLElement>('[data-todo-row][tabindex="0"]') ?? document.getElementById('hakobi-main'))?.focus()
       })
     }
-    showToast(archived ? `「${archived.title}」をアーカイブしました` : 'アーカイブしました', 'success', { label: '元に戻す', run: () => { void window.api.todoUnarchive(id, previousStatus === 'archived' ? 'active' : previousStatus).then(loadTodos).then(() => showToast('元の状態に戻しました')) } })
+    showToast(archived ? `「${archived.title}」をアーカイブしました` : 'アーカイブしました', 'success', {
+      label: '元に戻す',
+      run: () => {
+        void window.api.todoUnarchive(id, previousStatus === 'archived' ? 'active' : previousStatus)
+          .then(loadTodos)
+          .then(() => showToast('元の状態に戻しました'))
+          .catch((error: unknown) => showToast(error instanceof Error ? error.message : '元に戻せませんでした', 'error'))
+      }
+    })
   }, [confirmLeaveDetail, detailReturnView, loadTodos, showInPanel, showToast, todos])
 
   const handleUnarchive = useCallback(async (id: string) => {
-    await window.api.todoUnarchive(id)
-    await loadTodos()
-    showToast('復元しました')
+    try {
+      await window.api.todoUnarchive(id)
+      await loadTodos()
+      showToast('復元しました')
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'アーカイブから戻せませんでした', 'error')
+    }
   }, [loadTodos, showToast])
 
   const handleDelete = useCallback(async (id: string) => {
@@ -2123,7 +2144,11 @@ export function App(): React.JSX.Element {
         classicTabs={classicTabs}
         onToggleClassicTabs={toggleClassicTabs}
         scopeLens={scopeLens}
-        onSetScopeLens={setScopeLens}
+        onSetScopeLens={async (next) => {
+          if (next === 'team' && (selectedTodo?.is_personal || selectedTodo?.legacy_excluded)
+            && !(await confirmLeaveDetail('自分だけのタスクを隠しますか？', '隠す'))) return
+          setScopeLens(next)
+        }}
         showScopeLens={todos.some((todo) => todo.is_personal || todo.legacy_excluded)}
         showMembersPersonal={isAdmin ? showMembersPersonal : undefined}
         onToggleMembersPersonal={() => setShowMembersPersonal((shown) => !shown)}

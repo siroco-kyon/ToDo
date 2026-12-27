@@ -1,3 +1,4 @@
+import { changeReplyDraft, replyDraftKey, replyStorageKey, useStoredDrafts } from '../hooks/useStoredDrafts'
 import React, { useMemo, useState } from 'react'
 import type { ProgressNote, PublicUser, Todo, TodoDependency } from '../types'
 import { NO_ASSIGNEE, type AssigneeFilterValue } from '../lib/assigneeFilter'
@@ -201,15 +202,19 @@ export function Responder({ note, users }: { note: ProgressNote; users: PublicUs
 }
 
 function Answer({
+  userId,
   note,
   users,
   refresh
 }: {
+  userId: string | null
   note: ProgressNote
   users: PublicUser[]
   refresh: () => void
 }): React.JSX.Element {
-  const [value, setValue] = useState('')
+  const [drafts, setDrafts] = useStoredDrafts(replyStorageKey(userId))
+  const key = replyDraftKey(note.id, null)
+  const value = drafts[key] ?? ''
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   async function answer(resolve: boolean): Promise<void> {
@@ -219,7 +224,7 @@ function Answer({
       if (!note.needs_discussion) await window.api.progressNoteSetNeedsDiscussion(note.id, true)
       else if (resolve) await window.api.discussionResolve(note.id, value)
       else await window.api.progressNoteCommentCreate(note.id, value)
-      setValue('')
+      if (note.needs_discussion) setDrafts((previous) => changeReplyDraft(previous, key, '', value))
       refresh()
     } catch (e) {
       setError(e instanceof Error ? e.message : '返信できませんでした')
@@ -229,7 +234,7 @@ function Answer({
   }
   return (
     <fieldset className="flow-item" aria-busy={busy} disabled={busy}>
-      <ProgressNoteThread note={note} />
+      <ProgressNoteThread note={note} userId={userId} />
       {note.needs_discussion ? (
         <>
           <Responder note={note} users={users} />
@@ -238,7 +243,10 @@ function Answer({
             value={value}
             rows={2}
             placeholder="回答を入力"
-            onChange={(e) => setValue(e.target.value)}
+            onChange={(e) => {
+              const text = e.target.value
+              setDrafts((previous) => changeReplyDraft(previous, key, text))
+            }}
           />
           <div className="flow-row">
             <button disabled={!value.trim()} onClick={() => void answer(false)}>
@@ -258,12 +266,14 @@ function Answer({
 }
 
 export function Discussions({
+  userId,
   todo,
   users,
   edges,
   visible,
   close
 }: {
+  userId: string | null
   todo: Todo
   users: PublicUser[]
   edges: TodoDependency[]
@@ -307,7 +317,7 @@ export function Discussions({
       {notes
         .filter((n) => n.needs_discussion)
         .map((n) => (
-          <Answer note={n} users={users} key={n.id} refresh={refresh} />
+          <Answer userId={userId} note={n} users={users} key={n.id} refresh={refresh} />
         ))}
       {notes.some((n) => !n.needs_discussion) && (
         <details>
@@ -315,7 +325,7 @@ export function Discussions({
           {notes
             .filter((n) => !n.needs_discussion)
             .map((n) => (
-              <Answer note={n} users={users} key={n.id} refresh={refresh} />
+              <Answer userId={userId} note={n} users={users} key={n.id} refresh={refresh} />
             ))}
         </details>
       )}

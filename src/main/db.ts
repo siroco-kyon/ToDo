@@ -2792,6 +2792,7 @@ export interface CreateTodoInput {
   description?: string
   memo?: string
   category_id?: string | null
+  co_assignee_ids?: string[]
   assignee_id?: string | null
   /** 省略時は 'not_started'。カンバンの列からの追加でその列のステータスを指定する */
   status?: 'not_started' | 'active' | 'on_hold' | 'done'

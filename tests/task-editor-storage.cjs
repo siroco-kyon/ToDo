@@ -46,4 +46,23 @@ for (const raw of ['{', '{}', partial]) {
   assert.throws(() => save('a', updated), /保存を中止/)
   assert.equal(storage.get(key), raw)
 }
+// 旧形式の完了済みテンプレートも、年や月をまたぐ親子の日数を保って開始する。
+const { startTemplate } = sandbox.module.exports
+const source = {
+  name: '月末', todo: {
+    title: 'まとめ', memo: '手順', recurrence: 'monthly', recurrence_copy_subtasks: 1,
+    co_assignee_ids: ['a'], status: 'done', progress: 100, start_date: '2025-12-30', due_date: '2026-01-02'
+  },
+  subTasks: [{ title: '連絡', start_date: '2025-12-31', due_date: '2026-01-01', progress: 80 }, { title: '記録' }]
+}
+const started = startTemplate(source, '2028-02-28')
+assert.deepEqual({ ...started.todo }, { ...source.todo, status: 'not_started', progress: 0, start_date: '2028-02-28', due_date: '2028-03-02' })
+assert.deepEqual({ ...started.subTasks[0] }, { title: '連絡', start_date: '2028-02-29', due_date: '2028-03-01', progress: 0 })
+assert.equal(started.subTasks[1].start_date, null)
+assert.equal(started.subTasks[1].due_date, null)
+assert.equal(source.todo.progress, 100)
+assert.equal(source.subTasks[0].start_date, '2025-12-31')
+const oneDay = startTemplate({ name: '期限だけ', todo: { title: '提出', due_date: '2025-10-09' } }, '2027-01-01')
+assert.equal(oneDay.todo.start_date, null)
+assert.equal(oneDay.todo.due_date, '2027-01-01')
 console.log('task-editor-storage: ok')

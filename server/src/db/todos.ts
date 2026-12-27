@@ -228,6 +228,17 @@ function dependencyCreatesCycle(predecessorTodoId: string, successorTodoId: stri
 }
 
 export function createTodo(data: CreateTodoInput, createdByUserId: string | null = null): Todo {
+  // サブ担当を含むテンプレートも一度で作る。担当が無効なら、親だけを残さない。
+  return getDb().transaction(() => {
+    const todo = insertTodo(data, createdByUserId)
+    if (!data.co_assignee_ids?.length) return todo
+    if (data.is_personal) throw new Error('自分だけのタスクには他の担当者を付けられません')
+    replaceCoAssignees(todo.id, data.co_assignee_ids, todo.created_at)
+    return getTodoById(todo.id)
+  })()
+}
+
+function insertTodo(data: CreateTodoInput, createdByUserId: string | null): Todo {
   const owner = data.is_personal ? createdByUserId : null
   if (data.is_personal && !owner) throw new Error('自分だけのタスクには持ち主が必要です')
   assertAssignableUser(owner ?? data.assignee_id)

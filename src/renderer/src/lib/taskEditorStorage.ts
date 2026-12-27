@@ -1,9 +1,30 @@
+import { diffDays, shiftDateKey } from './dueDate'
 import type { CreateSubTaskInput, CreateTodoInput } from '../types'
 
 export interface TodoTemplate {
   name: string
   todo: CreateTodoInput
   subTasks?: CreateSubTaskInput[]
+}
+
+// 以前の版で完了や進捗を含めて保存したものも、毎回新しい仕事として始める。
+// 片端だけの予定はその日を今日にする。子も同じ日数だけ移し、日付なしの欄は空のままにする。
+export function startTemplate(template: TodoTemplate, today: string): TodoTemplate {
+  const { todo, subTasks = [] } = template
+  const anchor = todo.start_date || todo.due_date ||
+    subTasks.flatMap((child) => [child.start_date, child.due_date]).filter(Boolean).sort()[0]
+  const days = anchor ? diffDays(today, anchor) : 0
+  const shift = (date?: string | null): string | null => date ? shiftDateKey(date, days) : null
+  return {
+    name: template.name,
+    todo: {
+      ...todo, status: 'not_started', progress: 0,
+      start_date: shift(todo.start_date), due_date: shift(todo.due_date)
+    },
+    subTasks: subTasks.map((child) => ({
+      ...child, progress: 0, start_date: shift(child.start_date), due_date: shift(child.due_date)
+    }))
+  }
 }
 
 export function taskEditorStorageKey(kind: 'quick-add-draft' | 'todo-templates', userId: string | null): string {

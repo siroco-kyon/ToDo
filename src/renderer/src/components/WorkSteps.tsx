@@ -120,7 +120,9 @@ function StepPanel({ todo, sub, childrenList, store, close }: Display & { close:
   useEffect(() => {
     if (document.activeElement === addRef.current) revealAboveAddBar(lastRef.current, barRef.current)
   }, [items.length])
-  useDraftGuard(adding || Boolean(draft.trim()) || (editing !== null && editing.title !== items.find((s) => s.id === editing.id)?.title))
+  const [confirmClose, setConfirmClose] = useState(false)
+  const dirty = Boolean(draft.trim() || name.trim()) || (editing !== null && editing.title !== items.find((s) => s.id === editing.id)?.title)
+  useDraftGuard(adding || dirty)
   useEffect(() => {
     window.api
       .settingsGet(templateKey)
@@ -198,9 +200,20 @@ function StepPanel({ todo, sub, childrenList, store, close }: Display & { close:
     <FlowPanel
       title={'チェックリスト　' + (child?.title ?? todo.title)}
       close={() => {
-        if (!busy && !adding) close()
+        if (busy || adding) return
+        if (dirty) setConfirmClose(true)
+        else close()
       }}
     >
+      {/* 親の dialog より手前に表示し、Esc で確認だけを取り消せるようにする。 */}
+      {confirmClose && (
+        <FlowPanel title="書きかけの変更を破棄しますか？" close={() => setConfirmClose(false)}>
+          <div className="flow-row">
+            <button type="button" autoFocus onClick={() => setConfirmClose(false)}>編集を続ける</button>
+            <button type="button" onClick={close}>破棄する</button>
+          </div>
+        </FlowPanel>
+      )}
       {recovered && (error || store.error) && <p role="alert">{error || store.error}</p>}
       <fieldset className="hakobi-add-area" aria-busy={busy || adding} disabled={locked}>
         <div className="flow-row">
