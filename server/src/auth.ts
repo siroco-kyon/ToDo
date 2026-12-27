@@ -45,7 +45,7 @@ export function createSession(userId: string): string {
   return token
 }
 
-export function getSessionUser(token: string | undefined): PublicUser | null {
+export function getSessionUser(token: string | undefined, response?: Response): PublicUser | null {
   if (!token) return null
   const session = getDb().prepare('SELECT * FROM Sessions WHERE token = ?').get(token) as Session | undefined
   if (!session) return null
@@ -55,6 +55,11 @@ export function getSessionUser(token: string | undefined): PublicUser | null {
   }
   const user = getUserById(session.user_id)
   if (!user || user.is_active !== 1) return null
+  // WebSocket は Cookie を更新できない。HTTP の応答で DB と Cookie を一緒に延ばす。
+  if (response && Date.parse(session.expires_at) - Date.now() < SESSION_TTL_DAYS * 43200000) {
+    getDb().prepare('UPDATE Sessions SET expires_at = ? WHERE token = ?').run(addDaysIso(SESSION_TTL_DAYS), token)
+    setSessionCookie(response, token)
+  }
   return toPublicUser(user)
 }
 
@@ -80,9 +85,15 @@ export function clearSessionCookie(res: Response): void {
 }
 
 /** Attaches req.user when a valid session cookie is present. Never blocks. */
-export function attachUser(req: Request, _res: Response, next: NextFunction): void {
+export function attachUser(req: Request, res: Response, next: NextFunction): void {
   const token = req.cookies?.[SESSION_COOKIE] as string | undefined
-  const user = getSessionUser(token)
+  const user = getSessionUser(token, req.path.startsWith('/api/auth/') && req.method === 'POST' ? undefined : res)
+  // 別の窓でログインし直すと Cookie は共有される。元の画面から別の人として読み書きさせない。
+  const expected = req.get('X-Hakobi-User')
+  if (expected && expected !== user?.id) {
+    res.status(401).json({ error: 'もう一度ログインしてください' })
+    return
+  }
   if (user) {
     req.user = user
     req.sessionToken = token

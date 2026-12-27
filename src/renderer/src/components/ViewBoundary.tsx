@@ -1,3 +1,4 @@
+import { ReloadButton } from './ReloadButton'
 import React, { Suspense } from 'react'
 
 interface State {
@@ -42,12 +43,9 @@ class ViewErrorBoundary extends React.Component<BoundaryProps, State> {
           {updated ? '新しい版を読み込むため、再読み込みしてください。' : '再読み込みすると直ることがあります。'}
         </div>
         <div style={{ marginTop: 10, display: 'flex', gap: 8 }}>
-          <button
-            onClick={() => window.location.reload()}
+          <ReloadButton
             style={{ padding: '6px 12px', borderRadius: 7, border: '1px solid var(--amber-700)', background: 'var(--amber-900)', color: 'var(--white)', cursor: 'pointer', fontSize: 'var(--font-note)' }}
-          >
-            再読み込み
-          </button>
+          />
           {onDismiss && (
             <button
               onClick={onDismiss}

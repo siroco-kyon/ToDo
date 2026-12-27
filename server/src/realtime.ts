@@ -6,6 +6,7 @@ import type { PublicUser } from './db/types'
 
 interface Client {
   socket: WebSocket
+  token: string
   user: PublicUser
 }
 
@@ -92,6 +93,19 @@ export function initRealtime(server: Server): void {
     }
   })
 
+  const heartbeat = setInterval(() => {
+    for (const { socket, token } of clients) {
+      try {
+        if (!getSessionUser(token)) socket.close(4401, 'unauthorized')
+        else send(socket, { type: 'heartbeat' })
+      } catch {
+        socket.terminate()
+      }
+    }
+  }, 25_000)
+  heartbeat.unref()
+  wss.on('close', () => clearInterval(heartbeat))
+
   wss.on('connection', (socket, req: AuthedRequest) => {
     const user = req.user
     if (!user) {
@@ -99,9 +113,9 @@ export function initRealtime(server: Server): void {
       return
     }
 
-    const client: Client = { socket, user }
+    const client: Client = { socket, user, token: sessionCookie(req.headers.cookie)! }
     clients.add(client)
-    send(socket, { type: 'hello', user })
+    send(socket, { type: 'hello', user, heartbeat: true })
     broadcastPresence()
 
     socket.on('close', () => {

@@ -1,3 +1,4 @@
+import { useUnloadGuard } from './hooks/useUnloadGuard'
 import { withSteps } from './lib/stepCompletion'
 import React, { lazy, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
@@ -1678,6 +1679,10 @@ export function App(): React.JSX.Element {
   }, [showToast])
 
   const ganttAdd = useMemo(createGanttAddSession, [currentUser?.id])
+  useUnloadGuard(() => {
+    const { failures, pending } = ganttAdd.queue.snapshot()
+    return pending || failures.length > 0 || Boolean(ganttAdd.draft.title.trim())
+  })
   const startManualOrder = useCallback(() => {
     if (sortField === 'sort_order') return
     setSortField('sort_order')
@@ -2159,7 +2164,7 @@ export function App(): React.JSX.Element {
         currentUser={currentUser}
         notificationUnreadCount={notificationUnreadCount}
         onOpenNotifications={multiUser ? () => openNotifications() : undefined}
-        onLogout={multiUser ? () => void window.api.authLogout() : undefined}
+        onLogout={multiUser ? () => void window.api.authLogout().catch(() => showToast('ログアウトできませんでした', 'error')) : undefined}
         onToggleCategoryPane={() => togglePane('category')}
         onToggleTaskPane={() => togglePane('task')}
       />

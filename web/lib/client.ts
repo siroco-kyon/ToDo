@@ -36,6 +36,8 @@ import type {
   ProgressDigestQuery,
   DesktopImportResult
 } from '@preload'
+import { confirmAction } from '@renderer/lib/confirm'
+import { hasUnsavedChanges } from '@renderer/lib/unsaved'
 import { taskReportSnapshotKey } from '@renderer/lib/taskReportSnapshot'
 import { copyTextToClipboard } from '@renderer/lib/clipboard'
 import type { DesktopPreferences } from '../../src/shared/desktop'
@@ -49,6 +51,37 @@ export class HttpError extends Error {
     this.name = 'HttpError'
     this.status = status
   }
+}
+
+// 世代をまたいで届いた古い 401 で、ログイン直後の画面を止めない。
+type ActiveSession = { userId: string; expired: () => void; signedOut: () => void }
+let activeSession: ActiveSession | null = null
+let needsLogin = false
+
+export function bindSession(session: ActiveSession, resuming = false): () => void {
+  activeSession = session
+  connectedBefore = resuming
+  needsLogin = false
+  connectRealtime()
+  return () => {
+    if (session !== activeSession) return
+    activeSession = null
+    needsLogin = false
+    disconnectRealtime()
+    connectedBefore = false
+  }
+}
+
+export function requireLogin(session = activeSession): void {
+  if (!session || session !== activeSession || needsLogin) return
+  needsLogin = true
+  disconnectRealtime()
+  session.expired()
+}
+
+function sessionHeaders(session: ActiveSession | null): Record<string, string> {
+  if (session && needsLogin) throw new HttpError(401, 'もう一度ログインしてください')
+  return session ? { 'X-Hakobi-User': session.userId } : {}
 }
 
 type Query = Record<string, string | number | undefined>
@@ -78,6 +111,8 @@ async function request<T>(
   path: string,
   opts: { body?: unknown; query?: Query; timeoutMs?: number; signal?: AbortSignal } = {}
 ): Promise<T> {
+  const session = activeSession
+  const headers = sessionHeaders(session)
   const hasBody = opts.body !== undefined
   const controller = opts.signal ? null : new AbortController()
   const timeout = controller ? setTimeout(() => controller.abort(), opts.timeoutMs ?? DEFAULT_TIMEOUT_MS) : null
@@ -87,7 +122,7 @@ async function request<T>(
       res = await fetch(buildUrl(path, opts.query), {
         method,
         credentials: 'same-origin',
-        headers: hasBody ? { 'Content-Type': 'application/json' } : undefined,
+        headers: hasBody ? { ...headers, 'Content-Type': 'application/json' } : headers,
         body: hasBody ? JSON.stringify(opts.body) : undefined,
         signal: controller?.signal ?? opts.signal
       })
@@ -95,6 +130,7 @@ async function request<T>(
       if (controller?.signal.aborted || opts.signal?.aborted || (error as { name?: unknown } | null)?.name === 'AbortError') throw error
       throw new Error(NETWORK_ERROR_MESSAGE)
     }
+    if (res.status === 401) requireLogin(session)
     const text = await res.text()
     let data: unknown
     try {
@@ -148,6 +184,41 @@ let onlineUserIds: string[] = []
 let socket: WebSocket | null = null
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null
 let realtimeWanted = false
+let heartbeatTimer: ReturnType<typeof setTimeout> | null = null
+let notificationRevision = 0
+
+function clearHeartbeat(): void {
+  if (heartbeatTimer) clearTimeout(heartbeatTimer)
+  heartbeatTimer = null
+}
+
+function expectHeartbeat(ws: WebSocket): void {
+  clearHeartbeat()
+  heartbeatTimer = setTimeout(() => {
+    // 応答しない相手が close にも応じない場合に備え、切断完了を待たない。
+    if (socket !== ws) return
+    ws.onclose = null
+    ws.close()
+    socketClosed(ws)
+  }, 60_000)
+}
+
+function socketClosed(ws: WebSocket, code?: number): void {
+  if (socket !== ws) return
+  clearHeartbeat()
+  socket = null
+  realtimeConnected = false
+  emit(connectionListeners, false)
+  onlineUserIds = []
+  emit(presenceListeners, onlineUserIds)
+  if (code === 4401) {
+    requireLogin()
+    return
+  }
+  // ブラウザではハンドシェイクの 401 も 1006 になる。通信断と区別する。
+  if (code === 1006) void api.authGetCurrentUser().catch(() => {})
+  scheduleReconnect()
+}
 let pendingNavigation: string | null = null
 let pendingQuickAdd = false
 let pendingExport = false
@@ -174,6 +245,7 @@ function openSocket(): void {
 
   // 切断中に保留されたタスク、停止した計測、始まった・終わった定例も再接続時に取り直す。
   ws.onopen = () => {
+    if (socket !== ws) return
     realtimeConnected = true
     emit(connectionListeners, true)
     emit(dataChangedListeners, 'todo')
@@ -183,40 +255,41 @@ function openSocket(): void {
       emit(dataChangedListeners, 'subtask')
       emit(dataChangedListeners, 'plan')
       emit(dataChangedListeners, 'progress')
+      emit(dataChangedListeners, 'category')
+      emit(dataChangedListeners, 'user')
+      const revision = ++notificationRevision
+      void api.notificationUnreadCount().then((count) => {
+        if (ws === socket && notificationRevision === revision) emit(notificationListeners, count)
+      }).catch(() => {})
     }
     connectedBefore = true
   }
 
   ws.onmessage = (event) => {
-    let msg: { type?: string; scope?: DataScope; online?: string[]; unreadCount?: number }
+    if (socket !== ws) return
+    let msg: { type?: string; user?: PublicUser; heartbeat?: boolean; scope?: DataScope; online?: string[]; unreadCount?: number }
     try {
       msg = JSON.parse(event.data as string)
     } catch {
       return
     }
-    if (msg.type === 'data:changed' && msg.scope) {
+    if (msg.type === 'hello') {
+      if (activeSession && msg.user?.id !== activeSession.userId) requireLogin()
+      else if (msg.heartbeat) expectHeartbeat(ws)
+    } else if (msg.type === 'heartbeat') {
+      expectHeartbeat(ws)
+    } else if (msg.type === 'data:changed' && msg.scope) {
       emit(dataChangedListeners, msg.scope)
     } else if (msg.type === 'presence' && Array.isArray(msg.online)) {
       onlineUserIds = msg.online
       emit(presenceListeners, onlineUserIds)
     } else if (msg.type === 'notification:changed' && typeof msg.unreadCount === 'number') {
+      notificationRevision++
       emit(notificationListeners, msg.unreadCount)
     }
   }
 
-  ws.onclose = (event) => {
-    socket = null
-    realtimeConnected = false
-    emit(connectionListeners, false)
-    onlineUserIds = []
-    emit(presenceListeners, onlineUserIds)
-    if (event.code === 4401) {
-      realtimeWanted = false
-      window.location.reload()
-      return
-    }
-    scheduleReconnect()
-  }
+  ws.onclose = (event) => socketClosed(ws, event.code)
 
   ws.onerror = () => {
     ws.close()
@@ -239,6 +312,7 @@ export function connectRealtime(): void {
 
 /** Tear down realtime on logout. */
 export function disconnectRealtime(): void {
+  clearHeartbeat()
   realtimeWanted = false
   realtimeConnected = false
   emit(connectionListeners, false)
@@ -502,23 +576,30 @@ export const api: Api = {
       const data = await request<{ user?: PublicUser }>('GET', '/auth/me', { timeoutMs: 10000 })
       return data?.user ?? null
     } catch (error) {
-      if (error instanceof HttpError && error.status === 401) return null
+      if (error instanceof HttpError && error.status === 401 && !activeSession) return null
       throw error
     }
   },
   authLogout: async (): Promise<void> => {
-    const user = await api.authGetCurrentUser().catch(() => null)
-    await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' })
+    const session = activeSession
+    if ((hasUnsavedChanges() || await window.desktop?.otherWindowHasDraft?.()) &&
+        !await confirmAction('未保存の変更があります。ログアウトしますか？\n保存していない内容は失われます。', {
+          confirmLabel: 'ログアウト', cancelLabel: '入力を続ける', danger: true
+        })) return
+    const response = await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin', headers: sessionHeaders(session) })
+    if (!response.ok) {
+      if (response.status === 401) requireLogin(session)
+      throw new Error('ログアウトできませんでした')
+    }
     disconnectRealtime()
     // 共有PCでの次ユーザーへのデータ漏えいを防ぐため、localStorageに残る
     // 別ウィンドウ用レポートスナップショットをログアウト時に消す
     try {
-      if (user) window.localStorage.removeItem(taskReportSnapshotKey(user.id))
+      if (session) window.localStorage.removeItem(taskReportSnapshotKey(session.userId))
       window.localStorage.removeItem('task-report-snapshot')
     } catch { /* ログアウト自体は続ける */ }
     if (window.desktop) await window.desktop.publishState({ userId: null, taskId: null, taskTitle: '', startTime: null, online: false })
-    // AuthGate が /auth/me を取り直してログイン画面に戻す
-    window.location.reload()
+    session?.signedOut()
   },
   userCreate: (input: CreateUserInput) => post<PublicUser>('/users', input),
   userDeletePreview: (id: string) => get<UserDeletePreview>('/users/' + id + '/delete-preview'),
@@ -534,16 +615,18 @@ export const api: Api = {
     return { ...info, downloadUrl: buildUrl('/admin/backup') }
   },
   adminImportDesktopDb: async (data: ArrayBuffer, targetUserId: string, dryRun: boolean) => {
+    const session = activeSession
     // JSONではなく todo.db のバイト列をそのまま送る
     const res = await fetch(
       buildUrl('/import/desktop-db', { userId: targetUserId, dryRun: dryRun ? '1' : undefined }),
       {
         method: 'POST',
         credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/octet-stream' },
+        headers: { ...sessionHeaders(session), 'Content-Type': 'application/octet-stream' },
         body: data
       }
     )
+    if (res.status === 401) requireLogin(session)
     const text = await res.text()
     const json = text ? JSON.parse(text) : undefined
     if (!res.ok) {

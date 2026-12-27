@@ -289,6 +289,7 @@ async function run() {
   await setBody('Bだけの下書き')
   progress.webContents.send('hakobi:command', { type: 'progress-target', todoId: todo.id })
   await until(progress, "document.querySelector('#quick-progress-task')?.value === " + JSON.stringify(todo.id) + " && document.querySelector('#quick-progress-body')?.value === " + JSON.stringify(firstBody), 'Returning to task A did not restore its own draft')
+  progress.webContents.once('will-prevent-unload', event => event.preventDefault())
   await new Promise((resolve) => { progress.webContents.once('did-finish-load', resolve); progress.reload() })
   await until(progress, "document.querySelector('#quick-progress-body')?.value === " + JSON.stringify(firstBody) + " && document.querySelector('button.primary')?.disabled === false", 'Progress draft did not survive reload')
   assert.equal(await progress.webContents.executeJavaScript("document.querySelector('.primary-actions').getBoundingClientRect().bottom <= innerHeight"), true, 'Progress footer controls fall outside the window')

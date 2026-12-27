@@ -25,10 +25,20 @@ app.use(express.json({ limit: '2mb' }))
 app.use(cookieParser())
 app.use(attachUser)
 
+// Vite が HTML に書き込む内容ハッシュ付きのエントリー。配信中の差し替えにも追従する。
+function webStatus() {
+  try {
+    const html = fs.readFileSync(path.join(WEB_DIST_DIR, 'index.html'), 'utf8')
+    return { webReady: true, webVersion: html.match(/<script[^>]*type="module"[^>]*src="([^"]+)"/)?.[1] }
+  } catch {
+    return { webReady: false }
+  }
+}
+
 app.get('/api/health', (_req, res) => {
   // desktopProtocol: デスクトップ版が使える機能の版。1 = タイマー・進捗入力、2 = 操作がなかった時間を除く（/desktop/timer/cut）
   res.json({ ok: true, time: new Date().toISOString(), desktopProtocol: 2,
-    webReady: fs.existsSync(path.join(WEB_DIST_DIR, 'index.html')) })
+    ...webStatus() })
 })
 
 // デスクトップ版インストーラーの配布はログイン不要。認証が必要な dataRouter（/api 以下すべて）より前に置く。

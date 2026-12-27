@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { RunningState, Todo } from '@renderer/types'
 import type { DesktopContext } from '../../src/shared/desktop'
-import { api, fetchDesktopTaskSnapshot, subscribeConnection } from '../lib/client'
+import { api, fetchDesktopTaskSnapshot, requireLogin, subscribeConnection } from '../lib/client'
 import { useCurrentUser } from '../auth/UserContext'
 import { serverNow, subscribeServerClock } from '@renderer/lib/serverClock'
 
@@ -61,7 +61,8 @@ export function useDesktopTask(): {
       ])
       if (!active.current || current !== revision.current) return
       if (!snapshot.user || snapshot.user.id !== user.id) {
-        if (active.current && current === revision.current) window.location.reload()
+        requireLogin()
+        setError('もう一度ログインしてください')
         return
       }
       setTodos(snapshot.todos.filter((todo) => !todo.personal_owner_id || todo.personal_owner_id === user.id))

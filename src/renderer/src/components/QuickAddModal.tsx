@@ -1,3 +1,4 @@
+import { useUnloadGuard } from '../hooks/useUnloadGuard'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { useDialogFocus } from '../hooks/useDialogFocus'
 import type { Category, CreateTodoInput, PublicUser, SubTask, Todo, TodoRecurrence } from '../types'
@@ -195,6 +196,8 @@ export function QuickAddModal({
   const titles = mail ? [mail.title.trim()].filter(Boolean) : splitTitles(title)
   const blocked = isDateRangeInvalid || submitting || linkInvalid || (appending && !destination)
   const canSubmit = titles.length > 0 && !blocked
+  useUnloadGuard(() => Boolean(submitting || taskTitle.trim() || itemTitle.trim() || description.trim() || memo.trim()
+    || mail?.title || mail?.text || mail?.link || captureStart || dueDate || mailDue || recurrence))
   const [titleRequiredShown, setTitleRequiredShown] = useState(false)
   const titleMissing = titleRequiredShown && titles.length === 0
 

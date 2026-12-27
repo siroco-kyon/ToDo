@@ -30,12 +30,13 @@ export async function fetchMe(signal?: AbortSignal): Promise<CurrentUser | null>
   return data.user as CurrentUser
 }
 
-export async function login(username: string, password: string): Promise<CurrentUser> {
+export async function login(username: string, password: string, expectedUserId?: string): Promise<CurrentUser> {
   const res = await fetch('/api/auth/login', {
     method: 'POST',
     credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username, password })
+    body: JSON.stringify({ username, password, expectedUserId }),
+    signal: AbortSignal.timeout(15000)
   })
   if (!res.ok) throw new Error(await readError(res, 'ログインに失敗しました'))
   const data = await res.json()

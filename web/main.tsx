@@ -3,6 +3,7 @@ import ReactDOM from 'react-dom/client'
 import { App } from '@renderer/App'
 import type { Api } from '@preload'
 import { api } from './lib/client'
+import { WebUpdateNotice } from './WebUpdateNotice'
 import { AuthGate } from './auth/AuthGate'
 import { DesktopCompanion } from './desktop/DesktopCompanion'
 import { DesktopUpdateNotice } from './desktop/DesktopUpdateNotice'
@@ -134,6 +135,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
             <DesktopUpdateNotice />
           </>}
           <App />
+          <WebUpdateNotice />
         </>}
       </AuthGate>}
     </RootErrorBoundary>

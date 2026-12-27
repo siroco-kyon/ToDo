@@ -9,12 +9,20 @@ const bundle = buildSync({ entryPoints: [path.join(root, 'web/lib/client.ts')], 
 
 function createClient(fallbackSucceeds = true, fakeTimers = false) {
   const events = { deniedWrites: 0, fallbackCalls: 0, removed: 0, requests: [], timers: new Map() }
+  const sockets = []
+  class WebSocket {
+    static OPEN = 1
+    static CONNECTING = 0
+    constructor() { sockets.push(this) }
+    close() { this.closed = true }
+    message(data) { this.onmessage({ data: JSON.stringify(data) }) }
+  }
   class HTMLElement {
     focus(options) { events.restoredFocus = options?.preventScroll }
   }
   const module = { exports: {} }
-  const context = vm.createContext({ module, exports: module.exports, require, console, URLSearchParams, AbortController,
-    setTimeout: fakeTimers ? (callback, ms) => { const id = {}; events.timers.set(id, { callback, ms }); return id } : setTimeout,
+  const context = vm.createContext({ module, exports: module.exports, require, console, URLSearchParams, AbortController, WebSocket, location: { protocol: 'http:', host: 'localhost' },
+    setTimeout: fakeTimers ? (callback, ms) => { const id = {}; events.timers.set(id, { callback: () => { events.timers.delete(id); callback() }, ms }); return id } : setTimeout,
     clearTimeout: fakeTimers ? (id) => events.timers.delete(id) : clearTimeout,
     navigator: { clipboard: { writeText: async () => { events.deniedWrites++; throw new Error('Write permission denied') } } },
     window: { isSecureContext: true, addEventListener() {}, location: { reload() {} }, localStorage: { removeItem() {} } },
@@ -32,7 +40,7 @@ function createClient(fallbackSucceeds = true, fakeTimers = false) {
     }
   })
   vm.runInContext(bundle, context)
-  return { api: module.exports.api, fetchDesktopTaskSnapshot: module.exports.fetchDesktopTaskSnapshot, events }
+  return { sockets, bind: module.exports.bindSession, api: module.exports.api, fetchDesktopTaskSnapshot: module.exports.fetchDesktopTaskSnapshot, events }
 }
 
 async function main() {
@@ -50,6 +58,39 @@ async function main() {
   assert.equal(blocked.events.removed, 1)
   assert.equal(blocked.events.restoredFocus, true)
 
+  const realtime = createClient(true, true)
+  const scopes = [], unread = []
+  let expired = 0
+  realtime.api.onDataChanged(scope => scopes.push(scope))
+  realtime.api.onNotificationsChanged(count => unread.push(count))
+  realtime.events.respond = () => ({ status: 200, data: { unread: 3 } })
+  const bind = () => realtime.bind({ userId: 'a', expired: () => expired++ })
+  const unbind = bind()
+  const timer = ms => [...realtime.events.timers.values()].find(t => t.ms === ms)
+  const [first] = realtime.sockets
+  first.onopen()
+  first.message({ type: 'hello', user: { id: 'a' } })
+  assert.equal(timer(60000), undefined)
+  first.message({ type: 'hello', user: { id: 'a' }, heartbeat: true })
+  const old = timer(60000)
+  first.message({ type: 'heartbeat' })
+  assert.notEqual(timer(60000), old)
+  timer(60000).callback()
+  assert.equal(first.closed, true)
+  timer(2000).callback()
+  realtime.sockets[1].onopen()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(unread, [3])
+  for (const scope of ['progress', 'user', 'category', 'subtask', 'plan']) assert.ok(scopes.includes(scope))
+  realtime.sockets[1].onclose({ code: 4401 })
+  assert.equal(expired, 1)
+  unbind()
+  bind()
+  realtime.events.respond = () => ({ status: 401 })
+  realtime.sockets.at(-1).onclose({ code: 1006 })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(expired, 2)
+  assert.equal(timer(2000), undefined)
   const snapshot = createClient()
   const controller = new AbortController()
   snapshot.events.respond = (url) => ({ status: 200, data: url === '/api/auth/me' ? { user: { id: 'user' } } : url === '/api/todos' ? [{ id: 'task' }] : { todo_id: 'task', start_time: '2026-10-09T00:00:00Z' } })

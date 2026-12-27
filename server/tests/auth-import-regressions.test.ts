@@ -156,6 +156,25 @@ test('WebSocket authentication, account lifecycle and legacy imports', { timeout
       })
     }
 
+    await t.test('renew DB and Cookie together only below half life, never revive an expired session', async () => {
+      const token = auth.createSession(member.id)
+      const me = () => call('GET', '/auth/me', undefined, token)
+      assert.equal((await me()).headers.has('set-cookie'), false)
+      const expires = db!.prepare('UPDATE Sessions SET expires_at = ? WHERE token = ?')
+      expires.run(new Date(Date.now() + 60000).toISOString(), token)
+      assert.ok((await me()).headers.has('set-cookie'))
+      const row = db!.prepare('SELECT expires_at FROM Sessions WHERE token = ?').get(token) as { expires_at: string }
+      assert.ok(Date.parse(row.expires_at) > Date.now() + 86400000)
+      assert.equal((await me()).headers.has('set-cookie'), false)
+      const mismatch = await fetch('http://127.0.0.1:' + port + '/api/todos', {
+        headers: { Cookie: cookie(token), 'X-Hakobi-User': admin.id }
+      })
+      assert.equal(mismatch.status, 401)
+      expires.run(new Date(Date.now() - 1000).toISOString(), token)
+      assert.equal((await me()).status, 401)
+      assert.equal(auth.getSessionUser(token), null)
+    })
+
     await t.test('malformed unrelated and session cookies cannot crash the server', async () => {
       const socket = newSocket('zoom=100%; ' + cookie(adminToken))
       await once(socket, 'open')

@@ -1,3 +1,4 @@
+import { useUnloadGuard } from './useUnloadGuard'
 import { useCallback, useSyncExternalStore } from 'react'
 
 interface SavedDraft {
@@ -48,6 +49,7 @@ export function useSessionDraft(userId: string | null, kind: DraftKind, id: stri
   const text = saved?.text ?? original
   const base = text === original ? original : saved?.base ?? original
   const discussion = saved?.discussion ?? false
+  useUnloadGuard(() => text !== original || discussion)
   const change = (next: string, flag = discussion, from = base): void => {
     const clean = next === original && !flag
     write(key, clean ? null : JSON.stringify({ text: next, base: from, discussion: flag }))

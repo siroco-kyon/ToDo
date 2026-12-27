@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { connectRealtime, disconnectRealtime } from '../lib/client'
-import { fetchMe, logout as logoutRequest, type CurrentUser } from './session'
+import { api, bindSession } from '../lib/client'
+import { fetchMe, type CurrentUser } from './session'
 import { LoginScreen } from './LoginScreen'
 import { UserProvider } from './UserContext'
 import { startServerClockSync } from '@renderer/lib/serverClock'
@@ -71,21 +71,6 @@ export function AuthGate({ children }: { children: React.ReactNode }): React.JSX
     return () => clearTimeout(retry)
   }, [check, phase.kind])
 
-  // Open the realtime connection only while authenticated.
-  useEffect(() => {
-    if (phase.kind === 'authed') {
-      connectRealtime()
-      return () => disconnectRealtime()
-    }
-    return undefined
-  }, [phase.kind])
-
-  const handleLogout = useCallback(async () => {
-    await logoutRequest()
-    disconnectRealtime()
-    setPhase({ kind: 'anon' })
-  }, [])
-
   if (phase.kind === 'loading') {
     return <Splash>読み込み中…</Splash>
   }
@@ -107,9 +92,9 @@ export function AuthGate({ children }: { children: React.ReactNode }): React.JSX
   }
 
   return (
-    <UserProvider user={phase.user} logout={handleLogout}>
+    <Session user={phase.user} onLogout={() => setPhase({ kind: 'anon' })}>
       {children}
-    </UserProvider>
+    </Session>
   )
 }
 
@@ -141,4 +126,60 @@ const retryButton: React.CSSProperties = {
   color: 'var(--slate-200)',
   fontSize: 'var(--font-control)',
   cursor: 'pointer'
+}
+
+function Session({ user, onLogout, children }: { user: CurrentUser; onLogout: () => void; children: React.ReactNode }) {
+  const [expired, setExpired] = useState(false)
+  const [account, setAccount] = useState(user)
+  const signedOut = useRef(onLogout)
+  signedOut.current = onLogout
+  React.useLayoutEffect(() => bindSession({
+    userId: account.id, expired: () => setExpired(true), signedOut: () => signedOut.current()
+  }, account !== user), [account, user])
+
+  const resume = (next: CurrentUser) => {
+    if (next.id !== user.id) return
+    setAccount(next)
+    setExpired(false)
+  }
+  return (
+    <UserProvider user={account} logout={api.authLogout}>
+      {children}
+      {expired && <SessionDialog account={account} resume={resume} />}
+    </UserProvider>
+  )
+}
+
+function SessionDialog({ account, resume }: { account: CurrentUser; resume: (user: CurrentUser) => void }) {
+  const ref = useRef<HTMLDialogElement>(null)
+  React.useLayoutEffect(() => {
+    const dialog = ref.current!
+    dialog.showModal()
+    dialog.querySelector<HTMLInputElement>('input[type=password]')?.focus()
+    // 別のタブ、またはデスクトップの別窓で同じ人がログインしたときも復帰する。
+    let controller: AbortController | undefined
+    const check = () => {
+      controller?.abort()
+      const current = new AbortController()
+      controller = current
+      void fetchMe(current.signal).then((next) => {
+        if (!current.signal.aborted && next?.id === account.id) resume(next)
+      }).catch(() => {})
+    }
+    window.addEventListener('focus', check)
+    const timer = setInterval(check, 10000)
+    return () => {
+      controller?.abort()
+      clearInterval(timer)
+      window.removeEventListener('focus', check)
+      dialog.close()
+    }
+  }, [account, resume])
+  return (
+    <dialog ref={ref} aria-label="再ログイン" onCancel={(e) => e.preventDefault()}
+      onKeyDown={(e) => e.stopPropagation()}
+      style={{ margin: 'auto', padding: 0, border: 0, background: 'transparent', borderRadius: 18 }}>
+      <LoginScreen resume={account} onSuccess={resume} />
+    </dialog>
+  )
 }
