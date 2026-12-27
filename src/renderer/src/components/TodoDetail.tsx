@@ -2056,21 +2056,23 @@ function DependencyList({ title, items, getTodoId, getTitle, reload, onShowToast
   // 待機日数を変える・依存関係を外すと、後続のタスクの日程が自動で動く。何件動いたかを知らせ、元に戻せるようにする
   // （期限の変更と同じ。黙って動くと、ほかの人のタスクの日程が変わったことに気付けない）
   const scheduleKey = (todo: Todo): string => `${todo.start_date?.slice(0, 10) ?? ''}/${todo.due_date?.slice(0, 10) ?? ''}`
-  const movedTodosAfter = async (change: () => Promise<unknown>): Promise<Todo[]> => {
+  const movedTodosAfter = async (change: () => Promise<string | null>) => {
     const before = new Map((await window.api.todoGetAll()).map((todo) => [todo.id, scheduleKey(todo)]))
-    await change()
+    const id = await change()
     await reload()
-    return (await window.api.todoGetAll()).filter((todo) => before.has(todo.id) && before.get(todo.id) !== scheduleKey(todo))
+    const moved = (await window.api.todoGetAll()).filter((todo) => before.has(todo.id) && before.get(todo.id) !== scheduleKey(todo))
+    return { id, moved }
   }
   const movedText = (moved: Todo[]): string => moved.length === 0 ? '' : `。後続の${moved.length}件（「${moved[0].title}」${moved.length > 1 ? 'ほか' : ''}）の日程も動きました`
   const changeLag = async (item: TodoDependency, nextLag: number): Promise<void> => {
     if (nextLag === item.lag_days) return
     try {
-      const moved = await movedTodosAfter(() => window.api.todoDependencyUpdate(item.id, nextLag))
+      const { moved, id } = await movedTodosAfter(() => window.api.ganttChange({ kind: 'lag', id: item.id, previous: item.lag_days, lag: nextLag }))
       onShowToast(`「${getTitle(item)}」との待機を${nextLag}日にしました${movedText(moved)}`, 'success', {
         label: '元に戻す',
         run: () => {
-          void window.api.todoDependencyUpdate(item.id, item.lag_days).then(() => reload()).then(
+          if (!id) return
+          void window.api.ganttChange({ kind: 'undo', id }).then(() => reload()).then(
             () => onShowToast('待機日数を元に戻しました'),
             (error: unknown) => onShowToast(error instanceof Error ? error.message : '元に戻せませんでした', 'error')
           )
@@ -2082,11 +2084,12 @@ function DependencyList({ title, items, getTodoId, getTitle, reload, onShowToast
   }
   const removeDependency = async (item: TodoDependency): Promise<void> => {
     try {
-      const moved = await movedTodosAfter(() => window.api.todoDependencyDelete(item.id))
+      const { moved, id } = await movedTodosAfter(() => window.api.ganttChange({ kind: 'remove', id: item.id, previous: item.lag_days }))
       onShowToast(`「${getTitle(item)}」との依存関係を外しました${movedText(moved)}`, 'success', {
         label: '元に戻す',
         run: () => {
-          void window.api.todoDependencyCreate(item.predecessor_todo_id, item.successor_todo_id, item.lag_days).then(() => reload()).then(
+          if (!id) return
+          void window.api.ganttChange({ kind: 'undo', id }).then(() => reload()).then(
             () => onShowToast('依存関係を元に戻しました'),
             (error: unknown) => onShowToast(error instanceof Error ? error.message : '元に戻せませんでした', 'error')
           )

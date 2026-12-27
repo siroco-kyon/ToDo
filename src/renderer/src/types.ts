@@ -173,6 +173,7 @@ export interface SubTask {
   /** 戻る曜日（毎週: 0=日〜6=土）・日付（毎月: 1〜31、ない月は末日）。null は既定（月曜・1日） */
   recurrence_day: number | null
   parent_due_date_extended_to?: string | null
+  gantt_undo_id?: string
 }
 
 export interface CalendarSubTask extends SubTask {
@@ -195,6 +196,7 @@ export interface CreateSubTaskInput {
 }
 
 export interface UpdateSubTaskInput {
+  gantt_move?: boolean
   stepDecision?: { expected: string; finish: boolean }
   expected_values?: Record<string, unknown>
   title?: string

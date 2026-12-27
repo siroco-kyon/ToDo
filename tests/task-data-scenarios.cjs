@@ -194,4 +194,48 @@ module.exports = function checkTaskData(api) {
   assert.equal(api.updateTodo(held.id, { progress: 30 }).status, 'on_hold', '保留中は変えない')
   const explicit = api.createTodo({ title: '状態を指定するタスク' })
   assert.equal(api.updateTodo(explicit.id, { progress: 30, status: 'not_started' }).status, 'not_started', '状態を指定したらそれに従う')
+
+  checkGanttUndo(api)
+}
+
+function checkGanttUndo(api) {
+  // ガントの「1つ戻る」は、親子・後続と待機日数をまとめて照合してから書き込む。
+  const ops = {
+    access() {}, create: api.createTodoDependency, lag: api.updateTodoDependency, remove: api.deleteTodoDependency,
+    task: api.updateTodo, child: api.updateSubTask
+  }
+  const edit = (action, owner = 'actor') => api.changeGantt(api.getDb(), owner, action, ops)
+  const undo = (id, owner) => edit({kind:'undo',id}, owner)
+  const first = api.createTodo({title:'先行検査', start_date:'2027-01-01', due_date:'2027-01-03'})
+  const next = api.createTodo({title:'後続検査', start_date:'2027-01-07', due_date:'2027-01-08'})
+  const kid = api.createSubTask(first.id, { title:'子検査',start_date:'2027-01-01',due_date:'2027-01-03' })
+  const move = () => api.moveGanttChild(api.getDb(), 'actor', kid.id, () => api.updateSubTask(kid.id, {
+    due_date:'2027-01-06', expected_values:{due_date:'2027-01-03'}
+  })).gantt_undo_id
+  const createId = edit({kind:'create',from:first.id,to:next.id,lag:0})
+  assert.equal(api.getTodoById(next.id).due_date,'2027-01-05')
+  undo(createId)
+  assert.equal(api.getTodoById(next.id).due_date,'2027-01-08')
+  const link = api.createTodoDependency(first.id,next.id,0)
+  const key = move()
+  assert.throws(()=>undo(key,'another'), /元に戻せません/)
+  api.updateTodo(next.id,{title:'名前の変更は保持'})
+  undo(key)
+  assert.equal(api.getTodoById(first.id).due_date,'2027-01-03')
+  assert.equal(api.getTodoById(next.id).title,'名前の変更は保持')
+  assert.equal(api.getTodoById(next.id).due_date,'2027-01-05')
+  const secondKey = move()
+  api.updateTodo(next.id,{due_date:'2027-01-20'})
+  assert.throws(()=>undo(secondKey),/日程または依存関係/)
+  assert.equal(api.getAllSubTasks().find(s=>s.id===kid.id).due_date,'2027-01-06')
+  assert.equal(api.getTodoById(first.id).due_date,'2027-01-06')
+  assert.equal(api.getTodoById(next.id).due_date,'2027-01-20')
+  const lag = edit({kind:'lag',id:link.id,previous:0,lag:2})
+  api.updateTodo(next.id,{due_date:'2027-02-03'})
+  assert.throws(()=>undo(lag),/日程または依存関係/)
+  assert.equal(api.getAllTodoDependencies().find(row=>row.id===link.id).lag_days,2)
+  assert.equal(api.getTodoById(next.id).due_date,'2027-02-03')
+  const remove = edit({kind:'remove',id:link.id,previous:2})
+  undo(remove)
+  assert.equal(api.getAllTodoDependencies().find(row=>row.successor_todo_id===next.id).lag_days,2)
 }

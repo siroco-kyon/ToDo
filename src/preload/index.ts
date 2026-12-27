@@ -1,3 +1,4 @@
+import type { GanttChange } from '../../server/src/shared/gantt-undo'
 import type { BatchRequest, BatchPreview } from '../../server/src/shared/batch'
 import type { Step, StepEdit } from '../../server/src/shared/steps'
 import type { Tweet } from '../../server/src/shared/tweets'
@@ -134,6 +135,7 @@ const api = {
   todoUnarchive: (id: string, status?: 'not_started' | 'active' | 'on_hold' | 'done'): Promise<void> => ipcRenderer.invoke('todo:unarchive', id, status),
   todoDelete: (id: string): Promise<void> => ipcRenderer.invoke('todo:delete', id),
   todoReorder: (orderedIds: string[]): Promise<void> => ipcRenderer.invoke('todo:reorder', orderedIds),
+  ganttChange: (action: GanttChange): Promise<string | null> => ipcRenderer.invoke('gantt:change', action),
   todoDependencyGetAll: (): Promise<TodoDependency[]> => ipcRenderer.invoke('todoDependency:getAll'),
   todoDependencyCreate: (predecessorTodoId: string, successorTodoId: string, lagDays: number): Promise<TodoDependency> =>
     ipcRenderer.invoke('todoDependency:create', predecessorTodoId, successorTodoId, lagDays),

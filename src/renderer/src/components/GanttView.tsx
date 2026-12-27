@@ -4,7 +4,7 @@ import { GanttDependencyLines, type DependencyPath } from './GanttDependencyLine
 import { BatchPanel } from './BatchPanel'
 import { ProgressSlider } from './ProgressSlider'
 import { withSteps } from '../lib/stepCompletion'
-import { useSubtaskQueue } from '../hooks/useSubtaskQueue'
+import { createSubtaskQueue, useSubtaskQueue } from '../hooks/useSubtaskQueue'
 import { FailedAdds } from './FailedAdds'
 import { StepButton, useSteps } from './WorkSteps'
 import { LineIcon } from './LineIcon'
@@ -42,6 +42,8 @@ interface Props {
   currentUserId?: string | null
   onSelectTodo: (id: string) => void
   onUpdateTodo: (id: string, data: UpdateTodoInput) => Promise<void>
+  addSession?: ReturnType<typeof createGanttAddSession>
+  onStartReorder?: () => void
   onReorderTodos?: (orderedIds: string[]) => Promise<void>
   onOpenSeparateWindow?: () => void
   /** タスク追加画面を開く。見出しの「＋」から開くときは、そのカテゴリ・担当を初期値にする */
@@ -106,6 +108,7 @@ interface InteractionState {
   ownerTodoId: string
   mode: 'move' | 'resizeStart' | 'resizeEnd'
   originClientX: number
+  childDates?: { start_date: string | null; due_date: string | null }
   originalStartDate: string
   originalEndDate: string
   previewStartDate: string
@@ -146,17 +149,12 @@ interface PanDragState {
   originScrollLeft: number
 }
 
-interface TodoScheduleSnapshot {
-  id: string
-  startDate: string | null
-  dueDate: string | null
-}
-
-interface SubTaskScheduleSnapshot {
-  id: string
-  todoId: string
-  startDate: string | null
-  dueDate: string | null
+export function createGanttAddSession() {
+  return {
+    parent: null as string | null,
+    draft: { title: '', startDate: '', dueDate: '' },
+    queue: createSubtaskQueue()
+  }
 }
 
 interface NewSubTaskDraft {
@@ -449,6 +447,7 @@ interface EditingTodoCell {
 }
 
 interface EditingSubTaskCell {
+  original: string | number | boolean | null | undefined
   subTaskId: string
   field: EditableSubTaskField
   value: string
@@ -1004,6 +1003,8 @@ function GanttViewContent({
   onSelectTodo,
   onUpdateTodo,
   onReorderTodos,
+  onStartReorder,
+  addSession,
   onOpenSeparateWindow,
   onAddTodo,
   filters,
@@ -1097,8 +1098,13 @@ function GanttViewContent({
   const [editingSubTaskCell, setEditingSubTaskCell] = useState<EditingSubTaskCell | null>(null)
   const [editingSubTaskCellSaving, setEditingSubTaskCellSaving] = useState(false)
   const [collapsedCategoryKeys, setCollapsedCategoryKeys] = useState<CategoryFilterKey[]>([])
-  const [addingSubTaskTodoId, setAddingSubTaskTodoId] = useState<string | null>(null)
-  const [newSubTaskDraft, setNewSubTaskDraft] = useState<NewSubTaskDraft>({ title: '', startDate: '', dueDate: '' })
+  const [addingSubTaskTodoId, setAddingSubTaskTodoId] = useState<string | null>(addSession?.parent ?? null)
+  const [newSubTaskDraft, setNewSubTaskDraft] = useState<NewSubTaskDraft>(addSession?.draft ?? { title: '', startDate: '', dueDate: '' })
+  useLayoutEffect(() => {
+    if (!addSession) return
+    addSession.parent = addingSubTaskTodoId
+    addSession.draft = newSubTaskDraft
+  }, [addSession, addingSubTaskTodoId, newSubTaskDraft])
   const addTitleRef = useRef<HTMLInputElement>(null)
   const addOpener = useRef<HTMLButtonElement | null>(null)
   const [lastAdded, setLastAdded] = useState<string | null>(null)
@@ -1214,7 +1220,10 @@ function GanttViewContent({
     'data-hidden-columns': OPTIONAL_LEFT_COLUMNS.filter((key) => !visibleLeftColumns.includes(key)).join(' ')
   }), [visibleLeftColumns])
 
+  const retrySchedule = useRef<number>()
+  const retryDelay = useRef(1500)
   const loadGanttData = useCallback(async (): Promise<void> => {
+    window.clearTimeout(retrySchedule.current)
     const request = ++scheduleRequest.current
     // 更新中もチャートを残し、バーの編集や同期でスクロール領域を作り直さない。
     try {
@@ -1223,16 +1232,18 @@ function GanttViewContent({
         window.api.todoDependencyGetAll()
       ])
       if (request !== scheduleRequest.current) return
+      retryDelay.current = 1500
       setScheduleLoaded(true)
       setSubTasks(nextSubTasks)
       setDependencies(nextDependencies)
     } catch {
       if (request !== scheduleRequest.current) return
       setScheduleLoaded(false)
-      setSubTasks([])
-      setDependencies([])
+      // 読み直せるまで、前回の行と線を残す。古い日程で親のバーを確定しない。
+      retrySchedule.current = window.setTimeout(() => void loadGanttData(), retryDelay.current)
+      retryDelay.current = Math.min(30000, retryDelay.current * 2)
     } finally {
-      setLoading(false)
+      if (request === scheduleRequest.current) setLoading(false)
     }
   }, [])
 
@@ -1274,6 +1285,10 @@ function GanttViewContent({
   useEffect(() => {
     void loadGanttData()
     void loadProgressSignals()
+    return () => {
+      ++scheduleRequest.current
+      window.clearTimeout(retrySchedule.current)
+    }
   }, [loadGanttData, loadProgressSignals])
 
   useEffect(() => {
@@ -1469,10 +1484,10 @@ function GanttViewContent({
   }, [categories, visibleTodos])
 
   useEffect(() => {
-    if (!addingSubTaskTodoId || visibleTodos.some((todo) => todo.id === addingSubTaskTodoId)) return
+    if (dataLoading || !addingSubTaskTodoId || visibleTodos.some((todo) => todo.id === addingSubTaskTodoId)) return
     setAddingSubTaskTodoId(null)
     setNewSubTaskDraft({ title: '', startDate: '', dueDate: '' })
-  }, [addingSubTaskTodoId, visibleTodos])
+  }, [addingSubTaskTodoId, dataLoading, visibleTodos])
 
   useEffect(() => {
     const handleResize = (): void => {
@@ -1732,15 +1747,14 @@ function GanttViewContent({
             : subTask.assignee_id ?? ''
 
     setEditingTodoCell(null)
-    setEditingSubTaskCell({ subTaskId: subTask.id, field, value })
+    setEditingSubTaskCell({ subTaskId: subTask.id, field, value, original: subTask[field] })
   }, [dateError, editingSubTaskCellSaving, isReorderMode])
 
   const cancelSubTaskCellEdit = useCallback((): void => {
     setEditingSubTaskCell(null)
   }, [])
 
-  const commitSubTaskCellEdit = useCallback(async (): Promise<void> => {
-    const edit = editingSubTaskCell
+  const commitSubTaskCellEdit = useCallback(async (edit = editingSubTaskCell): Promise<void> => {
     if (!edit || editingSubTaskCellSaving) return
     if (dateError) {
       onShowToast?.(dateError, 'error')
@@ -1801,15 +1815,19 @@ function GanttViewContent({
       update.assignee_id = next
     }
 
+    update.expected_values = { [edit.field]: edit.original }
     setEditingSubTaskCellSaving(true)
     setEditingSubTaskCell(null)
     try {
       const updated = await window.api.subtaskUpdate(subTask.id, await withSteps(subTask.todo_id,subTask.id,update))
       setSubTasks((previous) => previous.map((item) => item.id === updated.id ? updated : item))
+    } catch (error) {
+      reportProblem(error instanceof Error ? error.message : 'サブタスクを更新できませんでした。')
+      if (edit.field === 'title') setEditingSubTaskCell(edit)
     } finally {
       setEditingSubTaskCellSaving(false)
     }
-  }, [dateError, editingSubTaskCell, editingSubTaskCellSaving, onShowToast, subTaskById])
+  }, [dateError, editingSubTaskCell, editingSubTaskCellSaving, onShowToast, reportProblem, subTaskById])
 
   const handleSubTaskCellEditorKeyDown = useCallback((event: React.KeyboardEvent<HTMLInputElement | HTMLSelectElement>): void => {
     event.stopPropagation()
@@ -1829,7 +1847,11 @@ function GanttViewContent({
   const focus=useGanttFocus({tasks:focusCandidates,visible:visibleTodos,viewer:currentUserId,edges:dependencies,
     ready:scheduleLoaded,notes:openNotes,reports:lastReportByTodo,today:todayKey,signals:signalsReady,
     states,onStatesChange:setStates,users,assigneeFilter,onApplyAssignee})
-  const ganttTodos=focus.result
+  // 一覧・ガント内の絞り込みよりも追加欄を優先する。非公開のタスクは visibleTodos に含まれない。
+  const ganttTodos = useMemo(() => {
+    const parent = addingSubTaskTodoId && todoById.get(addingSubTaskTodoId)
+    return parent && !focus.result.some(todo => todo.id === parent.id) ? [parent, ...focus.result] : focus.result
+  }, [addingSubTaskTodoId, focus.result, todoById])
   const waitingForMe=useMemo(()=>currentUserId && signalsReady
     ? visibleTodos.filter(t=>t.status!=='archived'&&openNotes.some(n=>n.todo_id===t.id&&n.responder===currentUserId))
     : [],[currentUserId,visibleTodos,openNotes,signalsReady])
@@ -1875,6 +1897,7 @@ function GanttViewContent({
 
   const filteredGroups = useMemo(() => {
     return groups.map((group): ChartGroup | null => {
+      if (group.todo.id === addingSubTaskTodoId) return group
       const row = ganttRowFor(group.todo.status, states)
       if (row === 'none') return null
       const parentMatches = row === 'full'
@@ -1900,7 +1923,7 @@ function GanttViewContent({
         anchorDate: anchorCandidates[0] ?? null
       }
     }).filter((group): group is ChartGroup => Boolean(group))
-  }, [groups, showSubtasks, states])
+  }, [addingSubTaskTodoId, groups, showSubtasks, states])
 
   const scheduledGroups = useMemo(() => (
     filteredGroups
@@ -1980,13 +2003,14 @@ function GanttViewContent({
           : group.datedSubTasks.filter((item) => intersectsRange(item.bar.startDate, item.bar.endDate, normalizedRange.start, normalizedRange.end))
       }))
       .filter((group) => {
+        if (group.todo.id === addingSubTaskTodoId) return true
         const todoVisible = group.todoBar
           ? showOutOfRange || intersectsRange(group.todoBar.startDate, group.todoBar.endDate, normalizedRange.start, normalizedRange.end)
           : false
         const subTaskVisible = showSubtasks && group.datedSubTasks.length > 0
         return todoVisible || subTaskVisible
       })
-  ), [normalizedRange.end, normalizedRange.start, scheduledGroups, showOutOfRange, showSubtasks])
+  ), [addingSubTaskTodoId, normalizedRange.end, normalizedRange.start, scheduledGroups, showOutOfRange, showSubtasks])
 
   // 「期限超過」「遅れ」のチップの件数と絞り込み。件数は絞り込む前の行で数える（押しても、もう一方の件数が消えないように）
   const rangeHealthByTodoId = useMemo(() => new Map(rangeChartGroups.map((group) => [
@@ -2005,9 +2029,9 @@ function GanttViewContent({
   // 右に詳細を開いているタスクは、絞り込みの条件から外れても残す（期限を延ばして「遅れ」でなくなった行が、黙って消えないように）
   const displayedRangeGroups = useMemo(() => (
     healthFilter
-      ? rangeChartGroups.filter((group) => rangeHealthByTodoId.get(group.todo.id)?.status === healthFilter || group.todo.id === focusTodoId)
+      ? rangeChartGroups.filter((group) => rangeHealthByTodoId.get(group.todo.id)?.status === healthFilter || group.todo.id === focusTodoId || group.todo.id === addingSubTaskTodoId)
       : rangeChartGroups
-  ), [focusTodoId, healthFilter, rangeChartGroups, rangeHealthByTodoId])
+  ), [addingSubTaskTodoId, focusTodoId, healthFilter, rangeChartGroups, rangeHealthByTodoId])
 
   // 担当者別はサーバー版（メンバーがいる）だけ。カテゴリで絞り込み中でも担当者別には分けられる
   const sectionGrouping: 'category' | 'assignee' | 'none' = groupMode === 'assignee' && users.length > 0
@@ -2022,7 +2046,7 @@ function GanttViewContent({
       groups,
       totalCount: groups.length,
       allDone: groups.length > 0 && groups.every((group) => group.todo.status === 'done'),
-      collapsed: sectionGrouping !== 'none' && collapsedCategoryKeys.includes(key)
+      collapsed: sectionGrouping !== 'none' && collapsedCategoryKeys.includes(key) && !groups.some(group => group.todo.id === addingSubTaskTodoId)
     })
 
     if (sectionGrouping === 'none') {
@@ -2072,7 +2096,7 @@ function GanttViewContent({
     }
 
     return orderedSections
-  }, [categoryOptions, collapsedCategoryKeys, displayedRangeGroups, sectionGrouping, users])
+  }, [addingSubTaskTodoId, categoryOptions, collapsedCategoryKeys, displayedRangeGroups, sectionGrouping, users])
   // Tab の止まる行（最後にフォーカスした行がまだ見えていればその行、なければ先頭の行）
   const tabbableGanttRowId = useMemo(() => {
     const visibleIds = chartSections.flatMap((section) => section.collapsed ? [] : section.groups.map((group) => group.todo.id))
@@ -2274,49 +2298,17 @@ function GanttViewContent({
     setManualEnd(nextEnd)
   }, [normalizedRange.end, normalizedRange.start, rangeMode])
 
-  const snapshotTodoSchedules = useCallback((todoIds: string[]): TodoScheduleSnapshot[] => (
-    todoIds
-      .map((todoId) => todoById.get(todoId))
-      .filter((todo): todo is Todo => Boolean(todo))
-      .map((todo) => ({
-        id: todo.id,
-        startDate: todo.start_date?.slice(0, 10) ?? null,
-        dueDate: todo.due_date?.slice(0, 10) ?? null
-      }))
-  ), [todoById])
-
-  const snapshotSubTaskSchedule = useCallback((subTaskId: string): SubTaskScheduleSnapshot | null => {
-    const subTask = subTaskById.get(subTaskId)
-    if (!subTask) return null
-
-    return {
-      id: subTask.id,
-      todoId: subTask.todo_id,
-      startDate: subTask.start_date?.slice(0, 10) ?? null,
-      dueDate: subTask.due_date?.slice(0, 10) ?? null
+  // 直後の値は書き込みと同じトランザクションで控える。次の GET では別の人の変更を拾うおそれがある。
+  const rememberUndo = useCallback((label: string, id: string | null | undefined) => {
+    if (!id) {
+      setLastUndoEntry(null)
+      return
     }
-  }, [subTaskById])
-
-  const restoreTodoSchedules = useCallback(async (snapshots: TodoScheduleSnapshot[]): Promise<void> => {
-    if (snapshots.length === 0) return
-
-    for (const snapshot of snapshots) {
-      await window.api.todoUpdate(snapshot.id, {
-        start_date: snapshot.startDate,
-        due_date: snapshot.dueDate
-      })
-    }
-
-    const latestTodos = await window.api.todoGetAll()
-    ensureRangeIncludesTodos(snapshots.map((snapshot) => snapshot.id), latestTodos)
-  }, [ensureRangeIncludesTodos])
-
-  const restoreSubTaskSchedule = useCallback(async (snapshot: SubTaskScheduleSnapshot): Promise<void> => {
-    await window.api.subtaskUpdate(snapshot.id, {
-      start_date: snapshot.startDate,
-      due_date: snapshot.dueDate
-    })
-  }, [])
+    setLastUndoEntry({ label, run: async () => {
+      await window.api.ganttChange({ kind: 'undo', id })
+      await loadGanttData()
+    } })
+  }, [loadGanttData])
 
   const commitSchedule = useCallback(async (id: string, preview: NonNullable<ReturnType<typeof buildPreview>>, label: string): Promise<() => Promise<void>> => {
     const undo = async (): Promise<void> => {
@@ -2394,7 +2386,7 @@ function GanttViewContent({
     setUndoPending(true)
     try {
       await lastUndoEntry.run()
-      setLastUndoEntry(null)
+      setLastUndoEntry(entry => entry === lastUndoEntry ? null : entry)
       setDependencyFeedback(`元に戻しました: ${lastUndoEntry.label}`)
       // キーで変えたときの知らせが残っていれば、「元に戻しました」で置き換える
       if (lastUndoEntry.toastKey && onShowToast) onShowToast(`元に戻しました（${lastUndoEntry.label}）`, 'success', { key: lastUndoEntry.toastKey })
@@ -2719,34 +2711,26 @@ function GanttViewContent({
         return
       }
 
-      const previousSubTaskSnapshot = snapshotSubTaskSchedule(current.targetId)
-      const affectedTodoIds = collectDependentTodoIds([current.ownerTodoId])
-      const previousTodoSnapshots = snapshotTodoSchedules(affectedTodoIds)
-      const ownerTodo = todoById.get(current.ownerTodoId)
-      const ownerDueDate = ownerTodo?.due_date?.slice(0, 10) ?? null
-      const shouldExtendOwnerDue = !ownerDueDate || current.previewEndDate > ownerDueDate
-
+      if (!current.childDates) {
+        reportProblem('サブタスクが見つかりません。最新の予定を確認してください。')
+        return
+      }
       void window.api.subtaskUpdate(current.targetId, {
         start_date: current.previewStartDate,
-        due_date: current.previewEndDate
+        due_date: current.previewEndDate,
+        expected_values: current.childDates,
+        gantt_move: true
       }).then(async (updated) => {
-        // 変更通知を待たずに、動かしたサブタスクをすぐ反映する（通知が遅れても元の位置に戻って見えないように）
         setSubTasks((previous) => previous.map((item) => item.id === updated.id ? updated : item))
-        if (shouldExtendOwnerDue) {
-          const latestTodos = await window.api.todoGetAll()
-          ensureRangeIncludesTodos(affectedTodoIds, latestTodos)
+        rememberUndo('サブタスク移動', updated.gantt_undo_id)
+        if (updated.parent_due_date_extended_to) {
+          const affected = collectDependentTodoIds([current.ownerTodoId])
+          try { ensureRangeIncludesTodos(affected, await window.api.todoGetAll()) }
+          catch { reportProblem('サブタスクは移動しましたが、親の日程を読み直せませんでした。') }
         }
-
-        if (!previousSubTaskSnapshot) return
-        setLastUndoEntry({
-          label: 'サブタスク移動',
-          run: async () => {
-            await restoreSubTaskSchedule(previousSubTaskSnapshot)
-            if (shouldExtendOwnerDue && previousTodoSnapshots.length > 0) {
-              await restoreTodoSchedules(previousTodoSnapshots)
-            }
-          }
-        })
+      }).catch(error => {
+        reportProblem(error instanceof Error ? error.message : 'サブタスクを移動できませんでした。')
+        void loadGanttData()
       })
     }
 
@@ -2768,17 +2752,15 @@ function GanttViewContent({
     interaction,
     isTimelineEditable,
     onUpdateTodo,
-    restoreSubTaskSchedule,
+    rememberUndo,
+    reportProblem,
     commitSchedule,
-    restoreTodoSchedules,
     dependencies,
     scheduleLoaded,
     subTasks,
     visibleTodos,
     onShowToast,
     loadGanttData,
-    snapshotSubTaskSchedule,
-    snapshotTodoSchedules,
     timeScale,
     todoById,
     unitWidth
@@ -2799,7 +2781,9 @@ function GanttViewContent({
     clientX: number
   ): void => {
     if (!isTimelineEditable) return
+    const child = targetType === 'subtask' ? subTaskById.get(targetId) : undefined
     setInteraction({
+      childDates: child && { start_date: child.start_date, due_date: child.due_date },
       targetType,
       targetId,
       ownerTodoId,
@@ -2885,7 +2869,7 @@ function GanttViewContent({
     } catch {
       reportProblem('サブタスクは追加済みです。親タスクの日程を確認してください。')
     }
-  }, reportProblem)
+  }, reportProblem, addSession?.queue)
 
   const beginAddSubTask = useCallback((todo: Todo, todoBar: TodoBar | null): void => {
     if (creatingSubTask || isReorderMode) return
@@ -2962,6 +2946,11 @@ function GanttViewContent({
     setShowBaseline(true)
   }, [subTasks, visibleTodos])
 
+  const refreshRange = useCallback(async (ids: string[]) => {
+    try { ensureRangeIncludesTodos(ids, await window.api.todoGetAll()) }
+    catch { reportProblem('依存関係は保存しましたが、日程を読み直せませんでした。') }
+  }, [ensureRangeIncludesTodos, reportProblem])
+
   const createDependency = useCallback(async (
     predecessorTodoId = dependencyDraft.predecessorTodoId,
     successorTodoId = dependencyDraft.successorTodoId,
@@ -2976,23 +2965,12 @@ function GanttViewContent({
       const rawLagDays = Number(lagDaysInput || '0')
       const lagDays = Number.isFinite(rawLagDays) ? clamp(rawLagDays, 0, 60) : 0
       const affectedTodoIds = collectDependentTodoIds([successorTodoId])
-      const previousSnapshots = snapshotTodoSchedules(affectedTodoIds)
       const predecessorTitle = todoById.get(predecessorTodoId)?.title ?? '前タスク'
       const successorTitle = todoById.get(successorTodoId)?.title ?? '後タスク'
-      const createdDependency = await window.api.todoDependencyCreate(predecessorTodoId, successorTodoId, lagDays)
-      const latestTodos = await window.api.todoGetAll()
-      ensureRangeIncludesTodos(
-        [predecessorTodoId, ...affectedTodoIds],
-        latestTodos
-      )
+      const id = await window.api.ganttChange({ kind: 'create', from: predecessorTodoId, to: successorTodoId, lag: lagDays })
+      rememberUndo(`依存関係追加: ${predecessorTitle} → ${successorTitle}`, id)
+      await refreshRange([predecessorTodoId, ...affectedTodoIds])
       setDependencyFeedback('依存関係を追加しました。')
-      setLastUndoEntry({
-        label: `依存関係追加: ${predecessorTitle} → ${successorTitle}`,
-        run: async () => {
-          await window.api.todoDependencyDelete(createdDependency.id)
-          await restoreTodoSchedules(previousSnapshots)
-        }
-      })
       setDependencyDraft((previous) => ({
         ...previous,
         predecessorTodoId,
@@ -3009,10 +2987,9 @@ function GanttViewContent({
     dependencyDraft.lagDays,
     dependencyDraft.predecessorTodoId,
     dependencyDraft.successorTodoId,
-    ensureRangeIncludesTodos,
+    refreshRange,
     reportProblem,
-    restoreTodoSchedules,
-    snapshotTodoSchedules,
+    rememberUndo,
     todoById
   ])
 
@@ -3031,23 +3008,16 @@ function GanttViewContent({
   const updateDependencyLag = useCallback(async (dependencyId: string, lagDays: number, predecessorTodoId: string, successorTodoId: string): Promise<void> => {
     try {
       const affectedTodoIds = collectDependentTodoIds([successorTodoId])
-      const previousSnapshots = snapshotTodoSchedules(affectedTodoIds)
-      const previousLagDays = dependencies.find((dependency) => dependency.id === dependencyId)?.lag_days ?? lagDays
-      await window.api.todoDependencyUpdate(dependencyId, lagDays)
-      const latestTodos = await window.api.todoGetAll()
-      ensureRangeIncludesTodos([predecessorTodoId, ...affectedTodoIds], latestTodos)
-      setLastUndoEntry({
-        label: '待機日数変更',
-        run: async () => {
-          await window.api.todoDependencyUpdate(dependencyId, previousLagDays)
-          await restoreTodoSchedules(previousSnapshots)
-        }
-      })
+      const previous = dependencies.find(row => row.id === dependencyId)?.lag_days
+      if (previous === undefined || previous === lagDays) return
+      const id = await window.api.ganttChange({ kind: 'lag', id: dependencyId, lag: lagDays, previous })
+      rememberUndo('待機日数変更', id)
+      await refreshRange([predecessorTodoId, ...affectedTodoIds])
       setDependencyFeedback('待機日数を更新しました。')
     } catch (error) {
       reportProblem(error instanceof Error ? error.message : '待機日数を更新できませんでした。')
     }
-  }, [collectDependentTodoIds, dependencies, ensureRangeIncludesTodos, reportProblem, restoreTodoSchedules, snapshotTodoSchedules])
+  }, [collectDependentTodoIds, dependencies, refreshRange, rememberUndo, reportProblem])
 
   const removeDependency = useCallback(async (dependencyId: string): Promise<void> => {
     try {
@@ -3057,27 +3027,15 @@ function GanttViewContent({
         return
       }
 
-      const affectedTodoIds = collectDependentTodoIds([dependency.successor_todo_id])
-      const previousSnapshots = snapshotTodoSchedules(affectedTodoIds)
       const predecessorTitle = todoById.get(dependency.predecessor_todo_id)?.title ?? '前タスク'
       const successorTitle = todoById.get(dependency.successor_todo_id)?.title ?? '後タスク'
-      await window.api.todoDependencyDelete(dependencyId)
-      setLastUndoEntry({
-        label: `依存関係削除: ${predecessorTitle} → ${successorTitle}`,
-        run: async () => {
-          await window.api.todoDependencyCreate(
-            dependency.predecessor_todo_id,
-            dependency.successor_todo_id,
-            dependency.lag_days
-          )
-          await restoreTodoSchedules(previousSnapshots)
-        }
-      })
+      const id = await window.api.ganttChange({ kind: 'remove', id: dependencyId, previous: dependency.lag_days })
+      rememberUndo(`依存関係削除: ${predecessorTitle} → ${successorTitle}`, id)
       setDependencyFeedback('依存関係を削除しました。')
     } catch (error) {
       reportProblem(error instanceof Error ? error.message : '依存関係を削除できませんでした。')
     }
-  }, [collectDependentTodoIds, dependencies, reportProblem, restoreTodoSchedules, snapshotTodoSchedules, todoById])
+  }, [dependencies, rememberUndo, reportProblem, todoById])
 
   const expandableTodoIds = chartGroups
     .filter((group) => group.datedSubTasks.length > 0)
@@ -3153,8 +3111,8 @@ function GanttViewContent({
           top += PARENT_ROW_HEIGHT
           if (showSubtasks && !collapsedTodoIds.includes(group.todo.id)) {
             top += group.datedSubTasks.length * SUBTASK_ROW_HEIGHT
-            if (addingSubTaskTodoId === group.todo.id) top += SUBTASK_ADD_ROW_HEIGHT
           }
+          if (addingSubTaskTodoId === group.todo.id) top += SUBTASK_ADD_ROW_HEIGHT
           top += index === section.groups.length - 1 ? CATEGORY_GROUP_GAP : TASK_GROUP_GAP
         })
       }
@@ -3781,7 +3739,7 @@ function GanttViewContent({
                       <button type="button" data-pick="" disabled={!chartGroups.length || !scheduleLoaded || isReorderMode} title="出ているタスクから選んで、日程や担当をまとめて変えます" onClick={() => { close(); setBatch(true) }}><span>一括変更</span></button>
                     </div>
                     <div className="hakobi-pick-row">
-                      <button type="button" data-pick="" disabled={reorderPending || isReorderMode || !canStartReorderMode} title={canStartReorderMode ? 'タスクの行をドラッグして並べ替えます' : '並べ替えられるタスクが2件以上あるときに使えます'} onClick={() => { close(); setIsReorderMode(true) }}><span>並べ替え</span></button>
+                      <button type="button" data-pick="" disabled={reorderPending || isReorderMode || !canStartReorderMode} title={canStartReorderMode ? 'タスクの行をドラッグして並べ替えます' : '並べ替えられるタスクが2件以上あるときに使えます'} onClick={() => { close(); onStartReorder?.(); setIsReorderMode(true) }}><span>並べ替え</span></button>
                     </div>
                     {!standalone && onOpenSeparateWindow && (
                       <div className="hakobi-pick-row">
@@ -4774,17 +4732,7 @@ function GanttViewContent({
                                   value={editingSubTaskCell.value}
                                   onChange={(event) => {
                                     const value = event.target.value
-                                    if (value === (subTask.assignee_id ?? '')) {
-                                      setEditingSubTaskCell(null)
-                                      return
-                                    }
-                                    setEditingSubTaskCellSaving(true)
-                                    void window.api.subtaskUpdate(subTask.id, { assignee_id: value || null }).then((updated) => {
-                                      setSubTasks((previous) => previous.map((item) => item.id === updated.id ? updated : item))
-                                    }).finally(() => {
-                                      setEditingSubTaskCell(null)
-                                      setEditingSubTaskCellSaving(false)
-                                    })
+                                    void commitSubTaskCellEdit({ ...editingSubTaskCell, value })
                                   }}
                                   onBlur={() => setEditingSubTaskCell(null)}
                                   onKeyDown={handleSubTaskCellEditorKeyDown}
@@ -4898,7 +4846,7 @@ function GanttViewContent({
                         </div>
                       )
                     })}
-                    {showSubtasks && isExpanded && addingSubTaskTodoId === group.todo.id && (() => {
+                    {addingSubTaskTodoId === group.todo.id && (() => {
                       const draftBar = getDraftSubTaskBar(newSubTaskDraft)
                       const draftVisible = draftBar
                         ? intersectsRange(draftBar.startDate, draftBar.endDate, normalizedRange.start, normalizedRange.end)
@@ -5057,7 +5005,10 @@ function GanttViewContent({
                       </span>
                     )}
                   </div>
-                  <button onClick={() => void onUpdateTodo(group.todo.id, { start_date: todayKey, due_date: todayKey })} style={{ marginTop: 10, padding: '6px 10px', borderRadius: 8, border: '1px solid var(--blue-600)', background: 'var(--blue-950)', color: 'var(--blue-100)', cursor: 'pointer', fontSize: 'var(--font-caption)', fontWeight: 700 }}>今日に配置</button>
+                  <button onClick={() => void onUpdateTodo(group.todo.id, {
+                    start_date: todayKey, due_date: todayKey,
+                    expected_values: { start_date: group.todo.start_date, due_date: group.todo.due_date }
+                  }).catch(error => reportProblem(error instanceof Error ? error.message : '今日に配置できませんでした。'))} style={{ marginTop: 10, padding: '6px 10px', borderRadius: 8, border: '1px solid var(--blue-600)', background: 'var(--blue-950)', color: 'var(--blue-100)', cursor: 'pointer', fontSize: 'var(--font-caption)', fontWeight: 700 }}>今日に配置</button>
                 </div>
               ))}
             </div>
