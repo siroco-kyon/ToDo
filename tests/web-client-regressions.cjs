@@ -9,13 +9,18 @@ const bundle = buildSync({ entryPoints: [path.join(root, 'web/lib/client.ts')], 
 
 function createClient(fallbackSucceeds = true, fakeTimers = false) {
   const events = { deniedWrites: 0, fallbackCalls: 0, removed: 0, requests: [], timers: new Map() }
+  class HTMLElement {
+    focus(options) { events.restoredFocus = options?.preventScroll }
+  }
   const module = { exports: {} }
   const context = vm.createContext({ module, exports: module.exports, require, console, URLSearchParams, AbortController,
     setTimeout: fakeTimers ? (callback, ms) => { const id = {}; events.timers.set(id, { callback, ms }); return id } : setTimeout,
     clearTimeout: fakeTimers ? (id) => events.timers.delete(id) : clearTimeout,
     navigator: { clipboard: { writeText: async () => { events.deniedWrites++; throw new Error('Write permission denied') } } },
     window: { isSecureContext: true, addEventListener() {}, location: { reload() {} }, localStorage: { removeItem() {} } },
+    HTMLElement,
     document: {
+      activeElement: new HTMLElement(),
       createElement: () => ({ style: {}, focus() {}, select() {}, remove() { events.removed++ } }),
       body: { appendChild() {} },
       execCommand: (command) => { assert.equal(command, 'copy'); events.fallbackCalls++; return fallbackSucceeds }
@@ -37,11 +42,13 @@ async function main() {
   assert.equal(client.events.deniedWrites, 1)
   assert.equal(client.events.fallbackCalls, 1)
   assert.equal(client.events.removed, 1)
+  assert.equal(client.events.restoredFocus, true)
   const blocked = createClient(false)
   const failure = await blocked.api.markdownExport('clipboard')
   assert.equal(failure.success, false, 'denial plus failed fallback must not announce a successful copy')
   assert.match(failure.message, /コピーできません/)
   assert.equal(blocked.events.removed, 1)
+  assert.equal(blocked.events.restoredFocus, true)
 
   const snapshot = createClient()
   const controller = new AbortController()
