@@ -37,7 +37,12 @@ export function AuthGate({ children }: { children: React.ReactNode }): React.JSX
       if (active.current && current === revision.current) setPhase(user ? { kind: 'authed', user } : { kind: 'anon' })
     } catch (err) {
       if (active.current && current === revision.current) {
-        setPhase({ kind: 'error', message: timedOut ? 'サーバーからの応答を確認できませんでした。接続を確認して再試行してください' : err instanceof Error ? err.message : 'サーバーに接続できません' })
+        const message = timedOut
+          ? 'サーバーからの応答を確認できませんでした。接続を確認して再試行してください'
+          : err instanceof Error && /[ぁ-んァ-ヶ一-龠]/.test(err.message)
+            ? err.message
+            : 'サーバーに接続できません。ネットワークと接続先を確認して再試行してください'
+        setPhase({ kind: 'error', message })
       }
     } finally {
       clearTimeout(timeout)

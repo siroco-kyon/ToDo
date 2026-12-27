@@ -558,6 +558,32 @@ async function runElectron() {
     const sameTitle = (await js('window.api.todoGetAll()')).filter(t=>t.title==='UX週次の取り消し')
     assert.deepEqual(sameTitle.map(t=>t.status).sort(),['archived','not_started'],'Original reopened and spawned next archived')
     assert.equal(sameTitle.find(t=>t.status==='not_started').id, weekly.id)
+    // 詳細で続けて消した2件を、最初に消した方から続けて戻す。
+    const repeat = await js(`(async () => {
+      const task = await window.api.todoCreate({title:'UX進捗で完了',recurrence:'weekly',status:'active',progress:25})
+      for (const title of ['子1','子2','子3']) await window.api.subtaskCreate(task.id,{title})
+      return task
+    })()`)
+    await main.loadURL(fixture.origin+'/?view=detail&task='+repeat.id)
+    const undoButtons = 'Array.from(document.querySelectorAll("[data-toast] button")).filter(b=>b.textContent==="元に戻す")'
+    for (const n of [1,2]) {
+      const remove = 'document.querySelector("button[aria-label=子'+n+'を削除]")'
+      await until('Boolean('+remove+')','Subtask delete button')
+      await js(remove+'.click()')
+      await until('Boolean(document.querySelector("[role=alertdialog]"))','Subtask delete confirmation')
+      await js('Array.from(document.querySelectorAll("[role=alertdialog] button")).find(b=>b.textContent==="削除する").click()')
+      await until(undoButtons+'.length==='+n,'Each deleted subtask offers undo')
+    }
+    await js(undoButtons+'.forEach(b=>b.click())')
+    await until('window.api.subtaskGetByTodo('+JSON.stringify(repeat.id)+').then(rows=>rows.map(r=>r.title).join()==="子1,子2,子3")','Restore both subtasks in order')
+    assert.equal(await js('Boolean(document.querySelector("[data-toast][role=alert]"))'),false)
+    await js('document.querySelector("[role=slider][aria-label=UX進捗で完了の進捗率]").dispatchEvent(new KeyboardEvent("keydown",{key:"End",bubbles:true}))')
+    await until(undoButtons+'.some(b=>b.parentElement.textContent.includes("100%"))','100% completion offers undo')
+    await js(undoButtons+'[0].click()')
+    await until('Array.from(document.querySelectorAll("[data-toast] button")).some(b=>b.textContent==="次回分をアーカイブ")','Progress undo offers archiving the exact copy')
+    await click('次回分をアーカイブ')
+    await until('window.api.todoGetAll().then(rows=>rows.some(t=>t.recurrence_source_id==='+JSON.stringify(repeat.id)+'&&t.status==="archived"))','Only the spawned copy is archived')
+    assert.equal((await js('window.api.todoGetAll()')).find(t=>t.id===repeat.id).progress,25)
     // 追加の小窓で名前が空のまま追加すると、理由を欄の下に出す
     await js('Array.from(document.querySelectorAll("button")).find(b=>b.getAttribute("aria-label")==="タスクを追加").click();void 0')
     await until('Boolean(document.getElementById("quick-add-input"))','Quick add open')
@@ -629,6 +655,16 @@ async function runElectron() {
     await click('まとめて繰り越す')
     await until(toastShown('前回の残り1件を予定に入れました'),'Carry over from Friday')
     assert.deepEqual(await planOn('2030-03-04','[i.title,i.scheduled_start,i.estimated_minutes]'),[['UX金曜の残り','10:00',45]],'A task planned twice on Friday is carried over once')
+    // これ以降を遅らせた分は元の時刻へ戻る。
+    await until('Boolean(document.querySelector(".hakobi-plan-block-menu summary"))','Plan menu')
+    await js('document.querySelector(".hakobi-plan-block-menu summary").click()')
+    await until('Boolean(document.querySelector(".hakobi-plan-block-menu[open] button"))','Shift menu')
+    await click('これ以降を15分遅らせる')
+    await until(toastShown('件の予定を遅らせました'),'Shifted plan')
+    assert.deepEqual(await planOn('2030-03-04','i.scheduled_start'),['10:15'])
+    await pressUndo('件の予定を遅らせました')
+    await until(toastShown('予定を元の時刻に戻しました'),'Undo shift')
+    assert.deepEqual(await planOn('2030-03-04','i.scheduled_start'),['10:00'])
     // 同じ高さのまま時間割の端でポインターを動かしても、送った分だけ時刻が動く
     await until('Boolean(document.querySelector("[data-plan-block]"))','Timed plan ready')
     await js(`(() => {

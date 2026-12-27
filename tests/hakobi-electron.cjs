@@ -277,7 +277,8 @@ async function run() {
   await until(progress, "document.querySelector('#quick-progress-task')?.value === " + JSON.stringify(todo.id) + " && document.querySelector('button.primary')?.disabled === true && document.body.innerText.includes('チームの進捗ログに投稿されます')", 'Progress form did not render')
   const firstBody = '進捗のクイック投稿を確認しました。'
   const setBody = async (value) => {
-    await progress.webContents.executeJavaScript('(() => { const textarea = document.querySelector("#quick-progress-body"); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(textarea, ' + JSON.stringify(value) + '); textarea.dispatchEvent(new Event("input", { bubbles: true })); })()')
+    // 再読み込みの確認が実際の入力と同じ条件で発生するよう、ユーザー操作として扱う。
+    await progress.webContents.executeJavaScript('(() => { const textarea = document.querySelector("#quick-progress-body"); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(textarea, ' + JSON.stringify(value) + '); textarea.dispatchEvent(new Event("input", { bubbles: true })); })()', true)
     await until(progress, "document.querySelector('button.primary').disabled === false", 'Progress input did not enable posting')
   }
   await setBody(firstBody)
@@ -289,9 +290,14 @@ async function run() {
   await setBody('Bだけの下書き')
   progress.webContents.send('hakobi:command', { type: 'progress-target', todoId: todo.id })
   await until(progress, "document.querySelector('#quick-progress-task')?.value === " + JSON.stringify(todo.id) + " && document.querySelector('#quick-progress-body')?.value === " + JSON.stringify(firstBody), 'Returning to task A did not restore its own draft')
-  progress.webContents.once('will-prevent-unload', event => event.preventDefault())
+  let confirmedDraftReload = false
+  progress.webContents.once('will-prevent-unload', event => {
+    confirmedDraftReload = true
+    event.preventDefault()
+  })
   await new Promise((resolve) => { progress.webContents.once('did-finish-load', resolve); progress.reload() })
   await until(progress, "document.querySelector('#quick-progress-body')?.value === " + JSON.stringify(firstBody) + " && document.querySelector('button.primary')?.disabled === false", 'Progress draft did not survive reload')
+  assert.equal(confirmedDraftReload, true, 'The unsaved progress draft must ask before reloading')
   assert.equal(await progress.webContents.executeJavaScript("document.querySelector('.primary-actions').getBoundingClientRect().bottom <= innerHeight"), true, 'Progress footer controls fall outside the window')
   await capture(progress, 'progress')
   await progress.webContents.executeJavaScript("document.querySelector('#quick-progress-body').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', ctrlKey: true, bubbles: true }))")

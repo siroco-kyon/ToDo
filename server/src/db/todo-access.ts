@@ -8,12 +8,14 @@ export class TodoAccessError extends Error {
   }
 }
 
-export function requireTodoAccess(viewer: Viewer, id: unknown, write: boolean): void {
+export function requireTodoAccess(viewer: Viewer, id: unknown, write: boolean | 'cleanup'): void {
   const todo = typeof id === 'string' ? getDb().prepare('SELECT personal_owner_id FROM Todos WHERE id = ?')
     .get(id) as { personal_owner_id: string | null } | undefined : undefined
   if (!todo) throw new TodoAccessError(404)
   if (todo.personal_owner_id == null || todo.personal_owner_id === viewer.id) return
   if (viewer.role !== 'admin') throw new TodoAccessError(404)
+  // 一時的な無効化は退職とみなさない。持ち主の削除をDBで確認した場合のみ。
+  if (write === 'cleanup' && getDb().prepare('SELECT 1 FROM Users WHERE id = ? AND deleted_at IS NOT NULL').get(todo.personal_owner_id)) return
   if (write) throw new TodoAccessError(403)
 }
 

@@ -119,7 +119,7 @@ export interface Todo {
   sort_order: number
   /** 繰り返し（完了にすると次回分を作る）。null は繰り返さない */
   recurrence: TodoRecurrence | null
-  /** 1 のとき、繰り返しの次回分にサブタスクを未完了状態で複製する */
+  /** 1 のとき、繰り返しの次回分にサブタスクとチェックリストを未完了で複製する */
   recurrence_copy_subtasks: number
   /** 1 のとき、繰り返しの次回分が土日に当たる場合は平日にずらす */
   recurrence_skip_weekends: number
@@ -129,6 +129,7 @@ export interface Todo {
   list_mode: number
   is_personal?: number
   personal_owner_id?: string | null
+  personal_owner_deleted?: number
   legacy_excluded?: number
   /** サブ担当（サーバー版のみ。デスクトップ版では常に未設定） */
   co_assignees?: TodoCoAssignee[]

@@ -1,3 +1,4 @@
+import { movePlanTimes } from '../shared/plan-time'
 import { changeGantt, moveGanttChild } from '../shared/gantt-undo'
 import { steps, editSteps } from '../shared/steps'
 import { createTweet, deleteTweet, getTweet, toggleTweetReaction, tweetTimeline, updateTweet } from '../shared/tweets'
@@ -6,7 +7,7 @@ import os from 'os'
 import path from 'path'
 import crypto from 'crypto'
 import { Router, raw, type Request, type Response } from 'express'
-import { containsMention } from '../mention'
+import { mentionedIds } from '../mention'
 import { requireAuth, requireAdmin } from '../auth'
 import { hiddenTodoIds, excludedFromTeamReport, requireTodoAccess, TodoAccessError } from '../db/todo-access'
 import { broadcastDataChanged, sendNotificationChanged, type DataScope } from '../realtime'
@@ -111,8 +112,11 @@ dataRouter.all(['/todos/:todoId', '/todos/:todoId/:operation', '/todos/:todoId/:
   if (['/todos/reorder', '/subtasks/calendar', '/progress-notes/timeline', '/progress-notes/activity-timeline',
     '/progress-notes/last-activity', '/progress-notes/discussions', '/plan/reorder'].includes(path)) return next()
   try {
-    if (todoId) requireTodoAccess(req.user!, todoId, write)
-    else if (path.startsWith('/timer/') || path.startsWith('/desktop/')) requireTodoAccess(req.user!, req.body?.todoId, true)
+    if (todoId) {
+      const cleanup = (req.method === 'DELETE' && !req.params.operation)
+        || (req.method === 'POST' && req.params.operation === 'archive' && !req.params.action)
+      requireTodoAccess(req.user!, todoId, cleanup ? 'cleanup' : write)
+    } else if (path.startsWith('/timer/') || path.startsWith('/desktop/')) requireTodoAccess(req.user!, req.body?.todoId, true)
     else if (path.startsWith('/plan/')) {
       const row = db.prepare('SELECT todo_id FROM DailyPlanItems WHERE id = ? AND user_id = ?').get(id, req.user!.id) as { todo_id: string } | undefined
       requireTodoAccess(req.user!, row?.todo_id, write)
@@ -211,10 +215,18 @@ function sendNotices(actorUserId: string, target: Omit<CreateNotificationInput, 
   return notified
 }
 
-function mentionNotices(written: string, title: string, body: string): Notice[] {
-  return listUsers()
-    .filter((user) => user.is_active && (containsMention(written, user.display_name) || containsMention(written, user.username)))
-    .map((user) => ({ userId: user.id, type: 'mention', title, body }))
+function mentionNotices(written: string, title: string, body: string, before = ''): Notice[] {
+  const users = listUsers()
+  const added = mentionedIds(written, users)
+  for (const id of mentionedIds(before, users)) added.delete(id)
+  return Array.from(added, userId => ({ userId, type: 'mention', title, body }))
+}
+
+// 編集時は追加の宛先だけ。元の投稿者・購読者には返信の通知を送り直さない。
+function notifyAddedMentions(actor: string, note: ProgressNote, before: string, written: string, commentId?: string): void {
+  notifyUnreadChanged(sendNotices(actor, {
+    todoId: note.todo_id, progressNoteId: note.id, progressCommentId: commentId
+  }, mentionNotices(written, '進捗でメンションされました', `「${note.todo_title}」の進捗であなたがメンションされました`, before)))
 }
 
 /** 進捗ログの投稿・返信を、返信先の人・「@名前」で呼ばれた人・更新通知をオンにした人に知らせる */
@@ -439,6 +451,10 @@ dataRouter.post('/plan', (req, res) =>
     requireTodoAccess(req.user!, req.body.todoId, true)
     return addDailyPlanItem(req.user!.id, req.body.date, req.body.todoId, req.body.options)
   }, 'plan'))
+dataRouter.post('/plan-moves', (req, res) =>
+  run(res, () => movePlanTimes(getDb(), req.body.date, req.body.changes, {
+    id: req.user!.id, check: (todo) => requireTodoAccess(req.user!, todo, true)
+  }), 'plan'))
 dataRouter.post('/plan/reorder', (req, res) =>
   run(res, () => reorderDailyPlanItems(req.user!.id, req.body.date, req.body.orderedIds), 'plan'))
 dataRouter.put('/plan/:id', (req, res) => run(res, () => updateDailyPlanItem(req.params.id, req.body), 'plan'))
@@ -559,7 +575,9 @@ dataRouter.put('/progress-notes/:id', (req, res) =>
     if (note.user_id !== req.user!.id) {
       throw new Error('この進捗ログを編集する権限がありません')
     }
-    return updateProgressNote(req.params.id, req.body.body, req.user!.id)
+    const updated = updateProgressNote(req.params.id, req.body.body, req.user!.id)
+    notifyAddedMentions(req.user!.id, updated, note.body, updated.body)
+    return updated
   }, 'progress'))
 dataRouter.delete('/progress-notes/:id', (req, res) =>
   run(res, () => {
@@ -595,7 +613,9 @@ dataRouter.put('/progress-note-comments/:id', (req, res) =>
     if (comment.user_id !== req.user!.id) {
       throw new Error('このコメントを編集する権限がありません')
     }
-    return updateProgressNoteComment(req.params.id, req.body.body, req.user!.id)
+    const updated = updateProgressNoteComment(req.params.id, req.body.body, req.user!.id)
+    notifyAddedMentions(req.user!.id, updated, comment.body, req.body.body.trim(), comment.id)
+    return updated
   }, 'progress'))
 dataRouter.delete('/progress-note-comments/:id', (req, res) =>
   run(res, () => {
@@ -661,7 +681,14 @@ dataRouter.post('/tweets', (req, res) =>
     return tweet
   }, 'progress'))
 dataRouter.put('/tweets/:id', (req, res) =>
-  run(res, () => updateTweet(getDb(), req.params.id, req.body.body, req.user!.id), 'progress'))
+  run(res, () => {
+    const before = tweetRow(req.params.id)
+    const updated = updateTweet(getDb(), req.params.id, req.body.body, req.user!.id)
+    const written = req.body.body.trim()
+    notifyUnreadChanged(sendNotices(req.user!.id, { tweetId: req.params.id },
+      mentionNotices(written, 'つぶやきでメンションされました', `「${tweetExcerpt(written)}」であなたがメンションされました`, before?.body)))
+    return updated
+  }, 'progress'))
 dataRouter.delete('/tweets/:id', (req, res) =>
   run(res, () => deleteTweet(getDb(), req.params.id, req.user!.id), 'progress'))
 dataRouter.post('/tweets/:id/reactions', (req, res) =>

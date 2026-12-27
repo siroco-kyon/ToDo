@@ -74,6 +74,24 @@ test('通知は種類ごとに、なし・一覧・ポップアップを選べ�
       assert.deepEqual(await received({ progress_reply: 'popup' }, `/todos/${task.id}/progress-notes`, '@aoi 印刷に回しました'), [['progress_reply', true]], '更新通知がポップアップなら、名前を呼ばれた投稿でも出す')
       assert.deepEqual(await received({ tweet: 'popup' }, '/tweets', '@aoi おはよう'), [['tweet', true]])
       assert.deepEqual(await received({ tweet: 'list' }, '/tweets', '@aoi おはよう'), [['mention', false]])
+
+      // 本文・返信の編集では、同じ宛先や元の投稿者・購読者に重ねて通知しない。
+      const { createProgressNoteCommentWithId } = await import('../src/db/progress')
+      const { createTweet } = await import('../src/shared/tweets')
+      const post = createProgressNote(task.id, ken, '本文')
+      const comment = createProgressNoteCommentWithId(note.id, ken, '返信')
+      const tweet = createTweet(db, 'ひとこと', null, ken)
+      const response = createTweet(db, 'ひとことへの返信', tweet.id, ken)
+      for (const route of [`/progress-notes/${post.id}`, `/progress-note-comments/${comment.commentId}`, `/tweets/${tweet.id}`, `/tweets/${response.id}`]) {
+        db.exec('DELETE FROM Notifications')
+        for (const body of ['@aoiから', '追記 @aoi @aoi', 'いったん外す']) {
+          const result = await fetch(`http://127.0.0.1:${port}/api${route}`, {
+            method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ body })
+          })
+          assert.equal(result.status, 200, await result.text())
+          assert.deepEqual(listNotifications(aoi).map(row => row.type), ['mention'], route)
+        }
+      }
     } finally {
       server.closeAllConnections()
       await new Promise<void>((resolve) => server.close(() => resolve()))

@@ -21,26 +21,7 @@ export function addDays(dateStr: string, days: number): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 }
 
-export function normalizeTimeKey(value: string | null | undefined): string | null {
-  if (!value) return null
-  const match = value.trim().match(/^(\d{1,2}):(\d{2})$/)
-  if (!match) return null
-  const hours = Number(match[1])
-  const minutes = Number(match[2])
-  if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) return null
-  return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`
-}
-
-export function shiftTimeKey(value: string, deltaMinutes: number): string {
-  const normalized = normalizeTimeKey(value)
-  if (!normalized) return value
-
-  const [hours, minutes] = normalized.split(':').map(Number)
-  const totalMinutes = Math.min(23 * 60 + 59, Math.max(0, hours * 60 + minutes + deltaMinutes))
-  const nextHours = Math.floor(totalMinutes / 60)
-  const nextMinutes = totalMinutes % 60
-  return `${String(nextHours).padStart(2, '0')}:${String(nextMinutes).padStart(2, '0')}`
-}
+export { normalizeTimeKey, shiftTimeKey } from '../shared/plan-time'
 
 export function clampRunningSeconds(startTime: string, windowStart: Date, now: Date): number {
   const startMs = new Date(startTime).getTime()

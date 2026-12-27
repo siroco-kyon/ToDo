@@ -653,7 +653,7 @@ export function TodoDetail({
     const previous = saved?.source === progressSource ? saved : progressSource
     if (progress === previous.progress) return
     try {
-      await onUpdate(todoId, { progress, expected_values: { progress: previous.progress } })
+      const updated = await onUpdate(todoId, { progress, expected_values: { progress: previous.progress } })
       const afterStatus = progress >= 100 && previous.status !== 'on_hold' ? 'done' : previous.status === 'not_started' && progress > 0 ? 'active' : previous.status
       lastSavedProgressRef.current = { source: progressSource, progress, status: afterStatus }
       // バーを押し間違えたときにすぐ戻せるようにする（状態が自動で変わった分も戻す）。
@@ -671,7 +671,11 @@ export function TodoDetail({
           void onUpdate(todoId, { progress: base.progress, status: base.status, expected_values: { progress, status: afterStatus } }).then(
             () => {
               lastSavedProgressRef.current = null
-              onShowToast(`進捗を${base.progress}%に戻しました`)
+              if (todo && afterStatus === 'done' && base.status !== 'done' && recurrenceKindLabel(todo.recurrence)) {
+                void notifyReopenedRecurrence(todo, updated.recurrence_created_id, onShowToast, () => undefined)
+              } else {
+                onShowToast(`進捗を${base.progress}%に戻しました`)
+              }
             },
             (error: unknown) => onShowToast(error instanceof Error ? error.message : '元に戻せませんでした', 'error')
           )
@@ -727,13 +731,15 @@ export function TodoDetail({
     }
   }
 
+  // 元に戻すたびに新しいIDになる。連続して押しても作成と並べ替えを1件ずつ行う。
+  const restoreChain = useRef(Promise.resolve())
+  const restoredPositions = useRef(new Map<string, number>())
   const handleDeleteSubTask = async (subTaskId: string): Promise<void> => {
     const target = subTasks.find((item) => item.id === subTaskId)
     const hasSteps = stepStore.byTodo.get(todoId ?? '')?.some(item=>item.subtask_id===subTaskId)
     if (!(await confirmAction(`${todo?.list_mode ? '項目' : 'サブタスク'}「${target?.title ?? ''}」を削除しますか？` + (hasSteps?'\nチェック項目は親の直下に残ります。元に戻す場合も項目は手動で移動してください。':''), { confirmLabel: '削除する', danger: true }))) return
     if (!target || !todoId) return
-    const originalIndex = subTasks.findIndex((item) => item.id === subTaskId)
-    const remainingIds = subTasks.filter((item) => item.id !== subTaskId).map((item) => item.id)
+    const following = new Set(subTasks.slice(subTasks.indexOf(target) + 1).map((item) => item.id))
     try {
       await window.api.subtaskDelete(subTaskId)
     } catch (error) {
@@ -746,23 +752,31 @@ export function TodoDetail({
     onShowToast(`サブタスク「${target.title}」を削除しました`, 'success', {
       label: '元に戻す',
       run: () => {
-        void window.api.subtaskCreate(todoId, {
-          title: target.title,
-          description: target.description,
-          assignee_id: target.assignee_id,
-          start_date: target.start_date,
-          due_date: target.due_date,
-          progress: target.progress,
-          recurrence: target.recurrence,
-          recurrence_workdays: target.recurrence_workdays,
-          recurrence_day: target.recurrence_day
-        }).then(async (created) => {
-          if (target.done && !created.done) await window.api.subtaskUpdate(created.id, { done: true })
-          const orderedIds = [...remainingIds]
-          orderedIds.splice(Math.max(0, originalIndex), 0, created.id)
-          await window.api.subtaskReorder(todoId, orderedIds)
+        restoreChain.current = restoreChain.current.then(async () => {
+          const created = await window.api.subtaskCreate(todoId, {
+            title: target.title,
+            description: target.description,
+            assignee_id: target.assignee_id,
+            start_date: target.start_date,
+            due_date: target.due_date,
+            progress: target.progress,
+            recurrence: target.recurrence,
+            recurrence_workdays: target.recurrence_workdays,
+            recurrence_day: target.recurrence_day
+          })
+          restoredPositions.current.set(created.id, target.sort_order)
+          try {
+            if (target.done && !created.done) await window.api.subtaskUpdate(created.id, { done: true })
+            const current = (await window.api.subtaskGetByTodo(todoId)).filter((item) => item.id !== created.id)
+            const ids = current.map((item) => item.id)
+            const next = ids.findIndex((id) => following.has(id) || (restoredPositions.current.get(id) ?? -1) > target.sort_order)
+            ids.splice(next < 0 ? ids.length : next, 0, created.id)
+            await window.api.subtaskReorder(todoId, ids)
+            onShowToast('サブタスクを元の位置へ戻しました')
+          } catch (error) {
+            onShowToast(`サブタスクは戻りましたが、状態か並び順を復元できませんでした。${error instanceof Error ? error.message : ''}`, 'error')
+          }
           await loadSubTasks(todoId)
-          onShowToast('サブタスクを元の位置へ戻しました')
         }).catch((error: unknown) => onShowToast(`サブタスクを元に戻せませんでした: ${error instanceof Error ? error.message : '通信に失敗しました'}`, 'error'))
       }
     })
@@ -1124,9 +1138,18 @@ export function TodoDetail({
   }
 
   if (todo.personal_owner_id && todo.personal_owner_id !== currentUser?.id) {
+    const cleanup = currentUser?.role === 'admin' && todo.personal_owner_deleted === 1
     return <section style={{ padding: 20, display: 'grid', gap: 12, alignContent: 'start' }}>
       <h2>{todo.title}</h2>
-      <p><LineIcon name="lock" inline /> 自分だけのタスク（閲覧のみ）</p>
+      <p><LineIcon name="lock" inline /> {cleanup ? '自分だけ（削除済みのメンバー）' : '自分だけのタスク（閲覧のみ）'}</p>
+      {cleanup && <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        {onArchive && todo.status !== 'archived' &&
+          <button style={plainButtonStyle} onClick={() => void onArchive(todo.id)}>アーカイブする</button>}
+        {onDelete && <button style={{ ...plainButtonStyle, color: 'var(--red-400)' }} onClick={() => {
+          void confirmAction(`「${todo.title}」と作業ログ・進捗ログを完全に削除しますか？元に戻せません。`, { confirmLabel: '完全に削除する', danger: true })
+            .then((ok) => { if (ok) void onDelete(todo.id) })
+        }}>完全に削除する</button>}
+      </div>}
       {todo.description && <p style={{ whiteSpace: 'pre-wrap' }}>{todo.description}</p>}
       {todo.memo && <p style={{ whiteSpace: 'pre-wrap' }}>{todo.memo}</p>}
       {subTasks.length > 0 && <ul>{subTasks.map((item) => <li key={item.id}>{item.title}</li>)}</ul>}
@@ -1382,7 +1405,7 @@ export function TodoDetail({
                     onChange={(event) => setEditData((previous) => ({ ...previous, recurrence_copy_subtasks: event.target.checked ? 1 : 0 }))}
                     style={{ accentColor: 'var(--indigo-500)' }}
                   />
-                  サブタスクも次回分に引き継ぐ（未完了状態で複製）
+                  サブタスクとチェックリストを未完了で引き継ぐ
                 </label>
               )}
               {!editingListMode && editData.recurrence && (

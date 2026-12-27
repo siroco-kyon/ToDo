@@ -1,3 +1,4 @@
+import { movePlanTimes, type PlanMove } from '../../server/src/shared/plan-time'
 import { changeGantt, moveGanttChild, type GanttChange } from '../../server/src/shared/gantt-undo'
 import { batchTodos, getDb as stepDb } from './db'
 import { steps, editSteps, type StepEdit } from '../../server/src/shared/steps'
@@ -185,6 +186,7 @@ export function registerIpcHandlers(
   ipcMain.handle('dailyPlan:getByDate', (_, dateStr: string) => getDailyPlanItems(dateStr))
   ipcMain.handle('dailyPlan:add', handleMutation('plan', (dateStr: string, todoId: string, options?: AddDailyPlanItemOptions) => addDailyPlanItem(dateStr, todoId, options)))
   ipcMain.handle('dailyPlan:update', handleMutation('plan', (id: string, data: UpdateDailyPlanItemInput) => updateDailyPlanItem(id, data)))
+  ipcMain.handle('dailyPlan:move', handleMutation('plan', (date: string, changes: PlanMove[]) => movePlanTimes(stepDb(), date, changes)))
   ipcMain.handle('dailyPlan:shift', handleMutation('plan', (id: string, deltaMinutes: number) => shiftDailyPlanItem(id, deltaMinutes)))
   ipcMain.handle('dailyPlan:delete', handleMutation('plan', (id: string) => deleteDailyPlanItem(id)))
   ipcMain.handle('dailyPlan:reorder', handleMutation('plan', (dateStr: string, orderedIds: string[]) => reorderDailyPlanItems(dateStr, orderedIds)))

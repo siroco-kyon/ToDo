@@ -1,7 +1,9 @@
+import { checkCategoryName } from '../../server/src/shared/category-name'
+import { normalizeTimeKey, shiftTimeKey } from '../../server/src/shared/plan-time'
 import { insertProgressNote, type ProgressPostOptions } from '../../server/src/shared/progress-create'
 import { recurrenceDates, recurringCopyExists } from '../../server/src/shared/recurrence-copy'
 import { runBatch, type BatchRequest, type BatchPreview } from '../../server/src/shared/batch'
-import { resetRecurringSteps, applyStepDecision, installSteps } from '../../server/src/shared/steps'
+import { resetRecurringSteps, applyStepDecision, copyUncheckedSteps, installSteps } from '../../server/src/shared/steps'
 import { installTweets } from '../../server/src/shared/tweets'
 export interface DesktopDownloadStat {
   version: string
@@ -497,16 +499,6 @@ function clampProgress(value: number | null | undefined): number {
   return Math.max(0, Math.min(100, Math.round(value)))
 }
 
-function normalizeTimeKey(value: string | null | undefined): string | null {
-  if (!value) return null
-  const match = value.trim().match(/^(\d{1,2}):(\d{2})$/)
-  if (!match) return null
-  const hours = Number(match[1])
-  const minutes = Number(match[2])
-  if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) return null
-  return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`
-}
-
 function normalizePlanDuration(value: number | null | undefined): number | null {
   if (value == null) return null
   return Math.max(15, Math.min(480, Math.round(value / 15) * 15))
@@ -515,17 +507,6 @@ function normalizePlanDuration(value: number | null | undefined): number | null 
 function normalizePlanLane(value: number | null | undefined): number {
   if (value == null) return 0
   return Math.max(0, Math.min(2, value))
-}
-
-function shiftTimeKey(value: string, deltaMinutes: number): string {
-  const normalized = normalizeTimeKey(value)
-  if (!normalized) return value
-
-  const [hours, minutes] = normalized.split(':').map(Number)
-  const totalMinutes = Math.min(23 * 60 + 59, Math.max(0, hours * 60 + minutes + deltaMinutes))
-  const nextHours = Math.floor(totalMinutes / 60)
-  const nextMinutes = totalMinutes % 60
-  return `${String(nextHours).padStart(2, '0')}:${String(nextMinutes).padStart(2, '0')}`
 }
 
 function clampRunningSeconds(startTime: string, windowStart: Date, now: Date): number {
@@ -552,6 +533,7 @@ export function getAllCategories(): Category[] {
 }
 
 export function createCategory(name: string, color: string, isPrivate = false): Category {
+  checkCategoryName(db, name)
   const id = crypto.randomUUID()
   const now = new Date().toISOString()
   db.prepare('INSERT INTO Categories (id, name, color, is_private, created_at) VALUES (?, ?, ?, ?, ?)').run(
@@ -575,6 +557,7 @@ export function reorderCategories(orderedIds: string[]): void {
 }
 
 export function updateCategory(id: string, name: string, color: string, description: string, isPrivate = false): Category {
+  checkCategoryName(db, name, id)
   db.prepare('UPDATE Categories SET name = ?, color = ?, description = ?, is_private = ? WHERE id = ?').run(
     name, color, description, isPrivate ? 1 : 0, id
   )
@@ -828,15 +811,18 @@ function spawnNextRecurrence(source: Todo): string | undefined {
   if (source.legacy_excluded) db.prepare('UPDATE Todos SET legacy_excluded = 1 WHERE id = ?').run(next.id)
 
   if (source.recurrence_copy_subtasks) {
+    const children = new Map<string, string>()
     const now = new Date().toISOString()
     const insert = db.prepare(
       'INSERT INTO SubTasks (recurrence_basis, id, todo_id, title, description, assignee_id, start_date, due_date, progress, done, completed_at, sort_order, created_at, recurrence, recurrence_workdays, recurrence_day) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, NULL, ?, ?, ?, ?, ?)'
     )
     for (const sub of getSubTasksByTodo(source.id)) {
       const copy = calculate(sub)
+      const childId = crypto.randomUUID()
+      children.set(sub.id, childId)
       insert.run(
         copy.recurrence_basis,
-        crypto.randomUUID(),
+        childId,
         next.id,
         sub.title,
         sub.description ?? '',
@@ -850,6 +836,7 @@ function spawnNextRecurrence(source: Todo): string | undefined {
         sub.recurrence_day ?? null
       )
     }
+    copyUncheckedSteps(db, source.id, next.id, children)
   }
   return next.id
 }
@@ -2622,7 +2609,7 @@ export interface Todo {
   sort_order: number
   /** 繰り返し（完了にすると次回分を作る）。null は繰り返さない */
   recurrence: TodoRecurrence | null
-  /** 1 のとき、繰り返しの次回分にサブタスクを未完了状態で複製する */
+  /** 1 のとき、繰り返しの次回分にサブタスクとチェックリストを未完了で複製する */
   recurrence_copy_subtasks: number
   /** 1 のとき、繰り返しの次回分が土日に当たる場合は平日にずらす */
   recurrence_skip_weekends: number
@@ -2632,6 +2619,7 @@ export interface Todo {
   list_mode: number
   is_personal?: number
   personal_owner_id?: string | null
+  personal_owner_deleted?: number
   legacy_excluded?: number
   /** サブ担当（サーバー版のみ。デスクトップ版では常に未設定） */
   co_assignees?: TodoCoAssignee[]

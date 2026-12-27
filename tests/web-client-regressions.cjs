@@ -21,7 +21,7 @@ function createClient(fallbackSucceeds = true, fakeTimers = false) {
     focus(options) { events.restoredFocus = options?.preventScroll }
   }
   const module = { exports: {} }
-  const context = vm.createContext({ module, exports: module.exports, require, console, URLSearchParams, AbortController, WebSocket, location: { protocol: 'http:', host: 'localhost' },
+  const context = vm.createContext({ module, exports: module.exports, require, console, URLSearchParams, URL, Blob, AbortController, WebSocket, location: { protocol: 'http:', host: 'localhost' },
     setTimeout: fakeTimers ? (callback, ms) => { const id = {}; events.timers.set(id, { callback: () => { events.timers.delete(id); callback() }, ms }); return id } : setTimeout,
     clearTimeout: fakeTimers ? (id) => events.timers.delete(id) : clearTimeout,
     navigator: { clipboard: { writeText: async () => { events.deniedWrites++; throw new Error('Write permission denied') } } },
@@ -29,7 +29,7 @@ function createClient(fallbackSucceeds = true, fakeTimers = false) {
     HTMLElement,
     document: {
       activeElement: new HTMLElement(),
-      createElement: () => ({ style: {}, focus() {}, select() {}, remove() { events.removed++ } }),
+      createElement: () => ({ style: {}, click() { events.file = this.download }, focus() {}, select() {}, remove() { events.removed++ } }),
       body: { appendChild() {} },
       execCommand: (command) => { assert.equal(command, 'copy'); events.fallbackCalls++; return fallbackSucceeds }
     },
@@ -39,6 +39,7 @@ function createClient(fallbackSucceeds = true, fakeTimers = false) {
       return { ok: response.status < 400, status: response.status, text: async () => JSON.stringify(response.data) }
     }
   })
+  vm.runInContext("Date.now = () => Date.parse('2026-12-31T15:00:00Z')", context)
   vm.runInContext(bundle, context)
   return { sockets, bind: module.exports.bindSession, api: module.exports.api, fetchDesktopTaskSnapshot: module.exports.fetchDesktopTaskSnapshot, events }
 }
@@ -51,6 +52,9 @@ async function main() {
   assert.equal(client.events.fallbackCalls, 1)
   assert.equal(client.events.removed, 1)
   assert.equal(client.events.restoredFocus, true)
+  const file = createClient()
+  assert.equal((await file.api.markdownExport('file')).success, true)
+  assert.equal(file.events.file, 'worklog-2027-01-01.md')
   const blocked = createClient(false)
   const failure = await blocked.api.markdownExport('clipboard')
   assert.equal(failure.success, false, 'denial plus failed fallback must not announce a successful copy')

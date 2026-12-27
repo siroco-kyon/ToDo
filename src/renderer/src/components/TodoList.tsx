@@ -277,7 +277,7 @@ function TodoItem({
                 <div style={{ display: 'flex', gap: 2, flexShrink: 0, marginLeft: 'auto' }} onClick={(e) => e.stopPropagation()}>
                   {isArchived ? (
                     <>
-                      <button tabIndex={innerTabIndex} onClick={onUnarchive} title="アーカイブから戻す" aria-label="アーカイブから戻す" style={actionBtn('var(--emerald-500)')}>↩</button>
+                      {!todo.personal_owner_deleted && <button tabIndex={innerTabIndex} onClick={onUnarchive} title="アーカイブから戻す" aria-label="アーカイブから戻す" style={actionBtn('var(--emerald-500)')}>↩</button>}
                       <button
                         tabIndex={innerTabIndex}
                         onClick={() => { void confirmAction(`「${todo.title}」を完全に削除しますか？\n元に戻せません。`, { confirmLabel: '完全に削除する', danger: true }).then((ok) => { if (ok) onDelete() }) }}
@@ -286,12 +286,12 @@ function TodoItem({
                     </>
                   ) : (
                     <>
-                      {todo.status !== 'done' && (
+                      {!todo.personal_owner_deleted && todo.status !== 'done' && (
                         isRunning
                           ? <button tabIndex={innerTabIndex} onClick={onStopTimer} title="計測を止める" aria-label="計測を止める" style={actionBtn('var(--red-500)')}>■</button>
                           : <button tabIndex={innerTabIndex} onClick={onStartTimer} title="作業時間の計測を開始" aria-label="計測を開始" style={actionBtn('var(--green-400)')}>▶</button>
                       )}
-                      <button tabIndex={innerTabIndex} onClick={onArchive} title="アーカイブ（一覧から片付ける。あとで戻せます）" aria-label="アーカイブ" style={actionBtn('var(--slate-500)')}>📦</button>
+                      <button tabIndex={innerTabIndex} onClick={onArchive} title={todo.personal_owner_deleted ? 'アーカイブ（一覧から片付ける）' : 'アーカイブ（一覧から片付ける。あとで戻せます）'} aria-label="アーカイブ" style={actionBtn('var(--slate-500)')}>📦</button>
                     </>
                   )}
                 </div>

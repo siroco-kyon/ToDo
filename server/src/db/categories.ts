@@ -1,3 +1,4 @@
+import { checkCategoryName } from '../shared/category-name'
 import crypto from 'crypto'
 import { getDb } from './connection'
 import type { Category } from './types'
@@ -9,6 +10,7 @@ export function getAllCategories(): Category[] {
 }
 
 export function createCategory(name: string, color: string, isPrivate = false): Category {
+  checkCategoryName(getDb(), name)
   const id = crypto.randomUUID()
   const now = new Date().toISOString()
   getDb()
@@ -18,6 +20,7 @@ export function createCategory(name: string, color: string, isPrivate = false): 
 }
 
 export function updateCategory(id: string, name: string, color: string, description: string, isPrivate = false): Category {
+  checkCategoryName(getDb(), name, id)
   getDb()
     .prepare('UPDATE Categories SET name = ?, color = ?, description = ?, is_private = ? WHERE id = ?')
     .run(name, color, description, isPrivate ? 1 : 0, id)

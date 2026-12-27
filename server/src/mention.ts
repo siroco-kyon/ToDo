@@ -1,1 +1,1 @@
-export { containsMention } from './shared/mention'
+export { containsMention, mentionedIds } from './shared/mention'

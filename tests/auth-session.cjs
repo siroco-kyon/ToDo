@@ -61,6 +61,12 @@ function harness() {
 const flush = async () => { for (let index = 0; index < 8; index++) await Promise.resolve() }
 async function main() {
   code = await compile()
+  const offline = harness()
+  offline.mount()
+  offline.requests[0].reject(new TypeError('Failed to fetch'))
+  await flush()
+  assert.match(offline.phase().message, /サーバーに接続できません/)
+  offline.unmount()
   const stalled = harness()
   stalled.mount()
   assert.equal(stalled.phase().kind, 'loading')

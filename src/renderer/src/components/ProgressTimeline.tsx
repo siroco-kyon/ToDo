@@ -558,7 +558,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
     switch (filter) {
       case 'all': return true
       case 'unseen': return userId != null && noteHasUnseen(note, userId, seenBefore)
-      case 'mine': return currentUser != null && isAddressedToUser(note, currentUser)
+      case 'mine': return currentUser != null && isAddressedToUser(note, currentUser, users)
       case 'myTasks': return note.todo_id !== null && myTaskIds.has(note.todo_id)
       case 'tweets': return isTweet(note)
       case 'discussion': return note.needs_discussion === 1

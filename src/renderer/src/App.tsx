@@ -1,3 +1,4 @@
+import { shiftTimeKey, type PlanMove } from '../../../server/src/shared/plan-time'
 import { useUnloadGuard } from './hooks/useUnloadGuard'
 import { withSteps } from './lib/stepCompletion'
 import React, { lazy, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
@@ -1539,6 +1540,10 @@ export function App(): React.JSX.Element {
         ;(document.querySelector<HTMLElement>('[data-todo-row][tabindex="0"]') ?? document.getElementById('hakobi-main'))?.focus()
       })
     }
+    if (archived?.personal_owner_deleted) {
+      showToast(`「${archived.title}」をアーカイブしました`)
+      return
+    }
     showToast(archived ? `「${archived.title}」をアーカイブしました` : 'アーカイブしました', 'success', {
       label: '元に戻す',
       run: () => {
@@ -1561,8 +1566,13 @@ export function App(): React.JSX.Element {
   }, [loadTodos, showToast])
 
   const handleDelete = useCallback(async (id: string) => {
-    await window.api.todoDelete(id)
-    await loadTodos()
+    try {
+      await window.api.todoDelete(id)
+      await loadTodos()
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : '削除できませんでした', 'error')
+      return
+    }
     if (selectedTodoId === id) {
       setSelectedTodoId(null)
       setDetailPanelOpen(false)
@@ -1752,13 +1762,29 @@ export function App(): React.JSX.Element {
     const anchor = selectedPlanItems.find((item) => item.id === id)
     if (!anchor?.scheduled_start) return
 
-    const targets = selectedPlanItems.filter((item) => (
-      item.scheduled_start != null && item.scheduled_start >= anchor.scheduled_start!
-    ))
-    await Promise.all(targets.map((item) => window.api.dailyPlanShift(item.id, deltaMinutes)))
+    const moves: PlanMove[] = []
+    for (const item of selectedPlanItems) {
+      const from = item.scheduled_start
+      if (!from || from < anchor.scheduled_start) continue
+      const to = shiftTimeKey(from, deltaMinutes)
+      if (from !== to) moves.push({ id: item.id, from, to })
+    }
+    if (!moves.length) {
+      showToast('この日の最後の時刻です', 'info')
+      return
+    }
+    await window.api.dailyPlanMove(planDate, moves)
+    showToast(`${moves.length}件の予定を遅らせました`, 'success', {
+      label: '元に戻す',
+      run: () => {
+        void window.api.dailyPlanMove(planDate, moves.map(({ id, from, to }) => ({ id, from: to, to: from })))
+          .then(() => showToast('予定を元の時刻に戻しました'))
+          .catch((error: unknown) => showToast(error instanceof Error ? error.message : '予定を戻せませんでした', 'error'))
+          .then(refreshSelectedPlan)
+      }
+    })
     await refreshSelectedPlan()
-    showToast(`${targets.length}件の予定を${Math.abs(deltaMinutes)}分${deltaMinutes < 0 ? '早めました' : '遅らせました'}`)
-  }, [refreshSelectedPlan, selectedPlanItems, showToast])
+  }, [planDate, refreshSelectedPlan, selectedPlanItems, showToast])
 
   const handleSelectedPlanDelete = useCallback(async (id: string): Promise<void> => {
     await window.api.dailyPlanDelete(id)

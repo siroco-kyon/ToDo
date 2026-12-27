@@ -1,3 +1,4 @@
+import type { PlanMove } from '../../server/src/shared/plan-time'
 import type { GanttChange } from '../../server/src/shared/gantt-undo'
 import type { BatchRequest, BatchPreview } from '../../server/src/shared/batch'
 import type { Step, StepEdit } from '../../server/src/shared/steps'
@@ -116,102 +117,116 @@ export interface IconPickResult {
 
 const meetingUnavailable = async (): Promise<never> => { throw new Error('定例の記録はチーム接続でだけ使えます') }
 
+// Electron が例外に付ける内部チャンネル名は画面に出さず、処理側の日本語の理由を伝える。
+const invoke: typeof ipcRenderer.invoke = async (channel, ...args) => {
+  try {
+    return await ipcRenderer.invoke(channel, ...args)
+  } catch (error) {
+    const reason = (error instanceof Error ? error.message : String(error))
+      .replace(/^Error invoking remote method '[^']+':\s*/, '')
+      .replace(/^(?:Error|SqliteError|TypeError):\s*/, '')
+    throw new Error(/[ぁ-んァ-ヶ一-龠]/.test(reason) ? reason : '処理に失敗しました。もう一度お試しください')
+  }
+}
+
 const api = {
   // Categories
-  categoryGetAll: (): Promise<Category[]> => ipcRenderer.invoke('category:getAll'),
+  categoryGetAll: (): Promise<Category[]> => invoke('category:getAll'),
   categoryCreate: (name: string, color: string, isPrivate: boolean): Promise<Category> =>
-    ipcRenderer.invoke('category:create', name, color, isPrivate),
+    invoke('category:create', name, color, isPrivate),
   categoryUpdate: (id: string, name: string, color: string, description: string, isPrivate: boolean): Promise<Category> =>
-    ipcRenderer.invoke('category:update', id, name, color, description, isPrivate),
-  categoryDelete: (id: string): Promise<void> => ipcRenderer.invoke('category:delete', id),
-  categoryReorder: (orderedIds: string[]): Promise<void> => ipcRenderer.invoke('category:reorder', orderedIds),
+    invoke('category:update', id, name, color, description, isPrivate),
+  categoryDelete: (id: string): Promise<void> => invoke('category:delete', id),
+  categoryReorder: (orderedIds: string[]): Promise<void> => invoke('category:reorder', orderedIds),
 
   // Todos
-  todoGetAll: (): Promise<Todo[]> => ipcRenderer.invoke('todo:getAll'),
-  todoCreate: (data: CreateTodoInput): Promise<Todo> => ipcRenderer.invoke('todo:create', data),
+  todoGetAll: (): Promise<Todo[]> => invoke('todo:getAll'),
+  todoCreate: (data: CreateTodoInput): Promise<Todo> => invoke('todo:create', data),
   todoUpdate: (id: string, data: UpdateTodoInput): Promise<Todo> =>
-    ipcRenderer.invoke('todo:update', id, data),
-  todoArchive: (id: string): Promise<void> => ipcRenderer.invoke('todo:archive', id),
-  todoUnarchive: (id: string, status?: 'not_started' | 'active' | 'on_hold' | 'done'): Promise<void> => ipcRenderer.invoke('todo:unarchive', id, status),
-  todoDelete: (id: string): Promise<void> => ipcRenderer.invoke('todo:delete', id),
-  todoReorder: (orderedIds: string[]): Promise<void> => ipcRenderer.invoke('todo:reorder', orderedIds),
-  ganttChange: (action: GanttChange): Promise<string | null> => ipcRenderer.invoke('gantt:change', action),
-  todoDependencyGetAll: (): Promise<TodoDependency[]> => ipcRenderer.invoke('todoDependency:getAll'),
+    invoke('todo:update', id, data),
+  todoArchive: (id: string): Promise<void> => invoke('todo:archive', id),
+  todoUnarchive: (id: string, status?: 'not_started' | 'active' | 'on_hold' | 'done'): Promise<void> => invoke('todo:unarchive', id, status),
+  todoDelete: (id: string): Promise<void> => invoke('todo:delete', id),
+  todoReorder: (orderedIds: string[]): Promise<void> => invoke('todo:reorder', orderedIds),
+  ganttChange: (action: GanttChange): Promise<string | null> => invoke('gantt:change', action),
+  todoDependencyGetAll: (): Promise<TodoDependency[]> => invoke('todoDependency:getAll'),
   todoDependencyCreate: (predecessorTodoId: string, successorTodoId: string, lagDays: number): Promise<TodoDependency> =>
-    ipcRenderer.invoke('todoDependency:create', predecessorTodoId, successorTodoId, lagDays),
+    invoke('todoDependency:create', predecessorTodoId, successorTodoId, lagDays),
   todoDependencyUpdate: (id: string, lagDays: number): Promise<TodoDependency> =>
-    ipcRenderer.invoke('todoDependency:update', id, lagDays),
-  todoDependencyDelete: (id: string): Promise<void> => ipcRenderer.invoke('todoDependency:delete', id),
+    invoke('todoDependency:update', id, lagDays),
+  todoDependencyDelete: (id: string): Promise<void> => invoke('todoDependency:delete', id),
 
-  batchTodos: (request: BatchRequest): Promise<BatchPreview> => ipcRenderer.invoke('todo:batch', request),
-  stepsGet: (todo?: string): Promise<Step[]> => ipcRenderer.invoke('steps:get', todo),
-  stepsEdit: (edit: StepEdit): Promise<Step[]> => ipcRenderer.invoke('steps:edit', edit),
+  batchTodos: (request: BatchRequest): Promise<BatchPreview> => invoke('todo:batch', request),
+  stepsGet: (todo?: string): Promise<Step[]> => invoke('steps:get', todo),
+  stepsEdit: (edit: StepEdit): Promise<Step[]> => invoke('steps:edit', edit),
   // SubTasks
-  subtaskGetByTodo: (todoId: string): Promise<SubTask[]> => ipcRenderer.invoke('subtask:getByTodo', todoId),
-  subtaskGetAll: (): Promise<SubTask[]> => ipcRenderer.invoke('subtask:getAll'),
-  subtaskGetForCalendar: (): Promise<CalendarSubTask[]> => ipcRenderer.invoke('subtask:getForCalendar'),
+  subtaskGetByTodo: (todoId: string): Promise<SubTask[]> => invoke('subtask:getByTodo', todoId),
+  subtaskGetAll: (): Promise<SubTask[]> => invoke('subtask:getAll'),
+  subtaskGetForCalendar: (): Promise<CalendarSubTask[]> => invoke('subtask:getForCalendar'),
   subtaskReorder: (todoId: string, orderedIds: string[]): Promise<void> =>
-    ipcRenderer.invoke('subtask:reorder', todoId, orderedIds),
+    invoke('subtask:reorder', todoId, orderedIds),
   subtaskCreate: (todoId: string, data: CreateSubTaskInput): Promise<SubTask> =>
-    ipcRenderer.invoke('subtask:create', todoId, data),
+    invoke('subtask:create', todoId, data),
   subtaskUpdate: (id: string, data: UpdateSubTaskInput): Promise<SubTask> =>
-    ipcRenderer.invoke('subtask:update', id, data),
-  subtaskDelete: (id: string): Promise<void> => ipcRenderer.invoke('subtask:delete', id),
+    invoke('subtask:update', id, data),
+  subtaskDelete: (id: string): Promise<void> => invoke('subtask:delete', id),
 
   // Timer
   timerStart: (todoId: string): Promise<RunningState> =>
-    ipcRenderer.invoke('timer:start', todoId),
-  timerStop: (note?: string): Promise<WorkLog> => ipcRenderer.invoke('timer:stop', note),
-  timerGetRunning: (): Promise<RunningState | null> => ipcRenderer.invoke('timer:getRunning'),
+    invoke('timer:start', todoId),
+  timerStop: (note?: string): Promise<WorkLog> => invoke('timer:stop', note),
+  timerGetRunning: (): Promise<RunningState | null> => invoke('timer:getRunning'),
 
   // WorkLogs
   worklogGetByTodo: (todoId: string): Promise<WorkLog[]> =>
-    ipcRenderer.invoke('worklog:getByTodo', todoId),
-  worklogGetAll: (): Promise<WorkLogSummaryRow[]> => ipcRenderer.invoke('worklog:getAll'),
+    invoke('worklog:getByTodo', todoId),
+  worklogGetAll: (): Promise<WorkLogSummaryRow[]> => invoke('worklog:getAll'),
   worklogGetByDate: (dateStr: string): Promise<WorkLogSummaryRow[]> =>
-    ipcRenderer.invoke('worklog:getByDate', dateStr),
+    invoke('worklog:getByDate', dateStr),
   worklogGetSummary: (days: number): Promise<WorkLogSummaryRow[]> =>
-    ipcRenderer.invoke('worklog:getSummary', days),
-  overviewGetData: (query: OverviewQuery = {}): Promise<OverviewData> => ipcRenderer.invoke('overview:getData', query),
+    invoke('worklog:getSummary', days),
+  overviewGetData: (query: OverviewQuery = {}): Promise<OverviewData> => invoke('overview:getData', query),
 
   // Daily plan
   dailyPlanGetByDate: (dateStr: string): Promise<DailyPlanItem[]> =>
-    ipcRenderer.invoke('dailyPlan:getByDate', dateStr),
+    invoke('dailyPlan:getByDate', dateStr),
   dailyPlanAdd: (dateStr: string, todoId: string, options?: AddDailyPlanItemOptions): Promise<DailyPlanItem> =>
-    ipcRenderer.invoke('dailyPlan:add', dateStr, todoId, options),
+    invoke('dailyPlan:add', dateStr, todoId, options),
   dailyPlanUpdate: (id: string, data: UpdateDailyPlanItemInput): Promise<DailyPlanItem> =>
-    ipcRenderer.invoke('dailyPlan:update', id, data),
+    invoke('dailyPlan:update', id, data),
+  dailyPlanMove: (date: string, changes: PlanMove[]): Promise<void> =>
+    invoke('dailyPlan:move', date, changes),
   dailyPlanShift: (id: string, deltaMinutes: number): Promise<DailyPlanItem> =>
-    ipcRenderer.invoke('dailyPlan:shift', id, deltaMinutes),
-  dailyPlanDelete: (id: string): Promise<void> => ipcRenderer.invoke('dailyPlan:delete', id),
+    invoke('dailyPlan:shift', id, deltaMinutes),
+  dailyPlanDelete: (id: string): Promise<void> => invoke('dailyPlan:delete', id),
   dailyPlanReorder: (dateStr: string, orderedIds: string[]): Promise<void> =>
-    ipcRenderer.invoke('dailyPlan:reorder', dateStr, orderedIds),
+    invoke('dailyPlan:reorder', dateStr, orderedIds),
 
   // Markdown
   markdownExport: (mode: 'clipboard' | 'file'): Promise<ExportResult> =>
-    ipcRenderer.invoke('markdown:export', mode),
+    invoke('markdown:export', mode),
 
   // Users & team (multi-user; the Electron build returns empty/no-op values)
-  desktopDownloadStats: (): Promise<DesktopDownloadStat[]> => ipcRenderer.invoke('desktop:downloadStats'),
+  desktopDownloadStats: (): Promise<DesktopDownloadStat[]> => invoke('desktop:downloadStats'),
 
-  userList: (): Promise<PublicUser[]> => ipcRenderer.invoke('user:list'),
-  teamGetDashboard: (includePrivate: boolean): Promise<TeamDashboard> => ipcRenderer.invoke('team:getDashboard', includePrivate),
-  authGetCurrentUser: (): Promise<PublicUser | null> => ipcRenderer.invoke('auth:getCurrentUser'),
+  userList: (): Promise<PublicUser[]> => invoke('user:list'),
+  teamGetDashboard: (includePrivate: boolean): Promise<TeamDashboard> => invoke('team:getDashboard', includePrivate),
+  authGetCurrentUser: (): Promise<PublicUser | null> => invoke('auth:getCurrentUser'),
   /** サーバー版: セッションを破棄してログイン画面へ戻る。デスクトップ版では何もしない */
-  authLogout: (): Promise<void> => ipcRenderer.invoke('auth:logout'),
+  authLogout: (): Promise<void> => invoke('auth:logout'),
   /** サーバー版: 自分のパスワードを変える。デスクトップ版ではエラー */
   authChangePassword: (currentPassword: string, newPassword: string): Promise<void> =>
-    ipcRenderer.invoke('auth:changePassword', currentPassword, newPassword),
-  userCreate: (input: CreateUserInput): Promise<PublicUser> => ipcRenderer.invoke('user:create', input),
+    invoke('auth:changePassword', currentPassword, newPassword),
+  userCreate: (input: CreateUserInput): Promise<PublicUser> => invoke('user:create', input),
   userUpdate: (id: string, input: UpdateUserInput): Promise<PublicUser> =>
-    ipcRenderer.invoke('user:update', id, input),
-  userDeletePreview: (id: string): Promise<UserDeletePreview> => ipcRenderer.invoke('user:deletePreview', id),
-  userDelete: (id: string, confirmationUsername: string): Promise<void> => ipcRenderer.invoke('user:delete', id, confirmationUsername),
+    invoke('user:update', id, input),
+  userDeletePreview: (id: string): Promise<UserDeletePreview> => invoke('user:deletePreview', id),
+  userDelete: (id: string, confirmationUsername: string): Promise<void> => invoke('user:delete', id, confirmationUsername),
   userResetPassword: (id: string, password: string): Promise<void> =>
-    ipcRenderer.invoke('user:resetPassword', id, password),
+    invoke('user:resetPassword', id, password),
   /** デスクトップ版 todo.db を取り込む（サーバー版の管理者専用。デスクトップ版ではエラー） */
   adminImportDesktopDb: (data: ArrayBuffer, targetUserId: string, dryRun: boolean): Promise<DesktopImportResult> =>
-    ipcRenderer.invoke('admin:importDesktopDb', data, targetUserId, dryRun),
+    invoke('admin:importDesktopDb', data, targetUserId, dryRun),
   /** サーバーのバックアップの状態（サーバー版の管理者だけ。デスクトップ版は null） */
   adminBackupInfo: async (): Promise<AdminBackupInfo | null> => null,
 
@@ -227,52 +242,52 @@ const api = {
 
   // Progress notes (shared) / digest (admin report; desktop returns a single bucket)
   progressNoteGetByTodo: (todoId: string): Promise<ProgressNote[]> =>
-    ipcRenderer.invoke('progressNote:getByTodo', todoId),
+    invoke('progressNote:getByTodo', todoId),
   progressNoteGetByDate: (dateStr: string): Promise<ProgressNote[]> =>
-    ipcRenderer.invoke('progressNote:getByDate', dateStr),
+    invoke('progressNote:getByDate', dateStr),
   progressNoteGetByRange: (from: string, to: string): Promise<ProgressNote[]> =>
-    ipcRenderer.invoke('progressNote:getByRange', from, to),
+    invoke('progressNote:getByRange', from, to),
   progressNoteGetTimeline: (from: string, to: string): Promise<ProgressNote[]> =>
-    ipcRenderer.invoke('progressNote:getTimeline', from, to),
+    invoke('progressNote:getTimeline', from, to),
   progressNoteGetLastActivity: (): Promise<TodoReportActivity[]> =>
-    ipcRenderer.invoke('progressNote:getLastActivity'),
+    invoke('progressNote:getLastActivity'),
   progressNoteGetOpenDiscussions: (): Promise<ProgressNote[]> =>
-    ipcRenderer.invoke('progressNote:getOpenDiscussions'),
-  discussionAssign: (id:string,responder:string|null):Promise<ProgressNote> => ipcRenderer.invoke('discussion:assign',id,responder),
-  discussionResolve: (id:string,body:string):Promise<ProgressNote> => ipcRenderer.invoke('discussion:resolve',id,body),
+    invoke('progressNote:getOpenDiscussions'),
+  discussionAssign: (id:string,responder:string|null):Promise<ProgressNote> => invoke('discussion:assign',id,responder),
+  discussionResolve: (id:string,body:string):Promise<ProgressNote> => invoke('discussion:resolve',id,body),
   progressNoteSetNeedsDiscussion: (id: string, value: boolean): Promise<ProgressNote> =>
-    ipcRenderer.invoke('progressNote:setNeedsDiscussion', id, value),
+    invoke('progressNote:setNeedsDiscussion', id, value),
   todoChangeGetByRange: (from: string, to: string): Promise<TodoChangeEntry[]> =>
-    ipcRenderer.invoke('todoChange:getByRange', from, to),
+    invoke('todoChange:getByRange', from, to),
   /** タスク詳細の変更履歴（新しい順。limit 件、offset 件目から） */
   todoChangeGetByTodo: (todoId: string, options?: { limit?: number; offset?: number }): Promise<TodoHistoryEntry[]> =>
-    ipcRenderer.invoke('todoChange:getByTodo', todoId, options),
+    invoke('todoChange:getByTodo', todoId, options),
   /** ToDoリストの繰り返しの項目の、期間中の実施状況（報告タブ用） */
   subtaskCheckSummaryGetByRange: (from: string, to: string): Promise<SubTaskCheckSummary[]> =>
-    ipcRenderer.invoke('subtaskCheck:getSummary', from, to),
+    invoke('subtaskCheck:getSummary', from, to),
   progressNoteCreate: (todoId: string, body: string, options?: import('../../server/src/shared/progress-create').ProgressPostOptions): Promise<ProgressNote> =>
-    ipcRenderer.invoke('progressNote:create', todoId, body, options),
+    invoke('progressNote:create', todoId, body, options),
   progressNoteUpdate: (id: string, body: string): Promise<ProgressNote> =>
-    ipcRenderer.invoke('progressNote:update', id, body),
-  progressNoteDelete: (id: string): Promise<void> => ipcRenderer.invoke('progressNote:delete', id),
+    invoke('progressNote:update', id, body),
+  progressNoteDelete: (id: string): Promise<void> => invoke('progressNote:delete', id),
   progressNoteCommentCreate: (noteId: string, body: string, parentCommentId?: string | null): Promise<ProgressNote> =>
-    ipcRenderer.invoke('progressNoteComment:create', noteId, body, parentCommentId),
+    invoke('progressNoteComment:create', noteId, body, parentCommentId),
   progressNoteCommentUpdate: (id: string, body: string): Promise<ProgressNote> =>
-    ipcRenderer.invoke('progressNoteComment:update', id, body),
+    invoke('progressNoteComment:update', id, body),
   progressNoteCommentDelete: (id: string): Promise<ProgressNote> =>
-    ipcRenderer.invoke('progressNoteComment:delete', id),
+    invoke('progressNoteComment:delete', id),
   progressNoteReactionToggle: (noteId: string, emoji: string): Promise<ProgressNote> =>
-    ipcRenderer.invoke('progressNoteReaction:toggle', noteId, emoji),
+    invoke('progressNoteReaction:toggle', noteId, emoji),
   progressNoteCommentReactionToggle: (commentId: string, emoji: string): Promise<ProgressNote> =>
-    ipcRenderer.invoke('progressNoteCommentReaction:toggle', commentId, emoji),
+    invoke('progressNoteCommentReaction:toggle', commentId, emoji),
 
   // つぶやき（タスクに付かない投稿。進捗タブだけに出し、報告・集計には入れない）。返信もつぶやきと同じ扱いで、どれも元のつぶやきを返信ごと返す
-  tweetGetTimeline: (from: string, to: string): Promise<Tweet[]> => ipcRenderer.invoke('tweet:getTimeline', from, to),
-  tweetGet: (id: string): Promise<Tweet | null> => ipcRenderer.invoke('tweet:get', id),
-  tweetCreate: (body: string, parentId?: string | null): Promise<Tweet> => ipcRenderer.invoke('tweet:create', body, parentId ?? null),
-  tweetUpdate: (id: string, body: string): Promise<Tweet> => ipcRenderer.invoke('tweet:update', id, body),
-  tweetDelete: (id: string): Promise<Tweet | null> => ipcRenderer.invoke('tweet:delete', id),
-  tweetReactionToggle: (id: string, emoji: string): Promise<Tweet> => ipcRenderer.invoke('tweet:toggleReaction', id, emoji),
+  tweetGetTimeline: (from: string, to: string): Promise<Tweet[]> => invoke('tweet:getTimeline', from, to),
+  tweetGet: (id: string): Promise<Tweet | null> => invoke('tweet:get', id),
+  tweetCreate: (body: string, parentId?: string | null): Promise<Tweet> => invoke('tweet:create', body, parentId ?? null),
+  tweetUpdate: (id: string, body: string): Promise<Tweet> => invoke('tweet:update', id, body),
+  tweetDelete: (id: string): Promise<Tweet | null> => invoke('tweet:delete', id),
+  tweetReactionToggle: (id: string, emoji: string): Promise<Tweet> => invoke('tweet:toggleReaction', id, emoji),
 
   // 定例の記録（チーム用だけ。個人用のメモは端末に残す）
   meetingGetOverview: async (): Promise<MeetingOverview | null> => null,
@@ -287,35 +302,35 @@ const api = {
   meetingDelete: (_id: string): Promise<MeetingOverview> => meetingUnavailable(),
 
   progressDigestGet: (query: ProgressDigestQuery): Promise<ProgressDigest> =>
-    ipcRenderer.invoke('progressDigest:get', query),
+    invoke('progressDigest:get', query),
 
   // Settings
-  settingsGet: (key: string): Promise<string | null> => ipcRenderer.invoke('settings:get', key),
+  settingsGet: (key: string): Promise<string | null> => invoke('settings:get', key),
   settingsSet: (key: string, value: string): Promise<void> =>
-    ipcRenderer.invoke('settings:set', key, value),
+    invoke('settings:set', key, value),
 
   // Icon
-  iconGetDataUrl: (): Promise<string> => ipcRenderer.invoke('icon:getDataUrl'),
-  iconPick: (): Promise<IconPickResult> => ipcRenderer.invoke('icon:pick'),
-  iconReset: (): Promise<string> => ipcRenderer.invoke('icon:reset'),
+  iconGetDataUrl: (): Promise<string> => invoke('icon:getDataUrl'),
+  iconPick: (): Promise<IconPickResult> => invoke('icon:pick'),
+  iconReset: (): Promise<string> => invoke('icon:reset'),
 
   // Shortcuts
-  shortcutsReregister: (): Promise<void> => ipcRenderer.invoke('shortcuts:reregister'),
+  shortcutsReregister: (): Promise<void> => invoke('shortcuts:reregister'),
 
   // Data directory
-  dataGetDir: (): Promise<string> => ipcRenderer.invoke('data:getDir'),
-  dataPickDir: (): Promise<string | null> => ipcRenderer.invoke('data:pickDir'),
+  dataGetDir: (): Promise<string> => invoke('data:getDir'),
+  dataPickDir: (): Promise<string | null> => invoke('data:pickDir'),
   dataChangeDir: (newDir: string): Promise<{ moved: boolean }> =>
-    ipcRenderer.invoke('data:changeDir', newDir),
+    invoke('data:changeDir', newDir),
 
   // App setup
-  appIsFirstLaunch: (): Promise<boolean> => ipcRenderer.invoke('app:isFirstLaunch'),
-  appGetDefaultDataDir: (): Promise<string> => ipcRenderer.invoke('app:getDefaultDataDir'),
+  appIsFirstLaunch: (): Promise<boolean> => invoke('app:isFirstLaunch'),
+  appGetDefaultDataDir: (): Promise<string> => invoke('app:getDefaultDataDir'),
   appCompleteSetup: (newDir: string | null): Promise<void> =>
-    ipcRenderer.invoke('app:completeSetup', newDir),
-  windowOpenGantt: (): Promise<void> => ipcRenderer.invoke('window:openGantt'),
-  windowOpenTodo: (todoId: string): Promise<void> => ipcRenderer.invoke('window:openTodo', todoId),
-  windowOpenTaskReport: (): Promise<void> => ipcRenderer.invoke('window:openTaskReport'),
+    invoke('app:completeSetup', newDir),
+  windowOpenGantt: (): Promise<void> => invoke('window:openGantt'),
+  windowOpenTodo: (todoId: string): Promise<void> => invoke('window:openTodo', todoId),
+  windowOpenTaskReport: (): Promise<void> => invoke('window:openTaskReport'),
 
   // イベントリスナー
   onShortcutQuickAdd: (cb: () => void): (() => void) => {
