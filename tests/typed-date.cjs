@@ -25,7 +25,11 @@ assert.equal(read('1/8'), '2027-01-08')
 assert.equal(read('12/20'), '2026-12-20')
 assert.equal(read('4/1', '2028-03-10'), '2028-04-01')
 assert.equal(read('12/31', '2026-01-05'), '2025-12-31')
-// うるう日は、その日がある年だけ
+// 年を決めてから実在を調べる。遠い年のうるう日に飛ばさない
+assert.equal(read('2/29', '2027-03-01'), null)
+assert.equal(read('2/29', '2029-02-28'), null)
+assert.equal(read('2/29', '2028-02-02'), '2028-02-29')
+assert.equal(read('2027/2/29'), null)
 assert.equal(read('2/29', '2027-12-01'), '2028-02-29')
 assert.equal(read('2/29', '2026-06-01'), null)
 

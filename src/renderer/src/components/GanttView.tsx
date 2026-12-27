@@ -615,12 +615,33 @@ function normalizeBar(startDate: string, endDate: string): TodoBar {
 function shiftDateByScale(dateStr: string, scale: TimeScale, amount: number): string {
   const date = parseDateKey(dateStr)
 
-  if (scale === 'year') date.setFullYear(date.getFullYear() + amount)
-  else if (scale === 'month') date.setMonth(date.getMonth() + amount)
-  else if (scale === 'week') date.setDate(date.getDate() + amount * 7)
-  else date.setDate(date.getDate() + amount)
-
+  if (scale === 'year' || scale === 'month') {
+    const day = date.getDate()
+    date.setMonth(date.getMonth() + (scale === 'year' ? amount * 12 : amount), 1)
+    const last = new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate()
+    date.setDate(Math.min(day, last))
+  } else {
+    date.setDate(date.getDate() + amount * (scale === 'week' ? 7 : 1))
+  }
   return formatDateKey(date)
+}
+
+function interactionAt(drag: InteractionState, clientX: number, width: number, scale: TimeScale): InteractionState {
+  const units = Math.round((clientX - drag.originClientX) / width)
+  const { originalStartDate: start, originalEndDate: end, mode } = drag
+  const shiftedStart = mode === 'resizeEnd' ? start : shiftDateByScale(start, scale, units)
+  const shiftedEnd = mode === 'resizeStart' ? end : shiftDateByScale(end, scale, units)
+  const previewStartDate = mode === 'resizeStart' && shiftedStart > end ? end : shiftedStart
+  const previewEndDate = mode === 'resizeEnd' && shiftedEnd < start ? start : shiftedEnd
+  if (drag.previewStartDate === previewStartDate && drag.previewEndDate === previewEndDate) return drag
+  return { ...drag, previewStartDate, previewEndDate, moved: true }
+}
+
+function reversedDates(edit: EditingTodoCell | EditingSubTaskCell, row: Todo | SubTask | undefined): boolean {
+  if (!row || (edit.field !== 'start_date' && edit.field !== 'due_date')) return false
+  const start = edit.field === 'start_date' ? edit.value : row.start_date?.slice(0, 10)
+  const end = edit.field === 'due_date' ? edit.value : row.due_date?.slice(0, 10)
+  return Boolean(start && end && start > end)
 }
 
 function previewBar(dates: { start_date: string | null; due_date: string | null } | undefined): TodoBar | null {
@@ -1578,8 +1599,15 @@ function GanttViewContent({
     if (!subTaskById.has(editingSubTaskCell.subTaskId)) setEditingSubTaskCell(null)
   }, [editingSubTaskCell, subTaskById])
 
+  // blur の直後に別のセルを押しても、直し中の日付の欄を閉じない。
+  const dateError = editingTodoCell && reversedDates(editingTodoCell, todoById.get(editingTodoCell.todoId))
+    ? '開始日は期限以前にしてください'
+    : editingSubTaskCell && reversedDates(editingSubTaskCell, subTaskById.get(editingSubTaskCell.subTaskId))
+      ? 'サブタスクの開始日は期限以前にしてください'
+      : null
+
   const beginTodoCellEdit = useCallback((todo: Todo, field: EditableTodoField): void => {
-    if (isReorderMode || editingTodoCellSaving) return
+    if (isReorderMode || editingTodoCellSaving || dateError) return
 
     const value = field === 'start_date'
         ? todo.start_date?.slice(0, 10) ?? ''
@@ -1591,7 +1619,7 @@ function GanttViewContent({
 
     setEditingSubTaskCell(null)
     setEditingTodoCell({ todoId: todo.id, field, value, original: todo[field] })
-  }, [editingTodoCellSaving, isReorderMode])
+  }, [dateError, editingTodoCellSaving, isReorderMode])
 
   const cancelTodoCellEdit = useCallback((): void => {
     setEditingTodoCell(null)
@@ -1600,6 +1628,10 @@ function GanttViewContent({
   const commitTodoCellEdit = useCallback(async (): Promise<void> => {
     const edit = editingTodoCell
     if (!edit || editingTodoCellSaving) return
+    if (dateError) {
+      onShowToast?.(dateError, 'error')
+      return
+    }
 
     const todo = todoById.get(edit.todoId)
     if (!todo) {
@@ -1649,11 +1681,16 @@ function GanttViewContent({
     } finally {
       setEditingTodoCellSaving(false)
     }
-  }, [editingTodoCell, editingTodoCellSaving, onUpdateTodo, todoById,onShowToast])
+  }, [dateError, editingTodoCell, editingTodoCellSaving, onUpdateTodo, todoById, onShowToast])
 
   const handleTodoCellEditorKeyDown = useCallback((event: React.KeyboardEvent<HTMLInputElement | HTMLSelectElement>): void => {
     event.stopPropagation()
     if (event.key === 'Tab') {
+      if (dateError) {
+        event.preventDefault()
+        void commitTodoCellEdit()
+        return
+      }
       // 打ちかけの日付では、となりのセルではなく月・日へ進む
       if (!event.currentTarget.validity.valid) return
       const row=event.currentTarget.parentElement
@@ -1677,10 +1714,10 @@ function GanttViewContent({
       event.preventDefault()
       cancelTodoCellEdit()
     }
-  }, [cancelTodoCellEdit, commitTodoCellEdit])
+  }, [cancelTodoCellEdit, commitTodoCellEdit, dateError])
 
   const beginSubTaskCellEdit = useCallback((subTask: SubTask, field: EditableSubTaskField): void => {
-    if (isReorderMode || editingSubTaskCellSaving) return
+    if (isReorderMode || editingSubTaskCellSaving || dateError) return
 
     const value = field === 'title'
       ? subTask.title
@@ -1696,7 +1733,7 @@ function GanttViewContent({
 
     setEditingTodoCell(null)
     setEditingSubTaskCell({ subTaskId: subTask.id, field, value })
-  }, [editingSubTaskCellSaving, isReorderMode])
+  }, [dateError, editingSubTaskCellSaving, isReorderMode])
 
   const cancelSubTaskCellEdit = useCallback((): void => {
     setEditingSubTaskCell(null)
@@ -1705,6 +1742,10 @@ function GanttViewContent({
   const commitSubTaskCellEdit = useCallback(async (): Promise<void> => {
     const edit = editingSubTaskCell
     if (!edit || editingSubTaskCellSaving) return
+    if (dateError) {
+      onShowToast?.(dateError, 'error')
+      return
+    }
 
     const subTask = subTaskById.get(edit.subTaskId)
     if (!subTask) {
@@ -1768,7 +1809,7 @@ function GanttViewContent({
     } finally {
       setEditingSubTaskCellSaving(false)
     }
-  }, [editingSubTaskCell, editingSubTaskCellSaving, subTaskById])
+  }, [dateError, editingSubTaskCell, editingSubTaskCellSaving, onShowToast, subTaskById])
 
   const handleSubTaskCellEditorKeyDown = useCallback((event: React.KeyboardEvent<HTMLInputElement | HTMLSelectElement>): void => {
     event.stopPropagation()
@@ -1887,7 +1928,11 @@ function GanttViewContent({
       })
   ), [filteredGroups, todoOrderById])
 
-  const autoStartBase = scheduledGroups[0]?.anchorDate ?? addDays(todayKey, -7)
+  const autoStart = scheduledGroups.reduce((earliest, group) =>
+    group.anchorDate && group.anchorDate < earliest ? group.anchorDate : earliest,
+    scheduledGroups.length ? todayKey : addDays(todayKey, -7))
+  const paddedStart = addDays(autoStart, -RANGE_PADDING_DAYS)
+  const earliestStart = shiftDateByScale(todayKey, 'year', -1)
   const autoEndBase = scheduledGroups.reduce((latest, group) => {
     let candidate = latest
     if (group.todoBar && group.todoBar.endDate > candidate) candidate = group.todoBar.endDate
@@ -1896,10 +1941,9 @@ function GanttViewContent({
     }
     return candidate
   }, scheduledGroups[0]?.todoBar?.endDate ?? scheduledGroups[0]?.anchorDate ?? addDays(todayKey, 21))
-  const autoStart = autoStartBase <= todayKey ? autoStartBase : todayKey
   const autoEnd = autoEndBase >= todayKey ? autoEndBase : todayKey
 
-  const rangeStart = rangeMode === 'manual' && manualStart ? manualStart : addDays(autoStart, -RANGE_PADDING_DAYS)
+  const rangeStart = rangeMode === 'manual' && manualStart ? manualStart : (paddedStart < earliestStart ? earliestStart : paddedStart)
   const rangeEnd = rangeMode === 'manual' && manualEnd ? manualEnd : addDays(autoEnd, RANGE_PADDING_DAYS)
   const normalizedRange = rangeStart <= rangeEnd
     ? { start: rangeStart, end: rangeEnd }
@@ -2631,47 +2675,20 @@ function GanttViewContent({
       const current = interactionRef.current
       if (!current) return
 
-      const deltaUnits = Math.round((event.clientX - current.originClientX) / unitWidth)
-      if (current.previewStartDate === current.originalStartDate && current.previewEndDate === current.originalEndDate && !deltaUnits) return
-      setInteraction((previous) => {
-        if (!previous) return null
-
-        if (previous.mode === 'move') {
-          const nextStartDate = shiftDateByScale(previous.originalStartDate, timeScale, deltaUnits)
-          const nextEndDate = shiftDateByScale(previous.originalEndDate, timeScale, deltaUnits)
-          if (previous.previewStartDate === nextStartDate && previous.previewEndDate === nextEndDate) return previous
-          return {
-            ...previous,
-            previewStartDate: nextStartDate,
-            previewEndDate: nextEndDate,
-            moved: previous.moved || deltaUnits !== 0
-          }
-        }
-
-        if (previous.mode === 'resizeStart') {
-          const nextStartDate = shiftDateByScale(previous.originalStartDate, timeScale, deltaUnits)
-          if (previous.previewStartDate === (nextStartDate <= previous.originalEndDate ? nextStartDate : previous.originalEndDate)) return previous
-          return {
-            ...previous,
-            previewStartDate: nextStartDate <= previous.originalEndDate ? nextStartDate : previous.originalEndDate,
-            moved: previous.moved || deltaUnits !== 0
-          }
-        }
-
-        const nextEndDate = shiftDateByScale(previous.originalEndDate, timeScale, deltaUnits)
-        if (previous.previewEndDate === (nextEndDate >= previous.originalStartDate ? nextEndDate : previous.originalStartDate)) return previous
-        return {
-          ...previous,
-          previewEndDate: nextEndDate >= previous.originalStartDate ? nextEndDate : previous.originalStartDate,
-          moved: previous.moved || deltaUnits !== 0
-        }
-      })
+      const next = interactionAt(current, event.clientX, unitWidth, timeScale)
+      if (next !== current) {
+        interactionRef.current = next
+        setInteraction(next)
+      }
     }
 
-    const handlePointerUp = (): void => {
-      const current = interactionRef.current
+    const handlePointerUp = (event: PointerEvent): void => {
+      const drag = interactionRef.current
+      if (!drag) return
+      // 最後の移動がまだ描画されていなくても、離した位置から関連する日程まで計算し直す。
+      const current = interactionAt(drag, event.clientX, unitWidth, timeScale)
+      interactionRef.current = null
       setInteraction(null)
-      if (!current) return
       if (current.moved) {
         suppressSelectionRef.current = true
         window.setTimeout(() => {
@@ -2684,14 +2701,18 @@ function GanttViewContent({
           if (onShowToast) onShowToast(message, 'error')
           else window.alert(message)
         }
-        if (!preview) {
+        let finalPlan: ReturnType<typeof buildPreview> = null
+        try {
+          if (scheduleLoaded) finalPlan = buildPreview(visibleTodos, dependencies, subTasks, current)
+        } catch { /* 関連する日程を確認できない場合は保存しない */ }
+        if (!finalPlan) {
           failure('関連する日程を確認できないため保存していません。最新の予定を確認してください。')
           void loadGanttData()
           return
         }
-        if (!preview.tasks.size) return
+        if (!finalPlan.tasks.size) return
         const todoTitle = todoById.get(current.targetId)?.title ?? 'タスク'
-        void commitSchedule(current.targetId, preview, '日程の変更　' + todoTitle).catch(error => {
+        void commitSchedule(current.targetId, finalPlan, '日程の変更　' + todoTitle).catch(error => {
           failure(error instanceof Error ? error.message : '日程を更新できませんでした。最新の予定を確認してください。')
           void loadGanttData()
         })
@@ -2750,7 +2771,10 @@ function GanttViewContent({
     restoreSubTaskSchedule,
     commitSchedule,
     restoreTodoSchedules,
-    preview,
+    dependencies,
+    scheduleLoaded,
+    subTasks,
+    visibleTodos,
     onShowToast,
     loadGanttData,
     snapshotSubTaskSchedule,
