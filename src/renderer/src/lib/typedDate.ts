@@ -18,9 +18,10 @@ export function readTypedDate(text: string, near: string): string | null {
   const base = isPeriodDate(near) ? near : toDateKey(new Date())
   const baseYear = Number(base.slice(0, 4))
   const years = fullYear ? [Number(fullYear)] : shortYear ? [2000 + Number(shortYear)] : [baseYear, baseYear + 1, baseYear - 1]
-  const distance = (date: string): number => Math.abs(Date.parse(date) - Date.parse(base))
-  return years
-    .map((year) => `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`)
-    .filter(isPeriodDate)
-    .sort((a, b) => distance(a) - distance(b))[0] ?? null
+  // 実在する年だけを先に選ぶと、2/29 が遠い年の予定になってしまう。
+  const distance = (year: number): number =>
+    Math.abs(Date.UTC(year, Number(month) - 1, Number(day)) - Date.parse(base))
+  const year = years.sort((a, b) => distance(a) - distance(b))[0]
+  const date = `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`
+  return isPeriodDate(date) ? date : null
 }

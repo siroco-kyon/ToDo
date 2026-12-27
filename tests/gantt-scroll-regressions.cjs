@@ -24,6 +24,7 @@ async function main() {
         description:'',memo:'',category_id:null,category_name:null,category_color:null,assignee_id:null,
         assignee_name:null,assignee_color:null,status:'active',priority:0,progress:0,recurrence:null,
         recurrence_copy_subtasks:0,created_at:'2026-10-01T00:00:00Z',updated_at:'2026-10-01T00:00:00Z'})
+      window.makeTodo = makeTodo
       window.rows = [makeTodo('A','バー検査','2026-01-01','2027-12-31',0), makeTodo('B','他の予定','2026-10-01','2026-10-10',1)]
       window.listeners = new Set(); window.updates = []; window.held = []; window.holdSubtasks = false
       window.api = { stepsGet: async () => [], subtaskGetAll: () => window.holdSubtasks ? new Promise(resolve => window.held.push(resolve)) : Promise.resolve(window.childrenForTest ?? []),
@@ -414,6 +415,59 @@ async function main() {
       assert.equal(await js('document.activeElement===window.field && window.field.value===""'),true)
       await js('window.addKey("Escape")')
       await until('!document.querySelector("[data-gantt-add]")','Gantt add row not closed')
+      await js('window.unmount()')
+      // 並び順の最後に最古の予定がある場合も1年前で止め、「期間前」を残す。
+      await js(\`(() => {
+        window.rows = [window.makeTodo('A','バー検査','2027-01-30','2027-01-31',0), window.makeTodo('B','旧予定','2024-01-01','2024-02-01',1)]
+        window.edges = []
+        localStorage.setItem('gantt-left-visible-columns', '["start","due"]')
+        window.childrenForTest = [{ id:'C', todo_id:'A', title:'子の予定', start_date:'2026-10-08', due_date:'2026-10-09', done:0, progress:0 }]
+        window.api.subtaskUpdate = async (id, data) => {
+          window.childChange = data
+          return { ...window.childrenForTest[0], ...data }
+        }
+        window.mount(null)
+      })()\`)
+      await until('document.body.innerText.includes("期間前") && window.snapshot()?.unitWidth','Old task must keep its marker')
+      await click('表示設定')
+      assert.equal((await rangeFields())[0], '2025-10-09')
+      await js('window.update("B",{start_date:"2026-06-10",due_date:"2026-06-11"})');await settle()
+      assert.equal((await rangeFields())[0], '2026-06-05')
+      await js('window.closePanel()');await settle()
+
+      // 期限を越えた開始日は保存せず、入力をそのまま直せる。
+      await js(\`Array.from(document.querySelectorAll('[data-gantt-todo-id=A] button')).find(e=>e.textContent==='1/30').click()\`)
+      await settle()
+      await js(\`(() => {
+        const field = window.badDate = document.querySelector('[data-gantt-todo-id=A] input[type=date]')
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field, '2027-02-01')
+        field.dispatchEvent(new Event('input',{bubbles:true}))
+      })()\`)
+      await settle()
+      await js('window.badDate.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true}))');await settle()
+      assert.equal(await js('window.badDate.isConnected && window.badDate.value'), '2027-02-01')
+      assert.equal(await js('window.rows[0].start_date'),'2027-01-30')
+      await js('window.badDate.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}))');await settle()
+
+      // 描画を待たずに、最後の移動と同時に離す。保存位置は pointerup の座標。
+      const release = async (units) => {
+        await js(\`(() => {
+          const x = 100 + window.snapshot().unitWidth * \${units}
+          window.dispatchEvent(new PointerEvent('pointermove',{clientX:x-window.snapshot().unitWidth}))
+          window.dispatchEvent(new PointerEvent('pointerup',{clientX:x}))
+        })()\`)
+        await settle()
+      }
+      await js(\`document.querySelector('div[title*="子の予定"][style*="cursor: grab"] > div[style*="cursor: grab"]').dispatchEvent(new PointerEvent("pointerdown",{bubbles:true,clientX:100}))\`)
+      await settle(); await release(3)
+      assert.equal(await js('window.childChange?.due_date'),'2026-10-12')
+      await click('月')
+      await js('window.resizeBar("end",0)');await settle();await release(1)
+      assert.equal(await js('window.rows[0].due_date'),'2027-02-28')
+      await js('window.update("A",{due_date:"2028-02-29"})');await settle()
+      await click('年')
+      await js('window.resizeBar("end",0)');await settle();await release(1)
+      assert.equal(await js('window.rows[0].due_date'),'2029-02-28')
       assert.deepEqual(await js('window.unhandled'),[])
       await js('window.unmount()')
       console.log('Gantt scroll regressions passed: column resize, forced colors, real bar resize, range shifts, refresh, window resize, zoom, display units, explicit today and saved viewport')
