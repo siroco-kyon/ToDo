@@ -1,3 +1,4 @@
+import { LineIcon, type LineIconName } from './LineIcon'
 import { LinkedText } from './LinkedText'
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -314,6 +315,7 @@ export const discussionBadgeStyle: React.CSSProperties = {
 }
 
 export interface NoteMenuItem {
+  icon?: LineIconName
   label: string
   onSelect: () => void
   danger?: boolean
@@ -418,7 +420,7 @@ function NoteMenuButton({ item, onSelect }: { item: NoteMenuItem; onSelect: () =
       onMouseLeave={() => setHovered(false)}
       style={{ ...menuItemStyle(item.danger === true), background: hovered ? 'var(--slate-800)' : 'transparent' }}
     >
-      {item.label}
+      {item.icon && <><LineIcon name={item.icon} inline /> </>}{item.label}
     </button>
   )
 }

@@ -2354,6 +2354,7 @@ export function App(): React.JSX.Element {
             />
           ) : activeView === 'kanban' ? (
             <KanbanView
+              singleAssignee={Boolean(assigneeFilter?.length === 1 && assigneeFilter[0])}
               todos={filteredTodos}
               categories={categories}
               runningTodoId={runningTodoId}

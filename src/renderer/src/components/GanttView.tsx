@@ -4243,7 +4243,7 @@ function GanttViewContent({
                             >
                               <TaskStateIcon className={listMode ? 'gantt-kind list' : 'gantt-kind'} status={group.todo.status} progress={progress} list={listMode} />
                               <span className="gantt-name-text">
-                                {group.todo.is_personal ? <span title="自分だけのタスク">🔒 </span> : null}{group.todo.title}
+                                {group.todo.is_personal ? <span title="自分だけのタスク"><LineIcon name="lock" size="0.875rem" inline /> </span> : null}{group.todo.title}
                               </span>
                               {checklistCount && checklistSummary && <span className="gantt-list-count" title={checklistBadgeTitle(checklistSummary)}>{checklistCount}</span>}
                             </button>

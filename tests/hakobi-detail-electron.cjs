@@ -264,6 +264,18 @@ async function runElectron() {
 
     // A progress log's menu must remain clickable at the bottom of task detail.
     await currentTask(tasks.b.id, tasks.b.title)
+    await untilDOM(() => !!document.querySelector('[aria-label="依存関係を追加"]'), '依存関係の＋がありません')
+    assert.equal(await runDOM(() => document.querySelector('[aria-label="依存の向き"]') === null), true)
+    assert.equal(await runDOM(() => {
+      const add = document.querySelector('textarea[aria-label="追加するサブタスク名"]')
+      const heading = [...document.querySelectorAll('h3')].find(el => el.textContent.startsWith('サブタスク'))
+      const button = heading.parentElement.querySelector('button[aria-label^="チェックリスト "]')
+      return !/保存済み|入力後に自動保存|100%で完了になります/.test(document.body.innerText) &&
+        getComputedStyle(add).resize === 'none' && getComputedStyle(add).overflowY === 'hidden' &&
+        button.getBoundingClientRect().left > heading.getBoundingClientRect().right &&
+        Math.abs(button.getBoundingClientRect().top - heading.getBoundingClientRect().top) < 8
+    }), true, '詳細の説明と追加欄、チェックリストの配置')
+    await runDOM(() => document.querySelector('[aria-label="依存関係を追加"]').click())
     // 下端にある依存先を検索してキーボードで選べる。確定ボタンは押さず、日程を動かさない。
     await untilDOM(() => !!document.querySelector('button[aria-label="依存させるタスク"]'), 'Dependency selector missing')
     await runDOM(() => document.querySelector('button[aria-label="依存させるタスク"]').scrollIntoView({ block: 'end' }))
@@ -494,11 +506,11 @@ async function runElectron() {
     await js('window.held=[];window.fetch=async(...args)=>{const response=await window.originalFetch(...args);if(String(args[0]).endsWith("/todos/"+window.tasks.a.id+"/subscription")&&(!args[1]?.method||args[1]?.method==="GET"))return new Promise(resolve=>window.held.push(()=>resolve(response)));return response;};void 0;')
     await currentTask(tasks.a.id, tasks.a.title)
     await until('window.held.length>0', 'Subscription GET was not held')
-    await click('🔕 更新通知: オフ')
-    await until('Array.from(document.querySelectorAll("button")).some(e=>e.textContent==="🔔 更新通知: オン")', 'Subscription POST did not update UI')
+    await click('更新通知: オフ')
+    await until('Array.from(document.querySelectorAll("button")).some(e=>e.textContent==="更新通知: オン")', 'Subscription POST did not update UI')
     await js('window.held.splice(0).forEach(release=>release());void(window.fetch=window.originalFetch)')
     await delay(150)
-    assert.equal(await js('Array.from(document.querySelectorAll("button")).some(e=>e.textContent==="🔔 更新通知: オン")'), true, 'Old GET reset the subscription toggle')
+    assert.equal(await js('Array.from(document.querySelectorAll("button")).some(e=>e.textContent==="更新通知: オン")'), true, 'Old GET reset the subscription toggle')
     await currentTask(tasks.b.id, '詳細テストB改')
     await js('window.tasks.currentTitle="詳細テストB改"')
 

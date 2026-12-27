@@ -117,6 +117,11 @@ async function runElectron() {
     await click('追加')
     await until('document.activeElement===document.querySelector("form input")&&document.activeElement.value===""','追加後も入力欄に戻る')
     assert.equal((await js('window.api.todoGetAll()')).filter(t=>t.title==='残す入力').length,1)
+    await until(`Array.from(document.querySelectorAll('[draggable=true][data-open-task]')).some(card => {
+      if (!card.textContent.includes('残す入力')) return false
+      const style = getComputedStyle(card)
+      return style.borderLeft === style.borderRight && !card.querySelector('[title^=主担当]')
+    })`, '1人に絞った通常カードは四辺をそろえ、主担当の丸を省く')
     await js('document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));void 0')
     await until('!document.querySelector("form input")&&document.activeElement.getAttribute("aria-label")==="未着手にタスクを追加"','Escで列の＋に戻る')
     await js('Array.from(document.querySelectorAll("button")).find(b=>b.getAttribute("aria-label")==="タスクを追加").click();void 0')
@@ -807,8 +812,12 @@ async function runElectron() {
     await js(separator+'.dispatchEvent(new KeyboardEvent("keydown",{key:"End",bubbles:true}));void 0')
     await until(separator+'.getAttribute("aria-valuenow")==='+separator+'.getAttribute("aria-valuemax")','Maximum column width')
     await main.loadURL(fixture.origin+'/?view=gantt')
-    await until('Boolean('+separator+')','Restored column width')
-    assert.equal(await js(separator+'.getAttribute("aria-valuenow")'),await js(separator+'.getAttribute("aria-valuemax")'),'Keyboard width persists on reload')
+    // 起動中は一覧を読み直すため、つまみの付け替えをまたいで2回に分けて読まない。
+    await until(`(() => {
+      const handle = ${separator}
+      return document.querySelector('[data-gantt-row-title]') && handle &&
+        handle.getAttribute('aria-valuenow') === handle.getAttribute('aria-valuemax')
+    })()`, 'Keyboard width persists on reload')
     await js('window.api.todoArchive('+JSON.stringify(task.id)+')')
     await main.loadURL(fixture.origin+'/?view=detail&task='+task.id)
     await until('Array.from(document.querySelectorAll("button")).some(b=>b.textContent==="計測開始")','Archived task timer compatibility')
