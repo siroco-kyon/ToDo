@@ -1,12 +1,13 @@
 // 報告タブの「気になる順」の区分（React 非依存）。1件は、上から順に最初に当たった1つの区分だけに入れる
 
-export type AttentionSection = 'discussion' | 'overdue' | 'behind' | 'needsReport' | 'onHold' | 'onTrack' | 'upcoming' | 'done' | 'undated'
+export type AttentionSection = 'discussion' | 'overdue' | 'behind' | 'dueToday' | 'needsReport' | 'onHold' | 'onTrack' | 'upcoming' | 'done' | 'undated'
 
-export const ATTENTION_SECTIONS: ReadonlyArray<{ key: AttentionSection; title: string; /** 要約の1行に出す短い名前。確かめたい区分だけに付ける */ short?: string; folded?: boolean }> = [
-  { key: 'discussion', title: '相談したい', short: '相談' },
-  { key: 'overdue', title: '期限を過ぎた', short: '期限超過' },
-  { key: 'behind', title: '進みが遅れている', short: '遅れ' },
-  { key: 'needsReport', title: 'まだ報告がない', short: '報告なし' },
+export const ATTENTION_SECTIONS: ReadonlyArray<{ key: AttentionSection; title: string; folded?: boolean }> = [
+  { key: 'discussion', title: '相談したい' },
+  { key: 'overdue', title: '期限を過ぎた' },
+  { key: 'behind', title: '進みが遅れている' },
+  { key: 'dueToday', title: '今日が期限' },
+  { key: 'needsReport', title: 'まだ報告がない' },
   { key: 'onHold', title: '保留中' },
   { key: 'onTrack', title: '順調' },
   { key: 'upcoming', title: 'これから始まる', folded: true },
@@ -20,6 +21,7 @@ export interface AttentionFacts {
   hasDate: boolean
   hasOpenDiscussion: boolean
   isOverdue: boolean
+  isDueToday: boolean
   isBehind: boolean
   needsReport: boolean
   /** 未着手で、まだ報告を求めない（開始日が先・開始日なし） */
@@ -34,6 +36,7 @@ export function attentionSectionOf(facts: AttentionFacts): AttentionSection {
   if (facts.isBehind) return 'behind'
   if (facts.needsReport) return 'needsReport'
   if (facts.status === 'on_hold') return 'onHold'
+  if (facts.isNotStarted && facts.isDueToday) return 'dueToday'
   if (facts.isNotStarted) return facts.hasDate ? 'upcoming' : 'undated'
   return 'onTrack'
 }
@@ -51,13 +54,4 @@ export function groupByAttention<T>(rows: T[], idOf: (row: T) => string, section
     const bucket = buckets.get(key)
     return bucket ? [{ key, title, folded: Boolean(folded), rows: bucket }] : []
   })
-}
-
-/** 「相談1・期限超過4」のような要約と、確かめたい件数 */
-export function attentionSummary(sections: AttentionSection[]): { count: number; text: string } {
-  const parts = ATTENTION_SECTIONS.flatMap(({ key, short }) => {
-    const count = short ? sections.filter((section) => section === key).length : 0
-    return count > 0 ? [{ count, text: `${short}${count}` }] : []
-  })
-  return { count: parts.reduce((sum, part) => sum + part.count, 0), text: parts.map((part) => part.text).join('・') }
 }

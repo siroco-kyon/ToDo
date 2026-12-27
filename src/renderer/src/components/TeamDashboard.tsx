@@ -168,10 +168,21 @@ export function TeamDashboard({ viewSwitch, onSelectTodo, onSelectMember, onSele
         {data.workloads.length === 0 ? (
           <EmptyNote text="メンバーがいません。" />
         ) : (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 330px), 1fr))', gap: 8 }}>
-            {data.workloads.map((member) => (
-              <WorkloadCard key={member.user_id} member={member} behindCount={behindCountByUser.get(member.user_id) ?? 0} onSelect={onSelectMember ? () => onSelectMember(member.user_id) : undefined} onSelectMetric={onSelectMemberMetric ? (metric) => onSelectMemberMetric(member.user_id, metric) : undefined} />
-            ))}
+          <div style={{ overflowX: 'auto' }}>
+            <table aria-label="メンバーの負荷" style={{ width: '100%', borderCollapse: 'collapse', whiteSpace: 'nowrap', fontSize: 'var(--font-control)' }}>
+              <thead>
+                <tr>
+                  {['担当', '未完了', '保留中', '超過', '遅れ', '報告なし（直近7日）', '今日の作業時間'].map((label, index) => (
+                    <th key={label} scope="col" style={{ ...cellStyle, textAlign: index === 0 ? 'left' : 'right', color: 'var(--text-subtle)', fontSize: 'var(--font-note)', fontWeight: 500 }}>{label}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {data.workloads.map((member) => (
+                  <WorkloadRow key={member.user_id} member={member} behindCount={behindCountByUser.get(member.user_id) ?? 0} onSelect={onSelectMember ? () => onSelectMember(member.user_id) : undefined} onSelectMetric={onSelectMemberMetric ? (metric) => onSelectMemberMetric(member.user_id, metric) : undefined} />
+                ))}
+              </tbody>
+            </table>
           </div>
         )}
       </section>
@@ -276,7 +287,11 @@ function DeadlineRow({ item, accent, label, onSelectTodo }: { item: TeamDeadline
 }
 
 // 名前を押すとその人のタスクをガントで、「超過」「遅れ」「報告なし」の数を押すとそのタスクだけを開く
-function WorkloadCard({ member, behindCount, onSelect, onSelectMetric }: { member: TeamMemberWorkload; behindCount: number; onSelect?: () => void; onSelectMetric?: (metric: 'overdue' | 'behind' | 'unreported') => void }): React.JSX.Element {
+const cellStyle: React.CSSProperties = {
+  padding: '5px 12px', borderBottom: '1px solid var(--slate-800)', textAlign: 'right', fontVariantNumeric: 'tabular-nums'
+}
+
+function WorkloadRow({ member, behindCount, onSelect, onSelectMetric }: { member: TeamMemberWorkload; behindCount: number; onSelect?: () => void; onSelectMetric?: (metric: 'overdue' | 'behind' | 'unreported') => void }): React.JSX.Element {
   const nameContent = (
     <>
       <span style={{ width: 11, height: 11, borderRadius: '50%', background: member.user_color, flexShrink: 0 }} />
@@ -287,59 +302,48 @@ function WorkloadCard({ member, behindCount, onSelect, onSelectMetric }: { membe
   const metricAction = (metric: 'overdue' | 'behind' | 'unreported', count: number): (() => void) | undefined =>
     onSelectMetric && count > 0 ? () => onSelectMetric(metric) : undefined
   return (
-    <div
-      style={{ background: 'var(--slate-900)', border: '1px solid var(--slate-800)', borderRadius: 10, padding: '8px 12px', display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '6px 14px', textAlign: 'left', color: 'inherit', width: '100%', boxSizing: 'border-box' }}
-    >
-      {onSelect ? (
-        <button
-          type="button"
-          onClick={onSelect}
-          title={`${member.display_name}さんのタスクだけをガントで見る`}
-          aria-label={`${member.display_name}さんのタスクをガントで見る`}
-          style={{ display: 'flex', alignItems: 'center', gap: 8, width: '7.5rem', minWidth: 0, minHeight: 32, padding: 0, background: 'transparent', border: 'none', color: 'inherit', font: 'inherit', cursor: 'pointer', textAlign: 'left' }}
-        >
-          {nameContent}
-        </button>
-      ) : (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, width: '7.5rem', minWidth: 0 }}>{nameContent}</div>
-      )}
-      <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', flex: 1, minWidth: 0 }}>
-        <Metric label="未完了" title="未着手と進行中の数（保留中は別に数える）" value={`${member.active_tasks}`} color="var(--slate-200)" />
-        <Metric label="保留中" value={`${member.on_hold_tasks}`} color="var(--purple-300)" />
-        <Metric label="超過" title="期限を過ぎた未完了のタスク" value={`${member.overdue_tasks}`} color={member.overdue_tasks > 0 ? 'var(--red-400)' : 'var(--text-subtle)'}
-          onClick={metricAction('overdue', member.overdue_tasks)} actionLabel={`${member.display_name}さんの期限超過のタスク${member.overdue_tasks}件をガントで見る`} />
-        <Metric label="遅れ" title="期限前で、予定の進捗より遅れているタスク（ガントの「遅れ」と同じ判定）" value={`${behindCount}`} color={behindCount > 0 ? 'var(--amber-300)' : 'var(--text-subtle)'}
-          onClick={metricAction('behind', behindCount)} actionLabel={`${member.display_name}さんの遅れているタスク${behindCount}件をガントで見る`} />
-        {member.unreported_tasks !== undefined && (
-          <Metric label="報告なし（直近7日）" title="直近7日に、担当（主・副）の進捗ログもメモの更新もない、進行中（または開始日を過ぎた未着手）の主担当のタスク。報告タブの「報告なし」と同じ数え方で、期間を直近7日にしたもの（報告のリマインドも同じ条件）" value={`${member.unreported_tasks}`} color={member.unreported_tasks > 0 ? 'var(--amber-200)' : 'var(--text-subtle)'}
-            onClick={metricAction('unreported', member.unreported_tasks)} actionLabel={`${member.display_name}さんの報告なしのタスク${member.unreported_tasks}件を報告タブで見る`} />
+    <tr>
+      <th scope="row" style={cellStyle}>
+        {onSelect ? (
+          <button
+            type="button"
+            onClick={onSelect}
+            title={`${member.display_name}さんのタスクだけをガントで見る`}
+            aria-label={`${member.display_name}さんのタスクをガントで見る`}
+            style={{ display: 'flex', alignItems: 'center', gap: 8, maxWidth: '16rem', minWidth: '7.5rem', minHeight: 32, padding: 0, background: 'transparent', border: 'none', color: 'inherit', font: 'inherit', cursor: 'pointer', textAlign: 'left' }}
+          >
+            {nameContent}
+          </button>
+        ) : (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, maxWidth: '16rem', minWidth: '7.5rem' }}>{nameContent}</div>
         )}
-        <Metric label="今日" value={formatMinutes(member.today_minutes)} color="var(--green-400)" />
-      </div>
-    </div>
+      </th>
+      <Metric title="未着手と進行中の数（保留中は別に数える）" count={member.active_tasks} color="var(--slate-200)" />
+      <Metric count={member.on_hold_tasks} color="var(--purple-300)" />
+      <Metric title="期限を過ぎた未完了のタスク" count={member.overdue_tasks} color="var(--red-400)"
+        onClick={metricAction('overdue', member.overdue_tasks)} actionLabel={`${member.display_name}さんの期限超過のタスク${member.overdue_tasks}件をガントで見る`} />
+      <Metric title="期限前で予定の進捗より遅れているタスク" count={behindCount} color="var(--amber-300)"
+        onClick={metricAction('behind', behindCount)} actionLabel={`${member.display_name}さんの遅れているタスク${behindCount}件をガントで見る`} />
+      <Metric title="直近7日に担当（主・副）の進捗ログもメモの更新もない、進行中か開始日を過ぎた未着手の主担当タスク" count={member.unreported_tasks} color="var(--amber-200)"
+        onClick={metricAction('unreported', member.unreported_tasks ?? 0)} actionLabel={`${member.display_name}さんの報告なしのタスク${member.unreported_tasks}件を報告タブで見る`} />
+      <Metric count={member.today_minutes} value={formatMinutes(member.today_minutes)} color="var(--green-400)" />
+    </tr>
   )
 }
 
-// 数。押せるとき（onClick）はボタンにし、下線で押せることを見せる
-function Metric({ label, value, color, title, onClick, actionLabel }: { label: string; value: string; color: string; title?: string; onClick?: () => void; actionLabel?: string }): React.JSX.Element {
-  const content = (
-    <>
-      <span style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>{label}</span>
-      <span style={{ fontSize: 'var(--font-control)', color, fontWeight: 700, fontVariantNumeric: 'tabular-nums', textDecoration: onClick ? 'underline' : 'none', textUnderlineOffset: 3 }}>{value}</span>
-    </>
-  )
-  if (onClick) {
-    return (
-      <button type="button" onClick={onClick} title={title} aria-label={actionLabel}
-        style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 2, padding: '2px 4px', margin: '-2px -4px', background: 'transparent', border: 'none', borderRadius: 6, font: 'inherit', cursor: 'pointer' }}>
-        {content}
-      </button>
-    )
-  }
+function Metric({ count, value, color, title, onClick, actionLabel }: {
+  count?: number; value?: string; color: string; title?: string; onClick?: () => void; actionLabel?: string
+}): React.JSX.Element {
+  const text = value ?? count ?? '—'
   return (
-    <div title={title} style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-      {content}
-    </div>
+    <td title={title} style={{ ...cellStyle, color: count ? color : 'var(--text-subtle)', fontWeight: count ? 700 : 400 }}>
+      {onClick ? (
+        <button type="button" onClick={onClick} aria-label={actionLabel}
+          style={{ border: 0, padding: '5px 0 5px 12px', background: 'transparent', color: 'inherit', font: 'inherit', cursor: 'pointer', textDecoration: 'underline', textUnderlineOffset: 3 }}>
+          {text}
+        </button>
+      ) : text}
+    </td>
   )
 }
 

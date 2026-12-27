@@ -147,6 +147,14 @@ async function main() {
       await js('window.childrenForTest=[{id:"child",todo_id:"B",title:"日次点検",start_date:"2026-10-09",done:0}];window.listeners.forEach(cb=>cb("subtask"))')
       await until('document.body.innerText.includes("日次点検")','List child missing before hiding')
       await click('表示設定')
+      assert.equal(await js('document.querySelectorAll("#gantt-view-settings details[open]").length'),0)
+      const legendOpen = 'document.querySelector("#gantt-view-settings [aria-label=凡例]").closest("details").open'
+      assert.equal(await js(legendOpen),false)
+      const settingsGroup = title => js('Array.from(document.querySelectorAll("#gantt-view-settings summary")).find(e=>e.textContent==='+JSON.stringify(title)+').click()')
+      await settingsGroup('凡例と今の表示')
+      assert.equal(await js(legendOpen),true)
+      await settingsGroup('凡例と今の表示')
+      await settingsGroup('表示するもの')
       const listToggle='Array.from(document.querySelectorAll("#gantt-view-settings label")).find(e=>e.textContent==="ToDoリストを表示").querySelector("input")'
       assert.equal(await js(listToggle+'.checked'),true,'Old settings must keep lists visible')
       const nameToggle='Array.from(document.querySelectorAll("#gantt-view-settings label")).find(e=>e.textContent==="バーにもタスク名を出す").querySelector("input")'
@@ -212,12 +220,19 @@ async function main() {
       const grip=await js('window.inspectGrip()')
       assert.equal(grip.width,24)
       assert.equal(grip.background,'rgba(0, 0, 0, 0)')
-      assert.equal(grip.line,'2px')
+      assert.equal(await js('getComputedStyle(window.grip,"::before").opacity'),'0')
       assert.ok(grip.hit)
       // Forced colors previously painted the full hit area white over the adjacent label.
       const debuggerClient=win.webContents.debugger
       debuggerClient.attach('1.3')
       try {
+        // 画面外のウィンドウでも CSS の :focus を実際に切り替える。
+        await debuggerClient.sendCommand('Emulation.setFocusEmulationEnabled',{enabled:true})
+        await js('window.grip.focus()')
+        assert.equal(await js('getComputedStyle(window.grip,"::before").opacity'),'1')
+        assert.equal(await js('getComputedStyle(window.grip,"::before").width'),'4px')
+        await js('window.grip.blur()')
+        await debuggerClient.sendCommand('Emulation.setFocusEmulationEnabled',{enabled:false})
         await debuggerClient.sendCommand('Emulation.setEmulatedMedia',{features:[{name:'forced-colors',value:'active'}]})
         assert.ok(await js('matchMedia("(forced-colors: active)").matches'))
         const forced=await js('window.inspectGrip()')
@@ -306,6 +321,7 @@ async function main() {
       await js('window.resizeBar("end",window.snapshot().unitWidth)');await settle()
       await js('window.dispatchEvent(new PointerEvent("pointermove",{clientX:100+window.pendingDelta}))')
       await until('document.querySelector("[data-schedule-preview]")?.textContent.includes("後続1件")','Expected successor preview')
+      assert.match(await js('document.querySelector("[data-schedule-preview] strong").textContent'),/^[0-9]+[/][0-9]+ → [0-9]+[/][0-9]+（[+]1日）$/)
       assert.equal(await js('document.querySelectorAll("[data-previous-schedule]").length'),2)
       await js('window.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape"}))');await settle()
       await js('window.dispatchEvent(new PointerEvent("pointerup"))')
@@ -336,6 +352,7 @@ async function main() {
       // 「自動」で片端だけ変更したとき、もう一方には今の表示期間を使う。遠い日付は年表示で検査する
       await click('年')
       await js("window.openPanel('表示設定')");await settle()
+      await settingsGroup('期間')
       const rangeFields = () => js('[window.rangeInput("開始日").value,window.rangeInput("終了日").value]')
       const savedRange = () => js('(({rangeMode,manualStart,manualEnd}) => [rangeMode,manualStart,manualEnd])(JSON.parse(localStorage.getItem("gantt-view-settings")))')
       const [autoStart, autoEnd] = await rangeFields()
@@ -430,6 +447,7 @@ async function main() {
       })()\`)
       await until('document.body.innerText.includes("期間前") && window.snapshot()?.unitWidth','Old task must keep its marker')
       await click('表示設定')
+      await settingsGroup('期間')
       assert.equal((await rangeFields())[0], '2025-10-09')
       await js('window.update("B",{start_date:"2026-06-10",due_date:"2026-06-11"})');await settle()
       assert.equal((await rangeFields())[0], '2026-06-05')

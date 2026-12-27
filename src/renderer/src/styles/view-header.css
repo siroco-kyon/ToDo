@@ -210,7 +210,9 @@ label.hakobi-pick-label { cursor: pointer; }
 
 /* ガントの「表示設定」の中身。項目は枠で囲まず、細い線で区切る */
 #gantt-view-settings { display: flex; flex-direction: column; gap: 14px; padding: 8px; }
-#gantt-view-settings > div + div { padding-top: 14px; border-top: 1px solid var(--slate-800); }
+#gantt-view-settings > details > summary { cursor: pointer; color: var(--slate-300); font-size: var(--font-control); font-weight: 600; }
+#gantt-view-settings > details[open] > summary { margin-bottom: 10px; }
+#gantt-view-settings > * + * { padding-top: 14px; border-top: 1px solid var(--slate-800); }
 /* 枠の中の、押すと続きを出す見出し（HeaderDisclosure） */
 .hakobi-head-disclosure {
   display: inline-flex;

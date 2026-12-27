@@ -1,9 +1,26 @@
+import { LineIcon, type LineIconName } from './LineIcon'
 import React, { useEffect, useLayoutEffect, useMemo, useState, useRef } from 'react'
 import { useDialogFocus } from '../hooks/useDialogFocus'
 import type { UserNotification } from '../types'
 import { mainButtonStyle, plainButtonStyle, segmentButtonStyle } from '../lib/buttonStyles'
 import { canShowPopups, readPopupPause, subscribePopupPause, writePopupPause } from '../lib/popupRules'
 import { NotificationSettings } from './NotificationSettings'
+
+const kinds: Record<UserNotification['type'], [LineIconName, string]> = {
+  progress_reply: ['comment', '返信'],
+  task_assigned: ['person', '担当'],
+  progress_reaction: ['heart', '反応'],
+  task_due: ['clock', '期限'],
+  mention: ['at', 'メンション'],
+  report_reminder: ['bell', '定例'],
+  tweet: ['comment', 'つぶやき']
+}
+
+function notificationKind(notification: UserNotification): [LineIconName, string] {
+  if (notification.type === 'progress_reply' && notification.title.includes('購読中')) return ['bell', '更新']
+  if (notification.type === 'task_due' && notification.title.includes('過ぎた')) return ['clock', '期限超過']
+  return kinds[notification.type] ?? ['bell', 'お知らせ']
+}
 
 interface Props {
   notifications: UserNotification[]
@@ -77,21 +94,33 @@ export function NotificationPanel({
           ) : (
             visibleNotifications.map((notification, index) => {
               const unread = notification.read_at == null
+              const [icon, label] = notificationKind(notification)
+              const subject = notification.todo_title || notification.title
+              // タスク名を繰り返さず、期限の日付やリアクションの中身は残す。
+              const prefix = `「${notification.todo_title}」`
+              const detail = notification.todo_title && notification.body.startsWith(prefix)
+                ? notification.body.slice(prefix.length).replace(/^の/, '')
+                : notification.body
               return (
                 <button
                   key={notification.id}
                   ref={index === 0 ? firstItemRef : undefined}
                   onClick={() => onSelect(notification)}
-                  style={itemStyle(unread)}
+                  style={itemStyle}
+                  title={notification.body}
                 >
                   <div style={itemHeaderStyle}>
-                    <span style={itemTitleStyle}>{notification.title}</span>
+                    <strong style={itemTitleStyle}>{subject}</strong>
                     {unread && <span style={unreadDotStyle} />}
                   </div>
-                  <div style={itemBodyStyle}>{notification.body}</div>
+                  {(!notification.todo_title || notification.type === 'task_due' || notification.type === 'progress_reaction') &&
+                    <div style={itemBodyStyle}>{detail}</div>}
                   <div style={metaStyle}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: 'var(--slate-300)' }}>
+                      <LineIcon name={icon} size="0.875rem" />{label}
+                    </span>
                     <span>{notification.actor_name ?? 'システム'}</span>
-                    <span>{formatDateTime(notification.created_at)}</span>
+                    <span style={{ marginLeft: 'auto' }}>{formatDateTime(notification.created_at)}</span>
                   </div>
                 </button>
               )
@@ -197,7 +226,7 @@ const listStyle: React.CSSProperties = {
   padding: 8,
   display: 'flex',
   flexDirection: 'column',
-  gap: 6
+  gap: 0
 }
 
 const emptyStyle: React.CSSProperties = {
@@ -207,18 +236,16 @@ const emptyStyle: React.CSSProperties = {
   fontSize: 'var(--font-control)'
 }
 
-function itemStyle(unread: boolean): React.CSSProperties {
-  return {
-    display: 'block',
-    width: '100%',
-    textAlign: 'left',
-    border: `1px solid ${unread ? 'var(--blue-600)' : 'var(--slate-800)'}`,
-    background: unread ? 'var(--blue-950)' : 'var(--gray-900)',
-    color: 'var(--slate-300)',
-    borderRadius: 8,
-    padding: '10px 12px',
-    cursor: 'pointer'
-  }
+const itemStyle: React.CSSProperties = {
+  display: 'block',
+  width: '100%',
+  textAlign: 'left',
+  border: 'none',
+  borderBottom: '1px solid var(--slate-800)',
+  background: 'transparent',
+  color: 'var(--slate-300)',
+  padding: '10px 8px',
+  cursor: 'pointer'
 }
 
 const itemHeaderStyle: React.CSSProperties = {
@@ -254,9 +281,9 @@ const itemBodyStyle: React.CSSProperties = {
 }
 
 const metaStyle: React.CSSProperties = {
-  marginTop: 8,
+  marginTop: 5,
   display: 'flex',
-  justifyContent: 'space-between',
+  alignItems: 'center',
   gap: 8,
   color: 'var(--text-subtle)',
   fontSize: 'var(--font-caption)'

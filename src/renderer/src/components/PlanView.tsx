@@ -51,6 +51,7 @@ interface InteractionState {
   startMinutes: number
   durationMinutes: number
   lane: number
+  originClientX: number
   originClientY: number
   originScrollTop: number
   previewStart: number
@@ -389,6 +390,7 @@ export function PlanView({
   }, [])
   const scrollContainerRef = useRef<HTMLDivElement>(null)
   const interactionRef = useRef<InteractionState | null>(null)
+  const draggedBlock = useRef(false)
 
   const [dragOverMinutes, setDragOverMinutes] = useState<number | null>(null)
   const [dragOverLane, setDragOverLane] = useState<number | null>(null)
@@ -571,6 +573,11 @@ export function PlanView({
     if (!interaction) return undefined
 
     const handlePointerMove = (event: PointerEvent): void => {
+      const prev = interactionRef.current
+      if (!prev) return
+      // 名前のクリックで時刻や列が変わったり、端までスクロールしたりしないようにする。
+      if (!draggedBlock.current && Math.hypot(event.clientX - prev.originClientX, event.clientY - prev.originClientY) < 4) return
+      draggedBlock.current = true
       const scrollContainer = scrollContainerRef.current
       if (scrollContainer) {
         const rect = scrollContainer.getBoundingClientRect()
@@ -581,8 +588,6 @@ export function PlanView({
         }
       }
 
-      const prev = interactionRef.current
-      if (!prev) return
       const deltaScroll = (scrollContainer?.scrollTop ?? 0) - prev.originScrollTop
       const deltaMinutes = snapMinutes((event.clientY - prev.originClientY + deltaScroll) / PIXELS_PER_MINUTE)
       const timelineRect = timelineRef.current?.getBoundingClientRect()
@@ -599,9 +604,13 @@ export function PlanView({
       setInteraction(next)
     }
 
+    const endInteraction = (): void => {
+      interactionRef.current = null
+      setInteraction(null)
+    }
     const handlePointerUp = (): void => {
       const current = interactionRef.current
-      setInteraction(null)
+      endInteraction()
       if (!current) return
 
       const startChanged = current.previewStart !== current.startMinutes
@@ -628,10 +637,12 @@ export function PlanView({
 
     window.addEventListener('pointermove', handlePointerMove)
     window.addEventListener('pointerup', handlePointerUp)
+    window.addEventListener('pointercancel', endInteraction)
 
     return () => {
       window.removeEventListener('pointermove', handlePointerMove)
       window.removeEventListener('pointerup', handlePointerUp)
+      window.removeEventListener('pointercancel', endInteraction)
     }
   }, [interaction, onReorder, onUpdateItem, planItems, runAction])
 
@@ -702,7 +713,8 @@ export function PlanView({
     if (block && scrollContainerRef.current) scrollContainerRef.current.scrollTop += (block.startMinutes - shifted.from) * PIXELS_PER_MINUTE
   }, [timelineBlocks])
 
-  const beginInteraction = (mode: 'move' | 'resize', item: TimelineBlock, clientY: number): void => {
+  const beginInteraction = (mode: 'move' | 'resize', item: TimelineBlock, event: React.PointerEvent): void => {
+    draggedBlock.current = false
     clearPlacement()
     shiftedRef.current = null
     setInteraction({
@@ -711,7 +723,8 @@ export function PlanView({
       startMinutes: item.startMinutes,
       durationMinutes: item.durationMinutes,
       lane: clampLane(item.lane ?? 0),
-      originClientY: clientY,
+      originClientX: event.clientX,
+      originClientY: event.clientY,
       originScrollTop: scrollContainerRef.current?.scrollTop ?? 0,
       previewStart: item.startMinutes,
       previewDuration: item.durationMinutes,
@@ -1166,7 +1179,7 @@ export function PlanView({
                   <div
                     onPointerDown={(event) => {
                       if (event.button !== 0) return
-                      beginInteraction('move', item, event.clientY)
+                      beginInteraction('move', item, event)
                     }}
                     style={{
                       height: lowBlock ? '100%' : 'calc(100% - 10px)',
@@ -1229,11 +1242,15 @@ export function PlanView({
                     </div>
 
                     <button
-                      onPointerDown={(event) => event.stopPropagation()}
+                      onPointerDown={(event) => {
+                        if (event.button === 0 && event.currentTarget.hasPointerCapture(event.pointerId) === false && event.isTrusted) {
+                          event.currentTarget.setPointerCapture(event.pointerId)
+                        }
+                      }}
                       data-plan-block-title=""
                       data-open-task={item.todo_id}
                       // −15 などを続けて押したときに、動いてきた名前に当たっても開かない
-                      onClick={(event) => { if (event.detail <= 1) onSelectTodo(item.todo_id) }}
+                      onClick={(event) => { if (event.detail === 0 || (event.detail === 1 && !draggedBlock.current)) onSelectTodo(item.todo_id) }}
                       title={item.title}
                       style={{
                         flexShrink: lowBlock ? 1 : 0,
@@ -1242,7 +1259,7 @@ export function PlanView({
                         border: 'none',
                         padding: 0,
                         color: 'var(--slate-50)',
-                        cursor: 'pointer',
+                        cursor: 'grab', touchAction: 'none',
                         fontSize: 'var(--font-note)',
                         fontWeight: 700,
                         textAlign: 'left',
@@ -1270,7 +1287,7 @@ export function PlanView({
                     onPointerDown={(event) => {
                       if (event.button !== 0) return
                       event.stopPropagation()
-                      beginInteraction('resize', item, event.clientY)
+                      beginInteraction('resize', item, event)
                     }}
                     style={{
                       position: 'absolute',

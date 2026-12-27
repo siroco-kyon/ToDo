@@ -217,10 +217,7 @@ const OPTIONAL_LEFT_COLUMNS: GanttOptionalColumnKey[] = ['start', 'due', 'progre
 const PARENT_ROW_HEIGHT = 38
 const SUBTASK_ROW_HEIGHT = 28
 const SUBTASK_ADD_ROW_HEIGHT = 70
-// タスクの間はすき間を空けず表のように続ける。すき間はカテゴリの境目だけ
-const TASK_GROUP_GAP = 0
 const CATEGORY_HEADER_HEIGHT = 34
-const CATEGORY_GROUP_GAP = 10
 const PARENT_BAR_HEIGHT = 20
 const SUBTASK_BAR_HEIGHT = 14
 const DEPENDENCY_HANDLE_SIZE = 10
@@ -272,8 +269,7 @@ const RANGE_PRESETS: Array<{ key: Exclude<RangePreset, null>; label: string; sta
   { key: '90d', label: '90日', startOffset: -45, endOffset: 45 }
 ]
 const GANTT_SURFACE = 'var(--slate-900)'
-const GANTT_SURFACE_PRESSED = 'var(--c-242839)'
-const GANTT_SURFACE_DARK = 'var(--c-1d2030)'
+const GANTT_CATEGORY_SURFACE = 'var(--gray-900)'
 const GANTT_LINE = 'color-mix(in srgb, var(--c-a3b1c6) 22%, transparent)'
 const GANTT_TEXT = 'var(--c-edf2f7)'
 const GANTT_MUTED = 'var(--c-bac5d8)'
@@ -302,8 +298,6 @@ const NON_WORKING_HEADER = 'color-mix(in srgb, var(--slate-400) 13%, transparent
 /** 親タスクの行の上に引く区切り線（タスクのまとまりが分かるように、サブタスク間より濃くする） */
 const TASK_DIVIDER_COLOR = 'var(--c-3b4258)'
 const SUBTASK_DIVIDER_COLOR = 'var(--c-23283a)'
-/** サブタスク行の背景（親タスクより少し暗くして、配下だと分かるようにする） */
-const GANTT_SUBTASK_SURFACE = 'var(--slate-900)'
 
 function getTodayKey(): string {
   const now = new Date()
@@ -684,6 +678,14 @@ function shortDateLabel(dateStr: string): string {
   return `${date.getMonth() + 1}/${date.getDate()}`
 }
 
+function dragDateLabel(drag: InteractionState): string {
+  const { previewStartDate: start, previewEndDate: end } = drag
+  const days = drag.mode === 'resizeEnd'
+    ? diffCalendarDays(end, drag.originalEndDate)
+    : diffCalendarDays(start, drag.originalStartDate)
+  return `${shortDateLabel(start)} → ${shortDateLabel(end)}（${days > 0 ? '+' : ''}${days}日）`
+}
+
 function formatUnitLabels(unitStart: string, scale: TimeScale): Pick<TimelineUnit, 'primaryLabel' | 'secondaryLabel'> {
   const date = parseDateKey(unitStart)
   if (scale === 'week') return { primaryLabel: `${date.getMonth() + 1}月`, secondaryLabel: `${date.getDate()}〜` }
@@ -892,14 +894,14 @@ function scrollLeftToShowBar(visibleLeft: number, visibleWidth: number, barLeft:
     : barRight - visibleWidth + margin
 }
 
-function rowTimelineStyle(height: number, unitWidth: number, timelineWidth: number, nonWorkingBackground: string | null, surface: string = GANTT_SURFACE): React.CSSProperties {
+function rowTimelineStyle(height: number, unitWidth: number, timelineWidth: number, nonWorkingBackground: string | null): React.CSSProperties {
   const gridLines = `repeating-linear-gradient(to right, transparent 0, transparent ${unitWidth - 1}px, ${GANTT_LINE} ${unitWidth - 1}px, ${GANTT_LINE} ${unitWidth}px)`
   return {
     position: 'relative',
     width: timelineWidth,
     minWidth: timelineWidth,
     height,
-    backgroundColor: surface,
+    backgroundColor: GANTT_SURFACE,
     // 罫線を上に、土日祝の塗り（1枚の SVG）を下に重ねる
     backgroundImage: nonWorkingBackground ? `${gridLines}, ${nonWorkingBackground}` : gridLines,
     backgroundSize: nonWorkingBackground ? `auto, ${timelineWidth}px 100%` : undefined,
@@ -1046,13 +1048,13 @@ function GanttViewContent({
   const [showSubtasks, setShowSubtasks] = useState(initialSettings.showSubtasks)
   const [showOutOfRange, setShowOutOfRange] = useState(initialSettings.showOutOfRange)
   const [showUnscheduled, setShowUnscheduled] = useState(initialSettings.showUnscheduled)
-  // 未配置タスクの一覧は畳める。覚えていなければ、高さの低い窓（900px 未満）では畳んでチャートの行を多く見せる
+  // 初回は未配置を畳み、開閉を選んだ人はそのままにする
   const [unscheduledOpen, setUnscheduledOpen] = useState(() => {
     try {
       const saved = window.localStorage.getItem(GANTT_UNSCHEDULED_OPEN_STORAGE_KEY)
       if (saved === '1' || saved === '0') return saved === '1'
     } catch { /* 読めなければ既定 */ }
-    return window.innerHeight >= 900
+    return false
   })
   const toggleUnscheduledOpen = useCallback((open: boolean) => {
     setUnscheduledOpen(open)
@@ -3106,18 +3108,17 @@ function GanttViewContent({
 
     for (const section of chartSections) {
       if (showCategoryGrouping) {
-        top += CATEGORY_HEADER_HEIGHT + TASK_GROUP_GAP
+        top += CATEGORY_HEADER_HEIGHT
       }
 
       if (!section.collapsed) {
-        section.groups.forEach((group, index) => {
+        section.groups.forEach((group) => {
           positions.set(group.todo.id, { centerY: top + PARENT_ROW_HEIGHT / 2 })
           top += PARENT_ROW_HEIGHT
           if (showSubtasks && !collapsedTodoIds.includes(group.todo.id)) {
             top += group.datedSubTasks.length * SUBTASK_ROW_HEIGHT
           }
           if (addingSubTaskTodoId === group.todo.id) top += SUBTASK_ADD_ROW_HEIGHT
-          top += index === section.groups.length - 1 ? CATEGORY_GROUP_GAP : TASK_GROUP_GAP
         })
       }
     }
@@ -3388,9 +3389,58 @@ function GanttViewContent({
         </div>
       </div>
 
-      {/* 以前は見出しの下に並べていた今の表示の内容と凡例。毎回は見ないので、ここにまとめる */}
       <div style={settingsSectionStyle}>
-        <label style={controlLabelStyle}>今の表示</label>
+        <span style={controlLabelStyle}>表示の切り替え</span>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+          <button style={chipStyle(false)} onClick={() => switchLayout(false)}>自分の作業</button>
+          {users.length > 0 && <button style={chipStyle(false)} onClick={() => switchLayout(true)}>全体の確認</button>}
+          {previousLayout && <button style={chipStyle(false)} onClick={() => { applyLayout(previousLayout); setPreviousLayout(null) }}>元の表示に戻す</button>}
+        </div>
+        <small style={{ color: GANTT_MUTED }}>自分の作業は日単位でサブタスクまで表示。{users.length > 0 && '全体は週単位で担当者別に表示。'}絞り込みはそのままです。</small>
+      </div>
+      <div style={settingsSectionStyle}>
+        <label style={controlLabelStyle}>左の表に出す列</label>
+        <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+          {OPTIONAL_LEFT_COLUMNS.map((key) => (
+            <label key={key} style={toggleLabelStyle}>
+              <input
+                type="checkbox"
+                checked={visibleLeftColumns.includes(key)}
+                onChange={(event) => setVisibleLeftColumns((previous) => (
+                  event.target.checked
+                    ? OPTIONAL_LEFT_COLUMNS.filter((column) => column === key || previous.includes(column))
+                    : previous.filter((column) => column !== key)
+                ))}
+              />
+              <span>{leftColumnDef(key).label}</span>
+            </label>
+          ))}
+        </div>
+        <div style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>タスク名はいつも出します。バーには担当の頭文字・進捗・遅れが出ます。</div>
+        <label style={toggleLabelStyle}>
+          <input type="checkbox" checked={showBarNames} onChange={(event) => setShowBarNames(event.target.checked)} />
+          <span>バーにもタスク名を出す</span>
+        </label>
+      </div>
+
+      <div style={settingsSectionStyle}>
+        <label style={toggleLabelStyle}>
+          <input type="checkbox" checked={showSubtasks} onChange={(event) => setShowSubtasks(event.target.checked)} />
+          <span>サブタスクを表示</span>
+        </label>
+        {showSubtasks && expandableTodoIds.length > 0 && (
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            <button onClick={() => setCollapsedTodoIds([])} style={chipStyle(collapsedTodoIds.length === 0)}>
+              すべて展開
+            </button>
+            <button onClick={() => setCollapsedTodoIds(expandableTodoIds)} style={chipStyle(expandedTodoCount === 0)}>
+              すべて折りたたむ
+            </button>
+          </div>
+        )}
+      </div>
+
+      <SettingsGroup title="凡例と今の表示">
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           <span style={collapsedSummaryChipStyle}>期間 {shortDateLabel(normalizedRange.start)} - {shortDateLabel(normalizedRange.end)}</span>
           <span style={collapsedSummaryChipStyle}>表示 {displayedRangeGroups.length}件</span>
@@ -3427,44 +3477,9 @@ function GanttViewContent({
             ))}
           </div>
         )}
-      </div>
+      </SettingsGroup>
 
-      <div style={settingsSectionStyle}>
-        <span style={controlLabelStyle}>表示の切り替え</span>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-          <button style={chipStyle(false)} onClick={() => switchLayout(false)}>自分の作業</button>
-          {users.length > 0 && <button style={chipStyle(false)} onClick={() => switchLayout(true)}>全体の確認</button>}
-          {previousLayout && <button style={chipStyle(false)} onClick={() => { applyLayout(previousLayout); setPreviousLayout(null) }}>元の表示に戻す</button>}
-        </div>
-        <small style={{ color: GANTT_MUTED }}>自分の作業は日単位でサブタスクまで表示。{users.length > 0 && '全体は週単位で担当者別に表示。'}絞り込みはそのままです。</small>
-      </div>
-      <div style={settingsSectionStyle}>
-        <label style={controlLabelStyle}>左の表に出す列</label>
-        <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-          {OPTIONAL_LEFT_COLUMNS.map((key) => (
-            <label key={key} style={toggleLabelStyle}>
-              <input
-                type="checkbox"
-                checked={visibleLeftColumns.includes(key)}
-                onChange={(event) => setVisibleLeftColumns((previous) => (
-                  event.target.checked
-                    ? OPTIONAL_LEFT_COLUMNS.filter((column) => column === key || previous.includes(column))
-                    : previous.filter((column) => column !== key)
-                ))}
-              />
-              <span>{leftColumnDef(key).label}</span>
-            </label>
-          ))}
-        </div>
-        <div style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>タスク名はいつも出します。バーには担当の頭文字・進捗・遅れが出ます。</div>
-        <label style={toggleLabelStyle}>
-          <input type="checkbox" checked={showBarNames} onChange={(event) => setShowBarNames(event.target.checked)} />
-          <span>バーにもタスク名を出す</span>
-        </label>
-      </div>
-
-      <div style={settingsSectionStyle}>
-        <label style={controlLabelStyle}>期間</label>
+      <SettingsGroup title="期間">
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           <button onClick={() => setRangeMode('auto')} style={chipStyle(rangeMode === 'auto')}>自動</button>
           <button
@@ -3512,18 +3527,13 @@ function GanttViewContent({
             style={{ ...inputStyle, minWidth: 152 }}
           />
         </div>
-      </div>
+      </SettingsGroup>
 
-      <div style={settingsSectionStyle}>
-        <span style={controlLabelStyle}>表示するもの</span>
+      <SettingsGroup title="表示するもの">
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <label style={toggleLabelStyle}>
             <input type="checkbox" checked={showTodoLists} onChange={(event) => setShowTodoLists(event.target.checked)} />
             <span>ToDoリストを表示</span>
-          </label>
-          <label style={toggleLabelStyle}>
-            <input type="checkbox" checked={showSubtasks} onChange={(event) => setShowSubtasks(event.target.checked)} />
-            <span>サブタスクを表示</span>
           </label>
           <label style={toggleLabelStyle}>
             <input type="checkbox" checked={showOutOfRange} onChange={(event) => setShowOutOfRange(event.target.checked)} />
@@ -3544,20 +3554,9 @@ function GanttViewContent({
             </label>
           )}
         </div>
-        {showSubtasks && expandableTodoIds.length > 0 && (
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-            <button onClick={() => setCollapsedTodoIds([])} style={chipStyle(collapsedTodoIds.length === 0)}>
-              すべて展開
-            </button>
-            <button onClick={() => setCollapsedTodoIds(expandableTodoIds)} style={chipStyle(expandedTodoCount === 0)}>
-              すべて折りたたむ
-            </button>
-          </div>
-        )}
-      </div>
+      </SettingsGroup>
 
-      <div style={settingsSectionStyle}>
-        <label style={controlLabelStyle}>遅れの判定</label>
+      <SettingsGroup title="遅れの判定">
         <div style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)', lineHeight: 1.6 }}>
           期間のうち今日までに過ぎた日数の割合を「予定の進捗」とし、実際の進捗が予定より何日分遅れているかで判定します。
         </div>
@@ -3578,10 +3577,9 @@ function GanttViewContent({
           例: 10日間のタスクの5日目なら予定は45%。実際が20%なら約2.5日分の遅れです。
           期限を過ぎて100%未満は「期限超過」、開始日前で0%は「開始前」になります。
         </div>
-      </div>
+      </SettingsGroup>
 
-      <div style={settingsSectionStyle}>
-        <label style={controlLabelStyle}>依存関係</label>
+      <SettingsGroup title="依存関係">
         <div style={{ fontSize: 'var(--font-control)', color: 'var(--slate-400)', lineHeight: 1.5 }}>
           前タスクの完了後に後タスクを開始する関係です。待機日数を入れると、その分だけ開始を後ろへずらします。
         </div>
@@ -3635,10 +3633,9 @@ function GanttViewContent({
             ))}
           </div>
         )}
-      </div>
+      </SettingsGroup>
 
-      <div style={settingsSectionStyle}>
-        <label style={controlLabelStyle}>基準線</label>
+      <SettingsGroup title="基準線">
         <div style={{ fontSize: 'var(--font-control)', color: 'var(--slate-400)', lineHeight: 1.5 }}>
           現在の予定を保存し、あとから実際の計画と見比べられます。
         </div>
@@ -3660,7 +3657,7 @@ function GanttViewContent({
             ? `保存日時 ${baselineSnapshot.capturedAt.slice(0, 10)} ${baselineSnapshot.capturedAt.slice(11, 16)}`
             : '保存済みの基準線はありません。'}
         </div>
-      </div>
+      </SettingsGroup>
     </div>
   )
 
@@ -3686,9 +3683,10 @@ function GanttViewContent({
       {discussionTodo&&<Discussions userId={currentUserId ?? null} key={discussionTodo.id} todo={discussionTodo} visible={visibleTodos} users={users} edges={dependencies} close={()=>setDiscussionTask('')}/>}
       {batch&&<BatchPanel tasks={chartGroups.map(group=>group.todo).filter(t=>!t.personal_owner_id||t.personal_owner_id===currentUserId)} categories={categories} users={users}
         close={()=>setBatch(false)} finish={n=>{setBatch(false);setLastUndoEntry(null);onShowToast?.(n+'件を変更しました','success')}}/>}
-      {interaction?.targetType === 'todo' && interaction.moved && (
+      {interaction?.moved && (
         <div role="status" data-schedule-preview="" style={{ position: 'absolute', zIndex: 30, bottom: 18, left: '50%', transform: 'translateX(-50%)', maxWidth: '90%', width: 'max-content', overflowWrap: 'anywhere', border: '1px solid var(--sky-400)', background: 'var(--slate-900)', color: GANTT_TEXT, borderRadius: 10, padding: '8px 14px', pointerEvents: 'none', fontSize: 'var(--font-control)' }}>
-          {preview ? preview.summary + '　' + [...new Set(visibleTodos.filter(t=>preview.tasks.has(t.id)).map(t=>t.assignee_name).filter(Boolean))].join('・') : '関連する日程を確認できません。保存されません'}　Esc で中止
+          <strong style={{ whiteSpace: 'nowrap' }}>{dragDateLabel(interaction)}</strong>{'　'}
+          {interaction.targetType === 'todo' && (preview ? preview.summary + '　' + [...new Set(visibleTodos.filter(t=>preview.tasks.has(t.id)).map(t=>t.assignee_name).filter(Boolean))].join('・') : '関連する日程を確認できません。保存されません')}　Esc で中止
         </div>
       )}
       {reviewTodo && canReviewHold(reviewTodo, currentUserId) && (
@@ -3837,7 +3835,7 @@ function GanttViewContent({
       {reorderFeedback && <div role="alert" style={{ fontSize: 'var(--font-caption)', color: 'var(--red-300)' }}>{reorderFeedback}</div>}
 
       {/* チャートは、ガントの画面に残っている高さいっぱいに広げる（低い窓で横スクロールバーが窓の外に出ないように）。最小は CHART_MIN_HEIGHT */}
-      <div style={{ flex: `1 0 ${CHART_MIN_HEIGHT}px`, minHeight: CHART_MIN_HEIGHT, border: '1px solid var(--slate-800)', borderRadius: 8, background: 'var(--c-0b1220)', overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+      <div style={{ flex: `1 0 ${CHART_MIN_HEIGHT}px`, minHeight: CHART_MIN_HEIGHT, border: '1px solid var(--slate-800)', borderRadius: 8, background: GANTT_SURFACE, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
         {loading || (dataLoading && todos.length === 0) ? (
           <div style={centerEmptyStyle}>タスクを読み込み中...</div>
         ) : !hasAnyTodos ? (
@@ -3960,8 +3958,8 @@ function GanttViewContent({
                       width: 2,
                       background: TODAY_LINE_COLOR,
                       pointerEvents: 'none',
-                      // 左の一覧（z-index 3 以上）より下、バーの文字（同じ 2 で後から描かれる）より下
-                      zIndex: 2
+                      // バーの内外の担当・文字（2）と左の表（3以上）の後ろに通す
+                      zIndex: 1
                     }}
                   />
                 )}
@@ -3973,7 +3971,7 @@ function GanttViewContent({
                         style={{
                           display: 'flex',
                           minHeight: CATEGORY_HEADER_HEIGHT,
-                          background: 'var(--c-161b2c)'
+                          background: GANTT_CATEGORY_SURFACE
                         }}
                       >
                         <div
@@ -3984,7 +3982,7 @@ function GanttViewContent({
                             width: leftTableWidth,
                             minWidth: leftTableWidth,
                             boxSizing: 'border-box',
-                            backgroundColor: 'var(--c-161b2c)',
+                            backgroundColor: GANTT_CATEGORY_SURFACE,
                             borderRight: `1px solid ${GANTT_LINE}`,
                             borderLeft: '3px solid transparent',
                             padding: '0 12px',
@@ -4034,7 +4032,7 @@ function GanttViewContent({
                         />
                       </div>
                     )}
-                    {!section.collapsed && section.groups.map((group, groupIndex) => {
+                    {!section.collapsed && section.groups.map((group) => {
                 const tone = parentTone(group.todo)
                 // ToDoリストは進捗率を使わず、ドラッグで日程も変えない（開始日は表の欄で変えられる）
                 const listMode = group.todo.list_mode === 1
@@ -4149,8 +4147,7 @@ function GanttViewContent({
                   <div
                     key={group.todo.id}
                     style={{
-                      marginBottom: groupIndex === section.groups.length - 1 ? CATEGORY_GROUP_GAP : TASK_GROUP_GAP,
-                      background: GANTT_SURFACE_PRESSED,
+                      background: GANTT_SURFACE,
                       boxShadow: isReorderDragTarget ? '0 0 0 2px color-mix(in srgb, var(--sky-400) 34%, transparent) inset' : undefined
                     }}
                   >
@@ -4463,7 +4460,7 @@ function GanttViewContent({
                             ref={(node) => setDependencyTargetBarRef(group.todo.id, todoOutsideRange ? null : node)}
                             onClick={() => handleChartItemSelect(group.todo.id)}
                             title={barTooltip}
-                            style={{ position: 'absolute', left: barLeft, top: (PARENT_ROW_HEIGHT - PARENT_BAR_HEIGHT) / 2, width: barWidth, height: PARENT_BAR_HEIGHT, borderRadius: 4, ...(listLine ? {} : { background: barTone.track, border: `1px ${todoOutsideRange ? 'dashed' : 'solid'} ${barTone.border}` }), boxSizing: 'border-box', opacity: group.todo.status === 'done' && !listLine ? 0.75 : 1, boxShadow: activeState ? '0 0 0 2px color-mix(in srgb, var(--blue-500) 28%, transparent)' : isDependencySource || isDependencyTarget ? '0 0 0 2px color-mix(in srgb, var(--sky-400) 42%, transparent)' : 'none', cursor: todoOutsideRange || !barEditable ? 'pointer' : 'grab' }}
+                            style={{ position: 'absolute', left: barLeft, top: (PARENT_ROW_HEIGHT - PARENT_BAR_HEIGHT) / 2, width: barWidth, height: PARENT_BAR_HEIGHT, borderRadius: 4, ...(listLine ? {} : { background: barTone.track, border: `1px ${todoOutsideRange ? 'dashed' : 'solid'} ${barTone.border}` }), boxSizing: 'border-box', zIndex: 2, opacity: group.todo.status === 'done' && !listLine ? 0.75 : 1, boxShadow: activeState ? '0 0 0 2px color-mix(in srgb, var(--blue-500) 28%, transparent)' : isDependencySource || isDependencyTarget ? '0 0 0 2px color-mix(in srgb, var(--sky-400) 42%, transparent)' : 'none', cursor: todoOutsideRange || !barEditable ? 'pointer' : 'grab' }}
                           >
                             {listLine ? (
                               // ToDoリストは予定のバーではない（ドラッグでも動かない）ので、細い線にして見分けられるようにする
@@ -4510,7 +4507,7 @@ function GanttViewContent({
                         {labelOutside && (
                           <span
                             aria-hidden="true"
-                            style={{ position: 'absolute', left: parentLabelLeft, top: 0, height: PARENT_ROW_HEIGHT, display: 'flex', alignItems: 'center', gap: 6, fontSize: 'var(--font-caption)', color: GANTT_TEXT, whiteSpace: 'nowrap', pointerEvents: 'none', zIndex: 1 }}
+                            style={{ position: 'absolute', left: parentLabelLeft, top: 0, height: PARENT_ROW_HEIGHT, display: 'flex', alignItems: 'center', gap: 6, fontSize: 'var(--font-caption)', color: GANTT_TEXT, whiteSpace: 'nowrap', pointerEvents: 'none', zIndex: 2 }}
                           >
                             {showAssigneeMark && !markInside && assigneeMark}
                             {!textInside && barTitle && <span style={{ maxWidth: '32ch', overflow: 'hidden', textOverflow: 'ellipsis' }}>{barTitle}</span>}
@@ -4626,7 +4623,7 @@ function GanttViewContent({
                           }}
                         >
                           {subTaskDropPosition && <div aria-hidden="true" style={subTaskDropLineStyle(subTaskDropPosition)} />}
-                          <div style={{ position: 'sticky', left: 0, zIndex: 3, width: leftTableWidth, minWidth: leftTableWidth, boxSizing: 'border-box', background: 'var(--c-0b1220)', borderRight: '1px solid var(--slate-800)', borderLeft: `3px solid ${sectionStripeColor}`, padding: '0 8px 0 21px' }}>
+                          <div style={{ position: 'sticky', left: 0, zIndex: 3, width: leftTableWidth, minWidth: leftTableWidth, boxSizing: 'border-box', background: GANTT_SURFACE, borderRight: '1px solid var(--slate-800)', borderLeft: `3px solid ${sectionStripeColor}`, padding: '0 8px 0 21px' }}>
                             {canReorderSubTask && (
                               // 左の余白に置き、行にマウスを乗せたときだけ出す（タスク名の位置は動かさない）。並べ替えモード中は常に出す
                               <div
@@ -4767,7 +4764,7 @@ function GanttViewContent({
                             </div>
                           </div>
 
-                          <div style={rowTimelineStyle(SUBTASK_ROW_HEIGHT, unitWidth, timelineWidth, nonWorkingBackground, GANTT_SUBTASK_SURFACE)} onPointerDown={beginPan}>
+                          <div style={rowTimelineStyle(SUBTASK_ROW_HEIGHT, unitWidth, timelineWidth, nonWorkingBackground)} onPointerDown={beginPan}>
                             {!subTaskOutsideRange && renderOffscreenArrow(displayedBar, subTask.title, subTaskBarLeft, subTaskBarLeft + subTaskBarWidth, SUBTASK_ROW_HEIGHT)}
                             {baselineBar && baselineVisible && (
                               <div
@@ -4868,7 +4865,7 @@ function GanttViewContent({
                               width: leftTableWidth,
                               minWidth: leftTableWidth,
                               boxSizing: 'border-box',
-                              background: GANTT_SURFACE_DARK,
+                              background: GANTT_SURFACE,
                               borderRight: `1px solid ${GANTT_LINE}`,
                               borderLeft: `3px solid ${sectionStripeColor}`,
                               padding: '4px 8px'
@@ -4922,7 +4919,7 @@ function GanttViewContent({
                               ><LineIcon name="close" /></button>
                             </div>
                           </div>
-                          <div style={rowTimelineStyle(SUBTASK_ADD_ROW_HEIGHT, unitWidth, timelineWidth, nonWorkingBackground, GANTT_SUBTASK_SURFACE)} onPointerDown={beginPan}>
+                          <div style={rowTimelineStyle(SUBTASK_ADD_ROW_HEIGHT, unitWidth, timelineWidth, nonWorkingBackground)} onPointerDown={beginPan}>
                             {draftBar && draftVisible && (
                               <div
                                 style={{
@@ -5303,6 +5300,15 @@ function healthSummaryChipStyle(background: string, border: string, text: string
     border: `1px solid ${border}`,
     color: text
   }
+}
+
+function SettingsGroup({ title, children }: { title: string; children: React.ReactNode }): React.JSX.Element {
+  return (
+    <details>
+      <summary>{title}</summary>
+      <div style={settingsSectionStyle}>{children}</div>
+    </details>
+  )
 }
 
 const settingsSectionStyle: React.CSSProperties = {

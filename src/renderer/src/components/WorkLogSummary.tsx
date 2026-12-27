@@ -20,6 +20,7 @@ interface TaskGroup {
 }
 
 const DAY_OPTIONS = [
+  { label: '今日', value: 1 },
   { label: '3日', value: 3 },
   { label: '7日', value: 7 },
   { label: '14日', value: 14 },
@@ -117,7 +118,7 @@ export function WorkLogSummary({ viewSwitch, hiddenTodoIds = NO_HIDDEN_TODOS }: 
         {viewSwitch}
         <span role="group" aria-label="集計期間" className="hakobi-head-segment">
           {DAY_OPTIONS.map((option) => (
-            <button key={option.value} type="button" onClick={() => setDays(option.value)} aria-pressed={days === option.value} title={`今日を含む${option.label}間を集計します`}>{option.label}</button>
+            <button key={option.value} type="button" onClick={() => setDays(option.value)} aria-pressed={days === option.value} title={option.value === 1 ? '今日の作業時間を集計します' : `今日を含む${option.label}間を集計します`}>{option.label}</button>
           ))}
         </span>
         {!loading && !error && totalSeconds > 0 && (
@@ -159,8 +160,7 @@ export function WorkLogSummary({ viewSwitch, hiddenTodoIds = NO_HIDDEN_TODOS }: 
             <div
               key={group.todo_id}
               style={{
-                background: 'var(--slate-800)', borderRadius: 10, marginBottom: 10,
-                border: '1px solid var(--slate-700)', overflow: 'hidden'
+                borderBottom: '1px solid var(--gray-800)'
               }}
             >
               {/* タスクヘッダー */}
@@ -168,7 +168,7 @@ export function WorkLogSummary({ viewSwitch, hiddenTodoIds = NO_HIDDEN_TODOS }: 
                 onClick={() => toggleExpand(group.todo_id)}
                 aria-expanded={expanded}
                 style={{
-                  width: '100%', padding: '12px 14px', background: 'none', border: 'none',
+                  width: '100%', padding: '8px 6px', background: 'none', border: 'none',
                   cursor: 'pointer', textAlign: 'left', display: 'flex',
                   alignItems: 'center', gap: 10
                 }}
@@ -203,7 +203,7 @@ export function WorkLogSummary({ viewSwitch, hiddenTodoIds = NO_HIDDEN_TODOS }: 
 
               {/* 展開: 日付ごとのエントリ */}
               {expanded && (
-                <div style={{ borderTop: '1px solid var(--slate-900)' }}>
+                <div style={{ paddingLeft: 14 }}>
                   {[...byDate.entries()].map(([dateLabel, entries]) => {
                     const dayTotal = entries.reduce((s, e) => s + e.duration_seconds, 0)
                     return (
@@ -229,8 +229,7 @@ export function WorkLogSummary({ viewSwitch, hiddenTodoIds = NO_HIDDEN_TODOS }: 
                             key={entry.id}
                             style={{
                               display: 'flex', alignItems: 'center', gap: 8,
-                              padding: '4px 6px', borderRadius: 5, marginBottom: 2,
-                              background: 'var(--slate-900)'
+                              padding: '5px 6px', borderTop: '1px solid var(--gray-800)'
                             }}
                           >
                             <span style={{ fontSize: 'var(--font-note)', color: 'var(--slate-400)', fontFamily: 'monospace', flexShrink: 0 }}>

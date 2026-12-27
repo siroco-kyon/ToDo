@@ -12,7 +12,7 @@ const sandbox = { module: { exports: {} } }
 vm.runInNewContext(bundle, sandbox)
 const lib = sandbox.module.exports
 const plain = (value) => JSON.parse(JSON.stringify(value))
-const base = { status: 'active', isList: false, hasDate: true, hasOpenDiscussion: false, isOverdue: false, isBehind: false, needsReport: false, isNotStarted: false }
+const base = { status: 'active', isList: false, hasDate: true, isDueToday: false, hasOpenDiscussion: false, isOverdue: false, isBehind: false, needsReport: false, isNotStarted: false }
 const of = (facts) => lib.attentionSectionOf({ ...base, ...facts })
 
 // いくつも当てはまるときは、いちばん重い理由の1つに入れる
@@ -40,7 +40,9 @@ const group = (pinned) => plain(lib.groupByAttention(rows, (row) => row.id, (row
 assert.deepEqual(group([]), [['overdue', ['b']], ['onTrack', ['a', 'c']], ['done', ['d']]])
 assert.deepEqual(group([['c', 'needsReport']]), [['overdue', ['b']], ['needsReport', ['c']], ['onTrack', ['a']], ['done', ['d']]])
 
-assert.deepEqual(plain(lib.attentionSummary(['overdue', 'overdue', 'discussion', 'onHold', 'onTrack'])), { count: 3, text: '相談1・期限超過2' })
-assert.deepEqual(plain(lib.attentionSummary(['done'])), { count: 0, text: '' })
+const due = of({ status: 'not_started', isNotStarted: true, isDueToday: true })
+assert.equal(due, 'dueToday')
+assert.equal(lib.ATTENTION_SECTIONS.some(section => section.key === due && !section.folded), true)
+assert.equal(of({ status: 'not_started', isNotStarted: true, isDueToday: true, hasOpenDiscussion: true }), 'discussion')
 
 console.log('report-attention: ok')

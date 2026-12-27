@@ -51,11 +51,12 @@ input[type="date"]:user-invalid:focus-visible { outline-color: var(--red-500) !i
 .hakobi-column-resize::before {
   content: '';
   height: 19px;
-  border-left: 2px solid var(--slate-500);
+  opacity: 0;
   border-radius: 2px;
 }
 
-.hakobi-column-resize:is(:hover, :focus-visible, [data-resizing])::before {
+.hakobi-column-resize:is(:hover, :focus, [data-resizing])::before {
+  opacity: 1;
   height: 23px;
   border-left: 4px solid var(--sky-400);
 }
