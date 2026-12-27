@@ -34,6 +34,10 @@ test('progress digest attributes completions and added subtasks to the member wh
     updateTodo(shared.id, { co_assignee_ids: ['u2'] }, 'u1')
     updateTodo(shared.id, { status: 'done' }, 'u2')
 
+    archiveTodo(shared.id, 'u1')
+    const unfinished = createTodo({ title: '未完了で保管', assignee_id: 'u1' }, 'u1')
+    archiveTodo(unfinished.id, 'u1')
+
     // 田中が完了にしたあと、佐藤がアーカイブして完了のまま戻す（復元は完了操作に数えない）
     const restored = createTodo({ title: '戻したタスク', assignee_id: 'u1' }, 'u1')
     updateTodo(restored.id, { progress: 100 }, 'u1')
@@ -86,6 +90,17 @@ test('progress digest attributes completions and added subtasks to the member wh
     )
     assert.deepEqual(sato.added_subtasks.map((sub) => sub.id), [added.id, extending.id], '副担当が追加したサブタスクは副担当の追加')
     assert.deepEqual(tanaka.added_subtasks.map((sub) => sub.id), ['legacy-sub'], '追加者のない古いサブタスクだけ主担当')
+
+    const pair = ['u1', 'u2'].map(id => createTodo({
+      title: '同名の定例', assignee_id: id, due_date: today, recurrence: 'weekly'
+    }, id))
+    const copiesByPerson = pair.map(task => updateTodo(task.id, { status: 'done' }, task.assignee_id).recurrence_created_id)
+    assert.ok(copiesByPerson.every(Boolean))
+    assert.notEqual(copiesByPerson[0], copiesByPerson[1])
+    db.prepare('UPDATE Todos SET recurrence_source_id=NULL, recurrence_basis=NULL, assignee_id=? WHERE id=?')
+      .run('u2', copiesByPerson[0])
+    updateTodo(pair[0].id, { status: 'active' }, 'u1')
+    assert.ok(updateTodo(pair[0].id, { status: 'done' }, 'u1').recurrence_created_id, '旧行の担当が違えば別の系列')
 
     // 繰り返しの次回分に複製したサブタスクは、元のサブタスクの追加者を引き継ぐ
     const recurring = createTodo({

@@ -448,7 +448,7 @@ export function getProgressDigest(from: string, to: string, userIds?: string[], 
               ORDER BY tcl.created_at DESC, tcl.rowid DESC LIMIT 1),
              t.assignee_id
            ) = ?
-       AND t.status = 'done' AND t.completed_at IS NOT NULL
+       AND t.status IN ('done', 'archived') AND t.completed_at IS NOT NULL
        AND date(t.completed_at, 'localtime') BETWEEN ? AND ? ${catClause}
      ORDER BY t.completed_at ASC`
   )

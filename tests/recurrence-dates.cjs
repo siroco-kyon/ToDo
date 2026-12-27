@@ -56,7 +56,7 @@ assert.equal(shared.isTodoRecurrence('hourly'), false)
 
 // 表記: 毎年は月日を付ける（期限、なければ開始日）
 const todo = (recurrence, due_date = null, start_date = null, extra = {}) => ({
-  recurrence, due_date, start_date, recurrence_skip_weekends: 0, recurrence_skip_holidays: 0, ...extra
+  recurrence, due_date, start_date, recurrence_created_id: 'new-id', recurrence_skip_weekends: 0, recurrence_skip_holidays: 0, ...extra
 })
 assert.equal(view.todoRecurrenceLabel(todo('yearly', '2026-10-18')), '毎年 10/18')
 assert.equal(view.todoRecurrenceLabel(todo('yearly', null, '2028-02-29')), '毎年 2/29', '期限がなければ開始日')
@@ -86,4 +86,7 @@ assert.equal(dueDate.formatShortDate('2026-10-20', today), '10/20')
 assert.equal(dueDate.formatShortDate('2027-10-20', today), '2027/10/20')
 assert.equal(dueDate.formatShortDate('2025-12-31T00:00:00.000Z', today), '2025/12/31')
 
+assert.equal(view.recurrenceDoneMessage(todo('monthly', '2026-02-28', null, { recurrence_created_id: undefined }), today), null)
+const february = shared.nextRecurrenceDates({ start_date: null, due_date: '2026-01-31' }, 'monthly', day => day)
+assert.equal(view.nextRecurrenceDue(todo('monthly', february.due_date, null, february)).dateKey, '2026-03-31')
 console.log('recurrence date checks passed')

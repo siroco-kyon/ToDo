@@ -55,7 +55,7 @@ interface Props {
   runningTodoId: string | null
   /** 計測を始めた時刻（計測中でなければ null） */
   timerStartTime: string | null
-  onUpdate: (id: string, data: UpdateTodoInput) => Promise<void>
+  onUpdate: (id: string, data: UpdateTodoInput) => Promise<Todo>
   onStartTimer: (todoId: string) => Promise<void>
   onStopTimer: (note?: string) => Promise<void>
   onAddToTodayPlan: (todoId: string) => Promise<DailyPlanItem>
@@ -689,7 +689,7 @@ export function TodoDetail({
       : 'done'
     const previousStatus = todo.status
     const todoId = todo.id
-    const changedAt = new Date().toISOString()
+    let saved: Todo
     const source = todo
     // 一覧で完了にしたときと同じく、知らせから元に戻せるようにする。繰り返しの完了を戻したときは、作られた次回分も片付けられるようにする
     const undo = {
@@ -699,16 +699,16 @@ export function TodoDetail({
       run: () => {
         void onUpdate(todoId, { status: previousStatus }).then(
           () => nextStatus === 'done' && recurrenceKindLabel(source.recurrence)
-            ? void notifyReopenedRecurrence(source, changedAt, onShowToast, () => undefined)
+            ? void notifyReopenedRecurrence(source, saved.recurrence_created_id, onShowToast, () => undefined)
             : onShowToast('元に戻しました'),
           (error: unknown) => onShowToast(error instanceof Error ? error.message : '元に戻せませんでした', 'error')
         )
       }
     }
     try {
-      await onUpdate(todo.id, { status: nextStatus })
+      saved = await onUpdate(todo.id, { status: nextStatus })
       if (nextStatus === 'done') {
-        const recurrenceMessage = recurrenceDoneMessage(todo)
+        const recurrenceMessage = recurrenceDoneMessage(saved)
         // サブタスクが残ったまま完了にしたときは件数を書き添える（一覧で完了にしたときと同じ）
         const openSubTaskCount = todo.list_mode ? 0 : subTasks.filter((subTask) => subTask.progress < 100).length
         const doneMessage = openSubTaskCount > 0 ? `完了にしました（未完了のサブタスクが${openSubTaskCount}件あります）` : '完了にしました'
@@ -1366,7 +1366,7 @@ export function TodoDetail({
                     <option value="">なし</option>
                     {TODO_RECURRENCE_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
                   </select>
-                  <RecurrenceHint data={editData} />
+                  <RecurrenceHint data={editData} basis={todo.recurrence_basis} />
                 </div>
               )}
               {!editingListMode && editData.recurrence && (
@@ -2578,7 +2578,7 @@ function QuickProperties({ todo, categories, users, onUpdate, onShowToast }: {
   todo: Todo
   categories: Category[]
   users: PublicUser[]
-  onUpdate: (id: string, data: UpdateTodoInput) => Promise<void>
+  onUpdate: (id: string, data: UpdateTodoInput) => Promise<Todo>
   onShowToast: (message: string, type?: 'success' | 'error', action?: { label?: string; run?: () => void; key?: string }) => void
 }): React.JSX.Element {
   const [saving, setSaving] = useState(false)
@@ -2845,10 +2845,11 @@ function QuickProperties({ todo, categories, users, onUpdate, onShowToast }: {
 }
 
 /** 編集欄の繰り返しの下に、次回分の日付を出す（毎年は基準の月日も） */
-function RecurrenceHint({ data }: { data: UpdateTodoInput }): React.JSX.Element | null {
+function RecurrenceHint({ data, basis }: { data: UpdateTodoInput; basis?: string | null }): React.JSX.Element | null {
   const recurrence = data.recurrence ?? null
   if (!recurrence) return null
   const source = {
+    recurrence_basis: basis,
     recurrence,
     start_date: data.start_date ?? null,
     due_date: data.due_date ?? null,

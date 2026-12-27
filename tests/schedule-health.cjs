@@ -48,4 +48,11 @@ assert.equal(lib.behindDaysLabel(2.6), '約3日遅れ')
 // 設定がなければ既定（2日・暦日）
 assert.deepEqual({ ...lib.loadScheduleSettings() }, { behindThresholdDays: 2, workingDaysOnly: false })
 
+const sameDay = { startDate: '2026-10-12', endDate: '2026-10-12' }
+for (const options of [calendar, workdays]) {
+  const { expectedProgress, behindDays } = lib.behindDaysOf(0, sameDay, '2026-10-12', options)
+  assert.equal(lib.isBehindSchedule(expectedProgress, 0, behindDays, 1), false)
+  assert.equal(lib.calculateSchedule(sameDay, '2026-10-13', options).expectedProgress, 100)
+}
+
 console.log('schedule health checks passed')

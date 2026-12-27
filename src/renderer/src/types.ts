@@ -97,6 +97,10 @@ export interface UserNotification {
 }
 
 export interface Todo {
+  recurrence_source_id?: string | null
+  recurrence_basis?: string | null
+  /** この更新で次回分を作ったときだけ更新結果に付く。 */
+  recurrence_created_id?: string
   id: string
   title: string
   description: string
@@ -152,6 +156,7 @@ export interface TodoDependency {
 }
 
 export interface SubTask {
+  recurrence_basis?: string | null
   id: string
   todo_id: string
   title: string

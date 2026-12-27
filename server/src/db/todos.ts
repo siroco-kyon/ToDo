@@ -1,3 +1,4 @@
+import { recurrenceDates, recurringCopyExists } from '../shared/recurrence-copy'
 import { runBatch, type BatchRequest, type BatchPreview } from '../shared/batch'
 import { applyStepDecision } from '../shared/steps'
 import { createSubTask,updateSubTask,deleteSubTask } from './subtasks'
@@ -5,17 +6,14 @@ import { assertAssignableUser } from './users'
 import crypto from 'crypto'
 import { assertCanMakePersonal, isPersonalTodo } from './todo-access'
 import { stopTimer } from './timer'
-import HolidayJp from '@holiday-jp/holiday_jp'
 import { getDb } from './connection'
 import { assertDateInputs } from '../shared/date-key'
 import { assertExpectedValues } from '../shared/todo-update-guard'
 import { saveSchedule } from '../shared/save-schedule'
-import { isTodoRecurrence, nextRecurrenceDateKey, normalizeTodoRecurrence, type TodoRecurrence } from '../shared/todo-recurrence'
+import { isTodoRecurrence, normalizeTodoRecurrence } from '../shared/todo-recurrence'
 import {
-  addDays,
   clampDependencyLagDays,
-  normalizeDateKey,
-  parseDateKey
+  normalizeDateKey
 } from './helpers'
 import type { CreateTodoInput, Todo, TodoCoAssignee, TodoDependency, UpdateTodoInput } from './types'
 
@@ -143,7 +141,7 @@ function applyTodoUpdate(id: string, data: UpdateTodoInput, updatedAt: string): 
     if (data.status === 'done') {
       fields.push('completed_at = COALESCE(completed_at, ?)')
       values.push(updatedAt)
-    } else {
+    } else if (data.status !== 'archived') {
       fields.push('completed_at = NULL')
     }
   }
@@ -253,8 +251,8 @@ function insertTodo(data: CreateTodoInput, createdByUserId: string | null): Todo
   const dueDate = normalizeDateKey(data.due_date)
   const minOrder = (db.prepare('SELECT COALESCE(MIN(sort_order), 0) AS m FROM Todos').get() as { m: number }).m
   db.prepare(
-    `INSERT INTO Todos (id, title, description, memo, category_id, assignee_id, created_by, status, priority, progress, start_date, due_date, sort_order, recurrence, recurrence_copy_subtasks, recurrence_skip_weekends, recurrence_skip_holidays, list_mode, created_at, updated_at, completed_at, on_hold_since, personal_owner_id)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO Todos (recurrence_basis, id, title, description, memo, category_id, assignee_id, created_by, status, priority, progress, start_date, due_date, sort_order, recurrence, recurrence_copy_subtasks, recurrence_skip_weekends, recurrence_skip_holidays, list_mode, created_at, updated_at, completed_at, on_hold_since, personal_owner_id)
+     VALUES ('{}', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     id,
     data.title,
@@ -291,56 +289,13 @@ export function reorderTodos(orderedIds: string[]): void {
 
 // ─── Recurrence ───────────────────────────────────────────────
 
-// 毎月・毎年はその月にない日を末日に丸める（1/31 の次を 3/3 にしない、2/29 の次の年は 2/28）
-function shiftRecurrenceDate(value: string | null, recurrence: TodoRecurrence): string | null {
-  const dateKey = normalizeDateKey(value)
-  return dateKey ? nextRecurrenceDateKey(dateKey, recurrence) : null
-}
-
-// 土日・祝日をスキップする設定に応じて、候補日が有効な日になるまで1日ずつ進める
-function applySkipRules(
-  dateKey: string | null,
-  skipWeekends: boolean,
-  skipHolidays: boolean
-): string | null {
-  if (!dateKey) return null
-  if (!skipWeekends && !skipHolidays) return dateKey
-
-  let result = dateKey
-  while (true) {
-    const day = parseDateKey(result).getDay()
-    const isWeekend = day === 0 || day === 6
-    const isHoliday = skipHolidays && HolidayJp.isHoliday(parseDateKey(result))
-    if (!(skipWeekends && isWeekend) && !isHoliday) break
-    result = addDays(result, 1)
-  }
-  return result
-}
-
-// 完了した繰り返しタスクの次回分を作成する。recurrence_copy_subtasks が
-// 立っていればサブタスクも未完了状態・日付シフトつきで複製する。
-function spawnNextRecurrence(source: Todo): void {
+// 作成元との対応と、休日・月末の補正前の基準も同じトランザクションで残す。
+function spawnNextRecurrence(source: Todo): string | undefined {
   const recurrence = source.recurrence
-  // 知らない値（新しい版で増えた選択肢など）の次回分は作らない
   if (!isTodoRecurrence(recurrence)) return
-
-  const skipWeekends = !!source.recurrence_skip_weekends
-  const skipHolidays = !!source.recurrence_skip_holidays
-  const shiftAndSkip = (value: string | null): string | null =>
-    applySkipRules(shiftRecurrenceDate(value, recurrence), skipWeekends, skipHolidays)
-  const nextStartDate = shiftAndSkip(source.start_date)
-  const nextDueDate = shiftAndSkip(source.due_date)
-
-  // 完了を取り消してもう一度完了にしたときなどに、同じ次回分を重ねて作らない。
-  // 次回分は元のタスクより後に追加され（rowid が大きい）、名前・繰り返し・日程が同じ（日程がなければ名前と繰り返しで見る）
-  const alreadySpawned = getDb().prepare(
-    `SELECT 1 FROM Todos
-     WHERE rowid > (SELECT rowid FROM Todos WHERE id = ?) AND title = ? AND recurrence = ?
-       AND COALESCE(substr(start_date, 1, 10), '') = ? AND COALESCE(substr(due_date, 1, 10), '') = ?
-       AND personal_owner_id IS ?
-     LIMIT 1`
-  ).get(source.id, source.title, recurrence, nextStartDate ?? '', nextDueDate ?? '', source.personal_owner_id ?? null)
-  if (alreadySpawned) return
+  const calculate = recurrenceDates(source, recurrence)
+  const dates = calculate(source)
+  if (recurringCopyExists(getDb(), true, source, recurrence, dates)) return
 
   const next = createTodo(
     {
@@ -351,8 +306,8 @@ function spawnNextRecurrence(source: Todo): void {
       assignee_id: source.assignee_id,
       is_personal: source.is_personal,
       priority: source.priority,
-      start_date: nextStartDate,
-      due_date: nextDueDate,
+      start_date: dates.start_date,
+      due_date: dates.due_date,
       recurrence,
       recurrence_copy_subtasks: source.recurrence_copy_subtasks,
       recurrence_skip_weekends: source.recurrence_skip_weekends,
@@ -361,6 +316,8 @@ function spawnNextRecurrence(source: Todo): void {
     source.personal_owner_id ?? source.created_by
   )
 
+  getDb().prepare('UPDATE Todos SET recurrence_source_id = ?, recurrence_basis = ? WHERE id = ?')
+    .run(source.id, dates.recurrence_basis, next.id)
   if (source.legacy_excluded) {
     getDb().prepare('UPDATE Todos SET legacy_excluded = 1 WHERE id = ?').run(next.id)
   }
@@ -376,20 +333,22 @@ function spawnNextRecurrence(source: Todo): void {
     const now = new Date().toISOString()
     // 追加した人はタスク本体（created_by）と同じく元のサブタスクから引き継ぐ
     const insert = db.prepare(
-      'INSERT INTO SubTasks (id, todo_id, title, description, assignee_id, start_date, due_date, progress, done, completed_at, sort_order, created_at, created_by, recurrence, recurrence_workdays, recurrence_day) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, NULL, ?, ?, ?, ?, ?, ?)'
+      'INSERT INTO SubTasks (recurrence_basis, id, todo_id, title, description, assignee_id, start_date, due_date, progress, done, completed_at, sort_order, created_at, created_by, recurrence, recurrence_workdays, recurrence_day) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, NULL, ?, ?, ?, ?, ?, ?)'
     )
     const subTasks = db
       .prepare('SELECT * FROM SubTasks WHERE todo_id = ? ORDER BY sort_order ASC, created_at ASC')
-      .all(source.id) as Array<{ title: string; description: string | null; assignee_id: string | null; start_date: string | null; due_date: string | null; sort_order: number; created_by: string | null; recurrence: string | null; recurrence_workdays: number; recurrence_day: number | null }>
+      .all(source.id) as Array<{ recurrence_basis: string | null; title: string; description: string | null; assignee_id: string | null; start_date: string | null; due_date: string | null; sort_order: number; created_by: string | null; recurrence: string | null; recurrence_workdays: number; recurrence_day: number | null }>
     for (const sub of subTasks) {
+      const copy = calculate(sub)
       insert.run(
+        copy.recurrence_basis,
         crypto.randomUUID(),
         next.id,
         sub.title,
         sub.description ?? '',
         sub.assignee_id,
-        shiftAndSkip(sub.start_date),
-        shiftAndSkip(sub.due_date),
+        copy.start_date,
+        copy.due_date,
         sub.sort_order,
         now,
         sub.created_by ?? null,
@@ -399,6 +358,7 @@ function spawnNextRecurrence(source: Todo): void {
       )
     }
   }
+  return next.id
 }
 
 export function updateTodo(id: string, data: UpdateTodoInput, changedByUserId: string | null = null, subTaskOperationId?: string): Todo {
@@ -406,7 +366,7 @@ export function updateTodo(id: string, data: UpdateTodoInput, changedByUserId: s
   assertDateInputs(data)
   const db = getDb()
   const now = new Date().toISOString()
-  db.transaction(() => {
+  const createdId = db.transaction(() => {
     const before = getTodoById(id)
     if (!before) throw new Error('タスクが見つかりません。再読み込みしてください')
     assertExpectedValues(before, data)
@@ -449,10 +409,13 @@ export function updateTodo(id: string, data: UpdateTodoInput, changedByUserId: s
     const updated = getTodoById(id)
     recordTodoChanges(before, updated, changedByUserId, now, operationId, subTaskOperationId ? 'subtask' : 'direct')
     if (before.status !== 'done' && updated.status === 'done' && updated.recurrence && !updated.list_mode) {
-      spawnNextRecurrence(updated)
+      return spawnNextRecurrence(updated)
     }
+    return undefined
   })()
-  return getTodoById(id)
+  const result = getTodoById(id)
+  if (createdId) result.recurrence_created_id = createdId
+  return result
 }
 
 /** サブタスクの期限に合わせて親タスクの期限を延ばす。変更履歴はサブタスクを操作した人の変更として残す */

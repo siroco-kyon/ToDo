@@ -2,7 +2,7 @@ import type Database from 'better-sqlite3'
 import crypto from 'node:crypto'
 import { scheduleImpact, scheduleSignature, type ScheduleImpact, type DatedChild, type ScheduleEdit } from './schedule-impact'
 
-type Task = { id: string; list_mode: number; start_date: string | null; due_date: string | null }
+type Task = { id: string; status: string; list_mode: number; start_date: string | null; due_date: string | null }
 
 // 呼び出し側の更新トランザクション内で再計算し、親・後続・子の履歴を1つの操作にまとめる。
 export function saveSchedule<T extends Task>(
