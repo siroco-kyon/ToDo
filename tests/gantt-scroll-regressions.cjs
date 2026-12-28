@@ -64,7 +64,7 @@ async function main() {
         }
         return <GanttView todos={rows} categories={[]} currentUserId={null} onSelectTodo={id => { window.selected=id }} filters={filters} assigneeFilter={null} onApplyAssignee={() => {}}
           onShowToast={(message,type='success',action) => { window.toast={message,type,key:action?.key,label:action?.label,undo:action?.run} }}
-          onUpdateTodo={async (id,data) => window.update(id,data,true)}/>
+          onUpdateTodo={async (id,data) => { await window.saving; return window.update(id,data,true) }} users={window.users}/>
       }
       window.mount = (snapshot, restoreSettings = false) => {
         if (!restoreSettings) window.localStorage.setItem('gantt-view-settings', JSON.stringify({zoom:'detail',timeScale:'day',statusFilter:'all',rangeMode:'auto'}))
@@ -567,6 +567,34 @@ async function main() {
       await js('window.toast.undo()');await settle()
       assert.equal(await js('window.rows.find(t=>t.id==="A-next").status'),'archived')
       await js('window.rows=window.rows.filter(t=>t.id!=="A-next");window.update("A",{recurrence:null,progress:0})');await settle()
+      // 保留・担当の変更も、知らせと Ctrl+Z で戻せる。あとからほかの人が変えた状態は消さない
+      const undoKey=()=>js('window.dispatchEvent(new KeyboardEvent("keydown",{key:"z",ctrlKey:true,bubbles:true}))')
+      const hold=()=>js('document.querySelector("[data-gantt-todo-id=A] [aria-label*=保留する]").click()')
+      await hold();await settle()
+      assert.deepEqual(await js('[window.rows[0].status,window.toast.message]'),['on_hold','「バー検査」を保留にしました'])
+      await undoKey();await settle()
+      assert.deepEqual(await js('[window.rows[0].status,window.toast.message]'),['active','元に戻しました（保留　バー検査）'])
+      await hold();await settle()
+      await js('window.update("A",{status:"done"})');await settle()
+      await js('window.toast.undo()');await settle()
+      assert.deepEqual(await js('[window.rows[0].status,window.toast.type]'),['done','error'])
+      await js('window.update("A",{status:"active"});window.users=[{id:"u1",display_name:"田中 大輔",is_active:1}];localStorage.setItem("gantt-left-visible-columns",JSON.stringify(["start","due","progress","assignee"]));window.unmount();window.mount(null)')
+      await until('!!document.querySelector("[data-gantt-row-title]")','No row with the assignee column');await settle()
+      await js('Array.from(document.querySelectorAll("[data-gantt-todo-id=A] .tarbo-gantt-left-grid > *")).at(-1).click()');await settle()
+      await js('(()=>{const e=document.querySelector("[data-gantt-todo-id=A] select");e.value="u1";e.dispatchEvent(new Event("change",{bubbles:true}))})()');await settle()
+      assert.deepEqual(await js('[window.rows[0].assignee_id,window.toast.message]'),['u1','「バー検査」の担当を田中 大輔さんにしました'])
+      await undoKey();await settle()
+      assert.equal(await js('window.rows[0].assignee_id'),null)
+      // 離したあとは、保存が終わるまで離した所に置いておく（元の位置へ一度戻って見えない）
+      const barWidthNow=()=>js('Array.from(document.querySelectorAll("div")).find(e=>e.title.includes("バー検査")&&e.style.cursor==="grab").offsetWidth')
+      const [dueBefore,widthBefore,unitWidth]=[await js('window.rows[0].due_date'),await barWidthNow(),await js('window.snapshot().unitWidth')]
+      await js('window.saving=new Promise(resolve=>{window.finishSaving=resolve});window.resizeBar("end",0)');await settle()
+      await js('window.dispatchEvent(new PointerEvent("pointerup",{clientX:100+window.snapshot().unitWidth*2}))');await settle()
+      assert.deepEqual([await js('window.rows[0].due_date'),await barWidthNow()],[dueBefore,widthBefore+unitWidth*2])
+      await js('window.saving=null;window.finishSaving()');await settle()
+      assert.equal(await barWidthNow(),widthBefore+unitWidth*2)
+      await undoKey();await settle()
+      assert.equal(await barWidthNow(),widthBefore)
       // ドラッグ中にほかの人が日程を変えたら、上書きせずに知らせる
       await js('window.resizeBar("end",0)');await settle()
       await js('window.dispatchEvent(new PointerEvent("pointermove",{clientX:100+window.snapshot().unitWidth}));window.flush()');await settle()
@@ -603,6 +631,12 @@ async function main() {
         })()\`)
         await settle()
       }
+      // 先行の日程に合わせて戻されるときは、動かなかった理由を知らせる
+      const oldDates=await js('({start_date:window.rows[0].start_date,due_date:window.rows[0].due_date})')
+      await js('window.edges=[{id:"e",predecessor_todo_id:"B",successor_todo_id:"A",lag_days:0}];window.update("B",{due_date:"2026-10-10"});window.update("A",{start_date:"2026-10-11",due_date:"2027-01-31"},true);void 0');await settle()
+      await js('window.updates.length=0;window.toast=null;Array.from(document.querySelectorAll("div")).find(e=>e.title.includes("バー検査")&&e.style.cursor==="grab").querySelector("div[style*=grab]").dispatchEvent(new PointerEvent("pointerdown",{bubbles:true,button:0,clientX:100}))');await settle();await release(2)
+      assert.deepEqual(await js('[window.updates.length,window.toast?.message]'),[0,'先行（旧予定）の日程により動かせません'])
+      await js('window.edges=[];window.update("A",'+JSON.stringify(oldDates)+',true);void 0');await settle()
       await js(\`document.querySelector('div[title*="子の予定"][style*="cursor: grab"] > div[style*="cursor: grab"]').dispatchEvent(new PointerEvent("pointerdown",{bubbles:true,clientX:100}))\`)
       await settle(); await release(3)
       assert.equal(await js('window.childChange?.due_date'),'2026-10-12')

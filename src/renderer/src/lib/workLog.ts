@@ -37,7 +37,7 @@ export function timerWarning(startTime: string | null, now: number): string | nu
 }
 
 /** 完了などの知らせに続ける、止めた計測と、次に始められるタスク */
-export function timerStopNotice(saved: Todo): string {
+export function timerStopNotice(saved: Pick<Todo, 'stopped_timer_seconds' | 'next_ready'>): string {
   const seconds = saved.stopped_timer_seconds
   const next = saved.next_ready
   return (seconds === undefined ? '' : `。計測も止めました（${workDuration(Math.max(1, seconds))}）`)

@@ -14,6 +14,7 @@ import { ProgressSlider } from './ProgressSlider'
 import { ReportSettingsPanel } from './ReportSettingsPanel'
 import { tellUndone } from '../lib/recurrenceUndo'
 import { guardedUndo, restoredCompletion, undoTodoUpdate } from '../lib/undoTodo'
+import { isStepsCancelled } from '../lib/stepCompletion'
 import type { MeetingGroup } from './MeetingMode'
 import { useLeftMeetingNotes } from './LeftMeetingNotes'
 import { ReportMeeting, initialMeetingView, type MeetingRecordRequest, type MeetingReturn, type MeetingView } from './ReportMeeting'
@@ -1620,7 +1621,7 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
       onShowToast(successMessage)
       return true
     } catch (error) {
-      onShowToast(error instanceof Error ? error.message : 'サブタスクを更新できませんでした', 'error')
+      if (!isStepsCancelled(error)) onShowToast(error instanceof Error ? error.message : 'サブタスクを更新できませんでした', 'error')
       return false
     }
   }, [load, onShowToast, onUpdateSubTask])
@@ -1642,7 +1643,7 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
   const undoTask = useCallback((todo: Todo, undo: UpdateTodoInput, saved: Todo): void => {
     void undoTodoUpdate(saved, guardedUndo(undo, saved), (patch) => onUpdateTodo(todo.id, patch)).then(
       async () => { await load(); await tellUndone(todo, saved, '元に戻しました', onShowToast, load) }
-    ).catch((error: unknown) => onShowToast(error instanceof Error ? error.message : '元に戻せませんでした', 'error'))
+    ).catch((error: unknown) => { if (!isStepsCancelled(error)) onShowToast(error instanceof Error ? error.message : '元に戻せませんでした', 'error') })
   }, [load, onShowToast, onUpdateTodo])
 
   const updateTask = useCallback(async (todo: Todo, data: UpdateTodoInput, successMessage: string): Promise<Todo | null> => {
@@ -1665,7 +1666,7 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
       })
       return saved
     } catch (error) {
-      onShowToast(error instanceof Error ? error.message : 'タスクを更新できませんでした', 'error')
+      if (!isStepsCancelled(error)) onShowToast(error instanceof Error ? error.message : 'タスクを更新できませんでした', 'error')
       return null
     }
   }, [load, onShowToast, onUpdateTodo, undoTask])

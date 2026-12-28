@@ -120,3 +120,30 @@ export function barSpan(bar: { startDate: string; endDate: string }, axis: { sta
   const width = Math.max(right - left - inset * 2, MIN_BAR_WIDTH)
   return { left: Math.min(left + inset, axis.units * axis.unitWidth - width), width }
 }
+
+/** 表示単位の分だけ日付を送る。移動先の月に同じ日がなければ、その月の末日にする */
+export function shiftDateByScale(dateStr: string, scale: TimeScale, amount: number): string {
+  if (scale === 'day' || scale === 'week') return addDays(dateStr, amount * (scale === 'week' ? 7 : 1))
+  const date = parseDateKey(dateStr)
+  const day = date.getDate()
+  date.setMonth(date.getMonth() + (scale === 'year' ? amount * 12 : amount), 1)
+  date.setDate(Math.min(day, parseDateKey(endOfMonth(formatDateKey(date))).getDate()))
+  return formatDateKey(date)
+}
+
+/**
+ * バーを表示単位で units 個分ドラッグしたときの開始日と期限。
+ * 全体を動かすときは、開始日だけを月・年で送り、期限は同じ日数だけずらす。別々に送ると月の長さの違いで期間が変わり、サブタスクも付いてこない
+ */
+export function draggedDates(mode: 'move' | 'resizeStart' | 'resizeEnd', start: string, end: string, scale: TimeScale, units: number): { startDate: string; endDate: string } {
+  if (mode === 'resizeStart') {
+    const next = shiftDateByScale(start, scale, units)
+    return { startDate: next > end ? end : next, endDate: end }
+  }
+  if (mode === 'resizeEnd') {
+    const next = shiftDateByScale(end, scale, units)
+    return { startDate: start, endDate: next < start ? start : next }
+  }
+  const startDate = shiftDateByScale(start, scale, units)
+  return { startDate, endDate: addDays(end, diffCalendarDays(startDate, start)) }
+}

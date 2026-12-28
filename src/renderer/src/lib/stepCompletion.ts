@@ -1,5 +1,11 @@
 import type { UpdateSubTaskInput, UpdateTodoInput } from '../types'
 
+/** チェック項目の確認で「戻る」を押した。自分でやめただけなので、画面は何も知らせずに元のままにする */
+class StepsCancelled extends Error {}
+export function isStepsCancelled(error: unknown): boolean {
+  return error instanceof StepsCancelled
+}
+
 // 完了操作を確定するときだけ最新の残件を確認する。選択は親の保存と同じトランザクションで適用する。
 export async function withSteps<T extends UpdateTodoInput | UpdateSubTaskInput>(
   todo: string,
@@ -45,6 +51,6 @@ export async function withSteps<T extends UpdateTodoInput | UpdateSubTaskInput>(
     }
     dialog.showModal()
   })
-  if (choice !== 'finish' && choice !== 'keep') throw new Error('完了を取り消しました')
+  if (choice !== 'finish' && choice !== 'keep') throw new StepsCancelled('完了をやめました')
   return { ...data, stepDecision: { expected: JSON.stringify(rows), finish: choice === 'finish' } }
 }

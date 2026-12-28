@@ -18,7 +18,7 @@ export function FailedAdds({ failures, onRestore, onDismiss }: Props): React.JSX
   return (
     <div style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 'var(--font-note)' }}>
       <span role="alert" title={first.title} style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-        未確認 {failures.length}件　{first.title}
+        追加できなかったサブタスク {failures.length}件　{first.title}
       </span>
       {/* マウスで押した瞬間に親の追加欄が開き、ボタンが指の下から動くのを防ぐ。 */}
       <button type="button" style={action} onMouseDown={(event) => event.preventDefault()} onClick={() => { if (onRestore(first)) onDismiss(first) }}>入力欄に戻す</button>
