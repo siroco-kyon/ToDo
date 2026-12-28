@@ -72,7 +72,7 @@ export function MeetingDecisions({ hint, draft, onDraftChange, tasks, onCreate, 
             {choice.label}
           </button>
         ))}
-        <DateInput draft aria-label="期限の日付" value={draft.due ?? ''} onDateChange={(due) => onDraftChange({ ...draft, due: due || null })} style={{ ...fieldStyle, padding: '3px 6px', fontSize: 'var(--font-note)' }} />
+        <DateInput draft dueFrom={null} aria-label="期限の日付" value={draft.due ?? ''} onDateChange={(due) => onDraftChange({ ...draft, due: due || null })} style={{ ...fieldStyle, padding: '3px 6px', fontSize: 'var(--font-note)' }} />
       </div>
       </form>
       <div style={meetingDetailStyle}>{hint}・開始日は今日</div>

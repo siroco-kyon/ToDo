@@ -1,20 +1,9 @@
-import { StepButton, TodaySteps, todayStepRows, useSteps } from './WorkSteps'
+import { TodaySteps, todayStepRows, useSteps } from './WorkSteps'
 import React, { useMemo, useState } from 'react'
 import type { PublicUser, SubTask, Todo } from '../types'
 import { getDueDateColor, toDateKey } from '../lib/dueDate'
-import {
-  buildTodayGroups,
-  checklistBadgeText,
-  countRemaining,
-  isActiveList,
-  isMyList,
-  sectionOf,
-  summarizeChecklist,
-  TODAY_SECTION_LABEL,
-  TODAY_SECTIONS
-} from '../lib/todoList'
+import { checklistBadgeText, isActiveList, isMyList, summarizeChecklist } from '../lib/todoList'
 import { TodoChecklist } from './TodoChecklist'
-import { TodayTodoItems } from './TodayTodo'
 import { dataInk } from '../lib/theme'
 import { confirmAction } from '../lib/confirm'
 import { mainButtonStyle } from '../lib/buttonStyles'
@@ -23,7 +12,7 @@ import { LineIcon } from './LineIcon'
 import { ViewHeader } from './ViewHeader'
 
 // 「今日」のタブの中の「ToDoリスト」。ToDoリスト（中の項目をチェックして使うタスク）を使う人のための画面。
-// 上に「今日やること」、下に ToDoリストごとのチェックリスト（追加・編集・並べ替えもここでできる）。
+// リストごとに項目を追加・編集・並べ替える。今日の分は「予定」の「今日のToDo」にも出る。
 
 type ShowToast = (message: string, type?: 'success' | 'error', action?: { label: string; run: () => void }) => void
 type Scope = 'mine' | 'all'
@@ -38,8 +27,6 @@ interface Props {
   itemsByTodo: Map<string, SubTask[]>
   users: PublicUser[]
   currentUser: PublicUser | null
-  pendingIds: Set<string>
-  onToggleItem: (item: SubTask) => void
   onItemsChange: (todoId: string, update: (previous: SubTask[]) => SubTask[]) => void
   onSelectTodo: (id: string) => void
   /** 名前だけで ToDoリストを作る（担当は自分・今日から） */
@@ -57,7 +44,7 @@ function readScope(key: string): Scope {
   }
 }
 
-export function TodoListsView({ viewSwitch, todos, childrenList, itemsByTodo, users, currentUser, pendingIds, onToggleItem, onItemsChange, onSelectTodo, onCreateList, onCreateListWithDetails, onShowToast }: Props): React.JSX.Element {
+export function TodoListsView({ viewSwitch, todos, childrenList, itemsByTodo, users, currentUser, onItemsChange, onSelectTodo, onCreateList, onCreateListWithDetails, onShowToast }: Props): React.JSX.Element {
   const stepStore = useSteps()
   const multiUser = users.length > 0
   const userId = multiUser ? currentUser?.id ?? null : null
@@ -70,22 +57,7 @@ export function TodoListsView({ viewSwitch, todos, childrenList, itemsByTodo, us
     .filter((todo) => effectiveScope === 'all' || isMyList(todo, itemsByTodo.get(todo.id) ?? [], userId)),
   [effectiveScope, itemsByTodo, todos, userId])
 
-  // 「今日やること」は、自分のリストなら自分の項目だけ、全員のリストならすべての項目
-  const todayGroups = useMemo(
-    () => buildTodayGroups(lists, itemsByTodo, effectiveScope === 'mine' ? userId : null),
-    [effectiveScope, itemsByTodo, lists, userId]
-  )
-  // 今日の項目が初めて増えても、入力中の管理欄を閉じない
-  const [managementOpen, setManagementOpen] = useState(todayGroups.length === 0)
-  const remaining = countRemaining(todayGroups)
-  // 「残り」には今週・今月の分も入る。「今日やる」が全部済んでいても残りが出て食い違って見えるので、内訳を添える
-  const remainingBySection = TODAY_SECTIONS.map((section) => ({
-    section,
-    count: todayGroups.reduce((sum, group) => sum + group.items.filter((item) => !item.done && sectionOf(item) === section).length, 0)
-  })).filter((entry) => entry.count > 0)
-  const remainingDetail = remainingBySection.length > 1 || remainingBySection.some((entry) => entry.section !== 'today')
-    ? `（${remainingBySection.map((entry) => `${TODAY_SECTION_LABEL[entry.section].label} ${entry.count}`).join('・')}）`
-    : ''
+  const [managementOpen, setManagementOpen] = useState(true)
   const todayKey = toDateKey(new Date())
   // 表示中の範囲に ToDoリストがない（まだ使っていない・全部終えた）ときは、使い方の案内を出す
   const showIntro = lists.length === 0
@@ -160,14 +132,13 @@ export function TodoListsView({ viewSwitch, todos, childrenList, itemsByTodo, us
       </ViewHeader>
       <div style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
       <div style={{ padding: '16px 20px 40px', display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 1400, margin: '0 auto' }}>
-        <TodaySteps store={stepStore} rows={todayStepRows(stepStore.byTodo, todos, todayKey)} childrenList={childrenList} onError={(message) => onShowToast(message, 'error')} />
         {showIntro && (
           <section aria-label="ToDoリストとは" style={{ ...cardStyle, display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ fontSize: 'var(--font-control)', fontWeight: 800, color: 'var(--indigo-100)' }}>ToDoリストを使ってみる</div>
             <div style={{ fontSize: 'var(--font-note)', color: 'var(--slate-300)', lineHeight: 1.7 }}>
               ToDoリストは、毎日・毎週のチェックや細かいやることをまとめるリストです。期限を決めなくても使えるので、延長し続けなくてもかまいません（期限を決めたいときは「詳しく設定して作る」か、作ったあとの詳細で入れられます）。
               <br />・毎日のメール確認や週1回の集計など、決まった作業は「毎日／平日／毎週〇曜／毎月〇日／毎年〇月〇日」を付けると、その日に未チェックに戻ります。
-              <br />・思いついたやることは、繰り返さずに追加すると、チェックしたときに「済み」へ移ります。開始日を付けるとその日から、期限だけを付けると期限の日から、ここの「今日やること」に出ます。
+              <br />・思いついたやることは、繰り返さずに追加すると、チェックしたときに「済み」へ移ります。開始日を付けるとその日から、期限だけを付けると期限の日から、「予定」の「今日のToDo」に出ます。
             </div>
             <div style={{ maxWidth: '21rem' }}>
               <NewListForm onCreate={onCreateList} onCreateWithDetails={onCreateListWithDetails} multiUser={multiUser} />
@@ -184,30 +155,9 @@ export function TodoListsView({ viewSwitch, todos, childrenList, itemsByTodo, us
         )}
 
         {!showIntro && (
-        <section aria-label="今日やること" style={cardStyle}>
-          <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, marginBottom: 10 }}>
-            <span style={{ fontSize: 'var(--font-control)', fontWeight: 800, color: 'var(--indigo-100)' }}>今日やること</span>
-            <span style={{ fontSize: 'var(--font-caption)', color: remaining > 0 ? 'var(--indigo-200)' : 'var(--green-400)' }}>{todayGroups.length === 0 ? '' : remaining > 0 ? `残り ${remaining}${remainingDetail}` : 'すべて済み'}</span>
-            <span style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>各リストから、今日やる項目をまとめて表示</span>
-          </div>
-          <TodayTodoItems
-            groups={todayGroups}
-            renderSteps={(todo, item) => (
-              <StepButton store={stepStore} todo={todo} childrenList={itemsByTodo.get(todo.id) ?? []}
-                sub={item.id} viewer={userId} compact />
-            )}
-            pendingIds={pendingIds}
-            onToggle={onToggleItem}
-            onOpenList={onSelectTodo}
-            showAssignee={effectiveScope === 'all'}
-          />
-        </section>
-        )}
-
-        {!showIntro && (
-          <details open={managementOpen} onToggle={(event) => setManagementOpen(event.currentTarget.open)} style={{ borderTop: '1px solid var(--slate-700)', paddingTop: 12 }}>
+          <details open={managementOpen} onToggle={(event) => setManagementOpen(event.currentTarget.open)}>
           <summary style={{ cursor: 'pointer', fontWeight: 700, color: 'var(--slate-200)', fontSize: 'var(--font-control)', padding: '6px 0' }}>リストと項目を管理・追加する（{lists.length}リスト）</summary>
-          <p style={{ margin: '6px 0 14px', color: 'var(--text-subtle)', fontSize: 'var(--font-caption)' }}>上の「今日やること」と同じ項目です。ここでは、日付・繰り返しの設定や項目の追加ができます。</p>
+          <p style={{ margin: '6px 0 14px', color: 'var(--text-subtle)', fontSize: 'var(--font-caption)' }}>日付・繰り返しの設定や項目の追加ができます。今日の分は「予定」の「今日のToDo」にも出ます。</p>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 420px), 1fr))', gap: 16, alignItems: 'start' }}>
             {lists.map((todo) => {
               const items = itemsByTodo.get(todo.id) ?? []
@@ -245,6 +195,7 @@ export function TodoListsView({ viewSwitch, todos, childrenList, itemsByTodo, us
           </div>
           </details>
         )}
+        <TodaySteps store={stepStore} rows={todayStepRows(stepStore.byTodo, todos, todayKey)} childrenList={childrenList} onError={(message) => onShowToast(message, 'error')} />
       </div>
       </div>
     </div>

@@ -3,7 +3,7 @@ const vm = require('node:vm')
 const assert = require('node:assert/strict')
 const { buildSync } = require('esbuild')
 
-// ToDoリストの画面側の判定（表記・期限の選択肢・今日やることの選び方）を確かめる
+// ToDoリストの画面側の判定（表記・期限の選択肢・今日のToDoの選び方）を確かめる
 const bundle = buildSync({
   entryPoints: [path.join(__dirname, '../src/renderer/src/lib/todoList.ts')],
   bundle: true, write: false, format: 'cjs', platform: 'node'
@@ -48,7 +48,6 @@ assert.equal(lib.repeatLabel({ recurrence: 'yearly', recurrence_workdays: 0, rec
 assert.equal(lib.repeatLabel({ recurrence: 'yearly', recurrence_workdays: 0, recurrence_day: null }), '毎年1/1', '未設定は1月1日')
 assert.deepEqual({ ...lib.repeatFields('yearly', 229) }, { recurrence: 'yearly', recurrence_workdays: 0, recurrence_day: 229 })
 assert.equal(lib.yearlyDayOfDate(new Date(2026, 10, 6)), 1106)
-assert.equal(lib.sectionOf({ recurrence: 'yearly' }), 'year')
 assert.deepEqual({ ...lib.repeatFields('weekly', 3) }, { recurrence: 'weekly', recurrence_workdays: 0, recurrence_day: 3 })
 assert.deepEqual({ ...lib.repeatFields('daily', 3) }, { recurrence: 'daily', recurrence_workdays: 0, recurrence_day: null }, '毎日には曜日を付けない')
 
@@ -58,7 +57,7 @@ assert.deepEqual(labels(new Date(2026, 9, 14, 9)), ['今日:2026-10-14', '明日
 assert.deepEqual(labels(new Date(2026, 9, 16, 9)).at(-1), '来週中:2026-10-23', '金曜は来週の金曜')
 assert.deepEqual(labels(new Date(2026, 9, 18, 9)).at(-1), '来週中:2026-10-23', '日曜は次の金曜')
 
-// 今日やること: 繰り返しの項目 → 期限が今日までのやること。自分の項目だけ
+// 今日のToDo: 繰り返しの項目 → 期限が今日までのやること。自分の項目だけ
 const item = (id, fields) => ({
   id, todo_id: 'list', title: id, description: '', assignee_id: null, assignee_name: null, assignee_color: null,
   start_date: null, due_date: null, progress: 0, done: 0, completed_at: null, sort_order: 0, created_at: '2026-10-01T00:00:00.000Z',
@@ -77,7 +76,7 @@ const items = [
 assert.deepEqual(Array.from(lib.todayItemsOf(items, '2026-10-14'), (entry) => entry.id), ['mail', 'other', 'overdue', 'today', 'dueDone'], '期限前に済ませたものは入れない')
 const list = { id: 'list', list_mode: 1, status: 'active', assignee_id: 'u1', co_assignees: [] }
 const groups = lib.buildTodayGroups([list], new Map([['list', items]]), 'u1', '2026-10-14')
-assert.deepEqual(Array.from(groups[0].items, (entry) => entry.id), ['mail', 'overdue', 'today', 'dueDone'], 'ほかの人が担当の項目は自分の今日やることに入れない')
+assert.deepEqual(Array.from(groups[0].items, (entry) => entry.id), ['mail', 'overdue', 'today', 'dueDone'], 'ほかの人が担当の項目は自分の今日のToDoに入れない')
 assert.equal(lib.countRemaining(groups), 3)
 assert.equal(lib.buildTodayGroups([{ ...list, status: 'on_hold' }], new Map([['list', items]]), 'u1', '2026-10-14').length, 0, '保留中のリストは入れない')
 assert.equal(lib.isMyList({ assignee_id: 'u9', co_assignees: [] }, [{ assignee_id: 'u1' }], 'u1'), true, '項目の担当でも自分のリスト')
@@ -94,7 +93,7 @@ assert.deepEqual(marks([item('a', { done: 1 }), item('b', { done: 1 })]), ['す�
 assert.deepEqual(marks([item('a', { done: 1 }), item('b')]), ['残り1', '残り1'])
 assert.deepEqual(marks([item('a', { recurrence: 'daily', done: 1 }), item('b', { recurrence: 'daily' }), item('c')]), ['今回 1/2・残り1', '1/2・残り1'])
 
-// 開始日: 開始日が来たやることは、期限がまだ先でも、期限がなくても今日やることに出す
+// 開始日: 開始日が来たやることは、期限がまだ先でも、期限がなくても今日のToDoに出す
 {
   const started = [
     item('startedNoDue', { start_date: '2026-10-13', sort_order: 0 }),
@@ -122,29 +121,21 @@ assert.equal(lib.itemPeriodText({ recurrence: null, start_date: null, due_date: 
 assert.equal(lib.itemPeriodText({ recurrence: null, start_date: null, due_date: null }), null)
 assert.equal(lib.itemPeriodText({ recurrence: 'daily', start_date: '2026-10-20', due_date: null }), null, '繰り返しの項目には日付を出さない')
 
-// 今日やることの区分け（今日やる／今週の分／今月の分）
-const sectionList = { ...list, id: 'list2' }
-const sectionItems = [
-  item('daily', { todo_id: 'list2', recurrence: 'daily' }),
-  item('weekly', { todo_id: 'list2', recurrence: 'weekly', recurrence_day: 3 }),
-  item('monthly', { todo_id: 'list2', recurrence: 'monthly' }),
-  item('dueToday', { todo_id: 'list2', due_date: '2026-10-14' })
-]
-const sections = lib.buildTodaySections(lib.buildTodayGroups([sectionList], new Map([['list2', sectionItems]]), 'u1', '2026-10-14'))
-assert.deepEqual(Array.from(sections, (entry) => `${entry.section}:${Array.from(entry.entries, (e) => e.item.id).join(',')}`), ['today:daily,dueToday', 'week:weekly', 'month:monthly'])
-
-// 区分けの中は、リストごとにまとめる（小見出しにカテゴリとリスト名を出すため）
+// 「予定」の「今日のToDo」は同じリストの周期が違っても、見出しを1回だけ出す
 {
-  const listA = { ...list, id: 'listA', title: '毎日のルーティン' }
-  const listB = { ...list, id: 'listB', title: '定常業務' }
-  const byList = new Map([
-    ['listA', [item('a1', { todo_id: 'listA', recurrence: 'daily' }), item('a2', { todo_id: 'listA', recurrence: 'daily', sort_order: 1 })]],
-    ['listB', [item('b1', { todo_id: 'listB', recurrence: 'daily' }), item('b2', { todo_id: 'listB', recurrence: 'weekly', sort_order: 1 })]]
+  const other = { ...list, id: 'list2' }
+  const otherItems = [
+    item('daily', { todo_id: 'list2', recurrence: 'daily' }),
+    item('weekly', { todo_id: 'list2', recurrence: 'weekly', recurrence_day: 3 }),
+    item('monthly', { todo_id: 'list2', recurrence: 'monthly' }),
+    item('yearly', { todo_id: 'list2', recurrence: 'yearly', recurrence_day: 1014 }),
+    item('dueToday', { todo_id: 'list2', due_date: '2026-10-14' })
+  ]
+  const today = lib.buildTodayGroups([list, other], new Map([['list', items], ['list2', otherItems]]), 'u1', '2026-10-14')
+  assert.deepEqual(Array.from(today, group => [group.todo.id, ...group.items.map(entry => entry.id)]), [
+    ['list', 'mail', 'overdue', 'today', 'dueDone'],
+    ['list2', 'daily', 'weekly', 'monthly', 'yearly', 'dueToday']
   ])
-  const today = lib.buildTodaySections(lib.buildTodayGroups([listA, listB], byList, 'u1', '2026-10-14'))
-  const headings = (section) => Array.from(lib.groupEntriesByList(section.entries), (group) => `${group.todo.title}:${Array.from(group.items, (entry) => entry.id).join(',')}`)
-  assert.deepEqual(headings(today[0]), ['毎日のルーティン:a1,a2', '定常業務:b1'])
-  assert.deepEqual(headings(today[1]), ['定常業務:b2'], 'リストが1つでも小見出しを付ける')
 }
 
 // ─── 報告タブの実施状況（lib/todoListReport.ts） ───

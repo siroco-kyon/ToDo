@@ -1397,7 +1397,7 @@ export function TodoDetail({
                     }} />
                 )}
               </div>
-              <div style={{ ...dateRowStyle, gap: 10 }}><div><label style={labelStyle}>開始日</label><DateInput draft ref={editStartDateInputRef} aria-label="開始日" aria-invalid={fieldError?.field === 'dates' || undefined} aria-describedby={fieldError?.field === 'dates' ? 'detail-dates-error' : undefined} value={editData.start_date?.slice(0, 10) ?? ''} onDateChange={(value) => { setEditData((previous) => ({ ...previous, start_date: value || null })); if (fieldError?.field === 'dates') setFieldError(null) }} style={fieldError?.field === 'dates' ? { ...inputStyle, borderColor: 'var(--red-500)' } : inputStyle} /></div><div><label style={labelStyle}>{editingListMode ? '期限（空にすると期限なし）' : '期限'}</label><DateInput draft aria-label="期限" aria-invalid={fieldError?.field === 'dates' || undefined} aria-describedby={fieldError?.field === 'dates' ? 'detail-dates-error' : undefined} value={editData.due_date?.slice(0, 10) ?? ''} onDateChange={(value) => { setEditData((previous) => ({ ...previous, due_date: value || null })); if (fieldError?.field === 'dates') setFieldError(null) }} style={fieldError?.field === 'dates' ? { ...inputStyle, borderColor: 'var(--red-500)' } : inputStyle} /></div></div>
+              <div style={{ ...dateRowStyle, gap: 10 }}><div><label style={labelStyle}>開始日</label><DateInput draft ref={editStartDateInputRef} aria-label="開始日" aria-invalid={fieldError?.field === 'dates' || undefined} aria-describedby={fieldError?.field === 'dates' ? 'detail-dates-error' : undefined} value={editData.start_date?.slice(0, 10) ?? ''} onDateChange={(value) => { setEditData((previous) => ({ ...previous, start_date: value || null })); if (fieldError?.field === 'dates') setFieldError(null) }} style={fieldError?.field === 'dates' ? { ...inputStyle, borderColor: 'var(--red-500)' } : inputStyle} /></div><div><label style={labelStyle}>{editingListMode ? '期限（空にすると期限なし）' : '期限'}</label><DateInput draft dueFrom={editData.start_date ?? null} aria-label="期限" aria-invalid={fieldError?.field === 'dates' || undefined} aria-describedby={fieldError?.field === 'dates' ? 'detail-dates-error' : undefined} value={editData.due_date?.slice(0, 10) ?? ''} onDateChange={(value) => { setEditData((previous) => ({ ...previous, due_date: value || null })); if (fieldError?.field === 'dates') setFieldError(null) }} style={fieldError?.field === 'dates' ? { ...inputStyle, borderColor: 'var(--red-500)' } : inputStyle} /></div></div>
               {fieldError?.field === 'dates' && <div id="detail-dates-error" role="alert" style={fieldErrorStyle}>{fieldError?.message}</div>}
               <div style={{ display: 'flex', gap: 10 }}><div style={{ flex: 1 }}><label style={labelStyle}>カテゴリ</label><select aria-label="カテゴリ" value={editData.category_id ?? ''} onChange={(event) => setEditData((previous) => ({ ...previous, category_id: event.target.value || null }))} style={inputStyle}><option value="">なし</option>{categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></div><div style={{ flex: 1 }}><label style={labelStyle}>優先度</label><select aria-label="優先度" value={editData.priority ?? 3} onChange={(event) => setEditData((previous) => ({ ...previous, priority: Number(event.target.value) }))} style={inputStyle}><option value={1}>最低</option><option value={2}>低</option><option value={3}>中</option><option value={4}>高</option><option value={5}>最高</option></select></div></div>
               {!editingListMode && (
@@ -1771,7 +1771,7 @@ export function TodoDetail({
                     </select>
                   </label>
                 )}
-                <DuePicker value={newSubTask.due_date ?? ''} onChange={(value) => setNewSubTask((previous) => ({ ...previous, due_date: value || null }))} label="追加するサブタスクの期限" />
+                <DuePicker start={newSubTask.start_date ?? null} value={newSubTask.due_date ?? ''} onChange={(value) => setNewSubTask((previous) => ({ ...previous, due_date: value || null }))} label="追加するサブタスクの期限" />
                 <button type="button" onClick={() => setShowSubTaskDetails((previous) => !previous)} aria-expanded={showSubTaskDetails} style={{ background: 'none', border: 'none', padding: 0, color: 'var(--blue-300)', cursor: 'pointer', fontSize: 'var(--font-caption)', fontWeight: 700 }}>
                   {showSubTaskDetails ? '▾ 閉じる' : '▸ 開始日・メモ・進捗'}
                 </button>
@@ -2358,7 +2358,7 @@ function EditableSubTaskItem({ subTask, users, onChange, onDelete }: { subTask: 
         {users.length > 0 && <SubTaskAssigneeSelect users={users} value={subTask.assignee_id} onChange={(assigneeId) => onChange({ assignee_id: assigneeId })} />}
         <div style={dateRowStyle}>
           <DateInput draft aria-label="開始日" title="開始日" value={subTask.start_date ?? ''} onDateChange={(value) => onChange({ start_date: value || null })} style={{ ...inputStyle, fontSize: 'var(--font-control)', padding: '6px 8px' }} />
-          <DateInput draft aria-label="期限" title="期限" value={subTask.due_date ?? ''} onDateChange={(value) => onChange({ due_date: value || null })} style={{ ...inputStyle, fontSize: 'var(--font-control)', padding: '6px 8px' }} />
+          <DateInput draft dueFrom={subTask.start_date ?? null} aria-label="期限" title="期限" value={subTask.due_date ?? ''} onDateChange={(value) => onChange({ due_date: value || null })} style={{ ...inputStyle, fontSize: 'var(--font-control)', padding: '6px 8px' }} />
         </div>
         <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>
           <span>進捗 {progress}%</span>
@@ -2519,7 +2519,7 @@ function ReadonlySubTaskItem({ subTask, users, steps, onToggle, onSave, onDelete
         {users.length > 0 && <SubTaskAssigneeSelect users={users} value={draft.assignee_id} onChange={(assigneeId) => setDraft((previous) => ({ ...previous, assignee_id: assigneeId }))} />}
         <div style={dateRowStyle}>
           <label style={{ ...labelStyle, marginBottom: 0 }}>開始日<DateInput draft value={draft.start_date ?? ''} onDateChange={(value) => setDraft((previous) => ({ ...previous, start_date: value || null }))} style={{ ...inputStyle, fontSize: 'var(--font-control)', padding: '6px 8px' }} /></label>
-          <label style={{ ...labelStyle, marginBottom: 0 }}>期限<DateInput draft data-field="due" value={draft.due_date ?? ''} onDateChange={(value) => setDraft((previous) => ({ ...previous, due_date: value || null }))} style={{ ...inputStyle, fontSize: 'var(--font-control)', padding: '6px 8px' }} /></label>
+          <label style={{ ...labelStyle, marginBottom: 0 }}>期限<DateInput draft dueFrom={draft.start_date ?? null} data-field="due" value={draft.due_date ?? ''} onDateChange={(value) => setDraft((previous) => ({ ...previous, due_date: value || null }))} style={{ ...inputStyle, fontSize: 'var(--font-control)', padding: '6px 8px' }} /></label>
         </div>
         <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>
           <span>進捗 {draft.progress}%</span>
@@ -2820,6 +2820,7 @@ function QuickProperties({ todo, categories, users, onUpdate, onShowToast }: {
               期限
               <DateInput
                 draft
+                dueFrom={startDraft}
                 value={dueDraft}
                 onDateChange={setDueDraft}
                 aria-invalid={scheduleInvalid}

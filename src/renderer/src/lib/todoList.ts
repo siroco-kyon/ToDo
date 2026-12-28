@@ -281,7 +281,7 @@ export interface TodayListGroup {
   items: SubTask[]
 }
 
-/** 自分の「今日やること」を ToDoリストごとにまとめる。保留中のリストは入れない */
+/** 予定の「今日のToDo」を ToDoリストごとにまとめる。保留中のリストは入れない */
 export function buildTodayGroups(todos: Todo[], itemsByTodo: Map<string, SubTask[]>, userId: string | null, todayKey: string = toDateKey(new Date())): TodayListGroup[] {
   return todos
     .filter((todo) => isActiveList(todo) && todo.status !== 'on_hold')
@@ -295,49 +295,4 @@ export function buildTodayGroups(todos: Todo[], itemsByTodo: Map<string, SubTask
 /** 今日やる項目のうち、まだ済んでいない数 */
 export function countRemaining(groups: TodayListGroup[]): number {
   return groups.reduce((sum, group) => sum + group.items.filter((item) => !item.done).length, 0)
-}
-
-/** 今日やることの区分け。毎日の項目・やることは「今日やる」、毎週は「今週の分」、毎月は「今月の分」、毎年は「今年の分」 */
-export type TodaySection = 'today' | 'week' | 'month' | 'year'
-
-export const TODAY_SECTION_LABEL: Record<TodaySection, { label: string; title: string }> = {
-  today: { label: '今日やる', title: '毎日・平日の項目と、開始日が来たやること・期限が今日までのやること' },
-  week: { label: '今週の分', title: '毎週の項目。戻る曜日の前日までにチェックすれば間に合います' },
-  month: { label: '今月の分', title: '毎月の項目。戻る日の前日までにチェックすれば間に合います' },
-  year: { label: '今年の分', title: '毎年の項目。戻る月日の前日までにチェックすれば間に合います' }
-}
-
-export const TODAY_SECTIONS: readonly TodaySection[] = ['today', 'week', 'month', 'year']
-
-export function sectionOf(item: Pick<SubTask, 'recurrence'>): TodaySection {
-  if (item.recurrence === 'weekly') return 'week'
-  if (item.recurrence === 'monthly') return 'month'
-  if (item.recurrence === 'yearly') return 'year'
-  return 'today'
-}
-
-export interface TodayEntry {
-  item: SubTask
-  todo: Todo
-}
-
-/** 区分けの中の項目を、ToDoリストごとにまとめる（リストの小見出しを付けるため。並びはそのまま） */
-export function groupEntriesByList(entries: TodayEntry[]): Array<{ todo: Todo; items: SubTask[] }> {
-  const groups: Array<{ todo: Todo; items: SubTask[] }> = []
-  for (const { item, todo } of entries) {
-    const last = groups[groups.length - 1]
-    if (last && last.todo.id === todo.id) last.items.push(item)
-    else groups.push({ todo, items: [item] })
-  }
-  return groups
-}
-
-/** リストごとの今日やることを、区分けごとに並べ直す（リストの順・項目の順はそのまま） */
-export function buildTodaySections(groups: TodayListGroup[]): Array<{ section: TodaySection; entries: TodayEntry[] }> {
-  return TODAY_SECTIONS
-    .map((section) => ({
-      section,
-      entries: groups.flatMap((group) => group.items.filter((item) => sectionOf(item) === section).map((item) => ({ item, todo: group.todo })))
-    }))
-    .filter((entry) => entry.entries.length > 0)
 }

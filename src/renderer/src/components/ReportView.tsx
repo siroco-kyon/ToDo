@@ -2320,6 +2320,7 @@ function SubTaskRow({ subTask, summary, actions }: { subTask: SubTask; summary: 
           <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
             <DateInput
               draft
+              dueFrom={editingStart ? startDraft : subTask.start_date ?? null}
               ref={due.inputRef}
               value={dueDraft}
               onDateChange={setDueDraft}
@@ -2436,7 +2437,7 @@ function AddSubTaskForm({ todo, actions }: { todo: Todo; actions: ReportCardActi
         </label>
         <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>
           期限
-          <DateInput draft value={dueDate} onDateChange={setDueDate} aria-label="追加するサブタスクの期限" style={inputStyle} />
+          <DateInput draft dueFrom={startDate} value={dueDate} onDateChange={setDueDate} aria-label="追加するサブタスクの期限" style={inputStyle} />
         </label>
         <div style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
           <button type="button" onClick={() => setOpen(false)} style={secondaryButtonStyle}>閉じる</button>
@@ -2775,7 +2776,7 @@ function ReportTaskCard({
               <span style={{ color: 'var(--text-subtle)' }}>→</span>
               <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                 期限
-                <DateInput draft value={dueDraft} onDateChange={(value) => { setDueDraft(value); setScheduleError('') }} aria-label="期限" aria-invalid={scheduleError ? true : undefined} aria-describedby={scheduleError ? `schedule-error-${todo.id}` : undefined} style={inputStyle} />
+                <DateInput draft dueFrom={startDraft} value={dueDraft} onDateChange={(value) => { setDueDraft(value); setScheduleError('') }} aria-label="期限" aria-invalid={scheduleError ? true : undefined} aria-describedby={scheduleError ? `schedule-error-${todo.id}` : undefined} style={inputStyle} />
               </label>
             </div>
             {scheduleError && <div id={`schedule-error-${todo.id}`} role="alert" style={{ fontSize: 'var(--font-control)', color: 'var(--red-300)', fontWeight: 600 }}>{scheduleError}</div>}

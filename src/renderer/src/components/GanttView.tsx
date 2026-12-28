@@ -4316,6 +4316,7 @@ function GanttViewContent({
                           {editingTodoCell?.todoId === group.todo.id && editingTodoCell.field === 'due_date' ? (
                             <DateInput
                               draft
+                              dueFrom={group.todo.start_date ?? null}
                               autoFocus
                               value={editingTodoCell.value}
                               onDateChange={(value) => setEditingTodoCell((previous) => previous ? { ...previous, value } : previous)}
@@ -4699,6 +4700,7 @@ function GanttViewContent({
                               {editingSubTaskCell?.subTaskId === subTask.id && editingSubTaskCell.field === 'due_date' ? (
                                 <DateInput
                                   draft
+                                  dueFrom={subTask.start_date ?? null}
                                   autoFocus
                                   value={editingSubTaskCell.value}
                                   onDateChange={(value) => setEditingSubTaskCell((previous) => previous ? { ...previous, value } : previous)}
@@ -4906,6 +4908,7 @@ function GanttViewContent({
                               />
                               <DateInput
                                 draft
+                                dueFrom={newSubTaskDraft.startDate}
                                 aria-label="追加するサブタスクの期限"
                                 value={newSubTaskDraft.dueDate}
                                 onDateChange={(dueDate) => setNewSubTaskDraft((previous) => ({ ...previous, dueDate }))}

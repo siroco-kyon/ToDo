@@ -429,7 +429,7 @@ export function TodoChecklist({ addQueue, stepStore, viewer, todo, items, users,
                 {repeat === '' && (
                   <>
                     <StartPicker value={startDate} onChange={setStartDate} label="追加する項目の開始日" />
-                    <DuePicker value={dueDate} onChange={setDueDate} label="追加する項目の期限" />
+                    <DuePicker start={startDate} value={dueDate} onChange={setDueDate} label="追加する項目の期限" />
                   </>
                 )}
                 {users.length > 0 && (
@@ -599,7 +599,7 @@ function ItemRow({ steps, item, todayKey, draggable, disabled, onToggle, onEdit 
       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0, fontSize: 'var(--font-caption)' }}>
         {item.assignee_name && <span style={{ color: dataInk(item.assignee_color ?? 'var(--slate-400)') }}>{item.assignee_name}</span>}
         {period && (
-          <span style={{ color: dueColor || (notStarted ? 'var(--text-subtle)' : 'var(--text-subtle)'), fontWeight: dueColor ? 700 : 400 }} title={notStarted ? '開始日が来たら「今日やること」に出ます' : undefined}>
+          <span style={{ color: dueColor || (notStarted ? 'var(--text-subtle)' : 'var(--text-subtle)'), fontWeight: dueColor ? 700 : 400 }} title={notStarted ? '開始日が来たら「予定」の「今日のToDo」に出ます' : undefined}>
             {overdue ? `${period}（過ぎています）` : period}
           </span>
         )}
@@ -622,14 +622,13 @@ function ItemRow({ steps, item, todayKey, draggable, disabled, onToggle, onEdit 
  * ほかの画面（計画の「今日のToDo」・タスク一覧の展開）で使う、チェックだけできる小さな行。
  * 名前を押すと、その ToDoリストの詳細を開く。
  */
-export function QuickCheckItem({ steps, item, pending, todayKey, listTitle, showAssignee = false, onToggle, onOpen }: {
+export function QuickCheckItem({ steps, item, pending, todayKey, listTitle, onToggle, onOpen }: {
   item: SubTask
   steps?: React.ReactNode
   pending: boolean
   todayKey: string
   /** どの ToDoリストの項目か（ツールチップ用） */
   listTitle?: string
-  showAssignee?: boolean
   onToggle: () => void
   onOpen: () => void
 }): React.JSX.Element {
@@ -669,7 +668,6 @@ export function QuickCheckItem({ steps, item, pending, todayKey, listTitle, show
       </button>
       {steps}
       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexShrink: 0, fontSize: 'var(--font-caption)' }}>
-        {showAssignee && item.assignee_name && <span style={{ color: dataInk(item.assignee_color ?? 'var(--slate-400)') }}>{item.assignee_name}</span>}
         {period && (
           <span style={{ color: dueColor || 'var(--text-subtle)', fontWeight: overdue ? 700 : 400 }}>{overdue ? '期限切れ' : period}</span>
         )}
@@ -775,7 +773,7 @@ function ItemEditor({ item, users, canMoveUp, canMoveDown, onMove, onDirtyChange
         {repeat === '' && (
           <>
             <StartPicker value={startDate} onChange={setStartDate} label="項目の開始日" />
-            <DuePicker value={dueDate} onChange={setDueDate} label="項目の期限" />
+            <DuePicker start={startDate} value={dueDate} onChange={setDueDate} label="項目の期限" />
           </>
         )}
         {users.length > 0 && (

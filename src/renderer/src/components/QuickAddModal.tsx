@@ -639,10 +639,10 @@ export function QuickAddModal({
                 </label>
                 <button type="button" style={{ ...presetButtonStyle(Boolean(captureStart)), alignSelf: 'end' }} onClick={() => setCaptureStart(captureStart ? '' : toDateKey(new Date()))}>{captureStart ? '日付なし' : '今日から'}</button>
                 {!appending && <label style={labelStyle}>期限（任意）
-                  <DateInput draft value={mailDue} onDateChange={setMailDue} style={selectStyle} />
+                  <DateInput draft dueFrom={captureStart} value={mailDue} onDateChange={setMailDue} style={selectStyle} />
                 </label>}
               </div>
-              {appending && !captureStart && <span style={{ color: 'var(--text-subtle)', fontSize: 'var(--font-control)' }}>日付なしでリストに保存します。「今日やること」には表示されません。</span>}
+              {appending && !captureStart && <span style={{ color: 'var(--text-subtle)', fontSize: 'var(--font-control)' }}>日付なしでリストに保存します。「予定」の「今日のToDo」には表示されません。</span>}
               {isDateRangeInvalid && <span role="alert">期限が開始日より前になっています。</span>}
             </>
           ) : <>
@@ -670,6 +670,7 @@ export function QuickAddModal({
               <button type="button" aria-pressed={dueDate === ''} onClick={() => setDueDate('')} style={presetButtonStyle(dueDate === '')}>なし</button>
               <DateInput
                 draft
+                dueFrom={startDate}
                 aria-label="期限"
                 value={dueDate}
                 onDateChange={setDueDate}
