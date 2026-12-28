@@ -10,6 +10,7 @@ import { FONT_PRESETS, FONT_SCALE_PRESETS } from '../lib/fontSettings'
 import { todoRecurrenceLabel } from '../lib/recurrence'
 import { handleTablistKeyDown } from '../lib/tablistKeys'
 import { parseStartView, START_VIEW_KEY, START_VIEWS, VIEW_LABELS, type StartView } from '../lib/viewTabs'
+import { plainButtonStyle } from '../lib/buttonStyles'
 import { WorkHoursSettings } from './WorkHoursSettings'
 import { CompanyDaysSettings } from './CompanyDaysSettings'
 
@@ -997,11 +998,7 @@ const primaryBtn: React.CSSProperties = {
   fontWeight: 'bold', whiteSpace: 'nowrap'
 }
 
-const secondaryBtn: React.CSSProperties = {
-  padding: '7px 14px', background: 'var(--slate-700)', border: 'none',
-  borderRadius: 7, color: 'var(--slate-400)', cursor: 'pointer', fontSize: 'var(--font-control)',
-  whiteSpace: 'nowrap'
-}
+const secondaryBtn = plainButtonStyle
 
 /** 並んだ中から1つを選ぶボタン */
 const choiceBtn = (selected: boolean): React.CSSProperties => ({
