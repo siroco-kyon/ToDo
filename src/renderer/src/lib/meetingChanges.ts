@@ -26,11 +26,16 @@ export interface MeetingChange extends MeetingChangeTask {
 export interface MeetingChangeSummary {
   /** 決めたいこと（要相談） */
   discussions: MeetingChange[]
+  /** 遅れているもの（期限超過を日数の多い順に、続けて進捗の遅れ）。今の様子で出す */
+  late: MeetingChange[]
   /** 予定の変更 */
   moved: MeetingChange[]
   /** 完了 */
   done: MeetingChange[]
 }
+
+/** 期限超過・進捗の遅れの判定と、その書き方。遅れていなければ null */
+export type LateOf = (todo: Todo) => { overdue: boolean; days: number; detail: string } | null
 
 /** 個人用の「前回から」の起点（絞り込みを変えても同じ起点を使う） */
 const LOCAL_CHECKPOINT_KEY = 'hakobi-meeting-since:local'
@@ -57,7 +62,7 @@ function dateChange(entries: TodoChangeEntry[], field: 'start_date' | 'due_date'
 }
 
 /** isShown に当てはまるタスクだけをまとめる */
-export function meetingChanges(snapshot: MeetingSnapshot, isShown: (todo: Todo) => boolean, nameOf: (userId: string) => string | null = () => null): MeetingChangeSummary {
+export function meetingChanges(snapshot: MeetingSnapshot, isShown: (todo: Todo) => boolean, nameOf: (userId: string) => string | null = () => null, lateOf: LateOf = () => null): MeetingChangeSummary {
   const todos = new Map(snapshot.todos.filter((todo) => !todo.is_personal && !todo.legacy_excluded && isShown(todo)).map((todo) => [todo.id, todo]))
   const inWindow = (iso: string): boolean => {
     const time = Date.parse(iso)
@@ -73,6 +78,12 @@ export function meetingChanges(snapshot: MeetingSnapshot, isShown: (todo: Todo) 
       meta: [note.author_name, formatShortDate(isoToDateKey(note.created_at)), responder ? `回答 ${responder}` : null].filter(Boolean).join('・')
     }]
   })
+
+  const late = [...todos.values()].flatMap((todo) => {
+    const found = todo.status === 'done' || todo.status === 'archived' ? null : lateOf(todo)
+    return found ? [{ ...found, todo }] : []
+  }).sort((a, b) => Number(b.overdue) - Number(a.overdue) || b.days - a.days)
+    .map(({ todo, detail }): MeetingChange => ({ key: todo.id, todoId: todo.id, title: todo.title, detail, linked: [] }))
 
   const entriesByTodo = new Map<string, TodoChangeEntry[]>()
   for (const change of [...snapshot.changes].sort((a, b) => a.created_at.localeCompare(b.created_at))) {
@@ -109,12 +120,12 @@ export function meetingChanges(snapshot: MeetingSnapshot, isShown: (todo: Todo) 
     if (!finished || todo.list_mode || !inWindow(todo.completed_at!)) return []
     return [{ key: todo.id, todoId: todo.id, title: todo.title, detail: todo.assignee_name ?? '', linked: [] }]
   })
-  return { discussions, moved, done }
+  return { discussions, late, moved, done }
 }
 
 /** 絞り込みで出していない行の数。一緒に動いた分も1件ずつ数える（出すと、別の行になることがあるため） */
-export function countHiddenChanges(snapshot: MeetingSnapshot, isShown: (todo: Todo) => boolean): number {
-  const { discussions, moved, done } = meetingChanges(snapshot, () => true)
+export function countHiddenChanges(snapshot: MeetingSnapshot, isShown: (todo: Todo) => boolean, lateOf?: LateOf): number {
+  const { discussions, late, moved, done } = meetingChanges(snapshot, () => true, undefined, lateOf)
   const hidden = new Set(snapshot.todos.filter((todo) => !isShown(todo)).map((todo) => todo.id))
-  return [...discussions, ...moved.flatMap((row) => [row, ...row.linked]), ...done].filter((row) => hidden.has(row.todoId)).length
+  return [...discussions, ...late, ...moved.flatMap((row) => [row, ...row.linked]), ...done].filter((row) => hidden.has(row.todoId)).length
 }

@@ -1841,7 +1841,7 @@ export function TodoDetail({
     <>
           <section>
             <h3 style={sectionTitleStyle}>作業ログ</h3>
-            {editingLog?.todo_id === todo.id && <WorkLogEditor log={editingLog} title={todo.title} close={() => setEditingLog(null)} showToast={onShowToast} />}
+            {editingLog?.todo_id === todo.id && <WorkLogEditor log={editingLog} title={todo.title} tasks={allTodos} close={() => setEditingLog(null)} showToast={onShowToast} />}
             {logs.length === 0 ? (
               <div style={{ color: 'var(--slate-400)', fontSize: 'var(--font-control)' }}>ログはまだありません</div>
             ) : (

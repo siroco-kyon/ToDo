@@ -1,17 +1,20 @@
-import React, { useState } from 'react'
-import type { WorkLog } from '../types'
+import React, { useMemo, useState } from 'react'
+import type { Todo, WorkLog } from '../types'
 import { toDateKey } from '../lib/dueDate'
 import { workLogRange, workTime } from '../lib/workLog'
 import { DateInput } from './DateInput'
+import { DependencyPicker } from './DependencyPicker'
 import { FlowPanel } from './FlowPanel'
 import './flow.css'
 
-type Log = Pick<WorkLog, 'id' | 'start_time' | 'end_time' | 'edit_version'>
+type Log = Pick<WorkLog, 'id' | 'todo_id' | 'user_id' | 'start_time' | 'end_time' | 'edit_version'>
 export type ShowLogToast = (message: string, type?: 'success' | 'error', action?: { label: string; run: () => void }) => void
 
-export function WorkLogEditor({ log, title, close, showToast }: {
+export function WorkLogEditor({ log, title, tasks, close, showToast }: {
   log: Log
   title: string
+  /** 記録を移せるタスク（アーカイブしたものは候補から外す） */
+  tasks: Todo[]
   close: () => void
   showToast: ShowLogToast
 }): React.JSX.Element {
@@ -19,10 +22,15 @@ export function WorkLogEditor({ log, title, close, showToast }: {
   const [to, setTo] = useState(toDateKey(new Date(log.end_time)))
   const [start, setStart] = useState(workTime(log.start_time))
   const [end, setEnd] = useState(workTime(log.end_time))
+  const [todoId, setTodoId] = useState(log.todo_id)
+  // 自分の担当を先に出す
+  const candidates = useMemo(() => tasks.filter((task) => task.status !== 'archived' || task.id === log.todo_id)
+    .sort((a, b) => Number(b.assignee_id === log.user_id) - Number(a.assignee_id === log.user_id)), [log, tasks])
+  const moved = todoId !== log.todo_id
   const [deleting, setDeleting] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
-  const changed = from !== toDateKey(new Date(log.start_time)) || to !== toDateKey(new Date(log.end_time))
+  const changed = moved || from !== toDateKey(new Date(log.start_time)) || to !== toDateKey(new Date(log.end_time))
     || start !== workTime(log.start_time) || end !== workTime(log.end_time)
 
   const save = async (): Promise<void> => {
@@ -35,10 +43,11 @@ export function WorkLogEditor({ log, title, close, showToast }: {
       const { token } = await window.api.worklogChange(deleting ? { kind: 'delete', expected } : {
         kind: 'edit', expected,
         start: new Date(`${from}T${start}:00`).toISOString(),
-        end: new Date(`${to}T${end}:00`).toISOString()
+        end: new Date(`${to}T${end}:00`).toISOString(),
+        ...(moved && { todoId })
       })
       close()
-      showToast(deleting ? '作業ログを削除しました' : '作業時間を直しました', 'success', token ? {
+      showToast(deleting ? '作業ログを削除しました' : moved ? `作業ログを「${tasks.find((task) => task.id === todoId)?.title ?? '別のタスク'}」に移しました` : '作業時間を直しました', 'success', token ? {
         label: '元に戻す',
         run: () => void window.api.worklogChange({ kind: 'undo', token }).then(
           () => showToast('作業ログを元に戻しました'),
@@ -53,9 +62,13 @@ export function WorkLogEditor({ log, title, close, showToast }: {
 
   return (
     <FlowPanel title="作業時間を直す" close={() => { if (!saving) close() }}>
-      <p>{title}</p>
+      {deleting && <p>{title}</p>}
       <form onSubmit={(event) => { event.preventDefault(); void save() }}>
         {deleting ? <p>{workLogRange(log, true)} の記録を削除しますか？</p> : <>
+          <div className="flow-row">
+            <span>タスク</span>
+            <DependencyPicker label="記録するタスク" tasks={candidates} value={todoId} onChange={setTodoId} clearable={false} />
+          </div>
           <div className="flow-row">
             <label>開始<DateInput aria-label="開始日" draft clearable={false} value={from} onDateChange={setFrom} /></label>
             <input type="time" aria-label="開始時刻" required value={start} onChange={(event) => setStart(event.target.value)} />

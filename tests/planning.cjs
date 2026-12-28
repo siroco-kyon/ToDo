@@ -76,6 +76,34 @@ assert.deepEqual(plain(meetingChanges(snapshot, todo => todo.id === 'B')).moved.
 assert.deepEqual([countHiddenChanges(snapshot, todo => todo.id === 'B'), countHiddenChanges(snapshot, todo => todo.id !== 'B'), countHiddenChanges(snapshot, all)], [7, 2, 0])
 assert.equal(plain(meetingChanges({ ...snapshot, todos: [make('put away', { status: 'archived', completed_at: at })] }, all)).done.length, 1, '完了してアーカイブしたものも完了に出す')
 
+// 遅れているもの: 期限超過を日数の多い順に、続けて進捗の遅れ。完了と、絞り込みで隠れたものは出さない
+const lateDays = { A: [false, 9], B: [true, 2], reopened: [true, 5], done: [true, 30], private: [true, 40] }
+const lateOf = todo => lateDays[todo.id] ? { overdue: lateDays[todo.id][0], days: lateDays[todo.id][1], detail: todo.id + 'の遅れ' } : null
+assert.deepEqual(plain(meetingChanges(snapshot, all, undefined, lateOf)).late.map(row => [row.title, row.detail]), [['reopened', 'reopenedの遅れ'], ['B', 'Bの遅れ'], ['A', 'Aの遅れ']])
+assert.equal(countHiddenChanges(snapshot, todo => todo.id === 'B', lateOf), 9, '遅れの2件も、隠れた数に入る')
+const { changesMarkdown } = load('meetingMinutes')
+assert.match(changesMarkdown('定例', meetingChanges(snapshot, all, undefined, lateOf), null), /## 決めたいこと[^]*## 遅れているもの\n- reopened: reopenedの遅れ[^]*## 予定の変更/)
+
+// カンバンの並び。期限を過ぎたものを古い期限から上に、完了は新しい順にして14日より前を畳む（今日は 12/24）
+const { compareDoneCards, compareOpenCards, isRecentlyDone } = load('kanbanOrder')
+const card = (id, due_date, priority, more) => make(id, { due_date, priority, sort_order: 0, ...more })
+assert.deepEqual([card('高', '2026-12-30', 5), card('昨日', '2026-12-23', 1), card('近い', '2026-12-25', 3), card('先週', '2026-12-17', 3), card('期限なし', null, 3), card('今日', '2026-12-24', 1)]
+  .sort(compareOpenCards).map(row => row.id), ['先週', '昨日', '高', '近い', '期限なし', '今日'])
+const closed = (id, completed_at) => make(id, { status: 'done', completed_at, sort_order: 0 })
+assert.deepEqual([closed('記録なし', null), closed('前', '2026-12-10T12:00:00'), closed('新しい', '2026-12-24T09:00:00'), closed('14日前まで', '2026-12-11T12:00:00')]
+  .sort(compareDoneCards).map(row => [row.id, isRecentlyDone(row)]), [['新しい', true], ['14日前まで', true], ['前', false], ['記録なし', false]])
+
+// ガントの並び。初めは開始日順で、一覧を手動で並べていた人だけ一覧と同じにする。日程を直しても、行は控えた値の位置に残る
+const { compareGanttRows, keepGanttOrderKeys, readGanttOrder } = load('ganttOrder')
+assert.deepEqual([readGanttOrder(undefined, null), readGanttOrder(undefined, '{"field":"sort_order"}'), readGanttOrder('due', '{"field":"sort_order"}'), readGanttOrder('x', '{')], ['start', 'list', 'due', 'start'])
+const kept = new Map()
+const bars = [{ id: 'a', start: '2026-12-20', due: '2026-12-30', priority: 1 }, { id: 'b', start: '2026-12-10', due: null, priority: 5 }, { id: 'c', start: null, due: '2026-12-12', priority: 3 }, { id: 'd', start: null, due: null, priority: 3 }]
+const ordered = by => { keepGanttOrderKeys(kept, bars); return bars.map(row => row.id).sort((x, y) => compareGanttRows(by, kept.get(x), kept.get(y))).join('') }
+assert.deepEqual([ordered('start'), ordered('due'), ordered('priority'), ordered('list')], ['bcad', 'cabd', 'bcda', 'abcd'])
+bars[0].start = '2026-12-01'
+bars[3].start = '2026-12-11'
+assert.equal(ordered('start'), 'bdca', '動かした a はその場に残り、日付が付いた d は並ぶ')
+
 // 議事録: 全体・人の並び・未割り当ての順。取りやめたタスクは載せない
 const { meetingMinutesMarkdown, recordMinutes } = load('meetingMinutes')
 const note = (member_id, body) => ({ member_id, body, version: 1 })

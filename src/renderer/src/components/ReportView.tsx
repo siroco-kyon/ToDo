@@ -69,7 +69,8 @@ import { mainButtonStyle } from '../lib/buttonStyles'
 import { latestOwnNote } from '../lib/batchReport'
 import { clearReportReturn, findReportRow, readReportReturn, type ReportReturn } from '../lib/reportReturn'
 import { keepInPlace } from '../lib/taskOpener'
-import { attentionSectionOf, groupByAttention, type AttentionSection } from '../lib/reportAttention'
+import { ATTENTION_SECTIONS, attentionSectionOf, groupByAttention, type AttentionSection } from '../lib/reportAttention'
+import type { LateOf } from '../lib/meetingChanges'
 import { ReportAttentionRow, type AttentionRowView } from './ReportAttentionRow'
 import { BatchReport, canReopenBatch, type BatchReportRow } from './BatchReport'
 import { AssigneeFilterPicker, moveBetweenRows } from './AssigneeFilterPicker'
@@ -1678,17 +1679,17 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
         : listText ? { text: listText.split('\n')[0], meta: '' } : null
     }
   }
-  const renderRow = (row: ReportRow, withAssignee: boolean): React.JSX.Element => (
+  const renderRow = (row: ReportRow, withAssignee: boolean, inMeeting = false): React.JSX.Element => (
     <ReportAttentionRow
       key={row.todo.id}
       todoId={row.todo.id}
       view={rowView(row, withAssignee)}
-      open={openRows.has(row.todo.id)}
-      narrow={narrow}
-      onToggle={() => toggleRow(row)}
-      onSelect={() => onSelectTodo(row.todo.id)}
+      open={inMeeting ? meetingOpenIds.has(row.todo.id) : openRows.has(row.todo.id)}
+      narrow={narrow || inMeeting}
+      onToggle={() => inMeeting ? toggleMeetingRow(row.todo.id) : toggleRow(row)}
+      onSelect={() => (inMeeting ? onOpenTodoFull : onSelectTodo)(row.todo.id)}
     >
-      {renderCard(row)}
+      {renderCard(row, inMeeting)}
     </ReportAttentionRow>
   )
   // 担当者順・カテゴリ順でも、この期間に話すことがないタスク（完了・これから・日付なし）は1行にする
@@ -1700,6 +1701,42 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
       ? renderRow(row, effectiveGroupMode === 'category')
       : renderCard(row)
   }
+
+  // 定例の1人のページは、気になる順（報告タブと同じ区分）に話す。動きのないタスクは、下に1行ずつ畳む。
+  // 話しながら直しても行が動かないよう、ページを開いたときの順に留める。開いたあとに増えたタスクは下に足す
+  const [meetingOpenIds, setMeetingOpenIds] = useState<ReadonlySet<string>>(new Set())
+  const toggleMeetingRow = (id: string): void => setMeetingOpenIds((previous) => {
+    const next = new Set(previous)
+    if (!next.delete(id)) next.add(id)
+    return next
+  })
+  const meetingPlanRef = useRef<{ key: string; talk: string[] } | null>(null)
+  if (!meetingOpen) meetingPlanRef.current = null
+  const meetingRowsOf = (group: ReportGroup): { talk: ReportRow[]; quiet: ReportRow[] } => {
+    if (meetingPlanRef.current?.key !== group.key) {
+      const talk = group.rows.map((row) => ({ row, section: sectionOfRow(row) }))
+        .filter(({ row, section }) => !(['onHold', 'upcoming', 'done', 'undated'] as AttentionSection[]).includes(section) || row.notes.length > 0 || row.dueChanges.length > 0)
+        .map(({ row, section }) => ({ row, rank: ATTENTION_SECTIONS.findIndex((item) => item.key === section) }))
+        .sort((a, b) => a.rank - b.rank || (isOverdue(a.row.todo) && isOverdue(b.row.todo)
+          ? a.row.todo.due_date!.localeCompare(b.row.todo.due_date!) : (b.row.behind?.days ?? 0) - (a.row.behind?.days ?? 0)))
+      meetingPlanRef.current = { key: group.key, talk: talk.map(({ row }) => row.todo.id) }
+    }
+    const planned = meetingPlanRef.current.talk
+    const byId = new Map(group.rows.map((row) => [row.todo.id, row]))
+    return { talk: planned.flatMap((id) => byId.get(id) ?? []), quiet: group.rows.filter((row) => !planned.includes(row.todo.id)) }
+  }
+  // 最初の画面の「遅れているもの」。判定は報告タブ・ガントと同じ
+  const missingReportIds = useMemo(() => new Set(baseRows.filter((row) => row.needsReport).map((row) => row.todo.id)), [baseRows])
+  const lateOf = useCallback<LateOf>((todo) => {
+    const overdue = isOverdue(todo)
+    const behind = overdue ? null : behindOf(todo)
+    if (!overdue && !behind) return null
+    const days = overdue ? -diffDaysFromToday(todo.due_date!) : behind!.days
+    return { overdue, days, detail: [
+      multiUser ? todo.assignee_name ?? '担当なし' : null, overdue ? `${days}日超過` : behindDaysLabel(days),
+      todo.list_mode ? null : `${todo.progress}%`, todo.status === 'on_hold' ? '保留中' : null, missingReportIds.has(todo.id) ? '報告なし' : null
+    ].filter(Boolean).join('・') }
+  }, [behindOf, missingReportIds, multiUser])
 
   // 定例モードで見せるまとまりと、その中身（要相談 → タスクのカード）
   const meetingRowGroups = meetingOpen ? groupRows(rows, meetingGroupMode, users, currentUserId, selectedUserId) : []
@@ -1717,6 +1754,7 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
     const group = meetingRowGroups.find((item) => item.key === groupKey)
     if (!group) return <div style={emptyStyle}>今の期間と絞り込みで出せるタスクはありません</div>
     const discussions = group.rows.flatMap((row) => row.discussions).sort((a, b) => b.created_at.localeCompare(a.created_at))
+    const { talk, quiet } = meetingRowsOf(group)
     return (
       <>
         {discussions.length > 0 && (
@@ -1725,7 +1763,13 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
             {discussions.map((note) => <InteractiveNote key={`meeting-discussion-${note.id}`} note={note} actions={meetingActions} showTask />)}
           </div>
         )}
-        {group.rows.map((row) => renderCard(row, true))}
+        {talk.map((row) => renderCard(row, true))}
+        {quiet.length > 0 && (
+          <section aria-label="ほかのタスク" style={{ marginTop: talk.length > 0 ? 12 : 0 }}>
+            <h2 style={{ margin: '0 0 4px', fontSize: 'var(--font-control)', fontWeight: 700, color: 'var(--slate-300)' }}>{talk.length > 0 ? 'ほかのタスク' : 'タスク'} {quiet.length}件<span style={{ marginLeft: 8, fontWeight: 400, color: 'var(--text-subtle)' }}>この期間に動きのないものは1行にしています</span></h2>
+            {quiet.map((row) => renderRow(row, meetingGroupMode === 'category', true))}
+          </section>
+        )}
       </>
     )
   }
@@ -2032,6 +2076,7 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
             groups={meetingGroups}
             renderBody={renderMeetingBody}
             isShown={isShownInMeeting}
+            lateOf={lateOf}
             narrowedBy={meetingNarrowedBy}
             view={meeting.view}
             onViewChange={(change) => setMeeting((previous) => previous && { ...previous, view: { ...previous.view, ...change } })}

@@ -10,11 +10,13 @@ interface Props {
   tasks: Todo[]
   value: string
   onChange: (id: string) => void
+  /** false なら「選択を外す」を出さない */
+  clearable?: boolean
 }
 
 const normalize = (value: string): string => value.normalize('NFKC').toLowerCase()
 
-export function DependencyPicker({ tasks, value, onChange, label }: Props): React.JSX.Element {
+export function DependencyPicker({ tasks, value, onChange, label, clearable }: Props): React.JSX.Element {
   const host = useRef<HTMLDivElement>(null)
   const selected = tasks.find((todo) => todo.id === value)
   const title = selected ? taskOptionLabel(selected) : label
@@ -25,7 +27,7 @@ export function DependencyPicker({ tasks, value, onChange, label }: Props): Reac
         name={label} width={24} title={title}
       >
         {(close) => (
-          <TaskOptions tasks={tasks} value={value} label={label} onChange={(id) => {
+          <TaskOptions tasks={tasks} value={value} label={label} clearable={clearable} onChange={(id) => {
             onChange(id)
             close()
             host.current?.querySelector('button')?.focus({ preventScroll: true })
@@ -36,7 +38,7 @@ export function DependencyPicker({ tasks, value, onChange, label }: Props): Reac
   )
 }
 
-function TaskOptions({ tasks, value, onChange, label }: Props): React.JSX.Element {
+function TaskOptions({ tasks, value, onChange, label, clearable = true }: Props): React.JSX.Element {
   const id = useId()
   const list = useRef<HTMLDivElement>(null)
   const [query, setQuery] = useState('')
@@ -92,7 +94,7 @@ function TaskOptions({ tasks, value, onChange, label }: Props): React.JSX.Elemen
         ))}
       </div>
       {options.length === 0 && <div role="status" className="hakobi-head-text" style={{ padding: 8 }}>候補がありません</div>}
-      {value && <button type="button" className="hakobi-head-button" onClick={() => onChange('')}>選択を外す</button>}
+      {clearable && value && <button type="button" className="hakobi-head-button" onClick={() => onChange('')}>選択を外す</button>}
     </>
   )
 }

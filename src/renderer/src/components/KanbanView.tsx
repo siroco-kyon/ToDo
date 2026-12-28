@@ -5,7 +5,8 @@ import type { Category, Todo, TodoStatus } from '../types'
 import { checklistBadgeText, checklistBadgeTitle, type ChecklistSummary } from '../lib/todoList'
 import { dataInk } from '../lib/theme'
 import { todoRecurrenceLabel } from '../lib/recurrence'
-import { dueStateSuffix, formatShortDate } from '../lib/dueDate'
+import { dueStateSuffix, formatShortDate, isoToDateKey } from '../lib/dueDate'
+import { RECENT_DONE_DAYS, compareDoneCards, compareOpenCards, isOverdueCard, isRecentlyDone } from '../lib/kanbanOrder'
 import { FilterPopover, type TaskFilterParts } from './TaskFilterBar'
 import { ViewHeader } from './ViewHeader'
 import { PersonMark } from './PersonMark'
@@ -55,15 +56,6 @@ function progressColor(p: number): string {
   return 'var(--slate-600)'
 }
 
-// 列内の並び順: 優先度の高い順 → 期限の早い順（無期限は後ろ）→ 手動順
-function sortForColumn(a: Todo, b: Todo): number {
-  if (b.priority !== a.priority) return b.priority - a.priority
-  const ad = a.due_date ?? '￿'
-  const bd = b.due_date ?? '￿'
-  if (ad !== bd) return ad < bd ? -1 : 1
-  return (a.sort_order ?? 0) - (b.sort_order ?? 0)
-}
-
 function KanbanCard({
   todo, isRunning, isPrivate, singleAssignee, checklist, columnLabel, autoFocus, onFocused, onSelect, onMove, onDragStart, onDragEnd
 }: {
@@ -88,6 +80,8 @@ function KanbanCard({
   // 完了したタスクは進捗率を出さない（完了の前の 40% などが残って紛らわしいため）
   const prog = todo.list_mode || todo.status === 'done' ? 0 : todo.progress ?? 0
   const isDone = todo.status === 'done'
+  // 完了したカードは、期限ではなく終えた日を出す
+  const doneText = isDone && todo.completed_at ? `${formatShortDate(isoToDateKey(todo.completed_at))} 完了` : null
   const coAssignees = todo.co_assignees ?? []
   // 読み上げ用のカードの名前。見た目の記号（!・繰り返し・担当の頭文字）ではなく言葉で伝える
   const cardLabel = [
@@ -95,7 +89,7 @@ function KanbanCard({
     todo.priority >= 4 ? `優先度 ${todo.priority === 5 ? '最高' : '高'}` : null,
     todo.category_name ? `カテゴリ ${todo.category_name}` : null,
     todo.recurrence ? `繰り返し ${todoRecurrenceLabel(todo) ?? ''}`.trim() : null,
-    todo.due_date ? `期限 ${formatShortDate(todo.due_date)}${dueStateSuffix(todo.due_date, isDone)}` : null,
+    doneText ?? (todo.due_date ? `期限 ${formatShortDate(todo.due_date)}${dueStateSuffix(todo.due_date, isDone)}` : null),
     prog > 0 ? `進捗 ${prog}%` : null,
     todo.assignee_name ? `担当 ${todo.assignee_name}` : null,
     isPrivate ? '自分だけ' : null,
@@ -183,7 +177,9 @@ function KanbanCard({
       )}
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 7 }}>
-        {todo.due_date && (
+        {doneText ? (
+          <span title={todo.due_date ? `期限 ${todo.due_date.slice(0, 10)}` : undefined} style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>{doneText}</span>
+        ) : todo.due_date && (
           <span title={`期限 ${todo.due_date.slice(0, 10)}`} style={{ fontSize: 'var(--font-caption)', color: isDone ? 'var(--text-subtle)' : getDueColor(todo.due_date) }}>
             期限 {formatShortDate(todo.due_date)}{dueStateSuffix(todo.due_date, isDone)}
           </span>
@@ -236,9 +232,11 @@ export function KanbanView({
       if (todo.status === 'archived') continue
       map[todo.status].push(todo)
     }
-    for (const status of Object.keys(map) as TodoStatus[]) map[status].sort(sortForColumn)
+    for (const status of Object.keys(map) as TodoStatus[]) map[status].sort(status === 'done' ? compareDoneCards : compareOpenCards)
     return map
   }, [todos])
+
+  const [showOlderDone, setShowOlderDone] = useState(false)
 
   const handleDrop = (status: TodoStatus): void => {
     const todo = todos.find((t) => t.id === draggedId)
@@ -300,6 +298,11 @@ export function KanbanView({
       {COLUMNS.map((col) => {
         const items = byStatus[col.status]
         const isOver = dragOverStatus === col.status
+        const overdueCount = items.filter(isOverdueCard).length
+        // 完了は最近の分だけ出す。列を移した直後のカードは、フォーカスを移せるよう必ず出す
+        const recent = col.status === 'done' ? items.filter((todo) => isRecentlyDone(todo) || todo.id === focusAfterMoveId) : items
+        const olderCount = items.length - recent.length
+        const shown = showOlderDone ? items : recent
         return (
           <div
             key={col.status}
@@ -319,6 +322,7 @@ export function KanbanView({
               <span style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', background: 'var(--slate-900)', border: '1px solid var(--slate-800)', borderRadius: 99, padding: '1px 7px' }}>
                 {items.length}
               </span>
+              {overdueCount > 0 && <span title="期限を過ぎたタスク。列のいちばん上に出ます" style={{ fontSize: 'var(--font-caption)', color: 'var(--red-400)', whiteSpace: 'nowrap' }}>超過 {overdueCount}</span>}
               <button
                 ref={(element) => { if (element) addButtonsRef.current.set(col.status, element); else addButtonsRef.current.delete(col.status) }}
                 disabled={adding}
@@ -361,7 +365,7 @@ export function KanbanView({
                 </form>
               )}
 
-              {items.map((todo) => (
+              {shown.map((todo) => (
                 <KanbanCard
                   key={todo.id}
                   todo={todo}
@@ -378,6 +382,12 @@ export function KanbanView({
                   onDragEnd={() => { setDraggedId(null); setDragOverStatus(null) }}
                 />
               ))}
+
+              {olderCount > 0 && (
+                <button type="button" aria-expanded={showOlderDone} onClick={() => setShowOlderDone((previous) => !previous)} title={`${RECENT_DONE_DAYS}日より前に完了したタスク`} style={{ flexShrink: 0, padding: '7px 9px', borderRadius: 8, border: '1px solid var(--slate-800)', background: 'transparent', color: 'var(--slate-300)', cursor: 'pointer', fontSize: 'var(--font-control)' }}>
+                  {showOlderDone ? '以前の完了を隠す' : `以前の完了 ${olderCount}件を表示`}
+                </button>
+              )}
 
               {items.length === 0 && addingStatus !== col.status && (
                 <div style={{ padding: '16px 8px', textAlign: 'center', color: 'var(--text-subtle)', fontSize: 'var(--font-control)' }}>

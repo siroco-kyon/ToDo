@@ -167,6 +167,20 @@ test('checklists, dependency-aware batches, response assignments and access boun
     assert.equal((await answer()).status, 400)
     assert.equal((await post(path + '/discussion', { value: true }, 'PUT')).resolved_at, null)
     assert.equal(getDb().prepare('SELECT COUNT(*) FROM ProgressNoteComments').pluck().get(), 1)
+
+    // 「要相談」で @ した相手が1人だけなら、その人が回答者になる。知らせはメンションの1件だけ
+    const ask = (body: string, needsDiscussion = true) => create('/todos/' + a.id + '/progress-notes', { body, needsDiscussion })
+    const notices = (noteId: string) => getDb().prepare('SELECT title FROM Notifications WHERE progress_note_id=? AND user_id=?').pluck().all(noteId, member.id)
+    const asked = await ask('@member どちらにしますか')
+    assert.equal(asked.responder, member.id)
+    assert.deepEqual(notices(asked.id), ['進捗でメンションされました'])
+    assert.equal((await ask('@member @owner 確認です')).responder, member.id, '自分への @ は数えない')
+    assert.equal((await ask('誰か見てください')).responder, null)
+    assert.equal((await post('/progress-notes/' + asked.id + '/responder', { responder: null }, 'PUT')).responder, null, '「指定なし」に戻せる')
+    const later = await ask('@member 進めました', false)
+    assert.equal(later.responder, null, '要相談でなければ決めない')
+    assert.equal((await post('/progress-notes/' + later.id + '/discussion', { value: true }, 'PUT')).responder, member.id)
+    assert.deepEqual(notices(later.id).sort(), ['回答を依頼されました', '進捗でメンションされました'])
   } finally {
     await new Promise<void>((resolve, reject) => listener.close((err) => (err ? reject(err) : resolve())))
     getDb().close()

@@ -15,7 +15,7 @@ type Log = {
 }
 type Expected = Pick<Log, 'id' | 'start_time' | 'end_time' | 'edit_version'>
 export type WorkLogChange =
-  | { kind: 'edit'; expected: Expected; start: string; end: string }
+  | { kind: 'edit'; expected: Expected; start: string; end: string; todoId?: string }
   | { kind: 'delete'; expected: Expected }
   | { kind: 'undo'; token: string }
 
@@ -81,7 +81,7 @@ export function changeWorkLog(db: Db, userId: string | null, change: WorkLogChan
   const history = histories.get(db) ?? new Map<string, Undo>()
   histories.set(db, history)
   const read = (id: string) => db.prepare('SELECT * FROM WorkLogs WHERE id = ?').get(id) as Log | undefined
-  const save = (log: Log) => db.prepare(`UPDATE WorkLogs SET start_time=@start_time, end_time=@end_time,
+  const save = (log: Log) => db.prepare(`UPDATE WorkLogs SET todo_id=@todo_id, start_time=@start_time, end_time=@end_time,
     duration_seconds=@duration_seconds, edit_version=@edit_version WHERE id=@id`).run(log)
 
   const undo = db.transaction((): Undo | null => {
@@ -93,7 +93,10 @@ export function changeWorkLog(db: Db, userId: string | null, change: WorkLogChan
       if (after ? !matches(current, after) || (current?.user_id ?? null) !== userId : current) throw new Error(conflict)
       if (!db.prepare('SELECT 1 FROM Todos WHERE id = ?').get(before.todo_id)) throw new Error('タスクが削除されたため元に戻せません。')
       canWrite?.(before.todo_id)
-      checkInterval(db, before, Date.parse(before.start_time), Date.parse(before.end_time), true)
+      // タスクだけ移したときは時刻が変わらないので、前からの重なりで止めない
+      if (!after || after.start_time !== before.start_time || after.end_time !== before.end_time) {
+        checkInterval(db, before, Date.parse(before.start_time), Date.parse(before.end_time), true)
+      }
       const restored = { ...before, edit_version: randomUUID() }
       if (after) save(restored)
       else {
@@ -115,8 +118,18 @@ export function changeWorkLog(db: Db, userId: string | null, change: WorkLogChan
       db.prepare('DELETE FROM WorkLogs WHERE id=?').run(before.id)
       return { before, after: null }
     }
-    const interval = checkInterval(db, before, asMinute(change.start, before.start_time), asMinute(change.end, before.end_time), false)
-    const after = { ...before, ...interval, edit_version: randomUUID() }
+    // 計測を始めるタスクを間違えたときのために、記録を別のタスクへ移せる
+    const todoId = change.todoId ?? before.todo_id
+    if (todoId !== before.todo_id) {
+      const target = db.prepare('SELECT status FROM Todos WHERE id = ?').get(todoId) as { status: string } | undefined
+      if (!target || target.status === 'archived') throw new Error('移す先のタスクが見つかりません。選び直してください。')
+      canWrite?.(todoId)
+    }
+    const start = asMinute(change.start, before.start_time)
+    const end = asMinute(change.end, before.end_time)
+    // 時刻を変えていなければ、重なりは調べ直さない（タスクだけ移すときに、前からの重なりで止めない）
+    const sameTime = start === Date.parse(before.start_time) && end === Date.parse(before.end_time)
+    const after = { ...before, ...(sameTime ? {} : checkInterval(db, before, start, end, false)), todo_id: todoId, edit_version: randomUUID() }
     save(after)
     return { before, after }
   }).immediate()
