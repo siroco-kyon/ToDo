@@ -8,6 +8,7 @@ import { confirmAction } from '../lib/confirm'
 import { AssigneePicker } from './AssigneePicker'
 import { CategorySelect } from './CategorySelect'
 import { DateInput } from './DateInput'
+import { SimilarTasks } from './SimilarTasks'
 import { mainButtonStyle } from '../lib/buttonStyles'
 import { formatShortDate, toDateKey } from '../lib/dueDate'
 import { TODO_RECURRENCE_OPTIONS, todoRecurrenceLabel } from '../lib/recurrence'
@@ -23,6 +24,11 @@ interface Props {
   /** 「ToDoリスト」の画面から開いたときは、最初から ToDoリストを選んでおく */
   defaultListMode?: boolean
   lists: Todo[]
+  /** 似た名前を探すタスク（見てよいものだけ） */
+  todos: Todo[]
+  /** 似たタスクを見ているあいだ、書きかけのまま隠す */
+  away: boolean
+  onOpenSimilar: (id: string) => void
   teamView: boolean
   usePinnedList: boolean
   initialEntry?: 'listItem' | 'mail'
@@ -93,6 +99,9 @@ export function QuickAddModal({
   defaultAssigneeId = null,
   defaultListMode = false,
   lists,
+  todos,
+  away,
+  onOpenSimilar,
   teamView,
   usePinnedList,
   initialEntry,
@@ -105,7 +114,7 @@ export function QuickAddModal({
   onShowToast
 }: Props): React.JSX.Element {
   const dialogRef = useRef<HTMLDivElement>(null)
-  useDialogFocus(dialogRef)
+  useDialogFocus(dialogRef, !away)
   // 画面共有中は個人表示の下書き・自分だけのテンプレートを復元しない。
   const draftKey = taskEditorStorageKey('quick-add-draft', userId) + (teamView ? ':team' : '')
   const templates = useMemo(() => readTodoTemplates(userId).filter((template) => !teamView || !template.todo.is_personal), [userId, teamView])
@@ -209,8 +218,8 @@ export function QuickAddModal({
   const titleMissing = titleRequiredShown && titles.length === 0
 
   useEffect(() => {
-    inputRef.current?.focus()
-  }, [])
+    if (!away) inputRef.current?.focus()
+  }, [away])
 
   const draftText = JSON.stringify({ title: taskTitle, description, memo, personal })
   const savedBySubmit = useRef<string | null>(null)
@@ -287,6 +296,7 @@ export function QuickAddModal({
   }
 
   useEffect(() => {
+    if (away) return
     const handleKeyDown = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape' || event.isComposing) return
       event.preventDefault()
@@ -295,7 +305,7 @@ export function QuickAddModal({
 
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [description, memo, onClose, title, slowSubmit, temporary, mail, appending])
+  }, [description, memo, onClose, title, slowSubmit, temporary, mail, appending, away])
 
   const applyTemplate = (name: string): void => {
     const source = templates.find((item) => item.name === name)
@@ -449,7 +459,7 @@ export function QuickAddModal({
         position: 'fixed',
         inset: 0,
         background: 'var(--backdrop)',
-        display: 'flex',
+        display: away ? 'none' : 'flex',
         alignItems: 'center',
         justifyContent: 'center',
         zIndex: 1000,
@@ -463,7 +473,7 @@ export function QuickAddModal({
       <div
         ref={dialogRef}
         role="dialog"
-        aria-modal="true"
+        aria-modal={away ? undefined : 'true'}
         aria-labelledby="quick-add-title"
         style={{
           background: 'var(--surface-overlay)',
@@ -587,6 +597,7 @@ export function QuickAddModal({
               style={{ ...selectStyle, fontSize: 'var(--font-title)', resize: 'vertical', lineHeight: 1.5 }}
             />
             {titleMissing && <div id="quick-add-title-error" role="alert" style={{ marginTop: 4, fontSize: 'var(--font-control)', color: 'var(--red-300)', fontWeight: 600 }}>{nameLabel}を入力してください</div>}
+            {!appending && titles.length === 1 && <SimilarTasks title={titles[0]} todos={todos} onOpen={onOpenSimilar} />}
             {submitError && <div id="quick-add-submit-error" role="alert" style={{ marginTop: 8, padding: '10px 12px', borderRadius: 8, border: '1px solid var(--red-500)', background: 'var(--red-950)', color: 'var(--red-200)', fontSize: 'var(--font-control)', lineHeight: 1.6 }}>
               <strong>追加を完了できませんでした。</strong> {submitError}
               {title.trim() && <div>入力は残っています。追加先で保存状況を確認してから「追加」で再試行できます。</div>}

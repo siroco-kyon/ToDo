@@ -286,6 +286,8 @@ export function App(): React.JSX.Element {
     } catch { return [] }
   })
   const [showQuickAdd, setShowQuickAdd] = useState(false)
+  // 似た名前のタスクを右で見ているあいだ、書きかけの追加の小窓を隠しておく
+  const [quickAddAway, setQuickAddAway] = useState(false)
   // 追加画面の初期値（ガントの見出しの「＋」から開いたときなど）。null は左の選択状態から決める
   const [quickAddDefaults, setQuickAddDefaults] = useState<QuickAddDefaults | null>(null)
   const [showSettings, setShowSettings] = useState(false)
@@ -921,7 +923,7 @@ export function App(): React.JSX.Element {
   }, [])
 
   useEffect(() => {
-    const unsubQuickAdd = window.api.onShortcutQuickAdd(() => { setQuickAddDefaults(null); setShowQuickAdd(true) })
+    const unsubQuickAdd = window.api.onShortcutQuickAdd(() => { setQuickAddDefaults(null); setQuickAddAway(false); setShowQuickAdd(true) })
     const unsubExport = window.api.onShortcutExport(() => handleExportClipboard())
     return () => {
       unsubQuickAdd()
@@ -1399,8 +1401,14 @@ export function App(): React.JSX.Element {
   const defaultNewTaskCategoryId = categoryFilter.length === 1 ? categoryFilter[0] || null : null
   const openQuickAdd = useCallback((defaults?: QuickAddDefaults): void => {
     setQuickAddDefaults(defaults ?? null)
+    setQuickAddAway(false)
     setShowQuickAdd(true)
   }, [])
+  const openSimilarTask = (id: string): void => {
+    flushSync(() => setQuickAddAway(true))
+    void openTodoDetailRef.current(id, 'title')
+    showToast('書きかけのタスクは残っています', 'info', { label: '追加に戻る', key: 'quick-add-away', run: () => setQuickAddAway(false) })
+  }
 
   // 一覧が空のときの「絞り込みを解除」。集計外を隠していてタスクが見えないこともあるので、それも戻す
   const clearListFilters = useCallback((): void => {
@@ -2564,6 +2572,9 @@ export function App(): React.JSX.Element {
           key={`${currentUser?.id ?? 'local'}:${scopeLens}`}
           userId={currentUser?.id ?? null}
           lists={quickAddLists}
+          todos={lensTodos}
+          away={quickAddAway}
+          onOpenSimilar={openSimilarTask}
           teamView={scopeLens === 'team'}
           initialEntry={quickAddDefaults?.entry}
           usePinnedList={quickAddDefaults === null}
@@ -2582,7 +2593,7 @@ export function App(): React.JSX.Element {
           onAdd={handleAdd}
           onAdded={handleAdded}
           onStartTimer={start}
-          onClose={() => setShowQuickAdd(false)}
+          onClose={() => { setShowQuickAdd(false); setQuickAddAway(false) }}
           onShowToast={showToast}
         />
       )}

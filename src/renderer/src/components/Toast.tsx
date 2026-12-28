@@ -92,6 +92,8 @@ function ToastItem({ toast, onRemove }: { toast: ToastMessage; onRemove: (id: nu
     const target = returnFocusRef.current
     onRemove(toast.id)
     window.setTimeout(() => {
+      // 知らせのボタンで開いた小窓などへ、もう移っていれば動かさない
+      if (document.activeElement && document.activeElement !== document.body) return
       if (target && target.isConnected) target.focus({ preventScroll: true })
       else document.getElementById('hakobi-main')?.focus({ preventScroll: true })
     }, 0)

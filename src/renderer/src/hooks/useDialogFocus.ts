@@ -22,7 +22,8 @@ function focusableIn(root: HTMLElement): HTMLElement[] {
     .filter((element) => !element.matches(':disabled') && element.getClientRects().length > 0 && getComputedStyle(element).visibility !== 'hidden')
 }
 
-export function useDialogFocus(ref: RefObject<HTMLElement | null>): void {
+/** enabled を false にしているあいだ（書きかけの小窓を隠しているときなど）は、閉じているのと同じに扱う */
+export function useDialogFocus(ref: RefObject<HTMLElement | null>, enabled = true): void {
   // 描画より前（autoFocus が効く前）のフォーカスを覚えておく
   const [opener] = useState<HTMLElement | null>(() => {
     const active = document.activeElement
@@ -34,7 +35,7 @@ export function useDialogFocus(ref: RefObject<HTMLElement | null>): void {
 
   useEffect(() => {
     const dialog = ref.current
-    if (!dialog) return
+    if (!dialog || !enabled) return
     openDialogs.push(dialog)
     if (!dialog.contains(document.activeElement)) {
       const first = focusableIn(dialog)[0]
@@ -73,5 +74,5 @@ export function useDialogFocus(ref: RefObject<HTMLElement | null>): void {
       // 戻す先がまだ画面にあれば戻す（消えていたら、ブラウザに任せる）
       if (opener && opener.isConnected && !dialog.contains(opener)) opener.focus({ preventScroll: true })
     }
-  }, [opener, ref])
+  }, [enabled, opener, ref])
 }
