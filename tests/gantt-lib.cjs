@@ -30,6 +30,19 @@ assert.deepEqual(plain(timelineRoom(300, 800, 2000, 56)), { before: 0, after: 0 
 assert.deepEqual(plain(timelineRoom(-392, 800, 2000, 56)), { before: 7, after: 0 }, '左の端より先は前へ伸ばす')
 assert.deepEqual(plain(timelineRoom(1300, 800, 2000, 56)), { before: 0, after: 2 }, '右の端より先は後ろへ伸ばす')
 
+// バーは、どの表示単位でも本当の日付の位置に出す
+const { unitPosition, barSpan } = load('ganttScale.ts')
+assert.equal(unitPosition('2027-01-03', '2026-12-28', 'day'), 6)
+assert.equal(unitPosition('2027-01-03', '2026-12-28', 'week'), 6 / 7, '週の途中から始まる')
+assert.equal(unitPosition('2027-01-16', '2026-12-01', 'month'), 1 + 15 / 31)
+assert.equal(unitPosition('2028-07-01', '2027-01-01', 'year'), 1 + 182 / 366, 'うるう年')
+assert.equal(unitPosition('2026-12-21', '2026-12-28', 'week'), -1)
+const span = (startDate, endDate, scale, start, units = 10) => plain(barSpan({ startDate, endDate }, { start, scale, unitWidth: 70, units }, 4))
+assert.deepEqual(span('2026-12-29', '2026-12-30', 'day', '2026-12-28'), { left: 74, width: 132 }, '日表示は今までどおり4pxずつ空ける')
+assert.deepEqual(span('2027-01-03', '2027-01-09', 'week', '2026-12-28'), { left: 61, width: 68 })
+assert.deepEqual(span('2027-01-03', '2027-01-03', 'week', '2026-12-28'), { left: 61, width: 8 }, '1日でも8pxは残す')
+assert.deepEqual(span('2026-12-01', '2027-06-30', 'week', '2026-12-28'), { left: 1, width: 698 }, '時間軸の外は切る')
+
 const { scheduleNotice, batchNotice, batchUndoNotice } = load('ganttNotice.ts')
 const notice = (start_date, due_date, rest = {}) => scheduleNotice({ title: '更新', dates: { start_date, due_date }, ...rest }, '2026-12-28')
 assert.equal(notice('2026-12-30', '2027-01-07', { followers: 1 }), '「更新」を 12/30〜1/7 にしました。後続1件も移動')

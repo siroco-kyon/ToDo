@@ -31,7 +31,7 @@ import { moveBetweenRows } from './AssigneeFilterPicker'
 import { FilterPopover, type TaskFilterParts } from './TaskFilterBar'
 import { ViewHeader } from './ViewHeader'
 import { GANTT_ORDERS, compareGanttRows, keepGanttOrderKeys, readGanttOrder, type GanttOrder, type GanttOrderKey } from '../lib/ganttOrder'
-import { addDays, addUnits, diffCalendarDays, diffUnits, endOfUnit, formatDateKey, parseDateKey, startOfUnit, type TimeScale } from '../lib/ganttScale'
+import { addDays, addUnits, barSpan, diffCalendarDays, diffUnits, endOfUnit, formatDateKey, parseDateKey, startOfUnit, unitPosition, type TimeScale } from '../lib/ganttScale'
 import { PERIOD_END, PERIOD_START, scrollLeftToShowBar, STEP_UNITS, timelineRoom } from '../lib/ganttScroll'
 import { GANTT_VIEW_EVENT, type GanttViewRequest } from '../lib/appEvents'
 import { batchNotice, batchUndoNotice, scheduleNotice } from '../lib/ganttNotice'
@@ -99,6 +99,8 @@ interface ChartGroup {
 }
 
 interface ChartCategorySection {
+  /** 期限超過と遅れの件数。畳んでいても見出しで分かるように出す */
+  late: { overdue: number; behind: number }
   key: CategoryFilterKey
   label: string
   color: string
@@ -211,6 +213,7 @@ const ASSIGNEE_SECTION_PREFIX = 'assignee:'
 /** 最新の進捗ログをツールチップに出すために読む期間（日） */
 const PROGRESS_NOTE_LOOKBACK_DAYS = 60
 const COLLAPSED_TODO_STORAGE_KEY = 'gantt-collapsed-todo-ids'
+const COLLAPSED_SECTIONS_STORAGE_KEY = 'hakobi-gantt-collapsed-sections'
 const GANTT_UNSCHEDULED_OPEN_STORAGE_KEY = 'hakobi-gantt-unscheduled-open'
 /** この幅以上のガントでは、列幅を変えていない人のタスク名の列を WIDE_TITLE_COLUMN_WIDTH まで広げる */
 const WIDE_CHART_WIDTH = 1000
@@ -299,6 +302,8 @@ const HEALTH_BAR_TONE: Record<ScheduleHealthStatus, { fill: string; track: strin
   done: { fill: 'var(--gantt-fill-green)', track: 'color-mix(in srgb, var(--green-900) 50.2%, transparent)', border: 'var(--green-400)', text: 'var(--green-50)' },
   future: { fill: 'var(--gantt-fill-slate)', track: 'color-mix(in srgb, var(--slate-700) 50.2%, transparent)', border: 'var(--slate-400)', text: 'var(--slate-50)' }
 }
+/** 期限のないタスクのバー。期限のあるバーより目立たせない */
+const NO_DUE_BAR_TONE = { fill: 'color-mix(in srgb, var(--slate-400) 35%, transparent)', track: 'color-mix(in srgb, var(--slate-400) 10%, transparent)', border: 'var(--slate-400)', text: GANTT_TEXT }
 const OVERDUE_HATCH = 'repeating-linear-gradient(135deg, color-mix(in srgb, var(--red-500) 45%, transparent) 0 4px, transparent 4px 8px)'
 const TODAY_LINE_COLOR = 'var(--blue-400)'
 /** 土日・祝日の見出しの塗り。赤は期限超過だけに使うので、曜日には色を付けない */
@@ -511,9 +516,9 @@ function loadGanttViewSettings(): PersistedGanttViewSettings {
   }
 }
 
-function loadCollapsedTodoIds(): string[] {
+function loadStringList(storageKey: string): string[] {
   try {
-    const raw = window.localStorage.getItem(COLLAPSED_TODO_STORAGE_KEY)
+    const raw = window.localStorage.getItem(storageKey)
     if (!raw) return []
     const parsed = JSON.parse(raw)
     if (!Array.isArray(parsed)) return []
@@ -984,7 +989,7 @@ function GanttViewContent({
   // 見出しの「期限超過」「遅れ」を押したときの絞り込み（覚えない）
   const [healthFilter, setHealthFilter] = useState<'overdue' | 'behind' | null>(initialHealthFilter)
   const [selectedTodoIds, setSelectedTodoIds] = useState<string[]>([])
-  const [collapsedTodoIds, setCollapsedTodoIds] = useState<string[]>(() => loadCollapsedTodoIds())
+  const [collapsedTodoIds, setCollapsedTodoIds] = useState<string[]>(() => loadStringList(COLLAPSED_TODO_STORAGE_KEY))
   const [baselineSnapshot, setBaselineSnapshot] = useState<GanttBaselineSnapshot | null>(() => loadBaselineSnapshot())
   const [addingDependency, setAddingDependency] = useState(false)
   const [dependencyDraft, setDependencyDraft] = useState<{ predecessorTodoId: string; successorTodoId: string; lagDays: string }>({ predecessorTodoId: '', successorTodoId: '', lagDays: '0' })
@@ -1046,7 +1051,11 @@ function GanttViewContent({
   const [editingSubTaskCell, setEditingSubTaskCell] = useState<EditingSubTaskCell | null>(null)
   useUnloadGuard(() => [editingTodoCell, editingSubTaskCell].some(cell => cell && cell.value !== cell.initial))
   const [editingSubTaskCellSaving, setEditingSubTaskCellSaving] = useState(false)
-  const [collapsedCategoryKeys, setCollapsedCategoryKeys] = useState<CategoryFilterKey[]>([])
+  // 畳んだ見出し。カテゴリ別と担当者別はキーの形が違うので、それぞれの畳み方が残る
+  const [collapsedCategoryKeys, setCollapsedCategoryKeys] = useState<CategoryFilterKey[]>(() => loadStringList(COLLAPSED_SECTIONS_STORAGE_KEY))
+  useEffect(() => {
+    try { window.localStorage.setItem(COLLAPSED_SECTIONS_STORAGE_KEY, JSON.stringify(collapsedCategoryKeys)) } catch { /* 覚えられなくても畳む */ }
+  }, [collapsedCategoryKeys])
   const [addingSubTaskTodoId, setAddingSubTaskTodoId] = useState<string | null>(addSession?.parent ?? null)
   const [newSubTaskDraft, setNewSubTaskDraft] = useState<NewSubTaskDraft>(addSession?.draft ?? { title: '', startDate: '', dueDate: '' })
   useLayoutEffect(() => {
@@ -1449,12 +1458,14 @@ function GanttViewContent({
   }, [panDrag])
 
   useEffect(() => {
+    // 読み込みが終わるまでは、覚えた見出しを消さない
+    if (dataLoading || categories.length === 0) return
     setCollapsedCategoryKeys((previous) => previous.filter((key) => {
       if (key.startsWith(ASSIGNEE_SECTION_PREFIX)) return true
       if (key === NO_CATEGORY_KEY) return visibleTodos.some((todo) => !todo.category_id)
       return categories.some((category) => category.id === key)
     }))
-  }, [categories, visibleTodos])
+  }, [categories, dataLoading, visibleTodos])
 
   useEffect(() => {
     if (dataLoading || !addingSubTaskTodoId || visibleTodos.some((todo) => todo.id === addingSubTaskTodoId)) return
@@ -2004,6 +2015,7 @@ function GanttViewContent({
   const normalizedRange = rangeStart <= rangeEnd
     ? { start: rangeStart, end: rangeEnd }
     : { start: rangeEnd, end: rangeStart }
+  const todayInSetRange = todayKey >= normalizedRange.start && todayKey <= normalizedRange.end
   if (extension?.start && extension.start < normalizedRange.start) normalizedRange.start = extension.start
   if (extension?.end && extension.end > normalizedRange.end) normalizedRange.end = extension.end
 
@@ -2057,6 +2069,10 @@ function GanttViewContent({
       label,
       color,
       groups,
+      late: {
+        overdue: groups.filter((group) => rangeHealthByTodoId.get(group.todo.id)?.status === 'overdue').length,
+        behind: groups.filter((group) => rangeHealthByTodoId.get(group.todo.id)?.status === 'behind').length
+      },
       totalCount: groups.length,
       allDone: groups.length > 0 && groups.every((group) => group.todo.status === 'done'),
       collapsed: sectionGrouping !== 'none' && collapsedCategoryKeys.includes(key) && !groups.some(group => group.todo.id === addingSubTaskTodoId)
@@ -2109,7 +2125,7 @@ function GanttViewContent({
     }
 
     return orderedSections
-  }, [addingSubTaskTodoId, categoryOptions, collapsedCategoryKeys, displayedRangeGroups, sectionGrouping, users])
+  }, [addingSubTaskTodoId, categoryOptions, collapsedCategoryKeys, displayedRangeGroups, rangeHealthByTodoId, sectionGrouping, users])
   // Tab の止まる行（最後にフォーカスした行がまだ見えていればその行、なければ先頭の行）
   const tabbableGanttRowId = useMemo(() => {
     const visibleIds = chartSections.flatMap((section) => section.collapsed ? [] : section.groups.map((group) => group.todo.id))
@@ -2438,6 +2454,8 @@ function GanttViewContent({
   const dataUnits = diffUnits(dataTimelineEnd, timelineStart, timeScale) + 1
   const fillUnits = rangeMode === 'auto' && chartAreaWidth > 0 ? Math.ceil(Math.max(chartAreaWidth - leftTableWidth, 0) / unitWidth) : 0
   const timelineEnd = dataUnits < fillUnits ? addUnits(timelineStart, timeScale, fillUnits - 1) : dataTimelineEnd
+  // バーを描けるのは時間軸の端まで（週・月・年では、設定した期間より広い）
+  const axisEnd = endOfUnit(timelineEnd, timeScale)
   const totalUnits = diffUnits(timelineEnd, timelineStart, timeScale) + 1
   const timelineUnits = useMemo(() => (
     Array.from({ length: totalUnits }, (_, index) => {
@@ -2464,11 +2482,14 @@ function GanttViewContent({
   ), [holidayNames, timeScale, timelineStart, todayKey, totalUnits])
   const timelineWidth = totalUnits * unitWidth
   const todayIndex = diffUnits(todayKey, timelineStart, timeScale)
-  // 今日の縦線の位置（週・月・年の単位では、単位の中での今日の位置に合わせる）
-  const todayUnitStart = startOfUnit(todayKey, timeScale)
-  const todayUnitDays = diffCalendarDays(endOfUnit(todayKey, timeScale), todayUnitStart) + 1
-  const todayOffsetInUnit = ((diffCalendarDays(todayKey, todayUnitStart) + 0.5) / todayUnitDays) * unitWidth
-  const todayX = todayIndex < 0 ? null : todayIndex >= totalUnits ? timelineWidth : todayIndex * unitWidth + todayOffsetInUnit
+  // バー・基準線・依存関係の線は、どれもこの関数で日付から位置を出す（今日の線も同じ計算）
+  const spanOf = useCallback((bar: TodoBar, dayInset: number) => (
+    barSpan(bar, { start: timelineStart, scale: timeScale, unitWidth, units: totalUnits }, dayInset)
+  ), [timeScale, timelineStart, totalUnits, unitWidth])
+  const todayStartX = unitPosition(todayKey, timelineStart, timeScale) * unitWidth
+  // 今日の縦線は、今日の日の真ん中
+  const todayX = todayIndex < 0 ? null : todayIndex >= totalUnits ? timelineWidth
+    : (todayStartX + unitPosition(addDays(todayKey, 1), timelineStart, timeScale) * unitWidth) / 2
   // 今日の線。行ごとに描くとカテゴリの境目で途切れるので、チャート全体に1本だけ重ねる
   const todayLineX = todayIndex >= 0 && todayIndex < totalUnits ? todayX : null
   // 土日・祝日の列の塗り。全行で同じ1枚の SVG を背景に敷く（行ごとに要素を増やさない）。
@@ -2486,10 +2507,10 @@ function GanttViewContent({
   const getTodayScrollLeft = useCallback((container: HTMLDivElement): number => {
     // 今日を左端ではなく、見えている時間軸の左から 1/4 の位置に出して、進行中タスクの前半も見えるようにする
     const visibleTimelineWidth = Math.max(container.clientWidth - leftTableWidth, 0)
-    const todayStart = todayIndex * unitWidth - Math.round(visibleTimelineWidth / 4)
+    const todayStart = todayStartX - Math.round(visibleTimelineWidth / 4)
     const maxScrollLeft = Math.max(container.scrollWidth - container.clientWidth, 0)
     return clamp(todayStart, 0, maxScrollLeft)
-  }, [leftTableWidth, todayIndex, unitWidth])
+  }, [leftTableWidth, todayStartX])
   // 見えている時間軸の幅。バーが画面の外にある行に矢印を出すのに使う（窓の幅や左右のパネルを変えたときも測り直す）
   const [chartClientWidth, setChartClientWidth] = useState(0)
   const visibleTimelineWidth = Math.max(chartClientWidth - leftTableWidth, 0)
@@ -2549,7 +2570,16 @@ function GanttViewContent({
   }
   const handleJumpToToday = (): void => {
     const container = scrollRef.current
-    if (container) scrollTimelineTo(todayIndex * unitWidth - Math.round(Math.max(container.clientWidth - leftTableWidth, 0) / 4))
+    if (!container) return
+    const left = todayStartX - Math.round(Math.max(container.clientWidth - leftTableWidth, 0) / 4)
+    // 今日が時間軸の始まりに近いときは、空の日を足してまで 1/4 に寄せない
+    scrollTimelineTo(todayIndex >= 0 ? Math.max(0, left) : left)
+  }
+  const chooseTimeScale = (scale: TimeScale): void => {
+    // 年で何年も伸ばした期間を日に持ち込まない。今日を見ているときは今日を残すので、伸ばした分は要らない
+    const offset = viewportScrollStateRef.current?.todayOffset
+    if (todayInSetRange && offset != null && offset <= visibleTimelineWidth) setRangeExtension(null)
+    setTimeScale(scale)
   }
 
   const hasScrollableChart = !loading && displayedRangeGroups.length > 0
@@ -2612,8 +2642,8 @@ function GanttViewContent({
   const showFocusBarRef = useRef<(container: HTMLDivElement, width: number, force: boolean) => void>(() => undefined)
   showFocusBarRef.current = (container, width, force) => {
     if (!focusBar) return
-    const barLeft = diffUnits(focusBar.startDate, timelineStart, timeScale) * unitWidth
-    const barEnd = (diffUnits(focusBar.endDate, timelineStart, timeScale) + 1) * unitWidth
+    const { left: barLeft, width: barWidth } = spanOf(focusBar, 4)
+    const barEnd = barLeft + barWidth
     const barRight = focusBarOverdue && todayLineX !== null ? Math.max(barEnd, todayLineX) : barEnd
     const at = (visibleWidth: number): number | null => scrollLeftToShowBar({ visibleLeft: container.scrollLeft, visibleWidth, barLeft, barRight, todayX: todayLineX })
     if (!force && at(width) !== null) return
@@ -3210,22 +3240,19 @@ function GanttViewContent({
       const displayedTodoBar = displayedTodoBarsById.get(group.todo.id)
       const row = rowLayout.positions.get(group.todo.id)
       if (!displayedTodoBar || !row) continue
-      if (!intersectsRange(displayedTodoBar.startDate, displayedTodoBar.endDate, normalizedRange.start, normalizedRange.end)) continue
+      if (!intersectsRange(displayedTodoBar.startDate, displayedTodoBar.endDate, timelineStart, axisEnd)) continue
 
-      const startIndex = clamp(diffUnits(displayedTodoBar.startDate, timelineStart, timeScale), 0, totalUnits - 1)
-      const endIndex = clamp(diffUnits(displayedTodoBar.endDate, timelineStart, timeScale), 0, totalUnits - 1)
-
+      const { left, width } = spanOf(displayedTodoBar, 4)
       next.set(group.todo.id, {
         // 依存関係を引くつかみはバーの右端のすぐ外に置く。バーの中に置くと、期限を変える右端のつかみと重なってドラッグできなくなる
-        sourceX: endIndex * unitWidth + unitWidth + 3,
-        // バーは日の左端から 4px 内側に描く
-        targetX: startIndex * unitWidth + 4 + DEPENDENCY_TARGET_INSET,
+        sourceX: left + width + 7,
+        targetX: left + DEPENDENCY_TARGET_INSET,
         centerY: row.centerY
       })
     }
 
     return next
-  }, [chartGroups, displayedTodoBarsById, normalizedRange.end, normalizedRange.start, rowLayout, timeScale, timelineStart, totalUnits, unitWidth])
+  }, [chartGroups, displayedTodoBarsById, axisEnd, timelineStart, rowLayout, spanOf])
   const visibleDependencies = useMemo(() => (
     dependencies.filter((dependency) => rowTodoIds.has(dependency.predecessor_todo_id) && rowTodoIds.has(dependency.successor_todo_id))
   ), [dependencies, rowTodoIds])
@@ -3343,8 +3370,8 @@ function GanttViewContent({
     dependencyLayoutVersion,
     getDependencyPointInCanvas,
     interaction,
-    normalizedRange.end,
-    normalizedRange.start,
+    axisEnd,
+    timelineStart,
     showSubtasks,
     timeScale,
     unitWidth,
@@ -3546,6 +3573,7 @@ function GanttViewContent({
           {timeScale === 'day' && (
             <span style={legendItemStyle()}><span style={{ width: 10, height: 10, borderRadius: 2, background: 'color-mix(in srgb, var(--slate-400) 25%, transparent)', border: '1px solid color-mix(in srgb, var(--slate-400) 40%, transparent)' }} />土日祝</span>
           )}
+          <span style={legendItemStyle()}><span style={{ width: 14, height: 10, borderRadius: 2, boxSizing: 'border-box', background: NO_DUE_BAR_TONE.track, border: `1px dashed ${NO_DUE_BAR_TONE.border}` }} />期限なし（開始日だけ）</span>
           {showScheduleSignals && (
             <>
               <span style={legendItemStyle()}><span style={{ width: 10, height: 10, borderRadius: 2, background: HEALTH_BAR_TONE.onTrack.fill }} />順調</span>
@@ -3869,7 +3897,7 @@ function GanttViewContent({
           </span>
           <span role="group" aria-label="表示単位" className="hakobi-head-segment">
             {(['day', 'week', 'month', 'year'] as const).map((scale) => (
-              <button key={scale} type="button" onClick={() => setTimeScale(scale)} aria-pressed={timeScale === scale}>{SCALE_LABELS[scale]}</button>
+              <button key={scale} type="button" onClick={() => chooseTimeScale(scale)} aria-pressed={timeScale === scale}>{SCALE_LABELS[scale]}</button>
             ))}
           </span>
 
@@ -4086,6 +4114,8 @@ function GanttViewContent({
                           <span aria-hidden="true" style={{ width: 9, height: 9, borderRadius: '50%', background: section.color, flexShrink: 0 }} />
                           <span style={{ color: GANTT_TEXT, fontSize: 'var(--font-control)', fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{section.label}</span>
                           <span style={categoryCountBadgeStyle}>{section.totalCount}</span>
+                          {showScheduleSignals && section.late.overdue > 0 && <span title="期限を過ぎたタスク" style={{ flexShrink: 0, whiteSpace: 'nowrap', fontSize: 'var(--font-caption)', color: 'var(--red-300)' }}>超過{section.late.overdue}</span>}
+                          {showScheduleSignals && section.late.behind > 0 && <span title="予定より遅れているタスク" style={{ flexShrink: 0, whiteSpace: 'nowrap', fontSize: 'var(--font-caption)', color: 'var(--amber-300)' }}>遅れ{section.late.behind}</span>}
                           {section.allDone && <span style={{ ...statusDotStyle, width: 8, height: 8, background: STATUS_TONE.done.fill }} title="すべて完了" />}
                           {onAddTodo && !isReorderMode && (
                             <button
@@ -4138,40 +4168,39 @@ function GanttViewContent({
                 const isReorderDragSource = isReorderMode && draggingTodoId === group.todo.id
                 const isReorderDragTarget = isReorderMode && dragOverTodoId === group.todo.id && draggingTodoId !== group.todo.id
                 const displayedTodoBar = todoBar ? displayedTodoBarsById.get(group.todo.id) ?? todoBar : null
-                const original = preview?.tasks.has(group.todo.id) && todoBar && intersectsRange(todoBar.startDate, todoBar.endDate, normalizedRange.start, normalizedRange.end)
-                  ? { start: clamp(diffUnits(todoBar.startDate, timelineStart, timeScale), 0, totalUnits - 1),
-                      end: clamp(diffUnits(todoBar.endDate, timelineStart, timeScale), 0, totalUnits - 1) } : null
+                const original = preview?.tasks.has(group.todo.id) && todoBar && intersectsRange(todoBar.startDate, todoBar.endDate, timelineStart, axisEnd)
+                  ? spanOf(todoBar, 4) : null
                 const todoVisible = displayedTodoBar
-                  ? showOutOfRange || intersectsRange(displayedTodoBar.startDate, displayedTodoBar.endDate, normalizedRange.start, normalizedRange.end)
+                  ? showOutOfRange || intersectsRange(displayedTodoBar.startDate, displayedTodoBar.endDate, timelineStart, axisEnd)
                   : false
                 const todoOutsideRange = displayedTodoBar
-                  ? outOfRangeDirection(displayedTodoBar, normalizedRange.start, normalizedRange.end)
+                  ? outOfRangeDirection(displayedTodoBar, timelineStart, axisEnd)
                   : null
                 const actualStartIndex = displayedTodoBar ? diffUnits(displayedTodoBar.startDate, timelineStart, timeScale) : 0
                 const actualEndIndex = displayedTodoBar ? diffUnits(displayedTodoBar.endDate, timelineStart, timeScale) : 0
                 const clipped = displayedTodoBar ? actualStartIndex < 0 || actualEndIndex > totalUnits - 1 : false
-                const displayStartIndex = displayedTodoBar ? clamp(actualStartIndex, 0, totalUnits - 1) : 0
-                const displayEndIndex = displayedTodoBar ? clamp(actualEndIndex, 0, totalUnits - 1) : 0
-                const barWidth = displayedTodoBar
-                  ? todoOutsideRange ? 76 : Math.max((displayEndIndex - displayStartIndex + 1) * unitWidth - 8, 24)
-                  : 0
+                const span = displayedTodoBar ? spanOf(displayedTodoBar, 4) : { left: 0, width: 0 }
+                const barWidth = displayedTodoBar && todoOutsideRange ? 76 : span.width
+                // 端のつかみは、短いバーでは細くして、真ん中をつかんで動かせるようにする
+                const gripWidth = Math.min(8, Math.floor(barWidth / 4))
                 const barLeft = todoOutsideRange === 'after'
                   ? Math.max(timelineWidth - barWidth - 4, 4)
                   : todoOutsideRange === 'before'
                     ? 4
-                    : displayStartIndex * unitWidth + 4
+                    : span.left
                 const trackBackground = group.todo.status === 'not_started'
                   ? `linear-gradient(90deg, ${tone.fill}, var(--c-596474))`
                   : `linear-gradient(90deg, color-mix(in srgb, ${tone.fill} var(--gantt-track-mix), transparent), color-mix(in srgb, ${tone.border} var(--gantt-track-mix), transparent))`
                 const baselineVisible = baselineBar
-                  ? intersectsRange(baselineBar.startDate, baselineBar.endDate, normalizedRange.start, normalizedRange.end)
+                  ? intersectsRange(baselineBar.startDate, baselineBar.endDate, timelineStart, axisEnd)
                   : false
-                const baselineStartIndex = baselineBar ? clamp(diffUnits(baselineBar.startDate, timelineStart, timeScale), 0, totalUnits - 1) : 0
-                const baselineEndIndex = baselineBar ? clamp(diffUnits(baselineBar.endDate, timelineStart, timeScale), 0, totalUnits - 1) : 0
+                // 開始日だけのタスク。長さに意味がないので、薄い塗りと点線の枠にして「期限なし」と出す
+                const withoutDue = !listMode && !group.todo.due_date && Boolean(group.todo.start_date) && group.todo.status !== 'done' && group.todo.status !== 'archived'
                 // 進捗シグナルを出すときは、バーの色で順調／遅れ／期限超過が分かるようにする
-                const barTone = group.todo.status !== 'on_hold' && showScheduleSignals && scheduleHealth
-                  ? HEALTH_BAR_TONE[scheduleHealth.status]
-                  : { fill: tone.background, track: trackBackground, border: tone.border, text: tone.text }
+                const barTone = group.todo.status !== 'on_hold' && withoutDue ? NO_DUE_BAR_TONE
+                  : group.todo.status !== 'on_hold' && showScheduleSignals && scheduleHealth
+                    ? HEALTH_BAR_TONE[scheduleHealth.status]
+                    : { fill: tone.background, track: trackBackground, border: tone.border, text: tone.text }
                 const barEnd = barLeft + barWidth
                 // 期限を過ぎているタスクは、期限から今日までを斜線で延ばして遅れを見せる
                 // 遅れ・期限超過は、バーの色に加えて文字でも出す（色の見分けが付きにくい人にも分かるように）
@@ -4192,7 +4221,8 @@ function GanttViewContent({
                 const finished = group.todo.status === 'done' || group.todo.status === 'archived'
                 const barNote = listMode ? '' : [
                   progress > 0 && !(finished && progress === 100) ? `${progress}%` : null,
-                  group.todo.status === 'on_hold' ? '保留中' : scheduleStatusText
+                  group.todo.status === 'on_hold' ? '保留中' : scheduleStatusText,
+                  withoutDue ? '期限なし' : null
                 ].filter(Boolean).join(' ')
                 const showAssigneeMark = groupMode !== 'assignee' && Boolean(group.todo.assignee_name)
                 // 期間の左に切れているときは、見えている長さに入るかで決める（「者・70%…」のように文字が欠けていた）。
@@ -4507,11 +4537,11 @@ function GanttViewContent({
                         {displayedTodoBar && todoVisible && !todoOutsideRange && renderOffscreenArrow(displayedTodoBar, group.todo.title, barLeft, overdueTail ? overdueTail.left + overdueTail.width : barEnd, PARENT_ROW_HEIGHT)}
                         {baselineBar && baselineVisible && (
                           <div
+                            data-gantt-baseline=""
                             style={{
                               position: 'absolute',
-                              left: baselineStartIndex * unitWidth + 8,
+                              ...spanOf(baselineBar, 8),
                               top: (PARENT_ROW_HEIGHT - PARENT_BAR_HEIGHT) / 2 + 3,
-                              width: Math.max((baselineEndIndex - baselineStartIndex + 1) * unitWidth - 16, 12),
                               height: 4,
                               borderRadius: 3,
                               background: 'color-mix(in srgb, var(--slate-400) 12.2%, transparent)',
@@ -4543,7 +4573,7 @@ function GanttViewContent({
                             ref={(node) => setDependencyTargetBarRef(group.todo.id, todoOutsideRange ? null : node)}
                             onClick={() => handleChartItemSelect(group.todo.id)}
                             title={barTooltip}
-                            style={{ position: 'absolute', left: barLeft, top: (PARENT_ROW_HEIGHT - PARENT_BAR_HEIGHT) / 2, width: barWidth, height: PARENT_BAR_HEIGHT, borderRadius: 4, ...(listLine ? {} : { background: barTone.track, border: `1px ${todoOutsideRange ? 'dashed' : 'solid'} ${barTone.border}` }), boxSizing: 'border-box', zIndex: 2, opacity: group.todo.status === 'done' && !listLine ? 0.75 : 1, boxShadow: activeState ? '0 0 0 2px color-mix(in srgb, var(--blue-500) 28%, transparent)' : isDependencySource || isDependencyTarget ? '0 0 0 2px color-mix(in srgb, var(--sky-400) 42%, transparent)' : 'none', cursor: todoOutsideRange || !barEditable ? 'pointer' : 'grab' }}
+                            style={{ position: 'absolute', left: barLeft, top: (PARENT_ROW_HEIGHT - PARENT_BAR_HEIGHT) / 2, width: barWidth, height: PARENT_BAR_HEIGHT, borderRadius: 4, ...(listLine ? {} : { background: barTone.track, border: `1px ${todoOutsideRange || withoutDue ? 'dashed' : 'solid'} ${barTone.border}` }), boxSizing: 'border-box', zIndex: 2, opacity: group.todo.status === 'done' && !listLine ? 0.75 : 1, boxShadow: activeState ? '0 0 0 2px color-mix(in srgb, var(--blue-500) 28%, transparent)' : isDependencySource || isDependencyTarget ? '0 0 0 2px color-mix(in srgb, var(--sky-400) 42%, transparent)' : 'none', cursor: todoOutsideRange || !barEditable ? 'pointer' : 'grab' }}
                           >
                             {listLine ? (
                               // ToDoリストは予定のバーではない（ドラッグでも動かない）ので、細い線にして見分けられるようにする
@@ -4559,7 +4589,7 @@ function GanttViewContent({
                                 if (event.button !== 0 || !barEditable || todoOutsideRange) return
                                 beginInteraction('move', 'todo', group.todo.id, group.todo.id, displayedTodoBar.startDate, displayedTodoBar.endDate, event.clientX)
                               }}
-                              style={{ position: 'absolute', left: 8, right: 8, top: 0, bottom: 0, display: 'flex', alignItems: 'center', justifyContent: todoOutsideRange ? 'center' : undefined, cursor: todoOutsideRange || !barEditable ? 'pointer' : 'grab', color: barTone.text, zIndex: 2 }}
+                              style={{ position: 'absolute', left: gripWidth, right: gripWidth, top: 0, bottom: 0, display: 'flex', alignItems: 'center', justifyContent: todoOutsideRange ? 'center' : undefined, cursor: todoOutsideRange || !barEditable ? 'pointer' : 'grab', color: barTone.text, zIndex: 2 }}
                             >
                               {todoOutsideRange ? (
                                 <span style={{ fontSize: 'var(--font-caption)', fontWeight: 800, whiteSpace: 'nowrap' }}>{todoOutsideRange === 'before' ? '← 期間前' : '期間後 →'}</span>
@@ -4574,8 +4604,8 @@ function GanttViewContent({
                             </div>
                             {barEditable && !todoOutsideRange && (
                               <>
-                                <div onClick={(event) => event.stopPropagation()} onPointerDown={(event) => { if (event.button !== 0) return; event.stopPropagation(); beginInteraction('resizeStart', 'todo', group.todo.id, group.todo.id, displayedTodoBar.startDate, displayedTodoBar.endDate, event.clientX) }} style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: 8, cursor: 'ew-resize', background: 'transparent', zIndex: 3 }} />
-                                <div onClick={(event) => event.stopPropagation()} onPointerDown={(event) => { if (event.button !== 0) return; event.stopPropagation(); beginInteraction('resizeEnd', 'todo', group.todo.id, group.todo.id, displayedTodoBar.startDate, displayedTodoBar.endDate, event.clientX) }} style={{ position: 'absolute', right: 0, top: 0, bottom: 0, width: 8, cursor: 'ew-resize', background: 'transparent', zIndex: 3 }} />
+                                <div onClick={(event) => event.stopPropagation()} onPointerDown={(event) => { if (event.button !== 0) return; event.stopPropagation(); beginInteraction('resizeStart', 'todo', group.todo.id, group.todo.id, displayedTodoBar.startDate, displayedTodoBar.endDate, event.clientX) }} style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: gripWidth, cursor: 'ew-resize', background: 'transparent', zIndex: 3 }} />
+                                <div onClick={(event) => event.stopPropagation()} onPointerDown={(event) => { if (event.button !== 0) return; event.stopPropagation(); beginInteraction('resizeEnd', 'todo', group.todo.id, group.todo.id, displayedTodoBar.startDate, displayedTodoBar.endDate, event.clientX) }} style={{ position: 'absolute', right: 0, top: 0, bottom: 0, width: gripWidth, cursor: 'ew-resize', background: 'transparent', zIndex: 3 }} />
                               </>
                             )}
                           </div>
@@ -4583,7 +4613,7 @@ function GanttViewContent({
                         {original && (
                           <div data-previous-schedule="" aria-hidden="true" style={{
                             position: 'absolute', pointerEvents: 'none', zIndex: 3, border: '2px dashed var(--sky-400)',
-                            left: original.start * unitWidth + 4, width: Math.max((original.end - original.start + 1) * unitWidth - 8, 24),
+                            left: original.left, width: original.width,
                             top: (PARENT_ROW_HEIGHT - PARENT_BAR_HEIGHT) / 2 - 2, height: PARENT_BAR_HEIGHT + 4, borderRadius: 5, boxSizing: 'border-box'
                           }} />
                         )}
@@ -4663,19 +4693,15 @@ function GanttViewContent({
                       const displayedBar = subTaskActiveState
                         ? normalizeBar(subTaskActiveState.previewStartDate, subTaskActiveState.previewEndDate)
                         : previewBar(preview?.children.get(subTask.id)?.after) ?? bar
-                      const actualSubTaskStartIndex = diffUnits(displayedBar.startDate, timelineStart, timeScale)
-                      const actualSubTaskEndIndex = diffUnits(displayedBar.endDate, timelineStart, timeScale)
-                      const subTaskOutsideRange = outOfRangeDirection(displayedBar, normalizedRange.start, normalizedRange.end)
-                      const subTaskStartIndex = clamp(actualSubTaskStartIndex, 0, totalUnits - 1)
-                      const subTaskEndIndex = clamp(actualSubTaskEndIndex, 0, totalUnits - 1)
-                      const subTaskBarWidth = subTaskOutsideRange
-                        ? 68
-                        : Math.max((subTaskEndIndex - subTaskStartIndex + 1) * unitWidth - 12, 12)
+                      const subTaskOutsideRange = outOfRangeDirection(displayedBar, timelineStart, axisEnd)
+                      const subTaskSpan = spanOf(displayedBar, 6)
+                      const subTaskBarWidth = subTaskOutsideRange ? 68 : subTaskSpan.width
+                      const subTaskGripWidth = Math.min(7, Math.floor(subTaskBarWidth / 4))
                       const subTaskBarLeft = subTaskOutsideRange === 'after'
                         ? Math.max(timelineWidth - subTaskBarWidth - 6, 6)
                         : subTaskOutsideRange === 'before'
                           ? 6
-                          : subTaskStartIndex * unitWidth + 6
+                          : subTaskSpan.left
                       // 名前が入る長さか（全角は約1文字10px、半角は約6px として見積もる）
                       const subTaskOverdue = !subTask.done && subTaskTone(subTask, todayKey).statusLabel === '期限超過'
                       const subTaskLabelWidth = Array.from(`${subTaskProgress}% ${subTask.title}`).reduce((sum, char) => sum + (char.charCodeAt(0) < 0x2000 ? 6 : 10), 0) + 16
@@ -4684,10 +4710,8 @@ function GanttViewContent({
                       const subTaskNote = [subTaskOverdue ? '⚠' : null, subTaskProgress > 0 && subTaskProgress < 100 ? `${subTaskProgress}%` : null].filter(Boolean).join(' ')
                       const subTaskNoteOutside = !showBarNames && !subTaskOutsideRange && subTaskNote !== '' && subTaskBarWidth < barTextWidth(subTaskNote) * Math.max(1, textScale) + 14
                       const baselineVisible = baselineBar
-                        ? intersectsRange(baselineBar.startDate, baselineBar.endDate, normalizedRange.start, normalizedRange.end)
+                        ? intersectsRange(baselineBar.startDate, baselineBar.endDate, timelineStart, axisEnd)
                         : false
-                      const baselineStartIndex = baselineBar ? clamp(diffUnits(baselineBar.startDate, timelineStart, timeScale), 0, totalUnits - 1) : 0
-                      const baselineEndIndex = baselineBar ? clamp(diffUnits(baselineBar.endDate, timelineStart, timeScale), 0, totalUnits - 1) : 0
                       return (
                         <div
                           key={subTask.id}
@@ -4854,9 +4878,8 @@ function GanttViewContent({
                               <div
                                 style={{
                                   position: 'absolute',
-                                  left: baselineStartIndex * unitWidth + 9,
+                                  ...spanOf(baselineBar, 9),
                                   top: (SUBTASK_ROW_HEIGHT - SUBTASK_BAR_HEIGHT) / 2 + 3,
-                                  width: Math.max((baselineEndIndex - baselineStartIndex + 1) * unitWidth - 18, 10),
                                   height: 3,
                                   borderRadius: 3,
                                   background: 'color-mix(in srgb, var(--slate-400) 10.2%, transparent)',
@@ -4900,8 +4923,8 @@ function GanttViewContent({
                               </div>
                               {isTimelineEditable && !subTaskOutsideRange && (
                                 <>
-                                  <div onClick={(event) => event.stopPropagation()} onPointerDown={(event) => { if (event.button !== 0) return; event.stopPropagation(); beginInteraction('resizeStart', 'subtask', subTask.id, group.todo.id, displayedBar.startDate, displayedBar.endDate, event.clientX) }} style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: 7, cursor: 'ew-resize', background: 'transparent', zIndex: 3 }} />
-                                  <div onClick={(event) => event.stopPropagation()} onPointerDown={(event) => { if (event.button !== 0) return; event.stopPropagation(); beginInteraction('resizeEnd', 'subtask', subTask.id, group.todo.id, displayedBar.startDate, displayedBar.endDate, event.clientX) }} style={{ position: 'absolute', right: 0, top: 0, bottom: 0, width: 7, cursor: 'ew-resize', background: 'transparent', zIndex: 3 }} />
+                                  <div onClick={(event) => event.stopPropagation()} onPointerDown={(event) => { if (event.button !== 0) return; event.stopPropagation(); beginInteraction('resizeStart', 'subtask', subTask.id, group.todo.id, displayedBar.startDate, displayedBar.endDate, event.clientX) }} style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: subTaskGripWidth, cursor: 'ew-resize', background: 'transparent', zIndex: 3 }} />
+                                  <div onClick={(event) => event.stopPropagation()} onPointerDown={(event) => { if (event.button !== 0) return; event.stopPropagation(); beginInteraction('resizeEnd', 'subtask', subTask.id, group.todo.id, displayedBar.startDate, displayedBar.endDate, event.clientX) }} style={{ position: 'absolute', right: 0, top: 0, bottom: 0, width: subTaskGripWidth, cursor: 'ew-resize', background: 'transparent', zIndex: 3 }} />
                                 </>
                               )}
                             </div>
@@ -4934,11 +4957,8 @@ function GanttViewContent({
                     {addingSubTaskTodoId === group.todo.id && (() => {
                       const draftBar = getDraftSubTaskBar(newSubTaskDraft)
                       const draftVisible = draftBar
-                        ? intersectsRange(draftBar.startDate, draftBar.endDate, normalizedRange.start, normalizedRange.end)
+                        ? intersectsRange(draftBar.startDate, draftBar.endDate, timelineStart, axisEnd)
                         : false
-                      const draftStartIndex = draftBar ? clamp(diffUnits(draftBar.startDate, timelineStart, timeScale), 0, totalUnits - 1) : 0
-                      const draftEndIndex = draftBar ? clamp(diffUnits(draftBar.endDate, timelineStart, timeScale), 0, totalUnits - 1) : 0
-
                       return (
                         <div data-gantt-add="" style={{ display: 'flex', minHeight: SUBTASK_ADD_ROW_HEIGHT, borderTop: `1px solid ${GANTT_LINE}` }}>
                           <div
@@ -5009,9 +5029,8 @@ function GanttViewContent({
                               <div
                                 style={{
                                   position: 'absolute',
-                                  left: draftStartIndex * unitWidth + 6,
+                                  ...spanOf(draftBar, 6),
                                   top: (SUBTASK_ADD_ROW_HEIGHT - SUBTASK_BAR_HEIGHT) / 2,
-                                  width: Math.max((draftEndIndex - draftStartIndex + 1) * unitWidth - 12, 14),
                                   height: SUBTASK_BAR_HEIGHT,
                                   borderRadius: 999,
                                   background: 'linear-gradient(90deg, var(--green-500), var(--emerald-500))',

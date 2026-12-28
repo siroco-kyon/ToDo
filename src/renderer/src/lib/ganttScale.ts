@@ -97,3 +97,26 @@ export function diffUnits(dateStr: string, baseDateStr: string, scale: TimeScale
   if (scale === 'year') return diffCalendarYears(startOfYear(dateStr), startOfYear(baseDateStr))
   return diffCalendarDays(dateStr, baseDateStr)
 }
+
+/** 時間軸の左端から見た、その日の始まりの位置（マス数）。週・月・年では、マスの中を日数で割った所 */
+export function unitPosition(dateStr: string, timelineStart: string, scale: TimeScale): number {
+  const start = startOfUnit(dateStr, scale)
+  const days = diffCalendarDays(endOfUnit(dateStr, scale), start) + 1
+  return diffUnits(start, timelineStart, scale) + diffCalendarDays(dateStr, start) / days
+}
+
+/** 短い予定も見えて押せるように、これより細くしない */
+const MIN_BAR_WIDTH = 8
+
+/**
+ * 開始日から期限までを描く位置（px）。時間軸の外にはみ出す分は切る。
+ * dayInset は、日単位でマスの左右に空けるすき間。ほかの単位では1日が細いので 1px だけにし、日付の位置からずらさない
+ */
+export function barSpan(bar: { startDate: string; endDate: string }, axis: { start: string; scale: TimeScale; unitWidth: number; units: number }, dayInset: number): { left: number; width: number } {
+  const inset = axis.scale === 'day' ? dayInset : 1
+  const at = (date: string): number => Math.min(axis.units, Math.max(0, unitPosition(date, axis.start, axis.scale))) * axis.unitWidth
+  const left = at(bar.startDate)
+  const right = at(addDays(bar.endDate, 1))
+  const width = Math.max(right - left - inset * 2, MIN_BAR_WIDTH)
+  return { left: Math.min(left + inset, axis.units * axis.unitWidth - width), width }
+}
