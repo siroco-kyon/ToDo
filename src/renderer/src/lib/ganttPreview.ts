@@ -34,7 +34,6 @@ export function buildPreview(todos: Todo[], edges: TodoDependency[], children: S
       (first.before.due_date ?? first.before.start_date ?? '未定') + ' → ' + (first.after.due_date ?? first.after.start_date)
     : '後続の移動なし'
   const next = impact.tasks.find(row => row.id === root.id)?.after ?? root
-  const reverse = (changes: typeof related) => changes.map(({ id, before, after }) => ({ id, before: after, after: before }))
   return {
     tasks: new Map(impact.tasks.map(row => [row.id, row])),
     children: new Map(impact.children.map(row => [row.id, row])),
@@ -42,10 +41,6 @@ export function buildPreview(todos: Todo[], edges: TodoDependency[], children: S
     adjusted: next.start_date !== start_date || next.due_date !== due_date,
     summary: summary + (impact.children.length ? ' ・ 子' + impact.children.length + '件' : '') +
       (next.start_date !== start_date || next.due_date !== due_date ? ' ・ 先行または子の日程に合わせて補正' : ''),
-    update: { start_date, due_date, gantt_schedule: { move, expected: scheduleSignature(impact) } },
-    undo: {
-      start_date: root.start_date, due_date: root.due_date,
-      gantt_schedule: { move, expected: scheduleSignature({ tasks: reverse(impact.tasks), children: reverse(impact.children) }) }
-    }
+    update: { start_date, due_date, gantt_schedule: { move, expected: scheduleSignature(impact) } }
   }
 }

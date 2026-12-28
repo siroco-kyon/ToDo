@@ -10,7 +10,7 @@ export function saveSchedule<T extends Task>(
   update: (before: T, dates: Pick<Task, 'start_date' | 'due_date'>) => void,
   operationId: string, now: string, userId: string | null | undefined,
   edit?: ScheduleEdit & { expected: string }
-): void {
+): ScheduleImpact {
   const edges = db.prepare('SELECT predecessor_todo_id, successor_todo_id, lag_days FROM TodoDependencies ORDER BY created_at ASC')
     .all() as Array<{ predecessor_todo_id: string; successor_todo_id: string; lag_days: number }>
   const impact = scheduleImpact(root, edges, lookup, maxDue, id => db.prepare(
@@ -21,6 +21,7 @@ export function saveSchedule<T extends Task>(
   }
   for (const change of impact.tasks) update(lookup(change.id), change.after)
   moveChildren(db,impact,operationId,now,userId)
+  return impact
 }
 
 export function moveChildren(db:Database.Database, impact:ScheduleImpact, operationId:string,now:string,userId?:string|null):void {

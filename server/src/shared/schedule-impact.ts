@@ -5,7 +5,8 @@ type Task = Dates & { id: string; status: string; list_mode: number }
 type Edge = { predecessor_todo_id: string; successor_todo_id: string; lag_days: number }
 export type DatedChild = Dates & { id: string; todo_id: string }
 export type ScheduleChange = { id: string; before: Dates; after: Dates }
-export type ScheduleEdit = Dates & { move: boolean }
+/** keep は、先行の日程に合わせず、渡した日付のまま置く（完了したタスクを元の日付に戻すとき） */
+export type ScheduleEdit = Dates & { move: boolean; keep?: boolean }
 export type ScheduleImpact = { tasks: ScheduleChange[]; children: ScheduleChange[] }
 
 const day = (value: string): number => Date.parse(value.slice(0, 10) + 'T00:00:00Z') / 86400000
@@ -55,7 +56,7 @@ export function scheduleImpact(
     }
     const after = direct ? dates(direct) : { ...before }
     let required: string | null = null
-    for (const edge of incoming.get(id) ?? []) {
+    for (const edge of direct?.keep ? [] : incoming.get(id) ?? []) {
       const prior = calculated.get(edge.predecessor_todo_id) ?? dates(read(edge.predecessor_todo_id))
       const end = later(prior.start_date, prior.due_date)
       if (end) required = later(required, plus(end, 1 + Math.max(0, Math.min(60, Math.round(edge.lag_days || 0)))))

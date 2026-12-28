@@ -18,6 +18,7 @@ import {
   getAllTodos,
   createTodo,
   updateTodo,
+  restoreSchedule,
   archiveTodo,
   unarchiveTodo,
   deleteTodo,
@@ -156,7 +157,7 @@ export function registerIpcHandlers(
   ipcMain.handle('gantt:change', handleMutation(['todo', 'subtask'], (action: GanttChange) =>
     changeGantt(stepDb(), 'local', action, {
       access: () => {}, create: createTodoDependency, lag: updateTodoDependency, remove: deleteTodoDependency,
-      task: updateTodo, child: updateSubTask
+      task: updateTodo, child: updateSubTask, restore: restoreSchedule
     })))
   ipcMain.handle('todoDependency:getAll', () => getAllTodoDependencies())
   ipcMain.handle('todoDependency:create', handleMutation('todo', (predecessorTodoId: string, successorTodoId: string, lagDays: number) => createTodoDependency(predecessorTodoId, successorTodoId, lagDays)))

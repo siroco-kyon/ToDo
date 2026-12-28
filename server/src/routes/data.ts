@@ -31,6 +31,7 @@ import {
   unarchiveTodo,
   deleteTodo,
   reorderTodos,
+  restoreSchedule,
   getAllTodoDependencies,
   createTodoDependency,
   updateTodoDependency,
@@ -263,10 +264,24 @@ function notifyProgress(actorUserId: string, note: ProgressNote, written: string
  * 「指定なし」を選んだあとに勝手に戻さないよう、投稿したとき・初めて印を付けたとき・@ を足したときだけ呼ぶ */
 function assignMentionedResponder(note: ProgressNote): string | null {
   if (!note.needs_discussion || note.responder || excludedFromTeamReport(note.todo_id)) return null
+  const other = onlyMentioned(note)
+  if (!other) return null
+  getDb().prepare('INSERT INTO DiscussionState(note,responder) VALUES(?,?) ON CONFLICT(note) DO UPDATE SET responder=excluded.responder').run(note.id, other)
+  return other
+}
+
+/** 本文で @ した、書いた人以外の相手。1人だけのときに返す */
+function onlyMentioned(note: Pick<ProgressNote, 'body' | 'user_id'>): string | null {
   const others = [...mentionedIds(note.body, listUsers())].filter((id) => id !== note.user_id)
-  if (others.length !== 1) return null
-  getDb().prepare('INSERT INTO DiscussionState(note,responder) VALUES(?,?) ON CONFLICT(note) DO UPDATE SET responder=excluded.responder').run(note.id, others[0])
-  return others[0]
+  return others.length === 1 ? others[0] : null
+}
+
+/** 投稿を直す・消すと、届いていた通知の文や件数も変わる。受け取った人の通知を読み直させる（開いている一覧に、消した文が残らないように） */
+function refreshNoticeReaders<T>(where: string, params: string[], change: () => T): T {
+  const readers = getDb().prepare(`SELECT DISTINCT user_id FROM Notifications WHERE ${where}`).all(...params) as Array<{ user_id: string }>
+  const result = change()
+  notifyUnreadChanged(readers.map((row) => row.user_id))
+  return result
 }
 
 function notifyResponder(actorUserId: string, note: ProgressNote, responder: string): void {
@@ -373,7 +388,8 @@ dataRouter.post('/gantt/change', (req, res) => run(res, () => {
     lag: (id, lag) => updateTodoDependency(id, lag, actor.id),
     remove: id => deleteTodoDependency(id, actor.id),
     task: (id, dates) => updateTodo(id, dates, actor.id),
-    child: (id, dates) => updateSubTask(id, dates, actor.id)
+    child: (id, dates) => updateSubTask(id, dates, actor.id),
+    restore: impact => restoreSchedule(impact, actor.id)
   })
 }, ['todo', 'subtask']))
 dataRouter.get('/dependencies', (req, res) => run(res, () => {
@@ -629,10 +645,12 @@ dataRouter.put('/progress-notes/:id', (req, res) =>
     if (note.user_id !== req.user!.id) {
       throw new Error('この進捗ログを編集する権限がありません')
     }
-    const updated = updateProgressNote(req.params.id, req.body.body, req.user!.id)
+    const updated = refreshNoticeReaders('progress_note_id = ?', [note.id], () => updateProgressNote(req.params.id, req.body.body, req.user!.id))
     notifyAddedMentions(req.user!.id, updated, note.body, updated.body)
     const added = mentionNotices(updated.body, '', '', note.body).length > 0
-    return added && assignMentionedResponder(updated) ? getProgressNote(updated.id, req.user!.id) : updated
+    // @ の相手を間違えて直したときは、回答者も直した相手に替える（手で選んだ回答者は、本文の @ と違うので変わらない）
+    const corrected = updated.responder && onlyMentioned(note) === updated.responder && !mentionedIds(updated.body, listUsers()).has(updated.responder)
+    return added && assignMentionedResponder(corrected ? { ...updated, responder: null } : updated) ? getProgressNote(updated.id, req.user!.id) : updated
   }, 'progress'))
 dataRouter.delete('/progress-notes/:id', (req, res) =>
   run(res, () => {
@@ -641,7 +659,7 @@ dataRouter.delete('/progress-notes/:id', (req, res) =>
     if (note.user_id !== req.user!.id) {
       throw new Error('この進捗ログを削除する権限がありません')
     }
-    deleteProgressNote(req.params.id)
+    refreshNoticeReaders('progress_note_id = ?', [note.id], () => deleteProgressNote(req.params.id))
   }, 'progress'))
 
 // ─── Progress comments/reactions ──────────────────────────────
@@ -668,7 +686,7 @@ dataRouter.put('/progress-note-comments/:id', (req, res) =>
     if (comment.user_id !== req.user!.id) {
       throw new Error('このコメントを編集する権限がありません')
     }
-    const updated = updateProgressNoteComment(req.params.id, req.body.body, req.user!.id)
+    const updated = refreshNoticeReaders('progress_comment_id = ?', [comment.id], () => updateProgressNoteComment(req.params.id, req.body.body, req.user!.id))
     notifyAddedMentions(req.user!.id, updated, comment.body, req.body.body.trim(), comment.id)
     return updated
   }, 'progress'))
@@ -679,7 +697,9 @@ dataRouter.delete('/progress-note-comments/:id', (req, res) =>
     if (comment.user_id !== req.user!.id) {
       throw new Error('このコメントを削除する権限がありません')
     }
-    return deleteProgressNoteComment(req.params.id, req.user!.id)
+    // 返信を消すと、その下の返信の通知も消える
+    return refreshNoticeReaders('progress_comment_id IS NOT NULL AND progress_note_id = (SELECT note_id FROM ProgressNoteComments WHERE id = ?)', [comment.id],
+      () => deleteProgressNoteComment(req.params.id, req.user!.id))
   }, 'progress'))
 dataRouter.post('/progress-notes/:id/reactions', (req, res) =>
   run(res, () => {
@@ -735,14 +755,15 @@ dataRouter.post('/tweets', (req, res) =>
 dataRouter.put('/tweets/:id', (req, res) =>
   run(res, () => {
     const before = tweetRow(req.params.id)
-    const updated = updateTweet(getDb(), req.params.id, req.body.body, req.user!.id)
+    const updated = refreshNoticeReaders('tweet_id = ?', [req.params.id], () => updateTweet(getDb(), req.params.id, req.body.body, req.user!.id))
     const written = req.body.body.trim()
     notifyUnreadChanged(sendNotices(req.user!.id, { tweetId: req.params.id },
       mentionNotices(written, 'つぶやきでメンションされました', `「${tweetExcerpt(written)}」であなたがメンションされました`, before?.body)))
     return updated
   }, 'progress'))
 dataRouter.delete('/tweets/:id', (req, res) =>
-  run(res, () => deleteTweet(getDb(), req.params.id, req.user!.id), 'progress'))
+  run(res, () => refreshNoticeReaders('tweet_id IN (SELECT id FROM Tweets WHERE thread_id = (SELECT thread_id FROM Tweets WHERE id = ?))', [req.params.id],
+    () => deleteTweet(getDb(), req.params.id, req.user!.id)), 'progress'))
 dataRouter.post('/tweets/:id/reactions', (req, res) =>
   run(res, () => {
     const { tweet, added } = toggleTweetReaction(getDb(), req.params.id, req.body.emoji, req.user!.id)

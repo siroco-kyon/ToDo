@@ -38,12 +38,32 @@ async function main() {
       function Probe() {
         const [rows, setRows] = useState(window.rows)
         window.update = (id, data, notify = false) => {
-          window.rows = window.rows.map(todo => todo.id === id ? {...todo,...data} : todo)
+          const before = window.rows
+          const { expected_values, gantt_schedule, restore_completed_at, ...values } = data
+          const old = before.find(todo => todo.id === id)
+          for (const [field, value] of Object.entries(notify && expected_values || {})) if ((old[field] ?? null) !== (value ?? null)) throw new Error('ほかの人が変えています')
+          if (values.progress === 100 && !values.status) values.status = 'done'
+          window.rows = before.map(todo => todo.id === id ? {...todo,...values} : todo)
           window.updates.push({id,data}); flushSync(() => setRows(window.rows))
           if (notify) for (const callback of window.listeners) callback('todo')
+          const saved = {...window.rows.find(todo => todo.id === id)}
+          if ('start_date' in values || 'due_date' in values) {
+            saved.gantt_undo_id = 'undo-' + window.updates.length
+            window.api.ganttChange = async ({ kind, id: undoId }) => {
+              if (kind !== 'undo' || undoId !== saved.gantt_undo_id) throw new Error('控えがありません')
+              window.rows = window.rows.map(todo => todo.id === id ? {...todo,start_date:old.start_date,due_date:old.due_date} : todo)
+              flushSync(() => setRows(window.rows))
+            }
+          }
+          if (saved.status === 'done' && old.status !== 'done' && old.recurrence && !before.some(todo => todo.recurrence_source_id === id)) {
+            window.rows = [...window.rows, {...old,id:id+'-next',recurrence_source_id:id}]
+            flushSync(() => setRows(window.rows))
+            saved.recurrence_created_id = id+'-next'
+          }
+          return saved
         }
-        return <GanttView todos={rows} categories={[]} currentUserId={null} onSelectTodo={() => {}} filters={filters} assigneeFilter={null} onApplyAssignee={() => {}}
-          onShowToast={(message,type='success',action) => { window.toast={message,type,key:action?.key,undo:action?.run} }}
+        return <GanttView todos={rows} categories={[]} currentUserId={null} onSelectTodo={id => { window.selected=id }} filters={filters} assigneeFilter={null} onApplyAssignee={() => {}}
+          onShowToast={(message,type='success',action) => { window.toast={message,type,key:action?.key,label:action?.label,undo:action?.run} }}
           onUpdateTodo={async (id,data) => window.update(id,data,true)}/>
       }
       window.mount = (snapshot, restoreSettings = false) => {
@@ -530,6 +550,49 @@ async function main() {
       assert.equal(await js('window.toast.message'),'「バー検査」の進捗を30%にしました（0%から）')
       await js('window.toast.undo()');await settle()
       assert.equal(await js('window.rows[0].progress'),0)
+      // 数字を消して離れても 0% にしない
+      await js('window.update("A",{progress:20})');await settle()
+      const updatesBefore=await js('window.updates.length')
+      await typeCell('e.textContent==="20%"','')
+      assert.deepEqual(await js('[window.updates.length,window.rows[0].progress]'),[updatesBefore,20])
+      // 繰り返しのタスクを100%にして戻すと、作った次回分が残っていることと、片付ける操作を知らせる。「1つ戻る」は残さない
+      await js('window.api.todoArchive=async id=>{window.rows=window.rows.map(t=>t.id===id?{...t,status:"archived"}:t)};window.update("A",{recurrence:"weekly"})');await settle()
+      await typeCell('e.textContent==="20%"','100')
+      assert.match(await js('window.toast.message'),/^「バー検査」を完了にしました。毎週.*次回分.*を作りました$/)
+      await js('window.toast.undo()');await settle()
+      assert.deepEqual(await js('[window.rows[0].progress,window.rows[0].status]'),[20,'active'])
+      assert.match(await js('window.toast.message'),/完了を取り消しました。作られた次回分（.*）は残っています$/)
+      assert.equal(await js('window.toast.label'),'次回分をアーカイブ')
+      assert.equal(await js('document.querySelector("[aria-label$=つ戻る]").disabled'),true)
+      await js('window.toast.undo()');await settle()
+      assert.equal(await js('window.rows.find(t=>t.id==="A-next").status'),'archived')
+      await js('window.rows=window.rows.filter(t=>t.id!=="A-next");window.update("A",{recurrence:null,progress:0})');await settle()
+      // ドラッグ中にほかの人が日程を変えたら、上書きせずに知らせる
+      await js('window.resizeBar("end",0)');await settle()
+      await js('window.dispatchEvent(new PointerEvent("pointermove",{clientX:100+window.snapshot().unitWidth}));window.flush()');await settle()
+      await js('window.update("A",{due_date:"2027-02-10"})');await settle()
+      await js('window.dispatchEvent(new PointerEvent("pointerup",{clientX:100+window.snapshot().unitWidth}))');await settle()
+      assert.deepEqual(await js('[window.rows[0].due_date,window.toast.type,window.toast.message]'),['2027-02-10','error','ほかの人が変えています'])
+      await js('window.update("A",{due_date:"2027-01-31"})');await settle()
+      // 動かしてから Esc で取り消したら、離しても詳細を開かない。次に押したときは開く
+      const pressBar=(steps)=>js('(async()=>{const bar=Array.from(document.querySelectorAll("div")).find(e=>e.title.includes("バー検査")&&e.style.cursor==="grab").querySelector("div[style*=grab]");window.selected=null;'
+        +'const at=(target,type,x)=>{target.dispatchEvent(new (type==="click"?MouseEvent:PointerEvent)(type,{bubbles:true,button:0,clientX:x}));window.flush()};const wait=()=>new Promise(r=>setTimeout(r,60));'
+        +'at(bar,"pointerdown",100);await wait();'+steps+'at(window,"pointerup",180);at(bar,"click",180);await wait()})()')
+      await pressBar('at(window,"pointermove",180);await wait();window.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape"}));await wait();')
+      assert.deepEqual(await js('[window.selected,window.rows[0].due_date]'),[null,'2027-01-31'])
+      await js('Array.from(document.querySelectorAll("div")).find(e=>e.title.includes("バー検査")&&e.style.cursor==="grab").click()');await settle()
+      assert.equal(await js('window.selected'),'A')
+      // 窓を狭めたら、開き直さなくても左の表の幅が縮む
+      await js('localStorage.removeItem("gantt-left-visible-columns");window.unmount();window.mount(null)')
+      await until('!!document.querySelector("[data-gantt-row-title]")','No row after remount')
+      const titleWidth=()=>js('Number(document.querySelector(".hakobi-column-resize").getAttribute("aria-valuenow"))')
+      win.setContentSize(1800,850);await settle();await settle()
+      const wideTitle=await titleWidth()
+      win.setContentSize(900,850);await settle();await settle()
+      assert.ok(await titleWidth()<wideTitle,'The task column must shrink with the window: '+wideTitle+' -> '+await titleWidth())
+      win.setContentSize(1300,850);await settle()
+      await js('localStorage.setItem("gantt-left-visible-columns",JSON.stringify(["start","due","progress"]));window.unmount();window.mount(null)')
+      await until('!!document.querySelector("[data-gantt-row-title]")','No row after restoring the columns');await settle()
 
       // 描画を待たずに、最後の移動と同時に離す。保存位置は pointerup の座標。
       const release = async (units) => {

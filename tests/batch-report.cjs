@@ -58,6 +58,12 @@ assert.equal(lib.factLines(null, null).length, 0)
 assert.equal(lib.withFactLines('', facts), facts.join('\n'))
 assert.equal(lib.withFactLines(lib.withFactLines('書きかけ\n', facts), facts), ['書きかけ', ...facts].join('\n'))
 assert.equal(lib.withFactLines('進捗 40% → 50%\n続き', ['進捗 40% → 60%']), '進捗 40% → 60%\n続き')
+// サブタスクがもう1つ終わったら、前に入れた行を書き換える。自分で書き足した行は残す
+assert.equal(lib.withFactLines('終わったサブタスク: 見積もり\n続き', ['終わったサブタスク: 見積もり、発注']), '終わったサブタスク: 見積もり、発注\n続き')
+assert.equal(lib.withFactLines('終わったサブタスク: 下調べ', ['終わったサブタスク: 見積もり']), '終わったサブタスク: 下調べ\n終わったサブタスク: 見積もり')
+// 進捗を戻したら、入れてあった行だけを消す
+assert.equal(lib.replaceFactLine('やったこと\n進捗 30% → 100%\n続き', '進捗 30% → 100%', null), 'やったこと\n続き')
+assert.equal(lib.replaceFactLine('進捗 30% → 100%', '進捗 30% → 100%', '進捗 30% → 60%'), '進捗 30% → 60%')
 assert.equal(lib.withFactLines('やったこと：\n次にやること：試作\n困っていること：', facts.slice(0, 2)), ['やったこと：', ...facts.slice(0, 2), '次にやること：試作', '困っていること：'].join('\n'))
 
 // 送信

@@ -11,7 +11,11 @@ import { getRunningState, stopTimer } from './timer'
 import { getDb } from './connection'
 import { assertDateInputs } from '../shared/date-key'
 import { assertExpectedValues } from '../shared/todo-update-guard'
-import { saveSchedule } from '../shared/save-schedule'
+import { moveChildren, saveSchedule } from '../shared/save-schedule'
+import { rememberSchedule } from '../shared/gantt-undo'
+import { editedSchedule } from '../shared/schedule-restore'
+import { restoredCompletedAt, stopNoteOf } from '../shared/completion'
+import type { ScheduleImpact } from '../shared/schedule-impact'
 import { isTodoRecurrence, normalizeTodoRecurrence } from '../shared/todo-recurrence'
 import { activeRecurrenceRule, recurrenceRuleLabel, recurrenceRuleToSave } from '../shared/recurrence-rule'
 import {
@@ -150,7 +154,7 @@ function applyTodoUpdate(id: string, data: UpdateTodoInput, updatedAt: string): 
     }
     if (data.status === 'done') {
       fields.push('completed_at = COALESCE(completed_at, ?)')
-      values.push(updatedAt)
+      values.push(restoredCompletedAt(data.restore_completed_at, updatedAt) ?? updatedAt)
     } else if (data.status !== 'archived') {
       fields.push('completed_at = NULL')
     }
@@ -207,19 +211,31 @@ function keepTodoDueDateAfterSubTasks(id: string, data: UpdateTodoInput, listMod
   return { ...data, due_date: maxSubTaskDueDate }
 }
 
-function resolveDependencyCascade(todoId: string, updatedAt: string, userId: string | null, editOperationId?: string, drag?: UpdateTodoInput): void {
+function resolveDependencyCascade(todoId: string, updatedAt: string, userId: string | null, editOperationId?: string, drag?: UpdateTodoInput): ScheduleImpact {
   const operationId = editOperationId ?? crypto.randomUUID()
   const start_date = normalizeDateKey(drag?.start_date)
   const due_date = normalizeDateKey(drag?.due_date)
   if (drag && (!drag.gantt_schedule || typeof drag.gantt_schedule.move !== 'boolean' || (!start_date && !due_date))) {
     throw new Error('ガントの日程が不正です')
   }
-  saveSchedule(getDb(), todoId, getTodoById, getMaxSubTaskDueDate, (before, dates) => {
+  return saveSchedule(getDb(), todoId, getTodoById, getMaxSubTaskDueDate, (before, dates) => {
     applyTodoUpdate(before.id, dates, updatedAt)
     // 通常の編集では起点の履歴を updateTodo で記録する。
     if (editOperationId && before.id === todoId) return
     recordTodoChanges(before, getTodoById(before.id), userId, updatedAt, operationId, drag && before.id === todoId ? 'direct' : 'dependency')
   }, operationId, updatedAt, userId, drag?.gantt_schedule && { ...drag.gantt_schedule, start_date, due_date })
+}
+
+/** 「元に戻す」で、控えておいた日付を後続・サブタスクまでそのまま書く（連鎖は計算し直さない） */
+export function restoreSchedule(impact: ScheduleImpact, userId: string | null): void {
+  const now = new Date().toISOString()
+  const operationId = crypto.randomUUID()
+  for (const [index, { id, after }] of impact.tasks.entries()) {
+    const before = getTodoById(id)
+    applyTodoUpdate(id, after, now)
+    recordTodoChanges(before, getTodoById(id), userId, now, operationId, index === 0 ? 'direct' : 'dependency')
+  }
+  moveChildren(getDb(), impact, operationId, now, userId)
 }
 
 function dependencyCreatesCycle(predecessorTodoId: string, successorTodoId: string): boolean {
@@ -399,13 +415,14 @@ export function updateTodo(id: string, data: UpdateTodoInput, changedByUserId: s
   const db = getDb()
   const now = new Date().toISOString()
   let stoppedSeconds: number | undefined
+  let scheduleUndoId: string | undefined
   const before = getTodoById(id)
   const createdId = db.transaction(() => {
     if (!before) throw new Error('タスクが見つかりません。再読み込みしてください')
     assertExpectedValues(before, data)
     if(data.stepDecision && (data.status==='done' || data.progress===100)) applyStepDecision(db,changedByUserId ?? '',id,null,data.stepDecision,{create:createSubTask,update:(key,patch)=>updateSubTask(key,patch,changedByUserId),remove:deleteSubTask})
     if (data.gantt_schedule !== undefined) {
-      resolveDependencyCascade(id, now, changedByUserId, undefined, data)
+      scheduleUndoId = rememberSchedule(db, changedByUserId ?? '', resolveDependencyCascade(id, now, changedByUserId, undefined, data))
       return
     }
     const owner = data.is_personal === undefined ? before.personal_owner_id : data.is_personal ? before.personal_owner_id ?? changedByUserId : null
@@ -429,7 +446,7 @@ export function updateTodo(id: string, data: UpdateTodoInput, changedByUserId: s
     applyTodoUpdate(id, constrainedData, now)
     if (constrainedData.status === 'on_hold') {
       const running = db.prepare('SELECT user_id FROM RunningState WHERE todo_id = ?').all(id) as Array<{ user_id: string }>
-      for (const row of running) stopTimer(row.user_id, 'タスクを保留しました')
+      for (const row of running) stopTimer(row.user_id, (row.user_id === changedByUserId && stopNoteOf(data)) || 'タスクを保留しました')
     }
     if (constrainedData.co_assignee_ids !== undefined) {
       replaceCoAssignees(id, constrainedData.co_assignee_ids, now)
@@ -438,20 +455,24 @@ export function updateTodo(id: string, data: UpdateTodoInput, changedByUserId: s
       db.prepare('UPDATE SubTasks SET recurrence = NULL, recurrence_workdays = 0, recurrence_day = NULL WHERE todo_id = ?').run(id)
     }
     const operationId = subTaskOperationId ?? crypto.randomUUID()
-    resolveDependencyCascade(id, now, changedByUserId, operationId)
+    const cascade = resolveDependencyCascade(id, now, changedByUserId, operationId)
     const updated = getTodoById(id)
+    if (!subTaskOperationId && (data.start_date !== undefined || data.due_date !== undefined)) {
+      scheduleUndoId = rememberSchedule(db, changedByUserId ?? '', editedSchedule(before, updated, cascade))
+    }
     recordTodoChanges(before, updated, changedByUserId, now, operationId, subTaskOperationId ? 'subtask' : 'direct')
     if (before.status !== 'done' && updated.status === 'done') {
       if (changedByUserId && getRunningState(changedByUserId)?.todo_id === id) {
-        stoppedSeconds = stopTimer(changedByUserId).duration_seconds
+        stoppedSeconds = stopTimer(changedByUserId, stopNoteOf(data)).duration_seconds
       }
-      if (updated.recurrence && !updated.list_mode) return spawnNextRecurrence(updated)
+      if (updated.recurrence && !updated.list_mode && !restoredCompletedAt(data.restore_completed_at, now)) return spawnNextRecurrence(updated)
     }
     return undefined
   })()
   const result = getTodoById(id)
   if (createdId) result.recurrence_created_id = createdId
   if (stoppedSeconds !== undefined) result.stopped_timer_seconds = stoppedSeconds
+  if (scheduleUndoId) result.gantt_undo_id = scheduleUndoId
   const next = nextReady(tellTaskState(before, result, changedByUserId).filter((task) => changedByUserId && task.assignee_id === changedByUserId))
   if (next && result.status === 'done') result.next_ready = next
   return result

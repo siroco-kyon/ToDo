@@ -63,7 +63,7 @@ module.exports = function checkTaskData(api) {
     assert.equal(api.getTodoById(next.id).start_date, '2026-12-07')
     assert.equal(api.getTodoChangeHistory(origin.id).length, 0)
   } finally { api.getDb().exec('DROP TRIGGER fail_child_move') }
-  api.updateTodo(origin.id, confirmed.update)
+  const undoId = api.updateTodo(origin.id, confirmed.update).gantt_undo_id
   for (const [id, change] of confirmed.tasks) {
     assert.equal(api.getTodoById(id).due_date, change.after.due_date)
     assert.equal(api.getTodoById(id).start_date, change.after.start_date)
@@ -71,11 +71,11 @@ module.exports = function checkTaskData(api) {
   assert.equal(api.getSubTasksByTodo(origin.id)[0].due_date, '2026-12-05')
   const moved = changes().filter(entry => entry.operation_id === api.getTodoChangeHistory(origin.id)[0].operation_id)
   assert.equal(moved.length, 5, '親・後続・子の履歴は同じ操作')
-  api.updateTodo(origin.id, confirmed.undo)
+  undoSchedule(api, undoId)
   assert.equal(api.getTodoById(origin.id).due_date, '2026-12-04')
   assert.equal(api.getTodoById(next.id).start_date, '2026-12-07')
   assert.equal(api.getSubTasksByTodo(origin.id)[0].due_date, '2026-12-04')
-  assert.throws(() => api.updateTodo(origin.id, confirmed.undo), /予告/, '古い取り消しは実行しない')
+  assert.throws(() => undoSchedule(api, undoId), /元に戻せません/, '同じ取り消しは2度実行しない')
 
   // Vary branching, merge depth and insertion order against an independent date oracle.
   const date = (offset) => new Date(Date.UTC(2026, 9, 1 + offset)).toISOString().slice(0, 10)
@@ -196,15 +196,120 @@ module.exports = function checkTaskData(api) {
   assert.equal(api.updateTodo(explicit.id, { progress: 30, status: 'not_started' }).status, 'not_started', '状態を指定したらそれに従う')
 
   checkGanttUndo(api)
+  checkScheduleUndo(api)
+  checkCompletionUndo(api)
+}
+
+const ganttOps = (api) => ({
+  access() {}, create: api.createTodoDependency, lag: api.updateTodoDependency, remove: api.deleteTodoDependency,
+  task: api.updateTodo, child: api.updateSubTask, restore: (impact) => api.restoreSchedule(impact, null)
+})
+// タスクの日程の控えは、保存した人のもの（個人用は 'local'、利用者を渡さない試験では空）
+const undoSchedule = (api, id) => api.changeGantt(api.getDb(), api.scheduleOwner, { kind: 'undo', id }, ganttOps(api))
+
+function checkScheduleUndo(api) {
+  const span = (id) => { const row = api.getTodoById(id); return [row.start_date, row.due_date] }
+  const child = (id) => { const row = api.getAllSubTasks().find((item) => item.id === id); return [row.start_date, row.due_date] }
+  const resize = (task, due) => {
+    const plan = api.buildPreview(api.getAllTodos(), api.getAllTodoDependencies(), api.getAllSubTasks(),
+      { targetId: task.id, mode: 'resizeEnd', previewStartDate: api.getTodoById(task.id).start_date, previewEndDate: due })
+    return api.updateTodo(task.id, plan.update).gantt_undo_id
+  }
+  const linked = (title, dates) => {
+    const first = api.createTodo({ title: title + '先行', start_date: '2027-03-01', due_date: '2027-03-10' })
+    const next = api.createTodo({ title: title + '後続', ...dates })
+    api.createTodoDependency(first.id, next.id, 0)
+    return { first, next }
+  }
+
+  // 後続に期限付きのサブタスクがあると、先行を早めたときに後続の期間が延びる。それでも元の期間に戻る
+  const { first, next } = linked('短縮', { start_date: '2027-03-11', due_date: '2027-03-15' })
+  const kid = api.createSubTask(next.id, { title: '子', due_date: '2027-03-15' })
+  const early = resize(first, '2027-03-08')
+  assert.deepEqual(span(next.id), ['2027-03-09', '2027-03-15'])
+  undoSchedule(api, early)
+  assert.deepEqual([span(first.id), span(next.id), child(kid.id)], [['2027-03-01', '2027-03-10'], ['2027-03-11', '2027-03-15'], [null, '2027-03-15']])
+
+  // 詳細・報告のように日付だけを送ったときも、同じ控えで戻せる
+  const typed = api.updateTodo(first.id, { due_date: '2027-03-08' }).gantt_undo_id
+  assert.deepEqual(span(next.id), ['2027-03-09', '2027-03-15'])
+  undoSchedule(api, typed)
+  assert.deepEqual([span(first.id), span(next.id)], [['2027-03-01', '2027-03-10'], ['2027-03-11', '2027-03-15']])
+
+  // 開始日だけの後続に、付け足した期限も消える
+  const open = linked('期限なし', { start_date: '2027-03-11' })
+  assert.deepEqual(span(open.next.id), ['2027-03-11', null])
+  const moved = resize(open.first, '2027-03-12')
+  assert.equal(span(open.next.id)[0], '2027-03-13')
+  undoSchedule(api, moved)
+  assert.deepEqual(span(open.next.id), ['2027-03-11', null])
+
+  // 名前や進捗を変えていても戻せる。日程・依存関係を変えていたら、何も変えずに断る
+  const kept = resize(first, '2027-03-08')
+  api.updateTodo(next.id, { title: '名前を変えた後続', progress: 20 })
+  undoSchedule(api, kept)
+  assert.deepEqual(span(next.id), ['2027-03-11', '2027-03-15'])
+  const stale = resize(first, '2027-03-08')
+  api.updateTodo(next.id, { due_date: '2027-03-20' })
+  assert.throws(() => undoSchedule(api, stale), /元に戻せません/)
+  assert.deepEqual([span(first.id), span(next.id)], [['2027-03-01', '2027-03-08'], ['2027-03-09', '2027-03-20']])
+  const grown = resize(first, '2027-03-07')
+  api.createTodoDependency(first.id, api.createTodo({ title: 'あとからつないだ', start_date: '2027-04-01', due_date: '2027-04-02' }).id, 0)
+  assert.throws(() => undoSchedule(api, grown), /元に戻せません/, '戻すと、あとからつないだ後続だけが残る')
+
+  // 一括変更: 先行より前に終わっていた後続も、元の日付に戻る
+  const ended = linked('完了済み', { start_date: '2027-03-11', due_date: '2027-03-12' })
+  api.updateTodo(ended.next.id, { status: 'done' })
+  api.updateTodo(ended.first.id, { due_date: '2027-03-20' })
+  assert.deepEqual(span(ended.next.id), ['2027-03-11', '2027-03-12'], '完了した後続は動かない')
+  const batch = (request) => api.batchTodos(request, null, () => {})
+  const shift = { kind: 'shift', ids: [ended.first.id, ended.next.id], days: 1, business: false }
+  const commit = () => batch({ ...shift, expected: batch(shift).signature }).undo_id
+  assert.equal(batch({ undo: commit() }).skipped, 0)
+  assert.deepEqual([span(ended.first.id), span(ended.next.id)], [['2027-03-01', '2027-03-20'], ['2027-03-11', '2027-03-12']])
+  const partly = commit()
+  api.updateTodo(ended.first.id, { due_date: '2027-03-25' })
+  assert.equal(batch({ undo: partly }).skipped, 1, 'あとから変わった分だけを残す')
+  assert.deepEqual([span(ended.first.id)[1], span(ended.next.id)], ['2027-03-25', ['2027-03-11', '2027-03-12']])
+}
+
+function checkCompletionUndo(api) {
+  // 完了を取り消して次回分を片付けたあと、もう一度完了にしたら次回分を作る（繰り返しが止まらない）
+  const weekly = api.createTodo({ title: '取り消す繰り返し', start_date: '2027-05-03', due_date: '2027-05-04', recurrence: 'weekly' })
+  const copies = () => api.getAllTodos().filter((todo) => todo.recurrence_source_id === weekly.id && todo.status !== 'archived')
+  const created = api.updateTodo(weekly.id, { progress: 100 }).recurrence_created_id
+  assert.equal(copies()[0].id, created)
+  api.updateTodo(weekly.id, { progress: 40, status: 'active' })
+  assert.equal(api.updateTodo(weekly.id, { status: 'done' }).recurrence_created_id, undefined, '次回分が残っているあいだは増やさない')
+  api.updateTodo(weekly.id, { status: 'active' })
+  api.archiveTodo(created)
+  assert.ok(api.updateTodo(weekly.id, { status: 'done' }).recurrence_created_id)
+  assert.equal(copies().length, 1)
+
+  // 前に完了したタスクを動かして戻したとき、完了した日も戻る。次回分は作らない
+  api.getDb().prepare('UPDATE Todos SET completed_at = ? WHERE id = ?').run('2026-10-05T01:02:03.000Z', weekly.id)
+  api.archiveTodo(copies()[0].id)
+  api.updateTodo(weekly.id, { status: 'on_hold' })
+  const back = api.updateTodo(weekly.id, { status: 'done', restore_completed_at: '2026-10-05T01:02:03.000Z' })
+  assert.equal(back.completed_at, '2026-10-05T01:02:03.000Z')
+  assert.equal(back.recurrence_created_id, undefined)
+  api.updateTodo(weekly.id, { status: 'active' })
+  assert.notEqual(api.updateTodo(weekly.id, { status: 'done', restore_completed_at: '2999-01-01T00:00:00.000Z' }).completed_at, '2999-01-01T00:00:00.000Z')
+
+  // 計測中に完了・保留にしたら、書きかけの停止メモを記録に残す
+  if (!api.startTimer) return
+  for (const [patch, expected] of [[{ progress: 100 }, '図面を直した'], [{ status: 'on_hold' }, '図面を直した']]) {
+    const task = api.createTodo({ title: '停止メモ' })
+    api.startTimer(task.id)
+    api.updateTodo(task.id, { ...patch, stop_note: ' 図面を直した ' }, api.timerUser ?? null)
+    const log = api.getDb().prepare('SELECT note FROM WorkLogs WHERE todo_id = ?').get(task.id)
+    assert.equal(log.note, expected)
+  }
 }
 
 function checkGanttUndo(api) {
   // ガントの「1つ戻る」は、親子・後続と待機日数をまとめて照合してから書き込む。
-  const ops = {
-    access() {}, create: api.createTodoDependency, lag: api.updateTodoDependency, remove: api.deleteTodoDependency,
-    task: api.updateTodo, child: api.updateSubTask
-  }
-  const edit = (action, owner = 'actor') => api.changeGantt(api.getDb(), owner, action, ops)
+  const edit = (action, owner = 'actor') => api.changeGantt(api.getDb(), owner, action, ganttOps(api))
   const undo = (id, owner) => edit({kind:'undo',id}, owner)
   const first = api.createTodo({title:'先行検査', start_date:'2027-01-01', due_date:'2027-01-03'})
   const next = api.createTodo({title:'後続検査', start_date:'2027-01-07', due_date:'2027-01-08'})

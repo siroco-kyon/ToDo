@@ -12,6 +12,8 @@ import { behindDaysLabel, behindDaysOf, isBehindSchedule, isScheduleTracked, loa
 import { ProgressNoteThread, discussionBadgeStyle } from './ProgressNoteThread'
 import { ProgressSlider } from './ProgressSlider'
 import { ReportSettingsPanel } from './ReportSettingsPanel'
+import { tellUndone } from '../lib/recurrenceUndo'
+import { guardedUndo, restoredCompletion, undoTodoUpdate } from '../lib/undoTodo'
 import type { MeetingGroup } from './MeetingMode'
 import { useLeftMeetingNotes } from './LeftMeetingNotes'
 import { ReportMeeting, initialMeetingView, type MeetingRecordRequest, type MeetingReturn, type MeetingView } from './ReportMeeting'
@@ -1567,14 +1569,20 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
     }
   }, [load, onCreateSubTask, onShowToast])
 
-  const updateTask = useCallback(async (todo: Todo, data: UpdateTodoInput, successMessage: string): Promise<boolean> => {
+  /** 報告タブで変えた値を戻す。あとからほかの人が変えていたら、戻さずに知らせる */
+  const undoTask = useCallback((todo: Todo, undo: UpdateTodoInput, saved: Todo): void => {
+    void undoTodoUpdate(saved, guardedUndo(undo, saved), (patch) => onUpdateTodo(todo.id, patch)).then(
+      async () => { await load(); await tellUndone(todo, saved, '元に戻しました', onShowToast, load) }
+    ).catch((error: unknown) => onShowToast(error instanceof Error ? error.message : '元に戻せませんでした', 'error'))
+  }, [load, onShowToast, onUpdateTodo])
+
+  const updateTask = useCallback(async (todo: Todo, data: UpdateTodoInput, successMessage: string): Promise<Todo | null> => {
     // 変える前の値（「元に戻す」で戻す）。詳細・ガントの変更と同じく、報告タブの変更も戻せるようにする
     const fields = Object.keys(data).filter((key) => key !== 'expected_values')
     const previous = Object.fromEntries(fields.map((key) => [key, (todo as unknown as Record<string, unknown>)[key] ?? null])) as UpdateTodoInput
-    // メモは、そのあとにほかの人が書き足していたら戻さない
-    if (data.memo !== undefined) previous.expected_values = { memo: data.memo }
     // 進捗で状態も変わる（100%で完了、未着手から進行中）ので、戻すときは状態も一緒に戻す
     if (data.progress !== undefined && data.status === undefined && (data.progress >= 100 || todo.status === 'not_started')) previous.status = todo.status
+    if (previous.status === 'done') Object.assign(previous, restoredCompletion(todo))
     try {
       const saved = await onUpdateTodo(todo.id, data)
       // メモは最終報告日時に、進捗・期限は期間中の変化の表示に影響するので取り直す
@@ -1584,19 +1592,14 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
         label: '元に戻す',
         // 同じタスクの同じ項目を続けて変えたときは、知らせを1枚にまとめる
         key: `report:${todo.id}:${fields.sort().join(',')}`,
-        run: () => {
-          void onUpdateTodo(todo.id, previous).then(
-            async () => { await load(); onShowToast('元に戻しました') },
-            (error: unknown) => onShowToast(error instanceof Error ? error.message : '元に戻せませんでした', 'error')
-          )
-        }
+        run: () => undoTask(todo, previous, saved)
       })
-      return true
+      return saved
     } catch (error) {
       onShowToast(error instanceof Error ? error.message : 'タスクを更新できませんでした', 'error')
-      return false
+      return null
     }
-  }, [load, onShowToast, onUpdateTodo])
+  }, [load, onShowToast, onUpdateTodo, undoTask])
 
   const actions = useMemo<ReportCardActions>(() => ({
     userId: currentUser?.id ?? null,
@@ -1733,20 +1736,24 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
   const meetingPlanRef = useRef<{ key: string; talk: string[] } | null>(null)
   if (!meetingOpen) meetingPlanRef.current = null
   const meetingRowsOf = (group: ReportGroup): { talk: ReportRow[]; quiet: ReportRow[] } => {
-    if (meetingPlanRef.current?.key !== group.key) {
+    // 「全員分を出す」などで出す範囲を変えたときも決め直す（あとから出たタスクが、動きがあっても「ほかのタスク」に入っていた）
+    const planKey = JSON.stringify([group.key, effectiveQuickFilter, selectedUserId, effectiveAssigneeFilter])
+    if (meetingPlanRef.current?.key !== planKey) {
       const talk = group.rows.map((row) => ({ row, section: sectionOfRow(row) }))
         .filter(({ row, section }) => !(['onHold', 'upcoming', 'done', 'undated'] as AttentionSection[]).includes(section) || row.notes.length > 0 || row.dueChanges.length > 0)
         .map(({ row, section }) => ({ row, rank: ATTENTION_SECTIONS.findIndex((item) => item.key === section) }))
         .sort((a, b) => a.rank - b.rank || (isOverdue(a.row.todo) && isOverdue(b.row.todo)
           ? a.row.todo.due_date!.localeCompare(b.row.todo.due_date!) : (b.row.behind?.days ?? 0) - (a.row.behind?.days ?? 0)))
-      meetingPlanRef.current = { key: group.key, talk: talk.map(({ row }) => row.todo.id) }
+      meetingPlanRef.current = { key: planKey, talk: talk.map(({ row }) => row.todo.id) }
     }
     const planned = meetingPlanRef.current.talk
     const byId = new Map(group.rows.map((row) => [row.todo.id, row]))
     return { talk: planned.flatMap((id) => byId.get(id) ?? []), quiet: group.rows.filter((row) => !planned.includes(row.todo.id)) }
   }
   // 最初の画面の「遅れているもの」。判定は報告タブ・ガントと同じ
-  const missingReportIds = useMemo(() => new Set(baseRows.filter((row) => row.needsReport).map((row) => row.todo.id)), [baseRows])
+  // 「報告なし」は、担当などで絞る前の全部から判定する（「すべて出す」で出したほかの人のタスクにも付ける）
+  const isReportMissing = useCallback((todo: Todo): boolean => buildRow(todo, [], notesByTodo.get(todo.id) ?? [], activity.get(todo.id), range,
+    changesByTodo.get(todo.id) ?? [], [], new Map(), null, null).needsReport, [activity, changesByTodo, notesByTodo, range])
   const lateOf = useCallback<LateOf>((todo) => {
     const overdue = isOverdue(todo)
     const behind = overdue ? null : behindOf(todo)
@@ -1754,9 +1761,9 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
     const days = overdue ? -diffDaysFromToday(todo.due_date!) : behind!.days
     return { overdue, days, detail: [
       multiUser ? todo.assignee_name ?? '担当なし' : null, overdue ? `${days}日超過` : behindDaysLabel(days),
-      todo.list_mode ? null : `${todo.progress}%`, todo.status === 'on_hold' ? '保留中' : null, missingReportIds.has(todo.id) ? '報告なし' : null
+      todo.list_mode ? null : `${todo.progress}%`, todo.status === 'on_hold' ? '保留中' : null, isReportMissing(todo) ? '報告なし' : null
     ].filter(Boolean).join('・') }
-  }, [behindOf, missingReportIds, multiUser])
+  }, [behindOf, isReportMissing, multiUser])
 
   // 定例モードで見せるまとまりと、その中身（要相談 → タスクのカード）
   const meetingRowGroups = meetingOpen ? groupRows(rows, meetingGroupMode, users, currentUserId, selectedUserId) : []
@@ -1870,6 +1877,7 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
               periodFrom={range.from}
               periodText={`${formatShortDate(range.from)}（${weekdayLabel(range.from)}）～ ${formatShortDate(range.to)}（${weekdayLabel(range.to)}）`}
               onUpdateTask={updateTask}
+              onUndoTask={undoTask}
               onSelectTodo={onSelectTodo}
               onSendingChange={(sending) => { batchSendingRef.current = sending }}
               onSent={(todoIds, failed) => {
@@ -2251,7 +2259,8 @@ interface ReportCardActions {
   onToggleCommentReaction: (commentId: string, emoji: string) => void
   onReply: (noteId: string, body: string, parentCommentId: string | null) => Promise<boolean>
   onToggleDiscussion: (noteId: string, value: boolean) => void
-  onUpdateTask: (todo: Todo, data: UpdateTodoInput, successMessage: string) => Promise<boolean>
+  /** 変えられなかったときは null */
+  onUpdateTask: (todo: Todo, data: UpdateTodoInput, successMessage: string) => Promise<Todo | null>
   onUpdateSubTask: (subTask: SubTask, data: UpdateSubTaskInput, successMessage: string) => Promise<boolean>
   onCreateSubTask: (todo: Todo, data: CreateSubTaskInput) => Promise<boolean>
   onSelectTodo: (id: string) => void
@@ -2726,7 +2735,7 @@ function ReportTaskCard({
 
   const updateField = async (data: UpdateTodoInput, successMessage: string): Promise<boolean> => {
     setSaving(true)
-    const ok = await actions.onUpdateTask(todo, data, successMessage)
+    const ok = await actions.onUpdateTask(todo, data, successMessage) !== null
     setSaving(false)
     return ok
   }

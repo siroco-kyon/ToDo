@@ -37,6 +37,10 @@ import { addDays, addUnits, barSpan, diffCalendarDays, diffUnits, endOfUnit, for
 import { PERIOD_END, PERIOD_START, scrollLeftToShowBar, STEP_UNITS, timelineRoom } from '../lib/ganttScroll'
 import { GANTT_VIEW_EVENT, type GanttViewRequest } from '../lib/appEvents'
 import { batchNotice, batchUndoNotice, scheduleNotice } from '../lib/ganttNotice'
+import { recurrenceDoneMessage } from '../lib/recurrence'
+import { restoredCompletion } from '../lib/undoTodo'
+import { notifyReopenedRecurrence } from '../lib/recurrenceUndo'
+import { timerStopNotice } from '../lib/workLog'
 import type { BatchPreview, BatchRequest } from '../../../../server/src/shared/batch'
 import { BEHIND_THRESHOLD_OPTIONS, DEFAULT_BEHIND_THRESHOLD_DAYS, GANTT_VIEW_SETTINGS_STORAGE_KEY, behindDaysLabel, calculateSchedule, isBehindSchedule, isScheduleTracked, type ScheduleOptions } from '../lib/scheduleHealth'
 
@@ -48,7 +52,7 @@ interface Props {
   users?: PublicUser[]
   currentUserId?: string | null
   onSelectTodo: (id: string) => void
-  onUpdateTodo: (id: string, data: UpdateTodoInput) => Promise<void>
+  onUpdateTodo: (id: string, data: UpdateTodoInput) => Promise<Todo>
   addSession?: ReturnType<typeof createGanttAddSession>
   /** 並べ替えを始める。switched は、ガントの並びもこのとき「一覧と同じ」に変えたか */
   onStartReorder?: (switched: boolean) => void
@@ -118,7 +122,8 @@ interface InteractionState {
   ownerTodoId: string
   mode: 'move' | 'resizeStart' | 'resizeEnd'
   originClientX: number
-  childDates?: { start_date: string | null; due_date: string | null }
+  /** つかんだときの日付。離すまでにほかの人が変えていたら、上書きせずに知らせる */
+  grabbedDates?: { start_date: string | null; due_date: string | null }
   originalStartDate: string
   originalEndDate: string
   previewStartDate: string
@@ -175,8 +180,8 @@ interface NewSubTaskDraft {
 
 interface UndoEntry {
   label: string
-  /** 戻す。全部は戻せなかったときは、知らせる文を返す */
-  run: () => Promise<string | null | void>
+  /** 戻す。全部は戻せなかったときは、知らせる文を返す。戻したことを自分で知らせたときは false を返す */
+  run: () => Promise<string | null | void | false>
   /** この変更の知らせの key（「1つ戻る」で戻したら、その知らせを「元に戻しました」で置き換える） */
   toastKey: string
 }
@@ -1018,7 +1023,7 @@ function GanttViewContent({
       const partly = await entry.run()
       setLastUndoEntry((current) => current === entry ? null : current)
       setDependencyFeedback(`元に戻しました: ${entry.label}`)
-      notify(partly ?? `元に戻しました（${entry.label}）`, 'success', { key: entry.toastKey })
+      if (partly !== false) notify(partly ?? `元に戻しました（${entry.label}）`, 'success', { key: entry.toastKey })
     } catch (error) {
       reportProblem(error instanceof Error ? error.message : '元に戻せませんでした。')
     } finally {
@@ -1153,17 +1158,20 @@ function GanttViewContent({
   // ガントの幅（窓が狭い・左右のパネルを開いているときは狭い）。左の表がその 4 割を超えるときは、タスク名の列を縮める
   // （狭い窓で、日付が 1〜2 列しか見えなくならないように）
   const [chartAreaWidth, setChartAreaWidth] = useState(0)
-  const observedChartRef = useRef<HTMLDivElement | null>(null)
+  const observedChartRef = useRef<{ element: HTMLDivElement; observer: ResizeObserver } | null>(null)
+  // 見る要素が替わったときだけ付け直す（描き直すたびに外すと、窓を狭めても列の幅が変わらない）
   useEffect(() => {
     const element = scrollRef.current
-    if (element === observedChartRef.current) return
-    observedChartRef.current = element
+    if (element === (observedChartRef.current?.element ?? null)) return
+    observedChartRef.current?.observer.disconnect()
+    observedChartRef.current = null
     if (!element || typeof ResizeObserver === 'undefined') return
     setChartAreaWidth(element.clientWidth)
     const observer = new ResizeObserver(() => setChartAreaWidth(element.clientWidth))
     observer.observe(element)
-    return () => observer.disconnect()
+    observedChartRef.current = { element, observer }
   })
+  useEffect(() => () => { observedChartRef.current?.observer.disconnect(); observedChartRef.current = null }, [])
   const displayedLeftColumnWidths = useMemo<GanttLeftColumnWidths>(() => {
     let scaled = leftColumnScale === 1
       ? leftColumnWidths
@@ -1660,7 +1668,8 @@ function GanttViewContent({
       update.due_date = next
     } else if (edit.field === 'progress') {
       const progress = clamp(Math.round(Number(edit.value)), 0, 100)
-      if (!Number.isFinite(progress) || progress === todo.progress) {
+      // 空にして離れたときは、0% にせず元のままにする
+      if (!edit.value.trim() || !Number.isFinite(progress) || progress === todo.progress) {
         setEditingTodoCell(null)
         return
       }
@@ -1681,16 +1690,23 @@ function GanttViewContent({
         await saveCellDateRef.current(todo, edit.field, edit.value || null, edit.original)
         return
       }
-      await onUpdateTodo(todo.id,{...update,expected_values:{[edit.field]:edit.original}})
+      const saved = await onUpdateTodo(todo.id,{...update,expected_values:{[edit.field]:edit.original}})
       if (update.progress !== undefined) {
         const { progress } = update
         // 0% や 100% では状態も変わるので、戻すときは状態も一緒に戻す
         const status = progress === 100 || ['not_started', 'done'].includes(todo.status) ? { status: todo.status } : {}
         const entry: UndoEntry = { label: '進捗の変更　' + todo.title, toastKey: 'progress:' + todo.id,
-          run: () => onUpdateTodo(todo.id, { progress: todo.progress, ...status, expected_values: { progress } }) }
-        // 100% で完了になったことは App が知らせる
-        if (progress === 100 && todo.status !== 'done') setLastUndoEntry(entry)
-        else announceUndoable(`「${todo.title}」の進捗を${progress}%にしました（${todo.progress}%から）`, entry)
+          run: async () => {
+            await onUpdateTodo(todo.id, { progress: todo.progress, ...status, ...restoredCompletion(todo), expected_values: { progress } })
+            // 繰り返しのタスクは、完了にしたときに作った次回分が残るので、片付けられるように知らせる
+            if (!saved.recurrence_created_id || !onShowToast) return
+            await notifyReopenedRecurrence(todo, saved.recurrence_created_id, onShowToast, () => undefined)
+            return false
+          } }
+        const recurrenceMessage = recurrenceDoneMessage(saved)
+        announceUndoable(saved.status === 'done' && todo.status !== 'done'
+          ? `「${todo.title}」を完了にしました${timerStopNotice(saved)}${recurrenceMessage ? `。${recurrenceMessage}` : ''}`
+          : `「${todo.title}」の進捗を${progress}%にしました（${todo.progress}%から）`, entry)
       }
     } catch(error) {
       onShowToast?.(error instanceof Error?error.message:'更新できませんでした','error')
@@ -1795,7 +1811,7 @@ function GanttViewContent({
     } else if (edit.field === 'progress') {
       const progress = clamp(Math.round(Number(edit.value)), 0, 100)
       const current = clamp(Boolean(subTask.done) ? 100 : subTask.progress ?? 0, 0, 100)
-      if (!Number.isFinite(progress) || progress === current) {
+      if (!edit.value.trim() || !Number.isFinite(progress) || progress === current) {
         setEditingSubTaskCell(null)
         return
       }
@@ -2321,19 +2337,22 @@ function GanttViewContent({
     setLastUndoEntry({ label, toastKey: 'gantt-dependency', run: () => undoGanttChange(id) })
   }, [undoGanttChange])
 
-  // expected は、表の欄を開いたときの値（開いているあいだに、ほかの人が変えていないかを確かめる）
+  // 日程を変えたことを知らせる。戻すのは、保存したときの控えで（後続とサブタスクまで、変える前の日付に戻る）
+  const announceSchedule = useCallback((message: string, label: string, undoId: string | undefined): void => {
+    if (undoId) announceUndoable(message, { label, toastKey: SCHEDULE_TOAST_KEY, run: () => undoGanttChange(undoId) })
+    else { setLastUndoEntry(null); notify(message, 'success', { key: SCHEDULE_TOAST_KEY }) }
+  }, [announceUndoable, notify, undoGanttChange])
+
+  // expected は、欄を開いたとき・バーをつかんだときの値（そのあいだに、ほかの人が変えていないかを確かめる）
   const commitSchedule = useCallback(async (todo: Todo, preview: NonNullable<ReturnType<typeof buildPreview>>, label: string, expected?: Record<string, unknown>): Promise<void> => {
-    await onUpdateTodo(todo.id, expected ? { ...preview.update, expected_values: expected } : preview.update)
+    const saved = await onUpdateTodo(todo.id, expected ? { ...preview.update, expected_values: expected } : preview.update)
     await loadGanttData()
     const moved = visibleTodos.filter(todo => preview.tasks.has(todo.id)).map(todo => ({ ...todo, ...preview.tasks.get(todo.id)!.after }))
     ensureRangeIncludesTodos([...preview.tasks.keys()], moved)
-    announceUndoable(scheduleNotice({
+    announceSchedule(scheduleNotice({
       title: todo.title, dates: preview.tasks.get(todo.id)?.after ?? todo, followers: preview.followers, children: preview.children.size, adjusted: preview.adjusted
-    }, getTodayKey()), { label, toastKey: SCHEDULE_TOAST_KEY, run: async () => {
-      await onUpdateTodo(todo.id, preview.undo)
-      await loadGanttData()
-    } })
-  }, [announceUndoable, onUpdateTodo, ensureRangeIncludesTodos, loadGanttData, visibleTodos])
+    }, getTodayKey()), label, saved.gantt_undo_id)
+  }, [announceSchedule, onUpdateTodo, ensureRangeIncludesTodos, loadGanttData, visibleTodos])
 
   saveCellDateRef.current = async (todo, field, value, original) => {
     const before = { start_date: todo.start_date?.slice(0, 10) ?? null, due_date: todo.due_date?.slice(0, 10) ?? null }
@@ -2347,21 +2366,17 @@ function GanttViewContent({
     } catch { /* 関連する日程が見えないときは、下でこのタスクだけを送る */ }
     if (plan && !plan.tasks.size) { notify('先行またはサブタスクの日程により変更できません。', 'info'); return }
     if (plan && (before.start_date || before.due_date)) return commitSchedule(todo, plan, label, { [field]: original })
-    await onUpdateTodo(todo.id, { [field]: value, expected_values: { [field]: original } })
-    announceFirstDates(todo, plan, next, label)
+    announceFirstDates(todo, plan, next, await onUpdateTodo(todo.id, { [field]: value, expected_values: { [field]: original } }), label)
   }
-  // 日付を初めて付ける・全部外すときは、動かす前後の日程を比べられないので、このタスクの値だけで戻す。
-  // 後続やサブタスクも動いたときは、それだけ残ってしまうので「元に戻す」を出さない
-  const announceFirstDates = (todo: Todo, plan: ReturnType<typeof buildPreview>, next: { start_date: string | null; due_date: string | null }, label: string): void => {
-    const after = plan?.tasks.get(todo.id)?.after ?? next
-    const message = scheduleNotice({ title: todo.title, dates: after, followers: plan?.followers, children: plan?.children.size, adjusted: plan?.adjusted }, getTodayKey())
-    if (plan && (plan.followers || plan.children.size)) {
-      setLastUndoEntry(null)
-      notify(message)
+  // 日付を初めて付ける・全部外すときの知らせ。先行やサブタスクの日程に合わせて保存されることがあるので、保存した値を書く
+  const announceFirstDates = (todo: Todo, plan: ReturnType<typeof buildPreview>, next: { start_date: string | null; due_date: string | null }, saved: Todo, label: string): void => {
+    const after = { start_date: saved.start_date?.slice(0, 10) ?? null, due_date: saved.due_date?.slice(0, 10) ?? null }
+    const adjusted = after.start_date !== next.start_date || after.due_date !== next.due_date
+    if (adjusted && after.start_date === (todo.start_date?.slice(0, 10) ?? null) && after.due_date === (todo.due_date?.slice(0, 10) ?? null)) {
+      notify('先行またはサブタスクの日程により変更できません。', 'info')
       return
     }
-    const before = { start_date: todo.start_date?.slice(0, 10) ?? null, due_date: todo.due_date?.slice(0, 10) ?? null }
-    announceUndoable(message, { label, toastKey: SCHEDULE_TOAST_KEY, run: () => onUpdateTodo(todo.id, { ...before, expected_values: after }) })
+    announceSchedule(scheduleNotice({ title: todo.title, dates: after, followers: plan?.followers, children: plan?.children.size, adjusted }, getTodayKey()), label, saved.gantt_undo_id)
   }
   const placeToday = async (todo: Todo): Promise<void> => {
     const next = { start_date: todayKey, due_date: todayKey }
@@ -2370,8 +2385,8 @@ function GanttViewContent({
       if (scheduleLoaded) plan = buildPreview(visibleTodos, dependencies, subTasks, { targetId: todo.id, mode: 'resizeEnd', previewStartDate: todayKey, previewEndDate: todayKey })
     } catch { /* 関連する日程が見えないときは、このタスクだけを送る */ }
     try {
-      await onUpdateTodo(todo.id, { ...next, expected_values: { start_date: todo.start_date, due_date: todo.due_date } })
-      announceFirstDates(todo, plan, next, '今日に配置　' + todo.title)
+      const saved = await onUpdateTodo(todo.id, { ...next, expected_values: { start_date: todo.start_date, due_date: todo.due_date } })
+      announceFirstDates(todo, plan, next, saved, '今日に配置　' + todo.title)
     } catch (error) {
       reportProblem(error instanceof Error ? error.message : '今日に配置できませんでした。')
     }
@@ -2835,21 +2850,21 @@ function GanttViewContent({
         }
         if (!finalPlan.tasks.size) return
         const todo = todoById.get(current.targetId)!
-        void commitSchedule(todo, finalPlan, '日程の変更　' + todo.title).catch(error => {
+        void commitSchedule(todo, finalPlan, '日程の変更　' + todo.title, current.grabbedDates).catch(error => {
           failure(error instanceof Error ? error.message : '日程を更新できませんでした。最新の予定を確認してください。')
           void loadGanttData()
         })
         return
       }
 
-      if (!current.childDates) {
+      if (!current.grabbedDates) {
         reportProblem('サブタスクが見つかりません。最新の予定を確認してください。')
         return
       }
       void window.api.subtaskUpdate(current.targetId, {
         start_date: current.previewStartDate,
         due_date: current.previewEndDate,
-        expected_values: current.childDates,
+        expected_values: current.grabbedDates,
         gantt_move: true
       }).then(async (updated) => {
         setSubTasks((previous) => previous.map((item) => item.id === updated.id ? updated : item))
@@ -2866,7 +2881,16 @@ function GanttViewContent({
     }
 
     const cancel = (): void => { interactionRef.current = null; setInteraction(null) }
-    const escape = (event: KeyboardEvent): void => { if (event.key === 'Escape') cancel() }
+    const escape = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') return
+      // 動かしてから取り消したときは、このあとボタンを離しても詳細を開かない
+      if (interactionRef.current?.moved) {
+        suppressSelectionRef.current = true
+        const release = (): void => { window.setTimeout(() => { suppressSelectionRef.current = false }, 0) }
+        window.addEventListener('pointerup', release, { once: true })
+      }
+      cancel()
+    }
     window.addEventListener('keydown', escape)
     window.addEventListener('pointermove', handlePointerMove)
     window.addEventListener('pointerup', handlePointerUp)
@@ -2912,9 +2936,9 @@ function GanttViewContent({
     clientX: number
   ): void => {
     if (!isTimelineEditable) return
-    const child = targetType === 'subtask' ? subTaskById.get(targetId) : undefined
+    const grabbed = targetType === 'subtask' ? subTaskById.get(targetId) : todoById.get(targetId)
     setInteraction({
-      childDates: child && { start_date: child.start_date, due_date: child.due_date },
+      grabbedDates: grabbed && { start_date: grabbed.start_date, due_date: grabbed.due_date },
       targetType,
       targetId,
       ownerTodoId,
