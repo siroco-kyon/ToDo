@@ -147,6 +147,8 @@ interface ReportRow extends ChangeSummary {
   lastReportAt: string | null
   lastMemoAt: string | null
   freshness: Freshness
+  /** 人別の未報告は主担当だけに数える。報告した人の判定とは別。 */
+  needsReport: boolean
   reportedInPeriod: boolean
   /** サブタスクごとの期間中の変化 */
   subTaskSummaries: Map<string, SubTaskChangeSummary>
@@ -325,13 +327,13 @@ function presetRange(preset: Exclude<PeriodPreset, 'custom'>, todayKey: string):
 function matchesQuickFilter(row: ReportRow, filter: QuickFilter, currentUserId: string | null): boolean {
   switch (filter) {
     case 'all': return true
-    case 'needsReport': return needsReport(row.freshness)
+    case 'needsReport': return row.needsReport
     case 'discussion': return row.discussions.length > 0
     case 'onHold': return row.todo.status === 'on_hold'
     case 'overdue': return isOverdue(row.todo)
     case 'behind': return row.behind != null
     case 'postponed': return row.postponedCount > 0
-    case 'myNeedsReport': return currentUserId != null && needsReport(row.freshness) && isMyTask(row.todo, [], currentUserId)
+    case 'myNeedsReport': return currentUserId != null && row.todo.assignee_id === currentUserId && needsReport(row.freshness)
   }
 }
 
@@ -416,7 +418,7 @@ function sectionOfRow(row: ReportRow): AttentionSection {
     isOverdue: isOverdue(row.todo),
     isDueToday: Boolean(row.todo.due_date && diffDaysFromToday(row.todo.due_date) === 0),
     isBehind: row.behind != null,
-    needsReport: needsReport(row.freshness),
+    needsReport: row.needsReport,
     isNotStarted: row.freshness === 'notStarted'
   })
 }
@@ -430,7 +432,8 @@ function buildRow(
   changes: TodoChangeEntry[],
   discussions: ProgressNote[],
   checkSummaries: Map<string, SubTaskCheckSummary>,
-  behind: ReportRow['behind']
+  behind: ReportRow['behind'],
+  primaryId: string | null
 ): ReportRow {
   const lastNoteAt = activity?.last_note_at ?? null
   const lastMemoAt = activity?.last_memo_at ?? null
@@ -474,7 +477,8 @@ function buildRow(
     addedInPeriod: isInRange(isoToDateKey(subTask.created_at), range)
   }]))
 
-  return { todo, subTasks, notes, lastReportAt, lastMemoAt, freshness, reportedInPeriod: memberNotes.length > 0 || memoUpdatedInPeriod, ...summary, subTaskSummaries, discussions, checkSummaries, behind }
+  const missing = needsReport(freshness) && (primaryId == null || todo.assignee_id === primaryId)
+  return { todo, subTasks, notes, lastReportAt, lastMemoAt, freshness, needsReport: missing, reportedInPeriod: memberNotes.length > 0 || memoUpdatedInPeriod, ...summary, subTaskSummaries, discussions, checkSummaries, behind }
 }
 
 function summarizeChanges(changes: TodoChangeEntry[]): ChangeSummary {
@@ -953,9 +957,9 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
   const multiUser = users.length > 0
   const settingsUserId = currentUser?.id ?? null
   // リマインドの通知から「まとめて報告」を開くときは、続きではなく先頭から出す
-  const [returningView] = useState(() => openBatchRequest != null ? null : loadReturningView(settingsUserId))
+  const [returningView] = useState(() => openBatchRequest != null || initialUnreportedAssigneeId ? null : loadReturningView(settingsUserId))
   useEffect(() => clearReportReturn(), [])
-  const [preset, setPreset] = useState<PeriodPreset>(() => returningView?.preset ?? loadPreset())
+  const [preset, setPreset] = useState<PeriodPreset>(() => initialUnreportedAssigneeId ? '7' : returningView?.preset ?? loadPreset())
   const todayKey = useTodayKey()
   const [customRange, setRange] = useState<DateRange>(() => returningView?.range ?? { from: todayKey, to: todayKey })
   const range = useMemo(() => preset === 'custom' ? customRange : presetRange(preset, todayKey), [preset, customRange, todayKey])
@@ -1246,7 +1250,8 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
       changesByTodo.get(todo.id) ?? [],
       discussionsByTodo.get(todo.id) ?? [],
       checkSummariesByTodo.get(todo.id) ?? new Map(),
-      behindOf(todo)
+      behindOf(todo),
+      selectedUserId
     ))
     .filter((row) => matchesScopeSetting(row, settings.scope, range)),
   [activity, behindOf, changesByTodo, checkSummariesByTodo, discussionsByTodo, effectiveAssigneeFilter, excludeCoAssigned, hiddenCategoryKeySet, hiddenTodoIdSet, notesByTodo, range, selectedUserId, settings.scope, settings.statuses, subTasksByTodo, todos])
@@ -1274,10 +1279,12 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
   const rows = useMemo(() => baseRows
     // 「報告なし」で絞っているあいだに書いたタスクは、すぐに消さず残す（書いた内容を確かめ・直せるように）
     .filter((row) => matchesQuickFilter(row, effectiveQuickFilter, currentUserId)
-      || ((effectiveQuickFilter === 'needsReport' || effectiveQuickFilter === 'myNeedsReport') && reportedNowIds.has(row.todo.id)))
+      || (reportedNowIds.has(row.todo.id) && (
+        (effectiveQuickFilter === 'needsReport' && (selectedUserId == null || row.todo.assignee_id === selectedUserId))
+        || (effectiveQuickFilter === 'myNeedsReport' && row.todo.assignee_id === currentUserId))))
     // 保留中だけを見るときは、保留が長いものから並べる
     .sort((a, b) => effectiveQuickFilter === 'onHold' ? (a.todo.on_hold_since ?? '9999').localeCompare(b.todo.on_hold_since ?? '9999') : 0),
-  [baseRows, currentUserId, effectiveQuickFilter, reportedNowIds])
+  [baseRows, currentUserId, effectiveQuickFilter, reportedNowIds, selectedUserId])
 
   const groups = useMemo(
     () => groupRows(rows, effectiveGroupMode, users, currentUser?.id ?? null, selectedUserId),
@@ -1348,8 +1355,8 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
   const reportedCount = baseRows.filter((row) => row.reportedInPeriod).length
   const noteCount = baseRows.reduce((sum, row) => sum + row.notes.length, 0)
   const myNeedsReportCount = multiUser && currentUserId ? countOf('myNeedsReport') : 0
-  const myTaskCount = multiUser && currentUserId ? baseRows.filter((row) => isMyTask(row.todo, [], currentUserId)).length : 0
-  // まとめて報告は、報告の担当・検索・カテゴリの選び方に関係なく、自分の担当（主・副）すべてを出す（「隠す」にしたものは除く）。
+  const myTaskCount = multiUser && currentUserId ? baseRows.filter((row) => row.todo.assignee_id === currentUserId).length : 0
+  // まとめて報告は、報告の担当・検索・カテゴリの選び方に関係なく、主担当の未報告を数える。副担当は「報告済みも出す」で開く（「隠す」にしたものは除く）。
   // 今日を含まない期間では、今から書いてもその期間の報告にならないので出さない
   const canBatch = multiUser && currentUserId != null && (batchOpen || isInRange(todayKey, range))
   const showingBatch = Boolean(batchOpen && currentUserId && canBatch)
@@ -1372,15 +1379,15 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
     return (batchTodos ?? todos)
       .filter((todo) => !todo.list_mode && isMyTask(todo, [], currentUserId) && !hiddenTodoIdSet.has(todo.id) && !hiddenCategoryKeySet.has(todo.category_id ?? ''))
       .map((todo) => {
-        const row = buildRow(todo, subTasksByTodo.get(todo.id) ?? [], notesByTodo.get(todo.id) ?? [], activity.get(todo.id), range, changesByTodo.get(todo.id) ?? [], [], new Map(), behindOf(todo))
+        const row = buildRow(todo, subTasksByTodo.get(todo.id) ?? [], notesByTodo.get(todo.id) ?? [], activity.get(todo.id), range, changesByTodo.get(todo.id) ?? [], [], new Map(), behindOf(todo), currentUserId)
         const memberIds = new Set([todo.assignee_id, ...(todo.co_assignees ?? []).map((item) => item.user_id)])
         const others = row.notes.find((note) => note.user_id != null && note.user_id !== currentUserId && memberIds.has(note.user_id))
         const overdue = isOverdue(todo)
         return {
           todo,
           subTasks: row.subTasks,
-          pending: needsReport(row.freshness),
-          reported: row.freshness === 'fresh',
+          pending: row.needsReport,
+          extra: row.freshness === 'fresh' || (todo.assignee_id !== currentUserId && needsReport(row.freshness)),
           overdue,
           lateReasons: overdue ? [`${-diffDaysFromToday(todo.due_date!)}日超過`] : row.behind ? [behindDaysLabel(row.behind.days)] : [],
           dueText: todo.due_date ? `期限 ${formatShortDate(todo.due_date)}` : '期限なし',
@@ -1394,9 +1401,10 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
   }, [activity, batchTodos, behindOf, canBatch, changesByTodo, currentUserId, hiddenCategoryKeySet, hiddenTodoIdSet, notesByTodo, range, subTasksByTodo, todos])
   const batchPendingCount = batchRows.filter((row) => row.pending).length
   const reminderCount = canBatch ? batchPendingCount : myNeedsReportCount
+  const canReopen = canBatch && currentUserId != null && canReopenBatch(batchRows, currentUserId)
   const quickFilterChips: Array<{ value: QuickFilter; label: string; count: number; color: string; title: string }> = [
     { value: 'all', label: 'すべて', count: baseRows.length, color: 'var(--slate-300)', title: '絞り込まずに表示' },
-    { value: 'needsReport', label: '報告なし', count: countOf('needsReport'), color: 'var(--amber-200)', title: '進行中（または開始日を過ぎた未着手）なのに、この期間に担当（主・副）の進捗ログもメモの更新もないタスク。「メンバー」の「報告なし（直近7日）」は、期間を直近7日にした同じ数え方' },
+    { value: 'needsReport', label: '報告なし', count: countOf('needsReport'), color: 'var(--amber-200)', title: '進行中、または開始日を過ぎた未着手で、主担当・副担当の進捗ログもメモの更新もないタスクです。担当で絞ると主担当の分だけ、すべてでは各タスクを1回数えます' },
     { value: 'discussion', label: '要相談', count: countOf('discussion'), color: 'var(--c-d6b38a)', title: '「要相談」が付いた進捗ログがあるタスク（期間に関係なく）' },
     { value: 'onHold', label: '保留中', count: countOf('onHold'), color: 'var(--purple-300)', title: '保留中のタスク（保留が長い順）' },
     { value: 'overdue', label: '期限超過', count: countOf('overdue'), color: 'var(--red-300)', title: '期限を過ぎて完了していないタスク' },
@@ -1653,7 +1661,7 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
       row.discussions.length > 0 ? '要相談' : null,
       isOverdue(todo) ? `${-diffDaysFromToday(todo.due_date!)}日超過` : null,
       row.behind ? behindDaysLabel(row.behind.days) : null,
-      needsReport(row.freshness) || row.freshness === 'onHold' ? freshnessText(row) : null,
+      row.needsReport || row.freshness === 'onHold' ? freshnessText(row) : null,
       dueChangeText(row)
     ].filter((text): text is string => text != null)
     return {
@@ -1696,7 +1704,7 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
   // 定例モードで見せるまとまりと、その中身（要相談 → タスクのカード）
   const meetingRowGroups = meetingOpen ? groupRows(rows, meetingGroupMode, users, currentUserId, selectedUserId) : []
   const meetingGroups = meetingRowGroups.map((group): MeetingGroup => {
-    const needs = group.rows.filter((row) => needsReport(row.freshness)).length
+    const needs = group.rows.filter((row) => row.needsReport).length
     const discussions = group.rows.reduce((sum, row) => sum + row.discussions.length, 0)
     return {
       key: group.key,
@@ -1940,19 +1948,19 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
 
           {loaded && reminderCount > 0 && effectiveQuickFilter !== 'myNeedsReport' && (
             <div role="status" style={myReminderStyle}>
-              <span>あなたの担当で、この期間まだ報告がないタスクが <strong>{reminderCount}件</strong> あります。</span>
+              <span>あなたが主担当で、この期間まだ報告がないタスクが <strong>{reminderCount}件</strong> あります。</span>
               <span style={{ marginLeft: 'auto', display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                {myNeedsReportCount > 0 && <button onClick={() => setQuickFilter('myNeedsReport')} style={secondaryButtonStyle}>自分の未報告だけ表示</button>}
-                {canBatch && <button data-batch-open="" onClick={() => setBatchOpen(true)} style={primaryButtonStyle(true)}>まとめて報告（{batchPendingCount}件）</button>}
+                {myNeedsReportCount > 0 && <button title="自分が主担当で、まだ報告がないタスクを表示します" onClick={() => setQuickFilter('myNeedsReport')} style={secondaryButtonStyle}>自分の未報告だけ表示</button>}
+                {canBatch && <button data-batch-open="" title="自分が主担当の未報告をまとめて書けます。副担当のタスクは「報告済みも出す」で選べます" onClick={() => setBatchOpen(true)} style={primaryButtonStyle(true)}>まとめて報告{batchPendingCount > 0 && `（${batchPendingCount}件）`}</button>}
               </span>
             </div>
           )}
           {/* 自分の報告が済んだら、注意が消えるだけでなく「済んだ」と出す（定例の前に安心できるように） */}
-          {loaded && multiUser && currentUserId && reminderCount === 0 && myTaskCount > 0 && effectiveQuickFilter !== 'myNeedsReport' && (
+          {loaded && multiUser && currentUserId && reminderCount === 0 && (myTaskCount > 0 || canReopen) && effectiveQuickFilter !== 'myNeedsReport' && (
             <div role="status" style={myDoneStyle}>
-              <span>✓ この期間の自分の報告は済んでいます（担当 {myTaskCount}件）</span>
-              {canBatch && canReopenBatch(batchRows, currentUserId) && (
-                <button data-batch-open="" onClick={() => setBatchOpen(true)} style={secondaryButtonStyle}>まとめて報告</button>
+              <span>✓ この期間に自分が主担当の未報告はありません</span>
+              {canReopen && (
+                <button data-batch-open="" title="自分が主担当の未報告をまとめて書けます。副担当のタスクは「報告済みも出す」で選べます" onClick={() => setBatchOpen(true)} style={secondaryButtonStyle}>まとめて報告</button>
               )}
               {effectiveOrder === 'assignee' && groups.some((group) => group.key === currentUserId) && (
                 <button onClick={() => jumpToGroup(currentUserId)} style={{ ...secondaryButtonStyle, marginLeft: 'auto' }}>自分の欄へ</button>
@@ -1961,10 +1969,10 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
           )}
           {effectiveQuickFilter === 'myNeedsReport' && (
             <div role="status" style={myReminderStyle}>
-              <span>自分の担当で、この期間まだ報告がないタスクだけを表示しています。</span>
+              <span>自分が主担当で、この期間まだ報告がないタスクだけを表示しています。</span>
               <span style={{ marginLeft: 'auto', display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <button onClick={() => setQuickFilter('all')} style={secondaryButtonStyle}>すべて表示に戻す</button>
-                {batchPendingCount > 0 && <button data-batch-open="" onClick={() => setBatchOpen(true)} style={primaryButtonStyle(true)}>まとめて報告（{batchPendingCount}件）</button>}
+                {(batchPendingCount > 0 || canReopen) && <button data-batch-open="" title="自分が主担当の未報告をまとめて書けます。副担当のタスクは「報告済みも出す」で選べます" onClick={() => setBatchOpen(true)} style={primaryButtonStyle(true)}>まとめて報告{batchPendingCount > 0 && `（${batchPendingCount}件）`}</button>}
               </span>
             </div>
           )}
@@ -1975,7 +1983,7 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
                 {effectiveGroupMode === 'assignee' ? '担当者へ移動' : 'カテゴリへ移動'}
                 <select value="" onChange={(event) => { if (event.target.value.startsWith('group:')) jumpToGroup(event.target.value.slice(6)) }} style={{ ...inputStyle, maxWidth: 'min(360px, 100%)' }}>
                   <option value="">選んで移動…</option>
-                  {groups.map((group) => <option key={group.key} value={`group:${group.key}`}>{group.label}（{group.rows.length}件・報告なし {group.rows.filter((row) => needsReport(row.freshness)).length}件）</option>)}
+                  {groups.map((group) => <option key={group.key} value={`group:${group.key}`}>{group.label}（{group.rows.length}件・報告なし {group.rows.filter((row) => row.needsReport).length}件）</option>)}
                 </select>
               </label>}
               {groups.length > 1 && (
@@ -2071,7 +2079,7 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
         })}
 
         {keepRows && effectiveOrder !== 'attention' && groups.map((group) => {
-          const groupNeeds = group.rows.filter((row) => needsReport(row.freshness)).length
+          const groupNeeds = group.rows.filter((row) => row.needsReport).length
           const groupReported = group.rows.filter((row) => row.reportedInPeriod).length
           const groupDiscussions = group.rows
             .flatMap((row) => row.discussions)
@@ -2116,7 +2124,7 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
               {!collapsed && !subGroupMode && group.rows.map(renderCardOrRow)}
               {!collapsed && subGroupMode && subGroupRows(group.rows, subGroupMode, categories, users).map((subGroup) => {
                 const subCollapsed = collapsedSubGroupSet.has(subGroup.key)
-                const subNeeds = subGroup.rows.filter((row) => needsReport(row.freshness)).length
+                const subNeeds = subGroup.rows.filter((row) => row.needsReport).length
                 const subDiscussions = subGroup.rows.reduce((sum, row) => sum + row.discussions.length, 0)
                 return (
                   <div key={subGroup.key} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
