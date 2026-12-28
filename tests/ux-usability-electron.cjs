@@ -654,6 +654,14 @@ async function runElectron() {
     await main.loadURL(fixture.origin+'/?view=kanban')
     await until('Boolean(document.querySelector("button[aria-label=未着手にタスクを追加]"))','Kanban for palette')
     assert.equal((await openPalette())[0],'UX保存済み','Recently opened task comes first elsewhere')
+    // 詳細を閉じているときは、フォーカスのあるカードが操作の対象になる。「期限」で日付の候補も出る
+    await js('document.dispatchEvent(new KeyboardEvent("keydown",{key:"k",ctrlKey:true,bubbles:true}));void 0')
+    await until('!document.getElementById("hakobi-command-palette-list")','Palette closes')
+    await until('Boolean(document.querySelector("#hakobi-main [data-open-task][aria-label*=未着手]"))','A kanban card')
+    const cardTitle = await js('(async()=>{const card=document.querySelector("#hakobi-main [data-open-task][aria-label*=未着手]");card.focus();return (await window.api.todoGetAll()).find(t=>t.id===card.dataset.openTask).title})()')
+    assert.equal((await openPalette())[0],'「'+cardTitle+'」の進捗ログを書く','The focused card is the target')
+    await js('(()=>{const i=document.querySelector("[role=dialog] [role=combobox]");Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(i,"期限 2030/1/8");i.dispatchEvent(new Event("input",{bubbles:true}))})()')
+    await until('document.querySelector("#hakobi-command-palette-list [role=option]")?.textContent.includes('+JSON.stringify('「'+cardTitle+'」の期限を2030/1/8にする')+')','Typed due date')
     // 計画の繰り越しは、前日ではなく直前に予定のあった日から（月曜→金曜）。アーカイブしたタスクは持ってこない
     await js('(async()=>{const me=(await window.api.authGetCurrentUser()).id;for(const title of ["UX金曜の残り","UX片づけた仕事"]){const t=await window.api.todoCreate({title,assignee_id:me});await window.api.dailyPlanAdd("2030-03-01",t.id,{scheduled_start:"10:00",estimated_minutes:45});await window.api.dailyPlanAdd("2030-03-01",t.id,{allowDuplicate:true,scheduled_start:"14:00"});if(title==="UX片づけた仕事")await window.api.todoArchive(t.id)}})()')
     await main.loadURL(fixture.origin+'/?view=plan')

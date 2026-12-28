@@ -503,6 +503,9 @@ button:enabled:not([aria-disabled="true"], [draggable="true"]):active {
 .hakobi-row-icon, .hakobi-row-lead { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; flex-shrink: 0; }
 .hakobi-row-icon { padding: 0; border: none; border-radius: 6px; background: transparent; color: var(--slate-400); cursor: pointer; }
 .hakobi-row-icon:hover { background: var(--slate-700); color: var(--slate-100); }
+/* 通知の「既読にする」。ふだんは未読の丸で、乗せるかフォーカスすると ✓ になる */
+[data-mark-read] > svg, [data-mark-read]:is(:hover, :focus-visible) > span { display: none !important; }
+[data-mark-read]:is(:hover, :focus-visible) > svg { display: block !important; }
 @media (hover: hover) {
   .hakobi-agenda-row:not(:hover, :focus-within) .hakobi-row-extra { opacity: 0; pointer-events: none; }
 }

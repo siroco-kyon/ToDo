@@ -16,8 +16,12 @@ const kinds: Record<UserNotification['type'], [LineIconName, string]> = {
   tweet: ['comment', 'つぶやき']
 }
 
+/** 自分に宛てたものではない知らせ（更新通知をオンにしたタスクの投稿と、新しいつぶやき） */
+const isUpdate = (notification: UserNotification): boolean =>
+  notification.type === 'tweet' || (notification.type === 'progress_reply' && notification.title.includes('購読中'))
+
 function notificationKind(notification: UserNotification): [LineIconName, string] {
-  if (notification.type === 'progress_reply' && notification.title.includes('購読中')) return ['bell', '更新']
+  if (isUpdate(notification) && notification.type === 'progress_reply') return ['bell', '更新']
   if (notification.type === 'task_due' && notification.title.includes('過ぎた')) return ['clock', '期限超過']
   return kinds[notification.type] ?? ['bell', 'お知らせ']
 }
@@ -32,6 +36,7 @@ interface Props {
   onPageChange: (page: 'list' | 'settings') => void
   onClose: () => void
   onSelect: (notification: UserNotification) => void
+  onMarkRead: (notification: UserNotification) => Promise<void>
   onMarkAllRead: () => void
   onShowToast: (message: string, type?: 'success' | 'error') => void
 }
@@ -44,15 +49,16 @@ export function NotificationPanel({
   onPageChange,
   onClose,
   onSelect,
+  onMarkRead,
   onMarkAllRead,
   onShowToast
 }: Props): React.JSX.Element {
   const dialogRef = useRef<HTMLDivElement>(null)
   // 開いたら最初の通知へ（なければ見出しへ）。「すべて既読」に置くと、続けて Enter を押しただけで全部既読になる
-  const firstItemRef = useRef<HTMLButtonElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
   const titleRef = useRef<HTMLHeadingElement>(null)
   useLayoutEffect(() => {
-    ;(firstItemRef.current ?? titleRef.current)?.focus()
+    ;(listRef.current?.querySelector('button') ?? titleRef.current)?.focus()
   }, [])
   useDialogFocus(dialogRef)
   const [tab, setTab] = useState<'unread' | 'all'>('unread')
@@ -60,12 +66,40 @@ export function NotificationPanel({
   const visibleNotifications = useMemo(() => tab === 'unread'
     ? notifications.filter((notification) => notification.read_at == null)
     : notifications, [notifications, tab])
+  const [dueOpen, setDueOpen] = useState(false)
+  const groups = useMemo(() => {
+    const due = visibleNotifications.filter((notification) => notification.type === 'task_due')
+    const updates = visibleNotifications.filter(isUpdate)
+    return { due, updates, mine: visibleNotifications.filter((notification) => !due.includes(notification) && !updates.includes(notification)) }
+  }, [visibleNotifications])
+  const overdueCount = groups.due.filter((notification) => notification.title.includes('過ぎた')).length
+
+  // 1件ずつ既読にすると、未読の一覧では行が消える。続けて押せるように、次の行の同じボタンへ移る
+  const [readingId, setReadingId] = useState<string | null>(null)
+  const nextReadRef = useRef<string | null>(null)
+  const markRead = (notification: UserNotification): void => {
+    if (readingId) return
+    const buttons = Array.from(listRef.current?.querySelectorAll<HTMLElement>('[data-mark-read]') ?? [])
+    const index = buttons.findIndex((button) => button.dataset.markRead === notification.id)
+    nextReadRef.current = (buttons[index + 1] ?? buttons[index - 1])?.dataset.markRead ?? ''
+    setReadingId(notification.id)
+    void onMarkRead(notification).finally(() => setReadingId(null))
+  }
+  useLayoutEffect(() => {
+    if (readingId || nextReadRef.current === null) return
+    const next = nextReadRef.current
+    nextReadRef.current = null
+    ;(listRef.current?.querySelector<HTMLElement>(`[data-mark-read="${CSS.escape(next)}"]`) ?? titleRef.current)?.focus()
+  }, [readingId])
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent): void => { if (event.key === 'Escape') onClose() }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [onClose])
+
+  const row = (notification: UserNotification): React.JSX.Element =>
+    <NotificationRow key={notification.id} notification={notification} reading={readingId === notification.id} onSelect={onSelect} onMarkRead={markRead} />
 
   return (
     <div style={backdropStyle} onMouseDown={onClose}>
@@ -88,48 +122,74 @@ export function NotificationPanel({
           <button onClick={() => setTab('all')} aria-pressed={tab === 'all'} style={segmentButtonStyle(tab === 'all')}>すべて</button>
         </div>
 
+        <div ref={listRef} style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
         <div style={listStyle}>
-          {visibleNotifications.length === 0 ? (
-            <div style={emptyStyle}>{tab === 'unread' ? '未読の通知はありません' : '通知履歴はありません'}</div>
+          {groups.mine.length + groups.updates.length === 0 ? (
+            <div style={emptyStyle}>{groups.due.length > 0 ? '期限のほかに' : ''}{tab === 'unread' ? '未読の通知はありません' : '通知履歴はありません'}</div>
           ) : (
-            visibleNotifications.map((notification, index) => {
-              const unread = notification.read_at == null
-              const [icon, label] = notificationKind(notification)
-              const subject = notification.todo_title || notification.title
-              // タスク名を繰り返さず、期限の日付やリアクションの中身は残す。
-              const prefix = `「${notification.todo_title}」`
-              const detail = notification.todo_title && notification.body.startsWith(prefix)
-                ? notification.body.slice(prefix.length).replace(/^の/, '')
-                : notification.body
-              return (
-                <button
-                  key={notification.id}
-                  ref={index === 0 ? firstItemRef : undefined}
-                  onClick={() => onSelect(notification)}
-                  style={itemStyle}
-                  title={notification.body}
-                >
-                  <div style={itemHeaderStyle}>
-                    <strong style={itemTitleStyle}>{subject}</strong>
-                    {unread && <span style={unreadDotStyle} />}
-                  </div>
-                  {(!notification.todo_title || notification.type === 'task_due' || notification.type === 'progress_reaction') &&
-                    <div style={itemBodyStyle}>{detail}</div>}
-                  <div style={metaStyle}>
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: 'var(--slate-300)' }}>
-                      <LineIcon name={icon} size="0.875rem" />{label}
-                    </span>
-                    <span>{notification.actor_name ?? 'システム'}</span>
-                    <span style={{ marginLeft: 'auto' }}>{formatDateTime(notification.created_at)}</span>
-                  </div>
-                </button>
-              )
-            })
+            <>
+              {groups.mine.length > 0 && <section aria-label="あなた宛て">
+                <h3 style={groupTitleStyle}>あなた宛て</h3>
+                {groups.mine.map(row)}
+              </section>}
+              {groups.updates.length > 0 && <section aria-label="ほかの更新">
+                <h3 style={groupTitleStyle}>ほかの更新</h3>
+                {groups.updates.map(row)}
+              </section>}
+            </>
           )}
+        </div>
+        {groups.due.length > 0 && <section aria-label="期限" style={{ flexShrink: 0, borderTop: '1px solid var(--slate-700)' }}>
+          <button type="button" aria-expanded={dueOpen} onClick={() => setDueOpen(!dueOpen)} style={dueSummaryStyle}>
+            <LineIcon name="clock" size="0.875rem" />
+            <span>期限 {groups.due.length}件</span>
+            {overdueCount > 0 && <span style={{ color: 'var(--red-400)' }}>超過 {overdueCount}件</span>}
+            <span style={{ marginLeft: 'auto' }}><LineIcon name={dueOpen ? 'down' : 'up'} size="0.875rem" /></span>
+          </button>
+          {dueOpen && <div style={{ ...listStyle, padding: '0 8px 8px', maxHeight: '16rem' }}>{groups.due.map(row)}</div>}
+        </section>}
         </div>
         {canShowPopups() && <PopupPause userId={userId} />}
         </>}
       </section>
+    </div>
+  )
+}
+
+function NotificationRow({ notification, reading, onSelect, onMarkRead }: {
+  notification: UserNotification
+  reading: boolean
+  onSelect: (notification: UserNotification) => void
+  onMarkRead: (notification: UserNotification) => void
+}): React.JSX.Element {
+  const unread = notification.read_at == null
+  const [icon, label] = notificationKind(notification)
+  const subject = notification.todo_title || notification.title
+  // タスク名を繰り返さず、期限の日付やリアクションの中身は残す。
+  const prefix = `「${notification.todo_title}」`
+  const detail = notification.todo_title && notification.body.startsWith(prefix)
+    ? notification.body.slice(prefix.length).replace(/^の/, '')
+    : notification.body
+  // 書かれた文があれば、それだけで用件が分かる
+  const showDetail = !notification.excerpt && (!notification.todo_title || notification.type === 'task_due' || notification.type === 'progress_reaction')
+  return (
+    <div style={itemStyle}>
+      <button onClick={() => onSelect(notification)} style={itemButtonStyle} title={notification.excerpt ?? notification.body}>
+        <strong style={itemTitleStyle}>{subject}</strong>
+        {notification.excerpt && <div style={excerptStyle}>{notification.excerpt}</div>}
+        {showDetail && <div style={itemBodyStyle}>{detail}</div>}
+        <div style={metaStyle}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: 'var(--slate-300)' }}>
+            <LineIcon name={icon} size="0.875rem" />{label}
+          </span>
+          <span>{notification.actor_name ?? 'システム'}</span>
+          <span style={{ marginLeft: 'auto' }}>{formatDateTime(notification.created_at)}</span>
+        </div>
+      </button>
+      {unread
+        ? <button type="button" className="hakobi-row-icon" data-mark-read={notification.id} aria-disabled={reading} onClick={() => onMarkRead(notification)}
+            title="既読にする" aria-label={`「${subject}」の通知を既読にする`}><span style={unreadDotStyle} /><LineIcon name="check" /></button>
+        : <span style={{ width: 28, flexShrink: 0 }} />}
     </div>
   )
 }
@@ -236,26 +296,61 @@ const emptyStyle: React.CSSProperties = {
   fontSize: 'var(--font-control)'
 }
 
-const itemStyle: React.CSSProperties = {
-  display: 'block',
-  width: '100%',
-  textAlign: 'left',
-  border: 'none',
-  borderBottom: '1px solid var(--slate-800)',
-  background: 'transparent',
-  color: 'var(--slate-300)',
-  padding: '10px 8px',
-  cursor: 'pointer'
+const groupTitleStyle: React.CSSProperties = {
+  margin: 0,
+  padding: '8px 8px 2px',
+  fontSize: 'var(--font-caption)',
+  fontWeight: 700,
+  color: 'var(--slate-400)'
 }
 
-const itemHeaderStyle: React.CSSProperties = {
+const dueSummaryStyle: React.CSSProperties = {
   display: 'flex',
   alignItems: 'center',
   gap: 8,
-  minWidth: 0
+  width: '100%',
+  padding: '10px 16px',
+  border: 'none',
+  background: 'transparent',
+  color: 'var(--slate-200)',
+  fontSize: 'var(--font-note)',
+  fontWeight: 700,
+  cursor: 'pointer'
+}
+
+const itemStyle: React.CSSProperties = {
+  display: 'flex',
+  alignItems: 'flex-start',
+  gap: 4,
+  padding: '6px 0',
+  borderBottom: '1px solid var(--slate-800)'
+}
+
+const itemButtonStyle: React.CSSProperties = {
+  flex: 1,
+  minWidth: 0,
+  textAlign: 'left',
+  border: 'none',
+  background: 'transparent',
+  color: 'var(--slate-300)',
+  padding: '4px 8px',
+  cursor: 'pointer'
+}
+
+const excerptStyle: React.CSSProperties = {
+  marginTop: 4,
+  fontSize: 'var(--font-note)',
+  color: 'var(--slate-300)',
+  lineHeight: 1.45,
+  display: '-webkit-box',
+  WebkitLineClamp: 2,
+  WebkitBoxOrient: 'vertical',
+  overflow: 'hidden',
+  overflowWrap: 'anywhere'
 }
 
 const itemTitleStyle: React.CSSProperties = {
+  display: 'block',
   color: 'var(--slate-200)',
   fontSize: 'var(--font-note)',
   fontWeight: 700,
@@ -269,8 +364,7 @@ const unreadDotStyle: React.CSSProperties = {
   height: 8,
   borderRadius: '50%',
   background: 'var(--sky-400)',
-  flexShrink: 0,
-  marginLeft: 'auto'
+  flexShrink: 0
 }
 
 const itemBodyStyle: React.CSSProperties = {

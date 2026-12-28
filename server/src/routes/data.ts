@@ -93,6 +93,8 @@ import {
   markAllNotificationsRead,
   getNotificationLevels,
   setNotificationLevel,
+  oneLine,
+  QUOTE_LENGTH,
   REPORT_MEETING_WEEKDAY_SETTING,
   type CreateNotificationInput
 } from '../db/notifications'
@@ -670,10 +672,7 @@ dataRouter.post('/progress-note-comments/:id/reactions', (req, res) =>
 
 // ─── つぶやき（タスクに付かない投稿。進捗タブだけに出し、報告・集計には入れない） ──
 /** 通知に出す、つぶやきの冒頭 */
-function tweetExcerpt(body: string): string {
-  const text = Array.from(body.replace(/\s+/g, ' ').trim())
-  return text.length > 30 ? `${text.slice(0, 30).join('')}…` : text.join('')
-}
+const tweetExcerpt = (body: string): string => oneLine(body, QUOTE_LENGTH)
 
 const tweetRow = (id: string): { user_id: string | null; body: string } | undefined =>
   getDb().prepare('SELECT user_id, body FROM Tweets WHERE id = ?').get(id) as { user_id: string | null; body: string } | undefined

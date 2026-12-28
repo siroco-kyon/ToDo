@@ -27,6 +27,8 @@ export default defineConfig({
   },
   build: {
     outDir: resolve(__dirname, 'dist-web'),
+    // 先読みに失敗したファイルは Chrome が失敗のまま覚え、画面を読み直せなくなる（lib/lazyView.ts）。社内 LAN なので先読みはしない
+    modulePreload: false,
     emptyOutDir: true
   }
 })

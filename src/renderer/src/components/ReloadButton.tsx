@@ -1,4 +1,5 @@
 import React, { useState } from 'react'
+import { readServerState } from '../lib/serverState'
 
 // 個人用も開発中は HTTP で表示する。チーム用の Web エントリだけが true を渡す。
 export const ServerModeContext = React.createContext(false)
@@ -12,13 +13,9 @@ export function ReloadButton({ style }: { style: React.CSSProperties }): React.J
     setChecking(true)
     setFailed(false)
     try {
-      if (serverMode) {
-        const response = await fetch('/api/health', { cache: 'no-store', signal: AbortSignal.timeout(5000) })
-        const status = response.ok && await response.json()
-        if (!status?.ok || status.webReady === false) {
-          setFailed(true)
-          return
-        }
+      if (serverMode && !(await readServerState()).ready) {
+        setFailed(true)
+        return
       }
       location.reload()
     } catch {

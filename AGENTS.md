@@ -78,6 +78,8 @@ src/renderer/src/components/TodoDetail.tsx    タスク詳細
 src/renderer/src/components/TaskSidePanel.tsx どの画面でも右側にタスクの詳細を開くパネル
 src/renderer/src/components/ViewHeader.tsx    本文の上の1段（絞り込み・期間・表示設定などの並び）。段から開く小さな枠は HeaderPopover.tsx
 src/renderer/src/components/TaskFilterBar.tsx 担当・カテゴリ・検索の絞り込み（タスク一覧・ガント・カンバンで共通。概要は担当だけ。担当の選択は AssigneeFilterPicker.tsx）
+src/renderer/src/lib/textSearch.ts            検索の決まり（一覧の検索と Ctrl+K で共通）
+src/renderer/src/lib/lazyView.ts              分けて読み込む画面。つながらずに読めなかったら、つながったあとに読み直す（ViewBoundary.tsx と組）
 src/renderer/src/lib/taskOpener.ts            開いているタスクの目印・フォーカスの戻し先・押した行の位置（data-open-task を付けたボタンやカードが対象）
 src/renderer/src/components/DateInput.tsx     日付の欄と期間の欄（打ちかけの扱い。打った文字の読み方は lib/typedDate.ts、保存する側の検査は server/src/shared/date-key.ts）
 src/renderer/src/hooks/useAutosaveText.ts     詳細の説明・メモの自動保存（離れる前に保存を終える。文の持ち方は useTextDraft.ts、保存前の入力の知らせは useDraftGuard.ts）
