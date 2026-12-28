@@ -32,6 +32,8 @@ import { moveBetweenRows } from './AssigneeFilterPicker'
 import { FilterPopover, type TaskFilterParts } from './TaskFilterBar'
 import { ViewHeader } from './ViewHeader'
 import { GANTT_ORDERS, compareGanttRows, keepGanttOrderKeys, readGanttOrder, type GanttOrder, type GanttOrderKey } from '../lib/ganttOrder'
+import { addDays, addUnits, diffCalendarDays, diffUnits, endOfUnit, formatDateKey, parseDateKey, startOfUnit, type TimeScale } from '../lib/ganttScale'
+import { PERIOD_END, PERIOD_START, scrollLeftToShowBar, STEP_UNITS, timelineRoom } from '../lib/ganttScroll'
 import { GANTT_VIEW_EVENT, type GanttViewRequest } from '../lib/appEvents'
 import { formatShortDate } from '../lib/dueDate'
 import { BEHIND_THRESHOLD_OPTIONS, DEFAULT_BEHIND_THRESHOLD_DAYS, GANTT_VIEW_SETTINGS_STORAGE_KEY, behindDaysLabel, calculateSchedule, isBehindSchedule, isScheduleTracked, type ScheduleOptions } from '../lib/scheduleHealth'
@@ -180,7 +182,6 @@ type GanttLeftColumnKey = 'title' | 'start' | 'due' | 'progress' | 'assignee'
 /** 左の表で出し入れできる列（タスク名はいつも出す） */
 type GanttOptionalColumnKey = Exclude<GanttLeftColumnKey, 'title'>
 type ZoomMode = 'compact' | 'normal' | 'detail' | 'focus'
-type TimeScale = 'day' | 'week' | 'month' | 'year'
 type GroupMode = 'category' | 'assignee'
 type DayKind = 'weekend' | 'holiday' | null
 type RangePreset = '14d' | '30d' | '90d' | null
@@ -265,6 +266,8 @@ const SCALE_LABELS: Record<TimeScale, string> = {
   month: '月',
   year: '年'
 }
+/** ◀▶ の1回で送る量（lib/ganttScroll の STEP_UNITS） */
+const STEP_LABELS: Record<TimeScale, string> = { day: '1週間', week: '4週間', month: '3か月', year: '1年' }
 const WEEKDAY_LABELS = ['日', '月', '火', '水', '木', '金', '土']
 const RANGE_PRESETS: Array<{ key: Exclude<RangePreset, null>; label: string; startOffset: number; endOffset: number }> = [
   { key: '14d', label: '14日', startOffset: -7, endOffset: 7 },
@@ -307,103 +310,6 @@ function getTodayKey(): string {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
 }
 
-function parseDateKey(dateStr: string): Date {
-  const [year, month, day] = dateStr.slice(0, 10).split('-').map(Number)
-  return new Date(year, month - 1, day)
-}
-
-function formatDateKey(date: Date): string {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
-}
-
-function addDays(dateStr: string, days: number): string {
-  const date = parseDateKey(dateStr)
-  date.setDate(date.getDate() + days)
-  return formatDateKey(date)
-}
-
-function addMonths(dateStr: string, months: number): string {
-  const date = parseDateKey(startOfMonth(dateStr))
-  date.setMonth(date.getMonth() + months)
-  return formatDateKey(date)
-}
-
-function addYears(dateStr: string, years: number): string {
-  const date = parseDateKey(startOfYear(dateStr))
-  date.setFullYear(date.getFullYear() + years)
-  return formatDateKey(date)
-}
-
-function startOfMonth(dateStr: string): string {
-  const date = parseDateKey(dateStr)
-  date.setDate(1)
-  return formatDateKey(date)
-}
-
-function endOfMonth(dateStr: string): string {
-  const date = parseDateKey(dateStr)
-  return formatDateKey(new Date(date.getFullYear(), date.getMonth() + 1, 0))
-}
-
-function startOfYear(dateStr: string): string {
-  const date = parseDateKey(dateStr)
-  return formatDateKey(new Date(date.getFullYear(), 0, 1))
-}
-
-function endOfYear(dateStr: string): string {
-  const date = parseDateKey(dateStr)
-  return formatDateKey(new Date(date.getFullYear(), 11, 31))
-}
-
-function diffCalendarDays(dateStr: string, baseDateStr: string): number {
-  return Math.round((parseDateKey(dateStr).getTime() - parseDateKey(baseDateStr).getTime()) / 86400000)
-}
-
-function diffCalendarMonths(dateStr: string, baseDateStr: string): number {
-  const date = parseDateKey(dateStr)
-  const base = parseDateKey(baseDateStr)
-  return (date.getFullYear() - base.getFullYear()) * 12 + (date.getMonth() - base.getMonth())
-}
-
-function diffCalendarYears(dateStr: string, baseDateStr: string): number {
-  return parseDateKey(dateStr).getFullYear() - parseDateKey(baseDateStr).getFullYear()
-}
-
-/** 週の始まり（月曜）。週単位の表示で使う */
-function startOfWeek(dateStr: string): string {
-  const date = parseDateKey(dateStr)
-  date.setDate(date.getDate() - ((date.getDay() + 6) % 7))
-  return formatDateKey(date)
-}
-
-function startOfUnit(dateStr: string, scale: TimeScale): string {
-  if (scale === 'week') return startOfWeek(dateStr)
-  if (scale === 'month') return startOfMonth(dateStr)
-  if (scale === 'year') return startOfYear(dateStr)
-  return dateStr.slice(0, 10)
-}
-
-function endOfUnit(dateStr: string, scale: TimeScale): string {
-  if (scale === 'week') return addDays(startOfWeek(dateStr), 6)
-  if (scale === 'month') return endOfMonth(dateStr)
-  if (scale === 'year') return endOfYear(dateStr)
-  return dateStr.slice(0, 10)
-}
-
-function addUnits(dateStr: string, scale: TimeScale, amount: number): string {
-  if (scale === 'week') return addDays(dateStr, amount * 7)
-  if (scale === 'month') return addMonths(dateStr, amount)
-  if (scale === 'year') return addYears(dateStr, amount)
-  return addDays(dateStr, amount)
-}
-
-function diffUnits(dateStr: string, baseDateStr: string, scale: TimeScale): number {
-  if (scale === 'week') return Math.round(diffCalendarDays(startOfWeek(dateStr), startOfWeek(baseDateStr)) / 7)
-  if (scale === 'month') return diffCalendarMonths(startOfMonth(dateStr), startOfMonth(baseDateStr))
-  if (scale === 'year') return diffCalendarYears(startOfYear(dateStr), startOfYear(baseDateStr))
-  return diffCalendarDays(dateStr, baseDateStr)
-}
-
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value))
 }
@@ -436,6 +342,10 @@ interface PersistedGanttScrollState {
   scrollLeft: number
   scrollTop: number
   unitWidth?: number
+  /** 見えている左端から今日の線までの幅。表示単位やズームを変えたとき、今日が見えていたら見えたままにする */
+  todayOffset?: number | null
+  /** 覚えた日。日が変わって初めて開いたときは、前に見ていた所ではなく今日から始める */
+  savedOn?: string
 }
 
 interface EditingTodoCell {
@@ -820,6 +730,7 @@ function loadGanttScrollState(): PersistedGanttScrollState | null {
       ? parsed.timeScale
       : null
     if (!timeScale) return null
+    if (typeof parsed.savedOn === 'string' && parsed.savedOn !== getTodayKey()) return null
 
     const leftDate = typeof parsed.leftDate === 'string' && isDateKeyFormat(parsed.leftDate)
       ? parsed.leftDate
@@ -891,13 +802,8 @@ function subTaskTone(subTask: SubTask, todayKey: string): {
     }
 }
 
-/** バーが見えるように横へ送る位置。もう全部見えていれば null */
-function scrollLeftToShowBar(visibleLeft: number, visibleWidth: number, barLeft: number, barRight: number): number | null {
-  if (visibleWidth <= 0 || (barLeft >= visibleLeft && barRight <= visibleLeft + visibleWidth)) return null
-  const margin = Math.round(visibleWidth / 8)
-  return barLeft < visibleLeft || barRight - barLeft > visibleWidth - margin
-    ? Math.max(0, barLeft - margin)
-    : barRight - visibleWidth + margin
+function scrollBehavior(): ScrollBehavior {
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
 }
 
 function rowTimelineStyle(height: number, unitWidth: number, timelineWidth: number, nonWorkingBackground: string | null): React.CSSProperties {
@@ -1189,7 +1095,10 @@ function GanttViewContent({
   const suppressSelectionRef = useRef(false)
   const initialScrollStateRef = useRef<PersistedGanttScrollState | null>(initialScrollState)
   const viewportScrollStateRef = useRef<PersistedGanttScrollState | null>(null)
-  const jumpToTodayPendingRef = useRef(false)
+  // 期間を伸ばしてから送る先（伸ばす前の時間軸の左端からの位置）
+  const pendingScrollRef = useRef<{ left: number; start: string } | null>(null)
+  // ◀▶ で送っている先。動いているあいだに続けて押しても、押した回数だけ進める
+  const stepTargetRef = useRef<{ left: number; start: string; scale: TimeScale; at: number } | null>(null)
   const panDragRef = useRef<PanDragState | null>(null)
 
   interactionRef.current = interaction
@@ -1550,9 +1459,25 @@ function GanttViewContent({
     setPanDrag({ originClientX: event.clientX, originScrollLeft: container.scrollLeft })
   }, [])
 
+  // ◀▶・「今日」・日程の移動で、設定した期間の外まで見せる分。期間の設定（自動・手動）は変えず、設定を変えたら捨てる
+  const rangeKey = `${rangeMode}|${manualStart}|${manualEnd}`
+  const [rangeExtension, setRangeExtension] = useState<{ key: string; start: string | null; end: string | null } | null>(null)
+  const extension = rangeExtension?.key === rangeKey ? rangeExtension : null
+  const extendRange = useCallback((start: string | null, end: string | null): void => {
+    setRangeExtension((previous) => {
+      const known = previous?.key === rangeKey ? previous : null
+      return {
+        key: rangeKey,
+        start: start && (!known?.start || start < known.start) ? start : known?.start ?? null,
+        end: end && (!known?.end || end > known.end) ? end : known?.end ?? null
+      }
+    })
+  }, [rangeKey])
+
   const applyManualPreset = useCallback((preset: Exclude<RangePreset, null>) => {
     const config = RANGE_PRESETS.find((item) => item.key === preset)
     if (!config) return
+    setRangeExtension(null)
     setRangeMode('manual')
     setManualPreset(preset)
     setManualStart(addDays(todayKey, config.startOffset))
@@ -2011,28 +1936,8 @@ function GanttViewContent({
   const normalizedRange = rangeStart <= rangeEnd
     ? { start: rangeStart, end: rangeEnd }
     : { start: rangeEnd, end: rangeStart }
-
-  const shiftVisibleRange = useCallback((direction: -1 | 1) => {
-    const currentStart = rangeMode === 'manual' && manualStart ? manualStart : normalizedRange.start
-    const currentEnd = rangeMode === 'manual' && manualEnd ? manualEnd : normalizedRange.end
-    const span = Math.max(diffCalendarDays(currentEnd, currentStart), 0) + 1
-    setRangeMode('manual')
-    setManualPreset(null)
-    setManualStart(addDays(currentStart, direction * span))
-    setManualEnd(addDays(currentEnd, direction * span))
-  }, [manualEnd, manualStart, normalizedRange.end, normalizedRange.start, rangeMode])
-
-  const centerRangeOnToday = useCallback(() => {
-    const currentStart = rangeMode === 'manual' && manualStart ? manualStart : normalizedRange.start
-    const currentEnd = rangeMode === 'manual' && manualEnd ? manualEnd : normalizedRange.end
-    const span = Math.max(diffCalendarDays(currentEnd, currentStart), 0)
-    const before = Math.floor(span / 2)
-    const after = span - before
-    setRangeMode('manual')
-    setManualPreset(null)
-    setManualStart(addDays(todayKey, -before))
-    setManualEnd(addDays(todayKey, after))
-  }, [manualEnd, manualStart, normalizedRange.end, normalizedRange.start, rangeMode, todayKey])
+  if (extension?.start && extension.start < normalizedRange.start) normalizedRange.start = extension.start
+  if (extension?.end && extension.end > normalizedRange.end) normalizedRange.end = extension.end
 
   const rangeChartGroups = useMemo<ChartGroup[]>(() => (
     scheduledGroups
@@ -2331,12 +2236,10 @@ function GanttViewContent({
 
     const minStart = bars.reduce((earliest, bar) => bar.startDate < earliest ? bar.startDate : earliest, bars[0].startDate)
     const maxEnd = bars.reduce((latest, bar) => bar.endDate > latest ? bar.endDate : latest, bars[0].endDate)
-    const nextStart = minStart < normalizedRange.start ? addDays(minStart, -RANGE_PADDING_DAYS) : normalizedRange.start
-    const nextEnd = maxEnd > normalizedRange.end ? addDays(maxEnd, RANGE_PADDING_DAYS) : normalizedRange.end
-
-    setManualStart(nextStart)
-    setManualEnd(nextEnd)
-  }, [normalizedRange.end, normalizedRange.start, rangeMode])
+    const nextStart = minStart < normalizedRange.start ? addDays(minStart, -RANGE_PADDING_DAYS) : null
+    const nextEnd = maxEnd > normalizedRange.end ? addDays(maxEnd, RANGE_PADDING_DAYS) : null
+    if (nextStart || nextEnd) extendRange(nextStart, nextEnd)
+  }, [extendRange, normalizedRange.end, normalizedRange.start, rangeMode])
 
   // 直後の値は書き込みと同じトランザクションで控える。次の GET では別の人の変更を拾うおそれがある。
   const rememberUndo = useCallback((label: string, id: string | null | undefined) => {
@@ -2499,6 +2402,8 @@ function GanttViewContent({
   const todayUnitDays = diffCalendarDays(endOfUnit(todayKey, timeScale), todayUnitStart) + 1
   const todayOffsetInUnit = ((diffCalendarDays(todayKey, todayUnitStart) + 0.5) / todayUnitDays) * unitWidth
   const todayX = todayIndex < 0 ? null : todayIndex >= totalUnits ? timelineWidth : todayIndex * unitWidth + todayOffsetInUnit
+  // 今日の線。行ごとに描くとカテゴリの境目で途切れるので、チャート全体に1本だけ重ねる
+  const todayLineX = todayIndex >= 0 && todayIndex < totalUnits ? todayX : null
   // 土日・祝日の列の塗り。全行で同じ1枚の SVG を背景に敷く（行ごとに要素を増やさない）。
   // 画像の中では CSS の変数が効かないので色は直書きする（薄い色なのでダーク・ライトのどちらでも使える）
   const nonWorkingBackground = useMemo(() => {
@@ -2538,8 +2443,8 @@ function GanttViewContent({
             event.stopPropagation()
             const container = scrollRef.current
             if (!container) return
-            const next = scrollLeftToShowBar(container.scrollLeft, container.clientWidth - leftTableWidth, left, right)
-            if (next !== null) container.scrollTo({ left: next, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+            const next = scrollLeftToShowBar({ visibleLeft: container.scrollLeft, visibleWidth: container.clientWidth - leftTableWidth, barLeft: left, barRight: right, todayX: todayLineX })
+            if (next !== null) container.scrollTo({ left: next, behavior: scrollBehavior() })
           }}
           style={side === 'left' ? { left: leftTableWidth + 6 } : { right: 6 }}
         >
@@ -2548,16 +2453,37 @@ function GanttViewContent({
       </div>
     )
   }
-  const handleJumpToToday = useCallback(() => {
+  // left まで横に送る。期間の端より先へ送るときは、見せる期間だけを伸ばしてから送る
+  const scrollTimelineTo = (left: number): void => {
     const container = scrollRef.current
-    if (container && todayIndex >= 0 && todayIndex < totalUnits) {
-      container.scrollTo({ left: getTodayScrollLeft(container), behavior: 'smooth' })
+    if (!container) return
+    stepTargetRef.current = { left, start: timelineStart, scale: timeScale, at: performance.now() }
+    const room = timelineRoom(left, Math.max(container.clientWidth - leftTableWidth, 0), timelineWidth, unitWidth)
+    if (!room.before && !room.after) {
+      container.scrollTo({ left, behavior: scrollBehavior() })
       return
     }
-
-    jumpToTodayPendingRef.current = true
-    centerRangeOnToday()
-  }, [centerRangeOnToday, getTodayScrollLeft, todayIndex, totalUnits])
+    pendingScrollRef.current = { left, start: timelineStart }
+    const start = addUnits(timelineStart, timeScale, -room.before)
+    const end = endOfUnit(addUnits(timelineEnd, timeScale, room.after), timeScale)
+    extendRange(
+      room.before ? (start < PERIOD_START ? PERIOD_START : start) : null,
+      room.after ? (end > PERIOD_END ? PERIOD_END : end) : null
+    )
+  }
+  const stepTimeline = (direction: -1 | 1): void => {
+    const container = scrollRef.current
+    if (!container) return
+    const moving = stepTargetRef.current
+    const from = moving && moving.scale === timeScale && performance.now() - moving.at < 500
+      ? moving.left + diffUnits(moving.start, timelineStart, timeScale) * unitWidth
+      : container.scrollLeft
+    scrollTimelineTo(from + direction * STEP_UNITS[timeScale] * unitWidth)
+  }
+  const handleJumpToToday = (): void => {
+    const container = scrollRef.current
+    if (container) scrollTimelineTo(todayIndex * unitWidth - Math.round(Math.max(container.clientWidth - leftTableWidth, 0) / 4))
+  }
 
   const hasScrollableChart = !loading && displayedRangeGroups.length > 0
   useLayoutEffect(() => {
@@ -2590,24 +2516,64 @@ function GanttViewContent({
     return () => window.cancelAnimationFrame(frame)
   }, [focusRowOrder, focusTodoId])
 
-  // 右に詳細を開いてガントが狭くなったときも、そのタスクのバーが見えるように横へ送る
+  // Ctrl+K や通知から開いたタスクの行が画面の外なら、上から 1/3 に出す。畳んだ見出しの中なら開く
+  const revealedRowRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (!focusTodoId) revealedRowRef.current = null
+    const container = scrollRef.current
+    if (!container || !focusTodoId || !hasScrollableChart || revealedRowRef.current === focusTodoId) return
+    const section = chartSections.find((item) => item.groups.some((group) => group.todo.id === focusTodoId))
+    if (!section) return
+    if (section.collapsed) {
+      setCollapsedCategoryKeys((previous) => previous.filter((key) => key !== section.key))
+      return
+    }
+    revealedRowRef.current = focusTodoId
+    const row = container.querySelector<HTMLElement>(`[data-gantt-todo-id="${CSS.escape(focusTodoId)}"]`)
+    if (!row) return
+    const headerHeight = 48
+    const top = row.getBoundingClientRect().top - container.getBoundingClientRect().top
+    if (top >= headerHeight && top + row.offsetHeight <= container.clientHeight) return
+    container.scrollTop += top - headerHeight - Math.round((container.clientHeight - headerHeight) / 3)
+  }, [chartSections, focusTodoId, hasScrollableChart])
+
+  // 詳細を開いたとき・そのタスクの日程が変わったときは、バーが見えるように横へ送る。
+  // ほかの人の変更で読み直しただけのときは送らない（自分で横に送った所から勝手に戻さない）
+  const focusBar = focusTodoId ? chartGroups.find((group) => group.todo.id === focusTodoId)?.todoBar ?? null : null
+  const focusBarKey = focusBar ? `${focusTodoId}|${focusBar.startDate}|${focusBar.endDate}` : null
+  const focusBarOverdue = Boolean(focusTodoId && showScheduleSignals && rangeHealthByTodoId.get(focusTodoId)?.status === 'overdue')
+  const showFocusBarRef = useRef<(container: HTMLDivElement, width: number, force: boolean) => void>(() => undefined)
+  showFocusBarRef.current = (container, width, force) => {
+    if (!focusBar) return
+    const barLeft = diffUnits(focusBar.startDate, timelineStart, timeScale) * unitWidth
+    const barEnd = (diffUnits(focusBar.endDate, timelineStart, timeScale) + 1) * unitWidth
+    const barRight = focusBarOverdue && todayLineX !== null ? Math.max(barEnd, todayLineX) : barEnd
+    const at = (visibleWidth: number): number | null => scrollLeftToShowBar({ visibleLeft: container.scrollLeft, visibleWidth, barLeft, barRight, todayX: todayLineX })
+    if (!force && at(width) !== null) return
+    const next = at(Math.max(container.clientWidth - leftTableWidth, 0))
+    if (next !== null) container.scrollLeft = next
+  }
+  const shownFocusBarRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (!focusTodoId) shownFocusBarRef.current = null
+    const container = scrollRef.current
+    if (!container || !hasScrollableChart || !focusBarKey || shownFocusBarRef.current === focusBarKey) return
+    shownFocusBarRef.current = focusBarKey
+    showFocusBarRef.current(container, 0, true)
+  }, [focusBarKey, focusTodoId, hasScrollableChart])
+  // 右に詳細を開いてガントが狭くなったときは、それまで見えていたバーが隠れないようにする
   useEffect(() => {
     const container = scrollRef.current
-    if (!container || !focusTodoId) return
-    const ensureVisible = (): void => {
-      const bar = chartGroups.find((group) => group.todo.id === focusTodoId)?.todoBar
-      if (!bar) return
-      const barLeft = diffUnits(bar.startDate, timelineStart, timeScale) * unitWidth
-      const barRight = (diffUnits(bar.endDate, timelineStart, timeScale) + 1) * unitWidth
-      const visibleWidth = Math.max(container.clientWidth - leftTableWidth, 0)
-      const next = scrollLeftToShowBar(container.scrollLeft, visibleWidth, barLeft, barRight)
-      if (next !== null) container.scrollLeft = next
-    }
-    ensureVisible()
-    const observer = new ResizeObserver(ensureVisible)
+    if (!container || !focusTodoId || !hasScrollableChart) return
+    let width = Math.max(container.clientWidth - leftTableWidth, 0)
+    const observer = new ResizeObserver(() => {
+      const before = width
+      width = Math.max(container.clientWidth - leftTableWidth, 0)
+      if (width < before) showFocusBarRef.current(container, before, false)
+    })
     observer.observe(container)
     return () => observer.disconnect()
-  }, [chartGroups, focusTodoId, leftTableWidth, timeScale, timelineStart, unitWidth])
+  }, [focusTodoId, hasScrollableChart, leftTableWidth])
 
   useLayoutEffect(() => {
     if (!hasScrollableChart) return
@@ -2615,7 +2581,8 @@ function GanttViewContent({
     if (!container) return
 
     const snapshot = viewportScrollStateRef.current ?? initialScrollStateRef.current
-    if (snapshot && !jumpToTodayPendingRef.current) {
+    const visibleWidth = Math.max(container.clientWidth - leftTableWidth, 0)
+    if (snapshot) {
       const maxScrollLeft = Math.max(container.scrollWidth - container.clientWidth, 0)
       const maxScrollTop = Math.max(container.scrollHeight - container.clientHeight, 0)
       let restoredLeft = clamp(snapshot.scrollLeft, 0, maxScrollLeft)
@@ -2638,16 +2605,23 @@ function GanttViewContent({
         const nextOffset = diffCalendarDays(anchorDate, nextUnitStart) / nextUnitDays * unitWidth
         restoredLeft = clamp(diffUnits(anchorDate, timelineStart, timeScale) * unitWidth + nextOffset, 0, maxScrollLeft)
       }
+      // 今日が見えていたら、表示単位やズームを変えたあとも同じあたりに今日を残す
+      const { todayOffset } = snapshot
+      if (todayX !== null && todayOffset != null && todayOffset <= visibleWidth && (snapshot.timeScale !== timeScale || (snapshot.unitWidth ?? unitWidth) !== unitWidth)) {
+        restoredLeft = clamp(todayX - clamp(todayOffset, visibleWidth / 8, visibleWidth * 7 / 8), 0, maxScrollLeft)
+      }
 
       container.scrollLeft = restoredLeft
       container.scrollTop = clamp(snapshot.scrollTop, 0, maxScrollTop)
     } else {
       container.scrollLeft = getTodayScrollLeft(container)
     }
-    jumpToTodayPendingRef.current = false
+    const pending = pendingScrollRef.current
+    pendingScrollRef.current = null
+    if (pending) container.scrollTo({ left: pending.left + diffUnits(pending.start, timelineStart, timeScale) * unitWidth, behavior: scrollBehavior() })
     initialScrollStateRef.current = null
     setScrollStateReady(true)
-  }, [getTodayScrollLeft, hasScrollableChart, timeScale, timelineStart, totalUnits, unitWidth])
+  }, [getTodayScrollLeft, hasScrollableChart, leftTableWidth, rangeExtension, timeScale, timelineStart, todayX, totalUnits, unitWidth])
 
   useLayoutEffect(() => {
     if (!scrollStateReady || !hasScrollableChart) return
@@ -2669,7 +2643,9 @@ function GanttViewContent({
         leftOffset,
         scrollLeft,
         scrollTop,
-        unitWidth
+        unitWidth,
+        todayOffset: todayX !== null && todayX >= scrollLeft ? todayX - scrollLeft : null,
+        savedOn: todayKey
       }
     }
     const persistScrollState = (): void => {
@@ -2692,7 +2668,7 @@ function GanttViewContent({
       if (frameId) window.cancelAnimationFrame(frameId)
       container.removeEventListener('scroll', handleScroll)
     }
-  }, [hasScrollableChart, scrollStateReady, timeScale, timelineStart, totalUnits, unitWidth])
+  }, [hasScrollableChart, scrollStateReady, timeScale, timelineStart, todayKey, todayX, totalUnits, unitWidth])
 
   const preview = useMemo(() => {
     if (!scheduleLoaded || interaction?.targetType !== 'todo' || !interaction.moved) return null
@@ -3334,9 +3310,6 @@ function GanttViewContent({
       })
   ), [todoById, visibleDependencies])
 
-  // 今日の線。行ごとに描くとカテゴリの境目で途切れるので、チャート全体に1本だけ重ねる
-  const todayLineX = todayIndex >= 0 && todayIndex < totalUnits ? todayX : null
-
   const datedSubTaskCount = chartGroups.reduce((sum, group) => sum + group.datedSubTasks.length, 0)
   const setDependencyDragState = useCallback((
     next: DependencyDragState | null | ((previous: DependencyDragState | null) => DependencyDragState | null)
@@ -3526,7 +3499,7 @@ function GanttViewContent({
 
       <SettingsGroup title="期間">
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-          <button onClick={() => setRangeMode('auto')} style={chipStyle(rangeMode === 'auto')}>自動</button>
+          <button onClick={() => { setRangeExtension(null); setRangeMode('auto') }} style={chipStyle(rangeMode === 'auto')}>自動</button>
           <button
             onClick={() => {
               setRangeMode('manual')
@@ -3823,9 +3796,9 @@ function GanttViewContent({
           </FilterPopover>
 
           <span role="group" aria-label="表示する期間" className="hakobi-head-segment">
-            <button type="button" onClick={() => shiftVisibleRange(-1)} aria-label="前の期間へ" title="前の期間へ">◀</button>
+            <button type="button" onClick={() => stepTimeline(-1)} aria-label={`${STEP_LABELS[timeScale]}前へ`} title={`${STEP_LABELS[timeScale]}前へ送ります`}>◀</button>
             <button type="button" onClick={handleJumpToToday} title="今日を左から 1/4 の位置に表示します">今日</button>
-            <button type="button" onClick={() => shiftVisibleRange(1)} aria-label="次の期間へ" title="次の期間へ">▶</button>
+            <button type="button" onClick={() => stepTimeline(1)} aria-label={`${STEP_LABELS[timeScale]}先へ`} title={`${STEP_LABELS[timeScale]}先へ送ります`}>▶</button>
           </span>
           <span role="group" aria-label="表示単位" className="hakobi-head-segment">
             {(['day', 'week', 'month', 'year'] as const).map((scale) => (
@@ -4215,7 +4188,7 @@ function GanttViewContent({
                         opacity: isReorderDragSource ? 0.7 : 1
                       }}
                     >
-                      <div style={{ position: 'sticky', left: 0, zIndex: 4, width: leftTableWidth, minWidth: leftTableWidth, boxSizing: 'border-box', background: 'var(--slate-900)', borderRight: '1px solid var(--slate-800)', padding: '0 8px', borderLeft: `3px solid ${sectionStripeColor}` }}>
+                      <div style={{ position: 'sticky', left: 0, zIndex: 5, width: leftTableWidth, minWidth: leftTableWidth, boxSizing: 'border-box', background: 'var(--slate-900)', borderRight: '1px solid var(--slate-800)', padding: '0 8px', borderLeft: `3px solid ${sectionStripeColor}` }}>
                         <div {...leftGridAttributes} style={{ ...leftRowGridStyle, gridTemplateColumns: leftGridTemplate }}>
                           <div style={{ minWidth: 0, display: 'flex', alignItems: 'center', gap: 2 }}>
                           {isReorderMode && (
@@ -4669,7 +4642,7 @@ function GanttViewContent({
                           }}
                         >
                           {subTaskDropPosition && <div aria-hidden="true" style={subTaskDropLineStyle(subTaskDropPosition)} />}
-                          <div style={{ position: 'sticky', left: 0, zIndex: 3, width: leftTableWidth, minWidth: leftTableWidth, boxSizing: 'border-box', background: GANTT_SURFACE, borderRight: '1px solid var(--slate-800)', borderLeft: `3px solid ${sectionStripeColor}`, padding: '0 8px 0 21px' }}>
+                          <div style={{ position: 'sticky', left: 0, zIndex: 5, width: leftTableWidth, minWidth: leftTableWidth, boxSizing: 'border-box', background: GANTT_SURFACE, borderRight: '1px solid var(--slate-800)', borderLeft: `3px solid ${sectionStripeColor}`, padding: '0 8px 0 21px' }}>
                             {canReorderSubTask && (
                               // 左の余白に置き、行にマウスを乗せたときだけ出す（タスク名の位置は動かさない）。並べ替えモード中は常に出す
                               <div
@@ -4908,7 +4881,7 @@ function GanttViewContent({
                             style={{
                               position: 'sticky',
                               left: 0,
-                              zIndex: 3,
+                              zIndex: 5,
                               width: leftTableWidth,
                               minWidth: leftTableWidth,
                               boxSizing: 'border-box',

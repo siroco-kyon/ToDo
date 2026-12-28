@@ -241,7 +241,7 @@ async function main() {
         await debuggerClient.sendCommand('Emulation.setEmulatedMedia',{features:[{name:'forced-colors',value:'active'}]})
         assert.ok(await js('matchMedia("(forced-colors: active)").matches'))
         const forced=await js('window.inspectGrip()')
-        assert.equal(forced.background,grip.background)
+        assert.match(forced.background,/, 0[)]$/) // 透明の書き方は OS で違う
         assert.equal(forced.line,grip.line)
       } finally {
         await debuggerClient.sendCommand('Emulation.setEmulatedMedia',{features:[]})
@@ -287,6 +287,20 @@ async function main() {
       const today=await snapshot()
       assert.ok(today.leftDate<='2026-10-09'&&today.leftDate>='2026-09-01','Explicit today button still jumps to today')
 
+      // 日→週→日でも今日を見失わない
+      await click('週');await click('日')
+      assert.ok(Math.abs((await snapshot()).scrollLeft-today.scrollLeft)<=today.unitWidth,'Changing units back keeps today where it was: '+JSON.stringify([today,await snapshot()]))
+      // ◀▶ は1週間ずつ横へ送るだけで、期間の設定は変えない。端では期間を伸ばす
+      const daysBetween=(from,to)=>Math.round((Date.parse(to)-Date.parse(from))/86400000)
+      const stepBy=async (label,times)=>{ const from=await snapshot();for(let i=0;i<times;i++) await js('Array.from(document.querySelectorAll("button")).find(e=>e.ariaLabel==='+JSON.stringify(label)+').click()');await delay(700);return daysBetween(from.leftDate,(await snapshot()).leftDate) }
+      assert.equal(await stepBy('1週間先へ',1),7)
+      assert.equal(await stepBy('1週間先へ',3),21,'Quick presses add up')
+      assert.equal(await stepBy('1週間前へ',4),-28)
+      await js('window.scrollChart(window.chart().scrollWidth)');await settle()
+      assert.equal(await stepBy('1週間先へ',1),7,'The range grows past its end')
+      assert.equal(await js('JSON.parse(localStorage.getItem("gantt-view-settings")).rangeMode'),'auto')
+      await click('今日');await delay(600)
+
       // A custom range excluding today must expand and then honor the explicit jump.
       await js('window.click("カスタム")');await settle()
       await js('Array.from(document.querySelectorAll("input[type=date]")).forEach((input,index)=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(input,index?"2027-08-31":"2027-01-01");input.dispatchEvent(new Event("input",{bubbles:true}));input.dispatchEvent(new Event("change",{bubbles:true}));})');await settle()
@@ -300,6 +314,10 @@ async function main() {
       assert.equal((await snapshot()).leftDate,stored.leftDate,'Reopening restores saved dates')
       await js('window.unmount();window.mount('+JSON.stringify({...stored,unitWidth:undefined})+')')
       await until('Boolean(window.chart())&&window.snapshot()?.leftDate==="2027-03-12"','Legacy saved viewport was not restored')
+      // 日が変わって初めて開いたときは、前に見ていた日付ではなく今日から始める
+      await js('window.unmount();window.mount('+JSON.stringify({...stored,savedOn:'2026-10-08'})+')')
+      await until('Boolean(window.chart())&&window.snapshot()?.savedOn==="2026-10-09"','The first view of the day was not saved');await settle()
+      assert.ok((await snapshot()).leftDate<='2026-10-09'&&(await snapshot()).leftDate>='2026-09-01','A new day starts from today')
       await js('window.unmount(); window.edges=[{id:"AB",predecessor_todo_id:"A",successor_todo_id:"B",lag_days:0}];window.mount(null)')
       await until('!!document.querySelector("[data-gantt-row-title]")','Task row not visible')
       await js('document.querySelector("[data-gantt-row-title]").dispatchEvent(new FocusEvent("focusin",{bubbles:true}))')
@@ -315,6 +333,14 @@ async function main() {
       const arrows=()=>js('Array.from(document.querySelectorAll(".tarbo-gantt-offscreen")).map(e=>{const r=e.getBoundingClientRect(),c=window.chart().getBoundingClientRect();return [e.textContent,e.tabIndex,r.left>=c.left&&r.right<=c.right]})')
       assert.deepEqual(await arrows(),[],'A visible bar needs no arrow')
       const opened=(await snapshot()).scrollLeft
+      // 横へ送ると、依存関係の丸は左の列の後ろへ隠れる（タスク名の上に重なって、先に押されていた）
+      const handleCovered=await js(\`(()=>{
+        const chart=window.chart(), handle=()=>document.querySelector('[data-gantt-todo-id=B] [title="ドラッグして依存関係を追加"]').getBoundingClientRect(), box=chart.getBoundingClientRect()
+        chart.scrollLeft+=handle().left-box.left-60
+        const r=handle(), hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)
+        return [Math.round(r.left-box.left), !!hit.closest('.tarbo-gantt-left-grid')||hit.title!=='ドラッグして依存関係を追加']
+      })()\`)
+      assert.deepEqual(handleCovered,[60,true],'The left column stays above the timeline')
       await js('window.scrollChart('+opened+'+20*window.snapshot().unitWidth)');await delay(250);await settle()
       assert.deepEqual(await arrows(),[['← 10/10 まで',-1,true]])
       await js('document.querySelector(".tarbo-gantt-offscreen").click()')

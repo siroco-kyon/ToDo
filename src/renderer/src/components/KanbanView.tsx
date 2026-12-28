@@ -10,8 +10,11 @@ import { RECENT_DONE_DAYS, compareDoneCards, compareOpenCards, isOverdueCard, is
 import { FilterPopover, type TaskFilterParts } from './TaskFilterBar'
 import { ViewHeader } from './ViewHeader'
 import { PersonMark } from './PersonMark'
+import { revealHiddenTask } from '../lib/taskOpener'
 
 interface Props {
+  /** 右に詳細を開いているタスク。画面の外にあるカードなら、見える所まで送る */
+  focusTodoId?: string | null
   singleAssignee: boolean
   todos: Todo[]
   categories: Category[]
@@ -57,11 +60,13 @@ function progressColor(p: number): string {
 }
 
 function KanbanCard({
-  todo, isRunning, isPrivate, singleAssignee, checklist, columnLabel, autoFocus, onFocused, onSelect, onMove, onDragStart, onDragEnd
+  todo, isRunning, isPrivate, singleAssignee, checklist, columnLabel, isOpen, autoFocus, onFocused, onSelect, onMove, onDragStart, onDragEnd
 }: {
   todo: Todo; isRunning: boolean; isPrivate: boolean; singleAssignee: boolean
   checklist?: ChecklistSummary
   columnLabel: string
+  /** 右に詳細を開いているカード */
+  isOpen: boolean
   /** 列を移した直後のカード。移った先でもフォーカスを保つ */
   autoFocus: boolean
   onFocused: () => void
@@ -124,7 +129,7 @@ function KanbanCard({
       style={{
         background: 'var(--gray-900)',
         // 集計外のカードは薄くせず（文字が読みにくくなる）、枠を点線にして区別する
-        border: `1px ${isPrivate ? 'dashed' : 'solid'} ${isRunning ? 'var(--green-900)' : isPrivate ? 'var(--slate-600)' : 'var(--slate-800)'}`,
+        border: `1px ${isPrivate ? 'dashed' : 'solid'} ${isOpen ? 'var(--open-task-line)' : isRunning ? 'var(--green-900)' : isPrivate ? 'var(--slate-600)' : 'var(--slate-800)'}`,
         ...(isRunning && { borderLeft: '3px solid var(--green-400)' }),
         borderRadius: 8,
         padding: '8px 10px',
@@ -210,7 +215,7 @@ function KanbanCard({
 }
 
 export function KanbanView({
-  todos, runningTodoId, singleAssignee, filters, onSelectTodo, onChangeStatus, onCreateInColumn, checklistSummaries
+  todos, runningTodoId, singleAssignee, focusTodoId = null, filters, onSelectTodo, onChangeStatus, onCreateInColumn, checklistSummaries
 }: Props): React.JSX.Element {
   const [draggedId, setDraggedId] = useState<string | null>(null)
   const [dragOverStatus, setDragOverStatus] = useState<TodoStatus | null>(null)
@@ -237,6 +242,11 @@ export function KanbanView({
   }, [todos])
 
   const [showOlderDone, setShowOlderDone] = useState(false)
+  // Ctrl+K や通知から開いたカードが画面の外なら、見える所まで送る
+  const focusCardShown = Boolean(focusTodoId && todos.some((todo) => todo.id === focusTodoId))
+  useEffect(() => {
+    if (focusTodoId && focusCardShown) revealHiddenTask(focusTodoId)
+  }, [focusCardShown, focusTodoId])
 
   const handleDrop = (status: TodoStatus): void => {
     const todo = todos.find((t) => t.id === draggedId)
@@ -299,8 +309,8 @@ export function KanbanView({
         const items = byStatus[col.status]
         const isOver = dragOverStatus === col.status
         const overdueCount = items.filter(isOverdueCard).length
-        // 完了は最近の分だけ出す。列を移した直後のカードは、フォーカスを移せるよう必ず出す
-        const recent = col.status === 'done' ? items.filter((todo) => isRecentlyDone(todo) || todo.id === focusAfterMoveId) : items
+        // 完了は最近の分だけ出す。列を移した直後のカードと詳細を開いたカードは、必ず出す
+        const recent = col.status === 'done' ? items.filter((todo) => isRecentlyDone(todo) || todo.id === focusAfterMoveId || todo.id === focusTodoId) : items
         const olderCount = items.length - recent.length
         const shown = showOlderDone ? items : recent
         return (
@@ -374,6 +384,7 @@ export function KanbanView({
                   isPrivate={Boolean(todo.is_personal)}
                   singleAssignee={singleAssignee}
                   columnLabel={col.label}
+                  isOpen={focusTodoId === todo.id}
                   autoFocus={focusAfterMoveId === todo.id}
                   onFocused={clearFocusAfterMove}
                   onMove={(direction) => moveByKeyboard(todo, direction)}

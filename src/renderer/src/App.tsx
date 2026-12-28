@@ -37,7 +37,7 @@ import { defaultAssigneeFor, keepKnownAssignees, matchesAssigneeFilter, parseAss
 import { buildChecklistSummaries, buildTodayGroups, countRemaining, groupListItems, isActiveList, isMyList } from './lib/todoList'
 import { mergeSubsetOrder } from './lib/reorder'
 import { clearReportReturn, markReportReturn } from './lib/reportReturn'
-import { findTaskOpener, holdMain, openTaskMark, readTaskOrder, revealTask, rowInView, type TaskOrder } from './lib/taskOpener'
+import { findTaskOpener, holdMain, isTaskHidden, openTaskMark, readTaskOrder, revealTask, rowInView, type TaskOrder } from './lib/taskOpener'
 import { taskPosition, type TaskPosition } from './lib/taskSequence'
 import { buildUrlSearch, parseUrlState } from './lib/urlState'
 import { parseStartView, START_VIEW_KEY, tabOf, VIEW_LABELS, viewTabs, viewToOpen, type CenterView, type ViewTab } from './lib/viewTabs'
@@ -1220,7 +1220,9 @@ export function App(): React.JSX.Element {
     if (activeView !== 'detail') {
       const order = readTaskOrder(id, opener)
       setTaskOrder({ view: activeView, ...order })
-      if (!detailPanelOpen) holdMain(opener ?? findTaskOpener(id, order.region))
+      // Ctrl+K などから画面の外のタスクを開くときは、ガントとカンバンがそのタスクまで送るので、見ている所を留めない
+      const viewReveals = !opener && (activeView === 'gantt' || activeView === 'kanban') && isTaskHidden(id)
+      if (!detailPanelOpen && !viewReveals) holdMain(opener ?? findTaskOpener(id, order.region))
     }
     setSelectedTodoId(id)
     setDetailPanelOpen(activeView !== 'detail')
@@ -2392,6 +2394,7 @@ export function App(): React.JSX.Element {
             />
           ) : activeView === 'kanban' ? (
             <KanbanView
+              focusTodoId={showDetailPanel ? selectedTodoId : null}
               singleAssignee={Boolean(assigneeFilter?.length === 1 && assigneeFilter[0])}
               todos={filteredTodos}
               categories={categories}
