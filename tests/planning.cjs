@@ -11,7 +11,7 @@ function load(name) {
     entryPoints: [path.join(__dirname, '../src/renderer/src/lib', name + '.ts')],
     bundle: true, write: false, format: 'cjs', platform: 'node'
   }).outputFiles[0].text
-  const sandbox = { module: { exports: {} }, Date: FixedDate }
+  const sandbox = { module: { exports: {} }, Date: FixedDate, URL }
   vm.runInNewContext(code, sandbox)
   return sandbox.module.exports
 }
@@ -129,6 +129,14 @@ assert.equal(meetingMinutesMarkdown(recordMinutes(record, people, { aoi: 125 }))
   '', '## 健', '- 決まったこと（タスクにしたもの）', '  - 見積書を出し直す（健・期限 12/28）', '- メモ', '  部品は手配済み', '  納期は来週',
   '', '## 退職した人', '- 決まったこと（タスクにしたもの）', '  - 引き継ぎ',
   '', '## 未割り当て', '- メモ', '  誰がやるか決める', ''].join('\n'))
+assert.match(meetingMinutesMarkdown({ ...recordMinutes(record, people), leftDiscussions: ['A: いつにするか（健・12/24）'] }), /決める\n\n## 相談中のまま残った件\n- A: いつにするか（健・12\/24）\n$/)
+
+// 書式つきのコピー: 見出し・入れ子の箇条書き・続きの行。利用者が書いた記号はそのまま文字で出す
+const { markdownToHtml } = load('markdownHtml')
+assert.equal(markdownToHtml(['# 定例', '', '- 時間: 10:02〜10:44', '', '## 健', '- 決まったこと', '  - A <b> & "c"', '- メモ', '  1行目', '  - 部品', '', '  2行目 https://example.com/?a=1&b=2', '- [x] 済み', '- [進行中] 途中', '', '> 引用', '段落1', '段落2'].join('\n')), [
+  '<h1>定例</h1><ul><li>時間: 10:02〜10:44</li></ul><h2>健</h2>',
+  '<ul><li>決まったこと<ul><li>A &lt;b&gt; &amp; &quot;c&quot;</li></ul></li><li>メモ<br>1行目<ul><li>部品</li></ul><br>2行目 <a href="https://example.com/?a=1&amp;b=2">https://example.com/?a=1&amp;b=2</a></li>',
+  '<li>☑ 済み</li><li>[進行中] 途中</li></ul><blockquote>引用</blockquote><p>段落1<br>段落2</p>'].join(''))
 
 
 // Ctrl+K の「最近開いたタスク」: 新しい順、重複なし、10件まで。壊れた値は空にする

@@ -23,6 +23,8 @@ export interface Minutes {
   /** 会議の時間。中断した時間を除いたとき */
   activeSeconds?: number
   people: MinutesPerson[]
+  /** 相談中のまま残った件。いま終えようとしている定例の議事録にだけ入れる（あとから読む記録では分からない） */
+  leftDiscussions?: string[]
 }
 
 export function formatDuration(seconds: number): string {
@@ -94,7 +96,7 @@ export function recordMinutes(record: MeetingRecord, users: Array<{ id: string; 
   }
 }
 
-export function meetingMinutesMarkdown({ startedAt, endedAt, lines = [], activeSeconds, people }: Minutes): string {
+export function meetingMinutesMarkdown({ startedAt, endedAt, lines = [], activeSeconds, people, leftDiscussions = [] }: Minutes): string {
   const text = [
     `# 定例 ${formatMeetingDay(startedAt)}`,
     '',
@@ -107,6 +109,7 @@ export function meetingMinutesMarkdown({ startedAt, endedAt, lines = [], activeS
     if (tasks.length > 0) text.push('- 決まったこと（タスクにしたもの）', ...tasks.map((task) => `  - ${task.text}`))
     if (note.trim()) text.push('- メモ', ...note.trim().split('\n').map((line) => `  ${line}`))
   }
+  if (leftDiscussions.length > 0) text.push('', '## 相談中のまま残った件', ...leftDiscussions.map((item) => `- ${item}`))
   return `${text.join('\n')}\n`
 }
 

@@ -2078,7 +2078,7 @@ export function App(): React.JSX.Element {
     ...(isRunning && runningTodoId !== paletteTask?.id ? [{
       key: 'timer-stop', group: '計測中' as const,
       label: runningTodo && !hiddenPrivateTodoIds.has(runningTodo.id) ? `「${runningTodo.title}」の計測を止める` : '計測を止める',
-      keywords: '計測 タイマー timer 停止 終わり', run: stopFromToolbar
+      keywords: '計測 タイマー timer 停止 終わり', run: stopQuietly
     }] : []),
     // 画面を開いたら、フォーカスもその画面（本文）へ移す（パレットを開く前の場所に戻ると、続けて Tab で新しい画面に入れない）
     ...paletteViews.map(({ view, keywords }) => ({
