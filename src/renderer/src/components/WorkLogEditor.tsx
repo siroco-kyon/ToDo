@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react'
 import type { Todo, WorkLog } from '../types'
+import { WORKLOG_UNDO_ORDER } from '../../../../server/src/shared/worklog-undo-order'
 import { toDateKey } from '../lib/dueDate'
 import { workLogRange, workTime } from '../lib/workLog'
 import { DateInput } from './DateInput'
@@ -47,13 +48,20 @@ export function WorkLogEditor({ log, title, tasks, close, showToast }: {
         ...(moved && { todoId })
       })
       close()
-      showToast(deleting ? '作業ログを削除しました' : moved ? `作業ログを「${tasks.find((task) => task.id === todoId)?.title ?? '別のタスク'}」に移しました` : '作業時間を直しました', 'success', token ? {
+      const done = deleting ? '作業ログを削除しました' : moved ? `作業ログを「${tasks.find((task) => task.id === todoId)?.title ?? '別のタスク'}」に移しました` : '作業時間を直しました'
+      const tell = (): void => showToast(done, 'success', token ? {
         label: '元に戻す',
         run: () => void window.api.worklogChange({ kind: 'undo', token }).then(
           () => showToast('作業ログを元に戻しました'),
-          (e: unknown) => showToast(e instanceof Error ? e.message : '元に戻せませんでした', 'error')
+          (e: unknown) => {
+            const message = e instanceof Error ? e.message : '元に戻せませんでした'
+            // あとの変更を戻してから押せるように、この「元に戻す」を出し直す
+            if (message === WORKLOG_UNDO_ORDER) tell()
+            showToast(message, 'error')
+          }
         )
       } : undefined)
+      tell()
     } catch (e) {
       setError(e instanceof Error ? e.message : '作業ログを更新できませんでした。')
       setSaving(false)

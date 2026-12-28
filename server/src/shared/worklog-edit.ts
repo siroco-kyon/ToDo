@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3'
 import { randomUUID } from 'node:crypto'
+import { WORKLOG_UNDO_ORDER } from './worklog-undo-order'
 
 type Db = Database.Database
 type Log = {
@@ -33,6 +34,18 @@ const conflict = '別の画面で作業ログが変更または削除されま�
 function matches(log: Log | undefined, expected: Expected): boolean {
   return !!log && log.id === expected.id && log.edit_version === expected.edit_version
     && log.start_time === expected.start_time && log.end_time === expected.end_time
+}
+
+/** この控えのあとに、ここから同じ記録をもう一度変えていて、今もそのままか（別の画面の変更ではないか） */
+function changedAgainHere(history: Map<string, Undo>, undo: Undo, current: Log | undefined): boolean {
+  const entries = [...history.values()]
+  let last = undo
+  for (;;) {
+    const next = last.after && entries.find((entry) => matches(entry.before, last.after!))
+    if (!next) break
+    last = next
+  }
+  return last !== undo && (last.after ? matches(current, last.after) : !current)
 }
 
 // 画面で入力した分が同じなら、元の秒とミリ秒を保持する。
@@ -90,7 +103,9 @@ export function changeWorkLog(db: Db, userId: string | null, change: WorkLogChan
       if (!stored || (stored.before.user_id ?? null) !== userId) throw new Error('この操作はもう元に戻せません。')
       const { before, after } = stored
       const current = read(before.id)
-      if (after ? !matches(current, after) || (current?.user_id ?? null) !== userId : current) throw new Error(conflict)
+      if (after ? !matches(current, after) || (current?.user_id ?? null) !== userId : current) {
+        throw new Error(changedAgainHere(history, stored, current) ? WORKLOG_UNDO_ORDER : conflict)
+      }
       if (!db.prepare('SELECT 1 FROM Todos WHERE id = ?').get(before.todo_id)) throw new Error('タスクが削除されたため元に戻せません。')
       canWrite?.(before.todo_id)
       // タスクだけ移したときは時刻が変わらないので、前からの重なりで止めない
@@ -133,7 +148,15 @@ export function changeWorkLog(db: Db, userId: string | null, change: WorkLogChan
     save(after)
     return { before, after }
   }).immediate()
-  if (change.kind === 'undo') history.delete(change.token)
+  if (change.kind === 'undo') {
+    const { before } = history.get(change.token)!
+    history.delete(change.token)
+    // 戻した記録には新しい番号が付く。その前の変更の控えも新しい番号に合わせて、続けて戻せるようにする
+    const current = read(before.id)
+    for (const { after } of history.values()) {
+      if (current && after?.id === before.id && after.edit_version === before.edit_version) after.edit_version = current.edit_version
+    }
+  }
   if (!undo) return { token: null }
   const token = randomUUID()
   history.set(token, undo)

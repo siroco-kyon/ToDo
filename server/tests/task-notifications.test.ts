@@ -124,6 +124,40 @@ test('終わったことを、後続の担当と頼んだ人に知らせる', as
     assert.deepEqual(inbox(sato).map((row) => row[1]), [weekly])
     await status(suzuki, next, 'done')
     assert.deepEqual(inbox(sato).map((row) => row[1]), [weekly], '自動で作られた回には出さない')
+
+    // 担当の選び間違い: 外れた人の未読は消し、すぐ戻った人には知らせ直さない（読んでいなかった知らせは、届いた時刻のまま戻る）
+    clear()
+    const assigned = (user: string) => listNotifications(user).filter((row) => row.type === 'task_assigned')
+      .map((row) => [row.id, row.created_at, row.read_at !== null])
+    const assign = (as: string, id: string, user: string | null) => send(as, 'PUT', `/todos/${id}`, { assignee_id: user })
+    const job = (await send(tanaka, 'POST', '/todos', { title: '図面', assignee_id: sato })).id
+    const unread = assigned(sato)
+    assert.equal(unread.length, 1)
+    await assign(tanaka, job, suzuki)
+    assert.deepEqual([assigned(sato).length, assigned(suzuki).length], [0, 1])
+    await assign(tanaka, job, sato)
+    assert.deepEqual([assigned(sato), assigned(suzuki)], [unread, []], 'まだ読んでいなかった人の知らせは、なくさない')
+    markNotificationRead(sato, String(unread[0][0]))
+    await assign(tanaka, job, suzuki)
+    assert.equal(assigned(sato).length, 1, '読んだ知らせは残す')
+    await assign(tanaka, job, sato)
+    assert.equal(assigned(sato).length, 1, '読んでいた人には、もう一度知らせない')
+    await assign(tanaka, job, null)
+    await assign(suzuki, job, sato)
+    assert.equal(assigned(sato).length, 2, 'ほかの人が担当に戻したときは知らせる')
+
+    // 作った本人が片付けたら（まとめて追加の「元に戻す」）、本人が出した未読を消す。戻せば知らせも戻る
+    clear()
+    const bulk = (await send(tanaka, 'POST', '/todos', { title: '貼り付け', assignee_id: sato })).id
+    const sent = assigned(sato)
+    await send(suzuki, 'POST', `/todos/${bulk}/archive`)
+    assert.deepEqual(assigned(sato), sent, 'ほかの人が片付けたときは残す')
+    await send(suzuki, 'POST', `/todos/${bulk}/unarchive`, { status: 'not_started' })
+    assert.deepEqual(assigned(sato), sent)
+    await send(tanaka, 'POST', `/todos/${bulk}/archive`)
+    assert.deepEqual(assigned(sato), [])
+    await send(suzuki, 'POST', `/todos/${bulk}/unarchive`, { status: 'not_started' })
+    assert.deepEqual(assigned(sato), sent)
   } finally {
     server.closeAllConnections()
     await new Promise<void>((resolve) => server.close(() => resolve()))

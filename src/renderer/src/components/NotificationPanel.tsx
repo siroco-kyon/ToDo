@@ -26,6 +26,7 @@ const isUpdate = (notification: UserNotification): boolean =>
 function notificationKind(notification: UserNotification): [LineIconName, string] {
   if (isUpdate(notification) && notification.type === 'progress_reply') return ['bell', '更新']
   if (notification.type === 'task_due' && notification.title.includes('過ぎた')) return ['clock', '期限超過']
+  if (notification.type === 'mention' && notification.title === '回答を依頼されました') return ['comment', '回答の依頼']
   return kinds[notification.type] ?? ['bell', 'お知らせ']
 }
 
