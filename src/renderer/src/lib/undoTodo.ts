@@ -6,6 +6,20 @@ export function restoredCompletion(before: Pick<Todo, 'status' | 'completed_at'>
   return before.status === 'done' && before.completed_at ? { restore_completed_at: before.completed_at } : {}
 }
 
+/** 状態を戻すときに送る内容。完了・保留にした日時も前のものに戻す */
+export function restoredStatus(before: Pick<Todo, 'status' | 'completed_at' | 'on_hold_since'>): Pick<UpdateTodoInput, 'status' | 'restore_completed_at' | 'restore_on_hold_since'> {
+  return {
+    status: before.status,
+    ...restoredCompletion(before),
+    ...(before.status === 'on_hold' && before.on_hold_since ? { restore_on_hold_since: before.on_hold_since } : {})
+  }
+}
+
+/** 状態の変更で日程が動いたときに、知らせに添える文（動いていなければ空） */
+export function scheduleMovedNote(saved: Pick<Todo, 'schedule_moved_count'>): string {
+  return saved.schedule_moved_count ? `（依存関係に合わせて${saved.schedule_moved_count}件の日程が動きました）` : ''
+}
+
 const GUARDED = ['progress', 'status', 'start_date', 'due_date', 'memo', 'assignee_id'] as const
 
 /** 保存した直後の値のままのときだけ戻す。あとからほかの人が変えた値は消さない */
@@ -17,7 +31,7 @@ export function guardedUndo(undo: UpdateTodoInput, saved: Todo): UpdateTodoInput
 /** 変更を戻す。日程は保存したときの控えで戻し、後続とサブタスクまで変える前の日付にする（日付だけを送ると、後続の期間が延びたまま残ることがある） */
 export async function undoTodoUpdate(saved: Pick<Todo, 'gantt_undo_id'>, undo: UpdateTodoInput, update: (data: UpdateTodoInput) => Promise<unknown>): Promise<void> {
   const { start_date, due_date, expected_values, ...rest } = undo
-  if (!saved.gantt_undo_id || (start_date === undefined && due_date === undefined)) {
+  if (!saved.gantt_undo_id) {
     await update(undo)
     return
   }

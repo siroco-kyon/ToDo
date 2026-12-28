@@ -2654,6 +2654,8 @@ export interface Todo {
   /** 日程を変えたときだけ。ganttChange の undo に渡すと、後続・サブタスクまで変える前の日付に戻る */
   gantt_undo_id?: string
   stopped_timer_seconds?: number
+  /** 日付を送っていない保存（完了の取り消しなど）で、依存関係に合わせて日程が動いたタスクの数。gantt_undo_id で戻せる */
+  schedule_moved_count?: number
   /** この更新で終えて、次に始められるようになったタスク（チーム用では自分の担当だけ） */
   next_ready?: NextReady
   id: string
@@ -2838,6 +2840,8 @@ export interface UpdateTodoInput {
   stop_note?: string
   /** 「元に戻す」で完了に戻すとき、前に完了した日時 */
   restore_completed_at?: string
+  /** 保留に戻すとき、前に保留にした日時も戻す（再確認日を失わない） */
+  restore_on_hold_since?: string
   title?: string
   description?: string
   memo?: string
