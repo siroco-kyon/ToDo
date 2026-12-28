@@ -1,8 +1,10 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useDialogFocus } from '../hooks/useDialogFocus'
+import { useRecordSearch } from '../hooks/useRecordSearch'
 import type { SubTask, Todo } from '../types'
 import { formatShortDate } from '../lib/dueDate'
 import { parseRecentTasks } from '../lib/recentTasks'
+import { FIRST_RECORDS, MORE_RECORDS, recordItems, type RecordTarget } from '../lib/recordSearch'
 import { findTodoHit, hasTerms, markTerms, normalizeText, searchTerms, type TextPart } from '../lib/textSearch'
 import { MarkedText } from './MarkedText'
 
@@ -29,16 +31,26 @@ interface Props {
   /** 詳細に出ているタスク。操作を先頭に出すので「最近開いたタスク」には重ねて出さない */
   openTodoId: string | null
   onOpenTodo: (id: string) => void
+  /** 見ている人（個人用では null） */
+  userId: string | null
+  /** 「自分だけのタスクを隠す」にしているか（その記録も出さない） */
+  hidePersonal: boolean
+  /** 「記録」で選んだ投稿・定例・アーカイブしたタスクを開く */
+  onOpenRecord: (target: RecordTarget) => void
   onClose: () => void
 }
 
 interface PaletteItem {
   key: string
-  group: PaletteCommand['group'] | '最近開いたタスク' | 'タスク'
+  group: PaletteCommand['group'] | '最近開いたタスク' | 'タスク' | '記録'
   label: string
+  /** 名前の代わりに出す、当たった文の前後（1行に収める） */
+  parts?: TextPart[]
   /** 名前のほかに当たった所（「メモ」など）。2行目に出す */
   hit?: { label: string; parts: TextPart[] } | null
   detail?: string
+  /** 押してもパレットを閉じない（「ほか N件」） */
+  stay?: boolean
   run: () => void
 }
 
@@ -46,7 +58,7 @@ const MAX_TASKS = 30
 const MAX_RECENT = 5
 
 // Ctrl+K で開く移動・操作のパレット。タスク名で探して開く、画面の切り替え、よく使う操作をキーボードだけでできる
-export function CommandPalette({ commands, commandsFor, todos, subTasks, recentTasksKey, openTodoId, onOpenTodo, onClose }: Props): React.JSX.Element {
+export function CommandPalette({ commands, commandsFor, todos, subTasks, recentTasksKey, openTodoId, onOpenTodo, userId, hidePersonal, onOpenRecord, onClose }: Props): React.JSX.Element {
   const dialogRef = useRef<HTMLDivElement>(null)
   useDialogFocus(dialogRef)
   const [query, setQuery] = useState('')
@@ -72,7 +84,10 @@ export function CommandPalette({ commands, commandsFor, todos, subTasks, recentT
     }
     return map
   }, [subTasks])
-  const items = useMemo<PaletteItem[]>(() => {
+  const [recordLimit, setRecordLimit] = useState(FIRST_RECORDS)
+  const { result: found, searching, failed } = useRecordSearch(terms, recordLimit, hidePersonal)
+  const records = useMemo(() => found && recordItems(found, { todos, subTasksByTodo, terms, userId, limit: recordLimit }), [found, recordLimit, subTasksByTodo, terms, todos, userId])
+  const mainItems = useMemo<PaletteItem[]>(() => {
     const q = terms.length > 0
     const matches = (text: string): boolean => hasTerms(normalizeText(text), terms)
     const commandItems: PaletteItem[] = commands
@@ -113,9 +128,17 @@ export function CommandPalette({ commands, commandsFor, todos, subTasks, recentT
     const namedCommand = (item: PaletteItem): boolean => matches(item.label.replace(/「[^」]*」/g, ''))
     return [...queryItems, ...commandItems.filter(namedCommand), ...taskItems, ...commandItems.filter((item) => !namedCommand(item))]
   }, [commands, commandsFor, onOpenTodo, query, recentIds, openTodoId, subTasksByTodo, terms, todos])
+  // 記録は少し遅れて届くので、いちばん下に足す（上の行がずれると、選んでいるものと違うものを開いてしまう）
+  const items = useMemo<PaletteItem[]>(() => !records ? mainItems : [
+    ...mainItems,
+    ...records.items.map(({ key, parts, detail, target }): PaletteItem => ({ key, group: '記録', label: parts.map((part) => part.text).join(''), parts, detail, run: () => onOpenRecord(target) })),
+    ...(records.total > records.items.length && recordLimit === FIRST_RECORDS
+      ? [{ key: 'record:more', group: '記録' as const, label: `ほか ${records.total - records.items.length}件`, stay: true, run: () => setRecordLimit(MORE_RECORDS) }] : [])
+  ], [mainItems, onOpenRecord, recordLimit, records])
 
   useEffect(() => {
     setActiveIndex(0)
+    setRecordLimit(FIRST_RECORDS)
   }, [query])
 
   useEffect(() => {
@@ -124,7 +147,7 @@ export function CommandPalette({ commands, commandsFor, todos, subTasks, recentT
 
   const choose = (item: PaletteItem | undefined): void => {
     if (!item) return
-    onClose()
+    if (!item.stay) onClose()
     item.run()
   }
 
@@ -161,19 +184,19 @@ export function CommandPalette({ commands, commandsFor, todos, subTasks, recentT
           aria-expanded="true"
           aria-controls="hakobi-command-palette-list"
           aria-activedescendant={items[activeIndex] ? `hakobi-palette-item-${activeIndex}` : undefined}
-          aria-label="タスク・画面・操作を探す"
-          placeholder="タスク・画面・操作を探す（空白で区切ると、すべてを含むもの）"
+          aria-label="タスク・記録・画面・操作を探す"
+          placeholder="タスク・記録・画面・操作を探す（空白で区切ると、すべてを含むもの）"
           style={{ width: '100%', padding: '14px 16px', background: 'transparent', border: 'none', borderBottom: '1px solid var(--slate-700)', color: 'var(--slate-200)', fontSize: 'var(--font-title)', outline: 'none', boxSizing: 'border-box' }}
         />
         <div ref={listRef} id="hakobi-command-palette-list" role="listbox" aria-label="候補" style={{ maxHeight: '52vh', overflowY: 'auto', padding: 6 }}>
-          {items.length === 0 && <div style={{ padding: '12px 10px', color: 'var(--slate-400)', fontSize: 'var(--font-control)' }}>当てはまるものはありません</div>}
+          {items.length === 0 && !searching && !failed && <div style={{ padding: '12px 10px', color: 'var(--slate-400)', fontSize: 'var(--font-control)' }}>当てはまるものはありません</div>}
           {items.map((item, index) => {
             const showGroup = item.group !== lastGroup
             lastGroup = item.group
             const active = index === activeIndex
             return (
               <React.Fragment key={item.key}>
-                {showGroup && <div style={{ padding: '8px 10px 4px', fontSize: 'var(--font-caption)', fontWeight: 700, color: 'var(--slate-400)' }}>{item.group}</div>}
+                {showGroup && <div data-palette-group={item.group} style={{ padding: '8px 10px 4px', fontSize: 'var(--font-caption)', fontWeight: 700, color: 'var(--slate-400)' }}>{item.group}</div>}
                 <div
                   id={`hakobi-palette-item-${index}`}
                   data-index={index}
@@ -183,18 +206,29 @@ export function CommandPalette({ commands, commandsFor, todos, subTasks, recentT
                   onMouseDown={(event) => { event.preventDefault(); choose(item) }}
                   style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: 4, padding: '8px 10px', borderRadius: 8, cursor: 'pointer', background: active ? 'var(--surface-overlay-hover)' : 'transparent' }}
                 >
-                  <span style={{ color: 'var(--slate-200)', fontSize: 'var(--font-control)', overflowWrap: 'anywhere', minWidth: 0 }}>{item.group === 'タスク' ? <MarkedText parts={markTerms(item.label, terms)} /> : item.label}</span>
+                  <span style={{ color: item.stay ? 'var(--slate-300)' : 'var(--slate-200)', fontSize: 'var(--font-control)', overflowWrap: 'anywhere', minWidth: 0, ...(item.parts && oneLineStyle) }}>{item.parts ? <MarkedText parts={item.parts} /> : item.group === 'タスク' ? <MarkedText parts={markTerms(item.label, terms)} /> : item.label}</span>
                   {item.hit && <span style={{ color: 'var(--slate-300)', fontSize: 'var(--font-caption)', overflowWrap: 'anywhere' }}>{item.hit.label}：<MarkedText parts={item.hit.parts} /></span>}
-                  {item.detail && <span style={{ color: 'var(--slate-400)', fontSize: 'var(--font-caption)', overflowWrap: 'anywhere' }}>{item.detail}</span>}
+                  {item.detail && <span style={{ color: 'var(--slate-400)', fontSize: 'var(--font-caption)', overflowWrap: 'anywhere', ...(item.parts && oneLineStyle) }}>{item.detail}</span>}
                 </div>
               </React.Fragment>
             )
           })}
+          {(searching || failed || (records && records.total > records.items.length && recordLimit > FIRST_RECORDS)) && (
+            <div role="status" style={{ padding: '10px 10px 8px', color: 'var(--slate-400)', fontSize: 'var(--font-caption)' }}>
+              {searching ? '記録を探しています…' : failed ? '記録を探せませんでした。接続を確かめて、もう一度入れてください' : `ほか ${records!.total - records!.items.length}件。語を足すと絞れます`}
+            </div>
+          )}
         </div>
-        <div style={{ padding: '8px 14px', borderTop: '1px solid var(--slate-700)', color: 'var(--slate-400)', fontSize: 'var(--font-caption)' }}>
-          ↑↓ で選ぶ・Enter で開く・Esc で閉じる{items[0]?.key.startsWith('task-due:') ? '　「期限 1/8」のように、日付も続けて打てます' : ''}
+        <div style={{ padding: '8px 14px', borderTop: '1px solid var(--slate-700)', color: 'var(--slate-400)', fontSize: 'var(--font-caption)', display: 'flex', alignItems: 'center', gap: 8 }}>
+          <span>↑↓ で選ぶ・Enter で開く・Esc で閉じる{items[0]?.key.startsWith('task-due:') ? '　「期限 1/8」のように、日付も続けて打てます' : ''}</span>
+          {/* タスクが多いと、記録は下に隠れて気づけない */}
+          {records && records.items.length > 0 && mainItems.length > 0 && activeIndex < mainItems.length && (
+            <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => setActiveIndex(mainItems.length)} style={{ marginLeft: 'auto', padding: '0 8px', border: 'none', borderRadius: 6, background: 'transparent', color: 'var(--blue-300)', fontSize: 'var(--font-caption)', cursor: 'pointer', whiteSpace: 'nowrap' }}>記録 {records.total}件 ↓</button>
+          )}
         </div>
       </div>
     </div>
   )
 }
+
+const oneLineStyle: React.CSSProperties = { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }

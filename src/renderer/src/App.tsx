@@ -23,6 +23,7 @@ import './styles/theme.css'
 import { installButtonFeedback } from './lib/buttonFeedback'
 import { keepFocusInPlace } from './lib/focusKeeper'
 import type { ProgressTimelineFocusTarget } from './components/ProgressTimeline'
+import type { MeetingRecordRequest } from './components/ReportMeeting'
 import { createGanttAddSession, GanttView } from './components/GanttView'
 import { NotificationPanel } from './components/NotificationPanel'
 import { ReminderDialog } from './components/ReminderDialog'
@@ -53,6 +54,7 @@ import { lazyView } from './lib/lazyView'
 import { dueChoices } from './lib/paletteDue'
 import { hasTerms, searchTerms, todoSearchText } from './lib/textSearch'
 import { GANTT_VIEW_EVENT, requestTaskDetailFocus, type GanttViewRequest, type TaskDetailFocusTarget } from './lib/appEvents'
+import type { RecordTarget } from './lib/recordSearch'
 import { CommandPalette, type PaletteCommand } from './components/CommandPalette'
 import { confirmAction } from './lib/confirm'
 import { findPreviousPlannedDay } from './lib/planCarryOver'
@@ -1110,6 +1112,8 @@ export function App(): React.JSX.Element {
   const [reportFocusAssigneeId, setReportFocusAssigneeId] = useState<string | null>(null)
   // 定例の前日の通知から「まとめて報告」を開く合図（押すたびに変わる値）
   const [reportBatchRequest, setReportBatchRequest] = useState<number | null>(null)
+  // Ctrl+K の「記録」から開く、過去の定例のメモ
+  const [meetingRecordRequest, setMeetingRecordRequest] = useState<MeetingRecordRequest | null>(null)
   // チームからほかの人のタスクをガントで見るときは、その人だけに絞る。カテゴリと検索は外す（押した件数と、出る件数をそろえるため）。
   // ガントを離れたら元の絞り込みに戻す
   const borrowFiltersFor = (userId: string): void => {
@@ -1130,11 +1134,12 @@ export function App(): React.JSX.Element {
     if (activeView !== 'gantt' && ganttInitialHealthFilter) setGanttInitialHealthFilter(null)
     if (activeView !== 'report' && reportFocusAssigneeId) setReportFocusAssigneeId(null)
     if (activeView !== 'report' && reportBatchRequest != null) setReportBatchRequest(null)
+    if (activeView !== 'report' && meetingRecordRequest) setMeetingRecordRequest(null)
     // 通知から開いた投稿の場所も、離れたら忘れる（進捗タブに戻るたびに、同じ投稿を開き直さないように）
     if (activeView !== 'progress' && progressTimelineFocus) setProgressTimelineFocus(null)
     // 報告から全画面の詳細を開いたあと、報告へ戻らずにほかの画面へ移ったら、報告は先頭から始める
     if (activeView !== 'detail' && activeView !== 'report') clearReportReturn()
-  }, [activeView, ganttInitialHealthFilter, progressTimelineFocus, reportBatchRequest, reportFocusAssigneeId])
+  }, [activeView, ganttInitialHealthFilter, meetingRecordRequest, progressTimelineFocus, reportBatchRequest, reportFocusAssigneeId])
 
   // 上部のタブで画面を切り替える。表示中のタブをもう一度押しても、ほかの画面には移らない
   // handOver は、開く画面へ一度だけ渡す値を入れる処理。画面と同時に変える（先に入れると、開く前に消える）
@@ -1308,6 +1313,21 @@ export function App(): React.JSX.Element {
       showToast(error instanceof Error ? error.message : '通知を更新できませんでした', 'error')
     }
   }, [confirmLeaveDetail, loadNotifications, openTodoDetail, showToast])
+
+  /** Ctrl+K の「記録」で選んだものを開く */
+  const openRecord = async (target: RecordTarget): Promise<void> => {
+    if (target.kind === 'task') return openTodoDetail(target.todoId, 'title')
+    if (target.kind === 'meeting') {
+      if (!(await confirmLeaveDetail('「報告」へ移動しますか？'))) return
+      setMeetingRecordRequest({ meetingId: target.meetingId, memberId: target.memberId, nonce: Date.now() })
+      setActiveView('report')
+    } else {
+      if (!(await confirmLeaveDetail('「進捗」へ移動しますか？'))) return
+      setProgressTimelineFocus({ ...target, nonce: Date.now() })
+      setActiveView('progress')
+    }
+    setDetailPanelOpen(false)
+  }
 
   const handleMarkNotificationRead = useCallback(async (notification: UserNotification): Promise<void> => {
     try {
@@ -2466,6 +2486,8 @@ export function App(): React.JSX.Element {
               onShiftItem={handleSelectedPlanShift}
               onShiftFollowing={handleSelectedPlanShiftFollowing}
               onReorder={handleSelectedPlanReorder}
+              onRefresh={refreshSelectedPlan}
+              timerStartTime={timerStartTime}
               onDateChange={(date) => setPickedPlanDate(date === todayKey ? null : date)}
               scopeLens={scopeLens}
               onLoadPrevious={loadPreviousPlan}
@@ -2506,6 +2528,7 @@ export function App(): React.JSX.Element {
               initialUnreportedAssigneeId={reportFocusAssigneeId}
               batchTodos={batchReportTodos}
               openBatchRequest={reportBatchRequest}
+              openMeetingRecord={meetingRecordRequest}
             />
           ) : activeView === 'todo' ? (
             <TodoListsView
@@ -2612,6 +2635,9 @@ export function App(): React.JSX.Element {
           recentTasksKey={recentKey}
           openTodoId={urlTaskId}
           onOpenTodo={(id) => void openTodoDetail(id, 'title')}
+          userId={currentUser?.id ?? null}
+          hidePersonal={scopeLens === 'team'}
+          onOpenRecord={(target) => void openRecord(target)}
           onClose={() => setShowCommandPalette(false)}
         />
       )}

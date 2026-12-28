@@ -2,6 +2,7 @@ import { movePlanTimes, type PlanMove } from '../../server/src/shared/plan-time'
 import { changeGantt, moveGanttChild, type GanttChange } from '../../server/src/shared/gantt-undo'
 import { batchTodos, getDb as stepDb } from './db'
 import { steps, editSteps, type StepEdit } from '../../server/src/shared/steps'
+import { searchRecords } from '../../server/src/shared/record-search'
 import { createTweet, deleteTweet, getTweet, toggleTweetReaction, tweetTimeline, updateTweet } from '../../server/src/shared/tweets'
 import { getReminder, setReminder } from '../../server/src/shared/reminders'
 import { showDueReminders } from './notifications'
@@ -257,6 +258,7 @@ export function registerIpcHandlers(
   ipcMain.handle('tweet:update', handleMutation('progress', (id: string, body: string) => updateTweet(stepDb(), id, body, null)))
   ipcMain.handle('tweet:delete', handleMutation('progress', (id: string) => deleteTweet(stepDb(), id, null)))
   ipcMain.handle('tweet:toggleReaction', handleMutation('progress', (id: string, emoji: string) => toggleTweetReaction(stepDb(), id, emoji, null).tweet))
+  ipcMain.handle('record:search', (_, query: string, options: { limit: number; hidePersonal: boolean }) => searchRecords(stepDb(), { query, ...options }, null))
   ipcMain.handle('progressDigest:get', (_, query: ProgressDigestQuery) => getProgressDigest(query))
 
   // Settings

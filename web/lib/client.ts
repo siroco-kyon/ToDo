@@ -511,6 +511,7 @@ export const api: Api = {
   tweetUpdate: (id, body) => put(`/tweets/${id}`, { body }),
   tweetDelete: (id) => del(`/tweets/${id}`),
   tweetReactionToggle: (id, emoji) => post(`/tweets/${id}/reactions`, { emoji }),
+  recordSearch: (query, { limit, hidePersonal }) => get('/records/search', { q: query, limit, hidePersonal: hidePersonal ? 1 : 0 }),
 
   meetingGetOverview: () => get('/meetings/overview'),
   meetingList: () => get('/meetings'),

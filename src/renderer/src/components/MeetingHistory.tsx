@@ -7,13 +7,15 @@ import type { PublicUser } from '../types'
 import { MeetingRecordView } from './MeetingRecordView'
 
 /** 終わった定例の記録を読む。左で日付を選び、右にメモと決まったことを出す */
-export function MeetingHistory({ users, currentUser, initialId, initialScrollTop, onRemove, onCopy, onOpenTodo, onShowToast }: {
+export function MeetingHistory({ users, currentUser, initialId, initialScrollTop, initialMemberId, onRemove, onCopy, onOpenTodo, onShowToast }: {
   users: PublicUser[]
   currentUser: PublicUser
   /** 最初に見せる定例。null ならいちばん新しいもの */
   initialId: string | null
   /** 全画面の詳細から戻ったときの、続きの位置 */
   initialScrollTop: number
+  /** Ctrl+K の「記録」から開いたときの、当たったメモの担当者。最初に見せる記録でだけ、そこまで送って目印を付ける */
+  initialMemberId?: string
   /** 記録を消す直前に、消す定例を知らせる */
   onRemove: (id: string) => void
   onCopy: (record: MeetingRecord) => void
@@ -56,7 +58,8 @@ export function MeetingHistory({ users, currentUser, initialId, initialScrollTop
     if (!shownId || !scrollRef.current) return
     scrollRef.current.scrollTop = returningRef.current
     returningRef.current = 0
-  }, [shownId])
+    if (initialMemberId !== undefined && shownId === initialId) scrollRef.current.querySelector('[data-arrived]')?.scrollIntoView({ block: 'center' })
+  }, [initialId, initialMemberId, shownId])
 
   const listRef = useRef<HTMLElement>(null)
   const remove = async (target: MeetingRecord): Promise<void> => {
@@ -100,7 +103,7 @@ export function MeetingHistory({ users, currentUser, initialId, initialScrollTop
             <button type="button" onClick={() => onCopy(record)} style={plainButtonStyle}>議事録をコピー</button>
             {(currentUser.role === 'admin' || record.started_by === currentUser.id) && <button type="button" onClick={() => void remove(record)} style={plainButtonStyle}>この記録を削除</button>}
           </div>
-          <MeetingRecordView minutes={recordMinutes(record, users)} onOpenTodo={onOpenTodo} />
+          <MeetingRecordView minutes={recordMinutes(record, users)} arrivedKey={record.id === initialId ? initialMemberId : undefined} onOpenTodo={onOpenTodo} />
         </div>
       )}
     </div>

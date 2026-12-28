@@ -14,7 +14,7 @@ import { ProgressSlider } from './ProgressSlider'
 import { ReportSettingsPanel } from './ReportSettingsPanel'
 import type { MeetingGroup } from './MeetingMode'
 import { useLeftMeetingNotes } from './LeftMeetingNotes'
-import { ReportMeeting, initialMeetingView, type MeetingReturn, type MeetingView } from './ReportMeeting'
+import { ReportMeeting, initialMeetingView, type MeetingRecordRequest, type MeetingReturn, type MeetingView } from './ReportMeeting'
 import { useMeetingOverview } from '../hooks/useMeetingOverview'
 import { useMeetingProgress } from '../hooks/useMeetingProgress'
 import { getOnHoldInfo } from '../lib/onHold'
@@ -112,6 +112,8 @@ interface Props {
   batchTodos?: Todo[]
   /** 定例の前日の通知から開いたとき。値が変わるたびに、直近7日の「まとめて報告」を開く */
   openBatchRequest?: number | null
+  /** Ctrl+K の「記録」から開く、過去の定例のメモ。値が変わるたびに、定例モードの「過去の定例」で開く */
+  openMeetingRecord?: MeetingRecordRequest | null
   /** 定例モードを出しているあいだ true にする（通知などから開いたタスクを、その裏のパネルに出さないため） */
   meetingOpenRef?: React.MutableRefObject<boolean>
 }
@@ -955,7 +957,7 @@ function reportToCsv(groups: ReportGroup[], subTaskMode: ReportSubTaskMode, peri
 
 // ─── 画面 ─────────────────────────────────────────────────────
 
-export function ReportView({ viewSwitch, todos, subTasks, categories, users, currentUser, onSelectTodo, onOpenTodoFull, onUpdateTodo, onUpdateSubTask, onCreateSubTask, onShowToast, listFilters, onCreateTodo, initialUnreportedAssigneeId = null, batchTodos, openBatchRequest = null, meetingOpenRef }: Props): React.JSX.Element {
+export function ReportView({ viewSwitch, todos, subTasks, categories, users, currentUser, onSelectTodo, onOpenTodoFull, onUpdateTodo, onUpdateSubTask, onCreateSubTask, onShowToast, listFilters, onCreateTodo, initialUnreportedAssigneeId = null, batchTodos, openBatchRequest = null, openMeetingRecord = null, meetingOpenRef }: Props): React.JSX.Element {
   const multiUser = users.length > 0
   const settingsUserId = currentUser?.id ?? null
   // リマインドの通知から「まとめて報告」を開くときは、続きではなく先頭から出す
@@ -998,7 +1000,7 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
   const batchSendingRef = useRef(false)
   const batchStartRef = useRef(returningView?.batchOpen ? returningView.returning.todoId : undefined)
   // 定例モード（担当者を1人ずつ大きく表示する）。全画面の詳細から戻ったときは、続きから開く
-  const [meeting, setMeeting] = useState<{ returning: MeetingReturn | null; view: MeetingView } | null>(() => returningView?.meeting ? { returning: returningView.meeting, view: returningView.meeting.view } : null)
+  const [meeting, setMeeting] = useState<{ returning: MeetingReturn | null; view: MeetingView; record?: MeetingRecordRequest } | null>(() => returningView?.meeting ? { returning: returningView.meeting, view: returningView.meeting.view } : null)
   const meetingOpen = meeting != null
   useLayoutEffect(() => {
     if (!meetingOpenRef) return
@@ -1131,6 +1133,11 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
     setPreset('7')
     setBatchOpen(true)
   }, [openBatchRequest])
+  useEffect(() => {
+    if (!openMeetingRecord) return
+    setBatchOpen(false)
+    setMeeting((previous) => ({ ...(previous ?? { returning: null, view: initialMeetingView }), record: openMeetingRecord }))
+  }, [openMeetingRecord])
 
   const changeOrder = (mode: ReportOrder): void => {
     setOrder(mode)
@@ -2130,6 +2137,7 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
             onOpenTodo={onOpenTodoFull}
             onShowToast={onShowToast}
             returning={meeting.returning}
+            openRecord={meeting.record ?? null}
             onClose={() => {
               setMeeting(null)
               // 閉じたら「定例モード（定例に戻る）」のボタンへ戻す（見出しの畳み方で、開いたボタンと別のボタンになることがある）。

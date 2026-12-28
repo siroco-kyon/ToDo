@@ -15,7 +15,7 @@ try {
       contents: source.replace(
         configImport,
         `const getDataDir = () => ${JSON.stringify(path.join(dir, 'data'))}`
-      ),
+      ) + "\nexport { searchRecords } from '../../server/src/shared/record-search'\nexport { createTweet } from '../../server/src/shared/tweets'\n",
       resolveDir: path.join(root, 'src/main'), loader: 'ts', sourcefile: 'db.ts'
     }, outfile: dbPath,
     platform: 'node', format: 'cjs', bundle: true, packages: 'external',
@@ -32,6 +32,16 @@ try {
         editComment: db.updateProgressNoteComment,
         react: (id) => db.toggleProgressNoteReaction(id, '👍')
       })
+      // Ctrl+K の「記録」。個人用には利用者と定例の表がない
+      const assert = require('node:assert/strict')
+      const [open, own] = [0, 1].map((is_personal) => db.createTodo({ title: '記録を探すタスク', is_personal }))
+      const note = db.createProgressNote(open.id, 'ｽｲｯﾁの設定を控えた')
+      db.createProgressNoteComment(note.id, 'スイッチは2台')
+      db.createProgressNote(own.id, 'スイッチの個人メモ')
+      db.createTweet(db.getDb(), 'スイッチの音が大きい', null, null)
+      const kinds = (hidePersonal) => db.searchRecords(db.getDb(), { query: 'スイッチ', limit: 8, hidePersonal }, null).hits.map((hit) => hit.kind).sort()
+      assert.deepEqual(kinds(false), ['note', 'note', 'reply', 'tweet'])
+      assert.deepEqual(kinds(true), ['note', 'reply', 'tweet'])
       console.log('Desktop progress timeline checks passed')
     } finally { db.getDb().close() }
   `)
