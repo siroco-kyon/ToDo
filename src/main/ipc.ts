@@ -94,7 +94,8 @@ export function registerIpcHandlers(
   updateTray: (img: NativeImage) => void,
   openGanttWindow: () => void,
   openTodoInMainWindow: (todoId: string) => void,
-  openTaskReportWindow: () => void
+  openTaskReportWindow: () => void,
+  onSetupComplete: () => void = () => {}
 ): void {
   const broadcastDataChange = (scope: 'category' | 'todo' | 'subtask' | 'plan' | 'progress' | 'calendar'): void => {
     for (const window of BrowserWindow.getAllWindows()) {
@@ -183,8 +184,8 @@ export function registerIpcHandlers(
   ipcMain.handle('subtask:delete', handleMutation('subtask', (id: string) => deleteSubTask(id)))
 
   // Timer
-  ipcMain.handle('timer:start', (_, todoId: string) => startTimer(todoId))
-  ipcMain.handle('timer:stop', (_, note?: string) => stopTimer(note))
+  ipcMain.handle('timer:start', handleMutation('todo', (todoId: string) => startTimer(todoId)))
+  ipcMain.handle('timer:stop', handleMutation('todo', (note?: string) => stopTimer(note)))
   ipcMain.handle('timer:getRunning', () => getRunningState() ?? null)
 
   // WorkLogs
@@ -304,6 +305,7 @@ export function registerIpcHandlers(
     initDb()
     const warning = runArchiveCleanupSafely()
     if (warning) void dialog.showMessageBox(mainWindow, { type: 'warning', title: 'HAKOBI — データ保持期間', message: 'データの整理をスキップしました', detail: warning, buttons: ['閉じる'] }).catch(console.error)
+    onSetupComplete()
   })
 
   ipcMain.handle('data:changeDir', (_, newDir: string) => changeLocalDataDirectory(newDir))

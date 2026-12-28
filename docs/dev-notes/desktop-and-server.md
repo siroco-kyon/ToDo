@@ -33,6 +33,13 @@
 - 自動バックアップは `TODO_BACKUP_DIR`（既定はデータフォルダの backups）に1日1つ `hakobi-YYYY-MM-DD.db`。`TODO_BACKUP_KEEP`（既定14、0で止める）を超えたら古いものから消す。管理者は設定の「チーム管理」から今の DB をダウンロードできる（`/api/admin/backup`）。画面からは戻さない（手順は docs/HAKOBI.md）
 - タスク作成の `CreateTodoInput.co_assignee_ids` は任意。チームではサブ担当の検査と親の作成を同じトランザクションで行い、自分だけのタスクにサブ担当は付けない。個人用は利用者一覧が空でサブ担当を持たない。DBの列は変えない。
 
+## メイン画面と個人用の起動
+
+- メイン画面の大きさ・位置・最大化は `hakobi-desktop.json` の `mainWindow` に、個人用とチーム接続で同じ値として持つ（`src/main/main-window-bounds.ts`）。最大化中は `getNormalBounds()` を使い、隠れている・最小化しているあいだの値は使わない。開くときは、重なりの大きい画面の作業領域に収める。読み込めない値は無視する
+- 個人用の起動は `openLocalData()`（`src/main/local-data.ts`）を通す。`config.json` があるのに、読めない・保存先に `todo.db` がない・開けないときは、空のデータを作らずに案内（もう一度試す・別のフォルダを選ぶ・終了）を出す。`config.json` がないときだけを初めての利用とみなす。選んだフォルダは、開けたときだけ保存先にする
+- 期限の通知（`startDueNotifications`）は、起動時か初めての設定が終わったときに始める。押すと、1件ならそのタスク、2件以上なら「今日」の予定（`navigation:openPlan`）を開く
+- 個人用の `timer:start`・`timer:stop` も、サーバー版と同じく `todo` の `data:changed` を出す
+
 ## ログインと接続の回復
 
 - セッションは有効期間の半分を切った HTTP 通信で DB と Cookie を同時に延長する。期限切れや無効化されたアカウントは延長しない。

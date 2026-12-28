@@ -539,6 +539,15 @@ export function App(): React.JSX.Element {
     const unsubscribe = window.api.onNavigateTodo((todoId) => { void open(todoId) })
     return () => unsubscribe()
   }, [confirmLeaveDetail])
+  useEffect(() => {
+    const open = async (): Promise<void> => {
+      if (!(await confirmLeaveDetail('「今日の予定」へ移動しますか？'))) return
+      setPickedPlanDate(null)
+      setActiveView('plan')
+      setDetailPanelOpen(false)
+    }
+    return window.api.onNavigatePlan(() => { void open() })
+  }, [confirmLeaveDetail])
 
   // 右のパネルで詳細を開くのに押したボタンやカード（閉じたときにフォーカスを戻す）
   const detailOpenerRef = useRef<HTMLElement | null>(null)
