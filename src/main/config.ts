@@ -323,6 +323,8 @@ function recoverDbFromLegacyCandidates(config: BootstrapConfig, currentDir: stri
     }
 
     if (hasUnreadableDb(currentDir, currentInfo)) return currentDir
+    // 前に使っていた保存先が見つからないときは、昔のデータで黙って始めずに案内を出す（local-data.ts）
+    if (config.dataDir && !currentInfo) return currentDir
 
     const candidates = [
       legacyPackagedDataDir(),

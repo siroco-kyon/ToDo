@@ -72,7 +72,7 @@ export class DesktopController {
   /** 右下のタイマーに出している質問 */
   private askedAway: DesktopAway | null = null
 
-  constructor(private readonly startLocal: () => void, private readonly revealLocal: () => void) {
+  constructor(private readonly startLocal: () => boolean, private readonly revealLocal: () => void) {
     this.registerBridge()
   }
 
@@ -1017,6 +1017,7 @@ export class DesktopController {
     launcher('hakobi-launcher:cancel', () => { if (this.launcherState().canCancel && !this.connecting) this.launcher?.close() })
     launcher('hakobi-launcher:local', () => {
       if (this.connecting) return
+      const previousMode = this.config.mode
       this.config.mode = 'local'
       writeDesktopConfig(this.config)
       // 個人用の設定には「PCの起動時に始める」がなく、残すと外せなくなる
@@ -1026,7 +1027,11 @@ export class DesktopController {
       else {
         this.openedLocal = true
         applyWindowsJumpList(false)
-        this.startLocal()
+        // 個人用のデータを開けずに終わるときは、次もチームの接続画面から始められるようにする
+        if (this.startLocal() === false && previousMode === 'server') {
+          this.config.mode = previousMode
+          writeDesktopConfig(this.config)
+        }
         this.launcher?.destroy()
         this.launcher = null
       }

@@ -362,7 +362,7 @@ if (!gotSingleInstanceLock) {
       if (!isFirstLaunch()) {
         if (!openLocalData()) {
           app.quit()
-          return
+          return false
         }
         cleanupWarning = runArchiveCleanupSafely()
         watchDueNotifications()
@@ -381,6 +381,7 @@ if (!gotSingleInstanceLock) {
           })
         }
       }
+      return true
     }, () => {
       if (!localReady) return
       if (!mainWindow || mainWindow.isDestroyed()) createWindow()

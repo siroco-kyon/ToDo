@@ -1,5 +1,6 @@
 import { LineIcon } from './LineIcon'
 import { useUnloadGuard } from '../hooks/useUnloadGuard'
+import { conflictMessage } from '../lib/ganttNotice'
 import { isDraftStored } from '../hooks/useStoredDrafts'
 import { Responder } from './GanttFocus'
 import { isStepsCancelled, withSteps } from '../lib/stepCompletion'
@@ -522,7 +523,7 @@ export function TodoDetail({
     return () => window.clearTimeout(timer)
   }, [runningTodoId, todoId])
   // 進捗ログの書きかけは端末に残る。残せなかったときだけ引き止める
-  useUnloadGuard(() => hasUnsavedEdits() || addQueue.snapshot().pending || (Boolean(noteDraft.trim()) && !isDraftStored(progressDraftKey, noteDraft)))
+  useUnloadGuard(() => hasUnsavedEdits() || addQueue.snapshot().pending || notePostingRef.current || (Boolean(noteDraft.trim()) && !isDraftStored(progressDraftKey, noteDraft)))
   const hasUnsavedEditsRef = useRef(hasUnsavedEdits)
   hasUnsavedEditsRef.current = hasUnsavedEdits
   const { settle: settleDescription, discard: discardDescription } = description
@@ -709,7 +710,7 @@ export function TodoDetail({
               lastSavedProgressRef.current = null
               void tellUndone(todo, updated, `進捗を${base.progress}%に戻しました`, onShowToast, () => undefined)
             },
-            (error: unknown) => onShowToast(error instanceof Error ? error.message : '元に戻せませんでした', 'error')
+            (error: unknown) => onShowToast(conflictMessage(error, '元に戻せませんでした'), 'error')
           )
         }
       }
@@ -745,7 +746,7 @@ export function TodoDetail({
           void undoTodoUpdate(saved, guardedUndo(restoredStatus(source), saved), (patch) => onUpdate(source.id, patch)).then(
             // 繰り返しの完了を戻したときは、作られた次回分も片付けられるようにする
             () => tellUndone(source, saved, '元に戻しました', onShowToast, () => undefined),
-            (error: unknown) => onShowToast(error instanceof Error ? error.message : '元に戻せませんでした', 'error')
+            (error: unknown) => onShowToast(conflictMessage(error, '元に戻せませんでした'), 'error')
           )
         }
       })
@@ -2268,7 +2269,7 @@ function dependencyUndo(id: string | null, reload: () => Promise<void>, message:
       if (!id) return
       void window.api.ganttChange({ kind: 'undo', id }).then(() => reload()).then(
         () => onShowToast(message),
-        (error: unknown) => onShowToast(error instanceof Error ? error.message : '元に戻せませんでした', 'error')
+        (error: unknown) => onShowToast(conflictMessage(error, '元に戻せませんでした'), 'error')
       )
     }
   }
@@ -2730,7 +2731,7 @@ function QuickProperties({ todo, categories, users, latestSubTaskDue, onUpdate, 
         run: () => {
           void undoTodoUpdate(saved, undo.expected_values ? undo : guardedUndo(undo, saved), (patch) => onUpdate(todo.id, patch)).then(
             () => onShowToast('元に戻しました', 'success', { key: 'schedule-change' }),
-            (error: unknown) => onShowToast(error instanceof Error ? error.message : '元に戻せませんでした', 'error')
+            (error: unknown) => onShowToast(conflictMessage(error, '元に戻せませんでした'), 'error')
           )
         }
       } : undefined)

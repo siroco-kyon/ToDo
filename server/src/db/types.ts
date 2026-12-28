@@ -185,6 +185,8 @@ export interface UpdateTodoInput {
   stop_note?: string
   /** 「元に戻す」で完了に戻すとき、前に完了した日時 */
   restore_completed_at?: string
+  /** 日程を先に控え（gantt_undo_id）で戻してから保存する。片方だけ戻ることがないように、まとめて行う */
+  undo_schedule?: string
   /** 保留に戻すとき、前に保留にした日時も戻す（再確認日を失わない） */
   restore_on_hold_since?: string
   title?: string

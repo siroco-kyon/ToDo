@@ -89,6 +89,11 @@ import { runArchiveCleanupSafely } from './archive'
 import { changeLocalDataDirectory } from './data-migration'
 import { toLocalDateKey } from '../../server/src/shared/recurring-period'
 
+const applyGanttChange = (action: GanttChange): string | null => changeGantt(stepDb(), 'local', action, {
+  access: () => {}, create: createTodoDependency, lag: updateTodoDependency, remove: deleteTodoDependency,
+  child: updateSubTask, restore: restoreSchedule
+})
+
 export function registerIpcHandlers(
   mainWindow: BrowserWindow,
   updateTray: (img: NativeImage) => void,
@@ -144,10 +149,13 @@ export function registerIpcHandlers(
   ipcMain.handle('todo:getAll', () => getAllTodos())
   ipcMain.handle('todo:create', handleMutation('todo', (data) => createTodo(data)))
   ipcMain.handle('todo:update', (_, id: string, data: Parameters<typeof updateTodo>[1]) => {
-    const updated = updateTodo(id, data)
+    const { undo_schedule, ...patch } = data
+    const updated = undo_schedule
+      ? stepDb().transaction(() => { applyGanttChange({ kind: 'undo', id: undo_schedule }); return updateTodo(id, patch) })()
+      : updateTodo(id, patch)
     broadcastDataChange('todo')
     // 日程が動くと後続の子も動き、繰り返しの次回分は子を引き継ぐ
-    if (updated.gantt_undo_id || updated.recurrence_created_id || data.stepDecision || data.list_mode !== undefined) broadcastDataChange('subtask')
+    if (undo_schedule || updated.gantt_undo_id || updated.recurrence_created_id || data.stepDecision || data.list_mode !== undefined) broadcastDataChange('subtask')
     return updated
   })
   ipcMain.handle('todo:archive', handleMutation('todo', (id: string) => archiveTodo(id)))
@@ -156,11 +164,7 @@ export function registerIpcHandlers(
   ipcMain.handle('todoReminder:get', (_, id: string) => getReminder(stepDb(), id, null))
   ipcMain.handle('todoReminder:set', handleMutation('todo', (id: string, remindAt: string | null) => setReminder(stepDb(), id, null, remindAt)))
   ipcMain.handle('todo:reorder', handleMutation('todo', (orderedIds: string[]) => reorderTodos(orderedIds)))
-  ipcMain.handle('gantt:change', handleMutation(['todo', 'subtask'], (action: GanttChange) =>
-    changeGantt(stepDb(), 'local', action, {
-      access: () => {}, create: createTodoDependency, lag: updateTodoDependency, remove: deleteTodoDependency,
-      child: updateSubTask, restore: restoreSchedule
-    })))
+  ipcMain.handle('gantt:change', handleMutation(['todo', 'subtask'], applyGanttChange))
   ipcMain.handle('todoDependency:getAll', () => getAllTodoDependencies())
   ipcMain.handle('todoDependency:create', handleMutation(['todo', 'subtask'], (predecessorTodoId: string, successorTodoId: string, lagDays: number) => createTodoDependency(predecessorTodoId, successorTodoId, lagDays)))
   ipcMain.handle('todoDependency:update', handleMutation(['todo', 'subtask'], (id: string, lagDays: number) => updateTodoDependency(id, lagDays)))

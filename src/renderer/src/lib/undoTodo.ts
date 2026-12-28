@@ -35,8 +35,11 @@ export async function undoTodoUpdate(saved: Pick<Todo, 'gantt_undo_id'>, undo: U
     await update(undo)
     return
   }
-  await window.api.ganttChange({ kind: 'undo', id: saved.gantt_undo_id })
-  if (Object.keys(rest).length === 0) return
+  if (Object.keys(rest).length === 0) {
+    await window.api.ganttChange({ kind: 'undo', id: saved.gantt_undo_id })
+    return
+  }
+  // 日程と状態は1回の保存で戻す（別々に送ると、状態を断られたときに日程だけ戻ってしまう）
   const { start_date: _start, due_date: _due, ...expected } = expected_values ?? {}
-  await update({ ...rest, expected_values: expected })
+  await update({ ...rest, expected_values: expected, undo_schedule: saved.gantt_undo_id })
 }

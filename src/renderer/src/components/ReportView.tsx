@@ -13,7 +13,8 @@ import { ProgressNoteThread, discussionBadgeStyle } from './ProgressNoteThread'
 import { ProgressSlider } from './ProgressSlider'
 import { ReportSettingsPanel } from './ReportSettingsPanel'
 import { tellUndone } from '../lib/recurrenceUndo'
-import { guardedUndo, restoredCompletion, undoTodoUpdate } from '../lib/undoTodo'
+import { guardedUndo, restoredStatus, scheduleMovedNote, undoTodoUpdate } from '../lib/undoTodo'
+import { conflictMessage } from '../lib/ganttNotice'
 import { isStepsCancelled } from '../lib/stepCompletion'
 import type { MeetingGroup } from './MeetingMode'
 import { useLeftMeetingNotes } from './LeftMeetingNotes'
@@ -1091,7 +1092,7 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
     const period = meetingPeriod(range, previousMeetingAt, todayKey)
     return period === range ? null : period
   }, [previousMeetingAt, range, todayKey])
-  const [wideData, setWideData] = useState<{ from: string; notes: ProgressNote[]; changes: TodoChangeEntry[]; checkSummaries: SubTaskCheckSummary[] } | null>(null)
+  const [wideData, setWideData] = useState<{ from: string; to: string; notes: ProgressNote[]; changes: TodoChangeEntry[]; checkSummaries: SubTaskCheckSummary[] } | null>(null)
   const [loadedPreset, setLoadedPreset] = useState<PeriodPreset | null>(null)
   const [loadedRangeKey, setLoadedRangeKey] = useState('')
   const loaded = loadedRangeKey === `${range.from}|${range.to}`
@@ -1112,6 +1113,7 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
     : effectiveAssigneeFilter === 'all' ? null : currentUser!.id
 
   const wideFrom = widePeriod?.from ?? null
+  const wideTo = widePeriod?.to ?? null
   const openDiscussionsRef = useRef({ meetingOpen, discussions, settledNotes })
   openDiscussionsRef.current = { meetingOpen, discussions, settledNotes }
   const load = useCallback(async (): Promise<void> => {
@@ -1125,10 +1127,10 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
         window.api.todoChangeGetByRange(range.from, range.to),
         window.api.progressNoteGetOpenDiscussions(),
         window.api.subtaskCheckSummaryGetByRange(range.from, range.to),
-        wideFrom == null ? null : Promise.all([
-          window.api.progressNoteGetByRange(wideFrom, range.to),
-          window.api.todoChangeGetByRange(wideFrom, range.to),
-          window.api.subtaskCheckSummaryGetByRange(wideFrom, range.to)
+        wideFrom == null || wideTo == null ? null : Promise.all([
+          window.api.progressNoteGetByRange(wideFrom, wideTo),
+          window.api.todoChangeGetByRange(wideFrom, wideTo),
+          window.api.subtaskCheckSummaryGetByRange(wideFrom, wideTo)
         ])
       ])
       if (requestId !== requestIdRef.current) return
@@ -1139,7 +1141,7 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
         : []
       if (requestId !== requestIdRef.current) return
       if (settledByOthers.length > 0) setSettledNotes((previous) => new Map([...settledByOthers.map((note) => [note.id, note] as const), ...previous]))
-      setWideData(wideFrom != null && nextWide ? { from: wideFrom, notes: nextWide[0], changes: nextWide[1], checkSummaries: nextWide[2] } : null)
+      setWideData(wideFrom != null && wideTo != null && nextWide ? { from: wideFrom, to: wideTo, notes: nextWide[0], changes: nextWide[1], checkSummaries: nextWide[2] } : null)
       setNotes(nextNotes)
       setActivity(new Map(nextActivity.map((item) => [item.todo_id, item])))
       setChanges(nextChanges)
@@ -1154,7 +1156,7 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
     } finally {
       if (requestId === requestIdRef.current) setLoading(false)
     }
-  }, [range.from, range.to, preset, wideFrom])
+  }, [range.from, range.to, preset, wideFrom, wideTo])
 
   useEffect(() => {
     void load()
@@ -1319,7 +1321,7 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
   const periodSource = useMemo<PeriodSource>(() => ({ notesByTodo, changesByTodo, checkSummariesByTodo }), [changesByTodo, checkSummariesByTodo, notesByTodo])
   const baseRows = useMemo(() => rowsIn(range, periodSource, false), [periodSource, range, rowsIn])
   // 定例モードで使う期間と中身。前から読んだ分がまだなければ（読めなかったときも）、報告タブと同じもの
-  const wideReady = widePeriod != null && wideData?.from === widePeriod.from
+  const wideReady = widePeriod != null && wideData?.from === widePeriod.from && wideData.to === widePeriod.to
   const meetingRange: ReportPeriod = wideReady ? widePeriod : range
   const meetingSource = useMemo<PeriodSource>(() => wideReady ? {
     notesByTodo: groupNotes(wideData!.notes.filter((note) => isAfterPeriodStart(note.created_at, widePeriod))),
@@ -1643,7 +1645,7 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
   const undoTask = useCallback((todo: Todo, undo: UpdateTodoInput, saved: Todo): void => {
     void undoTodoUpdate(saved, guardedUndo(undo, saved), (patch) => onUpdateTodo(todo.id, patch)).then(
       async () => { await load(); await tellUndone(todo, saved, '元に戻しました', onShowToast, load) }
-    ).catch((error: unknown) => { if (!isStepsCancelled(error)) onShowToast(error instanceof Error ? error.message : '元に戻せませんでした', 'error') })
+    ).catch((error: unknown) => { if (!isStepsCancelled(error)) onShowToast(conflictMessage(error, '元に戻せませんでした'), 'error') })
   }, [load, onShowToast, onUpdateTodo])
 
   const updateTask = useCallback(async (todo: Todo, data: UpdateTodoInput, successMessage: string): Promise<Todo | null> => {
@@ -1652,13 +1654,13 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
     const previous = Object.fromEntries(fields.map((key) => [key, (todo as unknown as Record<string, unknown>)[key] ?? null])) as UpdateTodoInput
     // 進捗で状態も変わる（100%で完了、未着手から進行中）ので、戻すときは状態も一緒に戻す
     if (data.progress !== undefined && data.status === undefined && (data.progress >= 100 || todo.status === 'not_started')) previous.status = todo.status
-    if (previous.status === 'done') Object.assign(previous, restoredCompletion(todo))
+    if (previous.status) Object.assign(previous, restoredStatus(todo))
     try {
       const saved = await onUpdateTodo(todo.id, data)
       // メモは最終報告日時に、進捗・期限は期間中の変化の表示に影響するので取り直す
       await load()
       const completed = saved.status === 'done' && todo.status !== 'done' && (data.status === 'done' || data.progress === 100)
-      onShowToast((completed ? `「${saved.title}」を完了にしました` : successMessage) + timerStopNotice(saved), 'success', {
+      onShowToast((completed ? `「${saved.title}」を完了にしました` : successMessage) + timerStopNotice(saved) + scheduleMovedNote(saved), 'success', {
         label: '元に戻す',
         // 同じタスクの同じ項目を続けて変えたときは、知らせを1枚にまとめる
         key: `report:${todo.id}:${fields.sort().join(',')}`,
@@ -1734,7 +1736,7 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
       key={row.todo.id}
       row={row}
       periodFrom={(inMeeting ? meetingRange : range).from}
-      periodTo={range.to}
+      periodTo={(inMeeting ? meetingRange : range).to}
       groupMode={inMeeting ? meetingGroupMode : effectiveGroupMode}
       subGroupMode={effectiveOrder === 'attention' || inMeeting ? null : subGroupMode}
       subTaskMode={settings.subTaskMode}
@@ -1837,7 +1839,7 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
 
   // 定例モードで見せるまとまりと、その中身（要相談 → タスクのカード）
   const meetingRowGroups = groupRows(meetingRows, meetingGroupMode, users, currentUserId, selectedUserId)
-  const meetingPeriodText = `${formatShortDate(meetingRange.from)}${range.to < todayKey ? `〜${formatShortDate(range.to)}` : 'から'}`
+  const meetingPeriodText = `${formatShortDate(meetingRange.from)}${meetingRange.to < todayKey ? `〜${formatShortDate(meetingRange.to)}` : 'から'}`
   const meetingGroups = meetingRowGroups.map((group): MeetingGroup => {
     const needs = group.rows.filter((row) => row.needsReport).length
     const discussions = group.rows.reduce((sum, row) => sum + row.discussions.length, 0)
@@ -2200,7 +2202,7 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
             basis={meetingBasis}
             dataReady={meetingDataReady}
             periodFrom={meetingRange.from}
-            periodLabel={`${formatShortDate(meetingRange.from)}（${weekdayLabel(meetingRange.from)}）〜${formatShortDate(range.to)}（${weekdayLabel(range.to)}）`}
+            periodLabel={`${formatShortDate(meetingRange.from)}（${weekdayLabel(meetingRange.from)}）〜${formatShortDate(meetingRange.to)}（${weekdayLabel(meetingRange.to)}）`}
             progress={meetingProgress}
             onProgressChange={updateMeetingProgress}
             overviewState={meetingOverview}

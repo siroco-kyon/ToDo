@@ -248,6 +248,42 @@ test('checklists, dependency-aware batches, response assignments and access boun
     assert.equal(refused.status, 400)
     assert.match((await refused.json()).error, /^選んだカテゴリやメンバーなどが見つかりません/)
 
+    // 日程と状態の「元に戻す」は1つの保存で行う。状態を断るときは日程も動かさない
+    const front = await create('/todos', { title: '先行', start_date: '2026-12-01', due_date: '2026-12-05' })
+    const back = await create('/todos', { title: '済んだ後続', start_date: '2026-12-06', due_date: '2026-12-07' })
+    await create('/dependencies', { predecessorTodoId: front.id, successorTodoId: back.id, lagDays: 0 })
+    await post('/todos/' + back.id, { status: 'done' }, 'PUT')
+    await post('/todos/' + front.id, { due_date: '2026-12-10' }, 'PUT')
+    const row = (id: string) => getDb().prepare('SELECT status, start_date, due_date, completed_at FROM Todos WHERE id=?').get(id) as { status: string; start_date: string; due_date: string; completed_at: string | null }
+    const finished = row(back.id)
+    const reopened = await (await call('owner', '/todos/' + back.id, 'PUT', { status: 'not_started' })).json()
+    assert.deepEqual([reopened.schedule_moved_count, reopened.start_date], [1, '2026-12-11'])
+    const undoing = { status: 'done', restore_completed_at: finished.completed_at, expected_values: { status: 'not_started' }, undo_schedule: reopened.gantt_undo_id }
+    await post('/todos/' + back.id, { status: 'on_hold' }, 'PUT')
+    assert.equal((await call('owner', '/todos/' + back.id, 'PUT', undoing)).status, 400)
+    assert.deepEqual([row(back.id).status, row(back.id).start_date], ['on_hold', '2026-12-11'])
+    await post('/todos/' + back.id, { status: 'done', restore_completed_at: finished.completed_at }, 'PUT')
+    getDb().prepare('UPDATE Todos SET start_date=?, due_date=? WHERE id=?').run(finished.start_date, finished.due_date, back.id)
+    await post('/todos/' + back.id, { status: 'done', restore_completed_at: finished.completed_at }, 'PUT')
+    const third = await (await call('owner', '/todos/' + back.id, 'PUT', { status: 'not_started' })).json()
+    await post('/todos/' + back.id, { ...undoing, undo_schedule: third.gantt_undo_id }, 'PUT')
+    assert.deepEqual(row(back.id), finished)
+
+    // アーカイブで止めた計測の時間を返す。一括で担当を替えたら、外れた人のまだ読んでいない知らせは消す
+    await call('owner', '/timer/start', 'POST', { todoId: front.id })
+    assert.equal(typeof (await (await call('owner', '/todos/' + front.id + '/archive', 'POST', {})).json()).stopped_timer_seconds, 'number')
+    const moved = await create('/todos', { title: '一括で替える', assignee_id: member.id })
+    const told = (user: string) => getDb().prepare("SELECT COUNT(*) FROM Notifications WHERE todo_id=? AND user_id=? AND type='task_assigned'").pluck().get(moved.id, user)
+    const assignAll = async (assignee: string) => {
+      const request = { kind: 'assign', ids: [moved.id], value: assignee }
+      const preview = await (await call('owner', '/batch-todos', 'POST', request)).json()
+      return (await call('owner', '/batch-todos', 'POST', { ...request, expected: preview.signature })).json()
+    }
+    const swapped = await assignAll(other.id)
+    assert.deepEqual([told(member.id), told(other.id)], [0, 1])
+    await post('/batch-todos', { undo: swapped.undo_id })
+    assert.deepEqual([told(member.id), told(other.id)], [1, 0])
+
     // ほかの人の画面への合図。子の日程や次回分のサブタスクも変わる保存では subtask も送る
     const { initRealtime } = await import('../src/realtime')
     initRealtime(listener)

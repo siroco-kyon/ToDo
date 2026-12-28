@@ -69,6 +69,7 @@ async function run() {
     assert.equal(meetingPeriod(week, at('2027-01-04', '10:00').getTime(), '2027-01-05'), week, '前回が期間の中なら、報告タブと同じ')
     assert.equal(meetingPeriod(week, null, '2027-01-05'), week, '前回がなければ、報告タブと同じ')
     assert.deepEqual(meetingPeriod(week, at('2026-08-01', '10:00').getTime(), '2027-01-05'), { from: '2026-11-06', to: '2027-01-05' }, '長く空いたときは60日前まで')
+    assert.equal(meetingPeriod({ from: '2026-12-28', to: '2027-01-03' }, previous, '2027-01-05').to, '2027-01-05', '「先週」を選んだままでも、今日の報告まで入れる')
   }
 
   // 決まったことの書きかけは、見ているページと一緒に残る。前の版が残した進み具合も読める

@@ -39,6 +39,7 @@ import { GANTT_VIEW_EVENT, type GanttViewRequest } from '../lib/appEvents'
 import { batchNotice, batchUndoNotice, cascadeNotice, conflictMessage, followersNote, movedTasks, scheduleNotice } from '../lib/ganttNotice'
 import { recurrenceDoneMessage } from '../lib/recurrence'
 import { guardedUndo, restoredStatus, scheduleMovedNote, undoTodoUpdate } from '../lib/undoTodo'
+import { suggestedDependencyLag } from '../lib/dependencyLag'
 import { notifyReopenedRecurrence } from '../lib/recurrenceUndo'
 import { timerStopNotice } from '../lib/workLog'
 import type { BatchPreview, BatchRequest } from '../../../../server/src/shared/batch'
@@ -990,7 +991,10 @@ function GanttViewContent({
   const [collapsedTodoIds, setCollapsedTodoIds] = useState<string[]>(() => loadStringList(COLLAPSED_TODO_STORAGE_KEY))
   const [baselineSnapshot, setBaselineSnapshot] = useState<GanttBaselineSnapshot | null>(() => loadBaselineSnapshot())
   const [addingDependency, setAddingDependency] = useState(false)
-  const [dependencyDraft, setDependencyDraft] = useState<{ predecessorTodoId: string; successorTodoId: string; lagDays: string }>({ predecessorTodoId: '', successorTodoId: '', lagDays: '0' })
+  const [dependencyDraft, setDependencyDraft] = useState<{ predecessorTodoId: string; successorTodoId: string; lagDays: string | null }>({ predecessorTodoId: '', successorTodoId: '', lagDays: null })
+  // 打つまでは、いまの間隔を入れておく（足しただけでは後続を動かさない。詳細から足すとき・線を引くときと同じ）
+  const dependencyLagInput = dependencyDraft.lagDays
+    ?? String(suggestedDependencyLag(todos.find((todo) => todo.id === dependencyDraft.predecessorTodoId), todos.find((todo) => todo.id === dependencyDraft.successorTodoId)))
   const [dependencyFeedback, setDependencyFeedback] = useState<string | null>(null)
   // できなかったことと入力の不備は、知らせで出す。表示設定の中の欄は、開いているあいだしか見えない
   const reportProblem = useCallback((message: string): void => {
@@ -3153,7 +3157,7 @@ function GanttViewContent({
   const createDependency = useCallback(async (
     predecessorTodoId = dependencyDraft.predecessorTodoId,
     successorTodoId = dependencyDraft.successorTodoId,
-    lagDaysInput: string | number = dependencyDraft.lagDays
+    lagDaysInput: string | number = dependencyLagInput
   ): Promise<boolean> => {
     if (!predecessorTodoId || !successorTodoId) {
       reportProblem('前タスクと後タスクの両方を選択してください。')
@@ -3173,7 +3177,7 @@ function GanttViewContent({
         ...previous,
         predecessorTodoId,
         successorTodoId: '',
-        lagDays: String(lagDays)
+        lagDays: null
       }))
       return true
     } catch (error) {
@@ -3182,7 +3186,7 @@ function GanttViewContent({
     }
   }, [
     collectDependentTodoIds,
-    dependencyDraft.lagDays,
+    dependencyLagInput,
     dependencyDraft.predecessorTodoId,
     dependencyDraft.successorTodoId,
     announceDependency,
@@ -3792,7 +3796,7 @@ function GanttViewContent({
             min={0}
             max={60}
             aria-label="待機日数"
-            value={dependencyDraft.lagDays}
+            value={dependencyLagInput}
             onChange={(event) => setDependencyDraft((previous) => ({ ...previous, lagDays: event.target.value }))}
             style={inputStyle}
             placeholder="待機日数"

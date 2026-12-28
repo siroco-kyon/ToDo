@@ -1,5 +1,5 @@
 import { movePlanTimes } from '../shared/plan-time'
-import { changeGantt, moveGanttChild } from '../shared/gantt-undo'
+import { changeGantt, moveGanttChild, type GanttChange } from '../shared/gantt-undo'
 import { steps, editSteps } from '../shared/steps'
 import { searchRecords } from '../shared/record-search'
 import { createTweet, deleteTweet, getTweet, toggleTweetReaction, tweetTimeline, updateTweet } from '../shared/tweets'
@@ -388,12 +388,16 @@ dataRouter.post('/todos', (req, res) =>
 dataRouter.put('/todos/:id', (req, res) =>
   run(res, () => {
     const before = assignedUserIds(getTodoById(req.params.id))
-    const updated = updateTodo(req.params.id, req.body, req.user!.id)
+    const { undo_schedule, ...data } = req.body
+    const save = (): Todo => updateTodo(req.params.id, data, req.user!.id)
+    const updated = undo_schedule
+      ? getDb().transaction(() => { applyGanttChange(req.user!, { kind: 'undo', id: String(undo_schedule) }); return save() })()
+      : save()
     retractAssignments(req.user!.id, before, updated)
     notifyNewAssignments(req.user!.id, before, updated)
     return updated
     // 日程が動くと後続の子も動き、繰り返しの次回分は子を引き継ぐ
-  }, (updated) => updated.gantt_undo_id || updated.recurrence_created_id || req.body.stepDecision || req.body.list_mode !== undefined ? ['todo', 'subtask'] : 'todo'))
+  }, (updated) => req.body.undo_schedule || updated.gantt_undo_id || updated.recurrence_created_id || req.body.stepDecision || req.body.list_mode !== undefined ? ['todo', 'subtask'] : 'todo'))
 dataRouter.post('/todos/reorder', (req, res) => run(res, () => {
   for (const id of req.body.orderedIds) requireTodoAccess(req.user!, id, true)
   return reorderTodos(req.body.orderedIds)
@@ -401,9 +405,10 @@ dataRouter.post('/todos/reorder', (req, res) => run(res, () => {
 dataRouter.post('/todos/:id/archive', (req, res) => run(res, () => {
   const actor = req.user!.id
   const todo = getTodoById(req.params.id)
-  archiveTodo(req.params.id, actor)
+  const result = archiveTodo(req.params.id, actor)
   // 作った本人が片付けたら（まとめて追加の「元に戻す」など）、本人が出した、まだ読んでいない担当の知らせも消す
   if (todo?.created_by === actor) notifyUnreadChanged([...assignedUserIds(todo)].filter((userId) => userId !== actor && withdrawAssignment(actor, todo.id, userId, actor)))
+  return result
 }, 'todo'))
 dataRouter.post('/todos/:id/unarchive', (req, res) => run(res, () => {
   const restoreStatus = ['not_started', 'active', 'on_hold', 'done'].includes(req.body?.status) ? req.body.status : undefined
@@ -414,9 +419,9 @@ dataRouter.post('/todos/:id/unarchive', (req, res) => run(res, () => {
 dataRouter.delete('/todos/:id', (req, res) => run(res, () => deleteTodo(req.params.id), 'todo'))
 
 // ─── Dependencies ─────────────────────────────────────────────
-dataRouter.post('/gantt/change', (req, res) => run(res, () => {
-  const actor = req.user!
-  return changeGantt(getDb(), actor.id, req.body, {
+dataRouter.post('/gantt/change', (req, res) => run(res, () => applyGanttChange(req.user!, req.body), ['todo', 'subtask']))
+function applyGanttChange(actor: NonNullable<Request['user']>, action: GanttChange): string | null {
+  return changeGantt(getDb(), actor.id, action, {
     access: id => requireTodoAccess(actor, id, true),
     create: (from, to, lag) => createTodoDependency(from, to, lag, actor.id),
     lag: (id, lag) => updateTodoDependency(id, lag, actor.id),
@@ -424,7 +429,7 @@ dataRouter.post('/gantt/change', (req, res) => run(res, () => {
     child: (id, dates) => updateSubTask(id, dates, actor.id),
     restore: impact => restoreSchedule(impact, actor.id)
   })
-}, ['todo', 'subtask']))
+}
 dataRouter.get('/dependencies', (req, res) => run(res, () => {
   const hidden = hiddenTodoIds(req.user!)
   return getAllTodoDependencies().filter((edge) => !hidden.has(edge.predecessor_todo_id) && !hidden.has(edge.successor_todo_id))
@@ -449,7 +454,9 @@ dataRouter.post('/batch-todos',(req,res)=>run(res,()=>{
   })
   for(const [id,before] of assigned){
     const after=getTodoById(id)
-    if(req.body.undo)retractAssignments(actor.id,before,after)
+    retractAssignments(actor.id,before,after)
+    // 取り消しで担当に戻った人には、消した知らせがあれば戻すだけで、新しくは知らせない
+    if(req.body.undo)notifyUnreadChanged([...assignedUserIds(after)].filter(id=>!before.has(id)&&restoreAssignment(actor.id,after.id,id)))
     else notifyNewAssignments(actor.id,before,after)
   }
   return result

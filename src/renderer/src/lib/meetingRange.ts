@@ -13,14 +13,15 @@ export interface ReportPeriod {
   since?: number
 }
 
-/** 期間の初めと前回の定例のうち、早いほうから。期間の初めのほうが早ければ、渡した期間をそのまま返す */
+/** 期間の初めと前回の定例のうち早いほうから、今日まで（報告タブで「先週」を選んだままでも、今日の報告を落とさない）。変わらなければ、渡した期間をそのまま返す */
 export function meetingPeriod(range: ReportPeriod, previousAt: number | null, todayKey: string): ReportPeriod {
-  if (previousAt == null) return range
+  const to = range.to < todayKey ? todayKey : range.to
+  if (previousAt == null) return to === range.to ? range : { ...range, to }
   const previousKey = toDateKey(new Date(previousAt))
   const oldest = shiftDateKey(todayKey, -MAX_DAYS_BACK)
   const from = previousKey < oldest ? oldest : previousKey
-  if (from >= range.from) return range
-  return { from, to: range.to, ...(from === previousKey ? { since: previousAt } : {}) }
+  if (from >= range.from) return to === range.to ? range : { ...range, to }
+  return { from, to, ...(from === previousKey ? { since: previousAt } : {}) }
 }
 
 export function isAfterPeriodStart(iso: string, period: ReportPeriod): boolean {

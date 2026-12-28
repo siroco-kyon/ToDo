@@ -59,8 +59,13 @@ export function Toast({ toasts, onRemove }: Props): React.JSX.Element {
           const { bottom } = button.getBoundingClientRect()
           return bottom > dialogRect!.bottom - 80 && bottom <= dialogRect!.bottom && covers(button)
         })
+      // 上に出すと小窓の「閉じる」などを隠すときは、下のままにする
+      const topBlocked = footerCovered && Array.from(dialog!.querySelectorAll('button')).some((button) => {
+        const rect = button.getBoundingClientRect()
+        return rect.width > 0 && rect.top < 72 + toasts.length * 64 && rect.bottom > 72 && rect.right > toastLeft && rect.left < toastRight
+      })
       const activeCovered = active instanceof HTMLElement && active.matches(CONTROLS) && !active.closest('[data-toast]') && covers(active)
-      setPlaceTop(popupCovered || footerCovered || activeCovered)
+      setPlaceTop(popupCovered || (footerCovered && !topBlocked) || activeCovered)
     }
     update()
     // メニューが開いた・閉じたことは DOM の変化で拾う（知らせが出ているあいだだけ見る）。
