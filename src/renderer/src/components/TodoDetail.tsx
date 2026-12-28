@@ -1895,7 +1895,7 @@ export function TodoDetail({
 
   const historySection = (
     <>
-          {!editing && <TodoHistory notes={progressNotes} logs={logs} todoId={todo.id} refreshKey={todo.updated_at} />}
+          {!editing && <TodoHistory team={users.length > 0} notes={progressNotes} logs={logs} todoId={todo.id} refreshKey={todo.updated_at} />}
     </>
   )
   const twoColumns = !editing && detailBodyWidth / Math.max(1, textScale) >= TWO_COLUMN_MIN_WIDTH
@@ -2158,7 +2158,7 @@ function formatHistoryTime(iso: string): string {
 }
 
 // このタスクの変更履歴（いつ・誰が・何を変えたか）。新しい順に20件ずつ
-function TodoHistory({ todoId, refreshKey,notes,logs }: { todoId: string; refreshKey: string;notes:ProgressNote[];logs:WorkLog[] }): React.JSX.Element {
+function TodoHistory({ team, todoId, refreshKey,notes,logs }: { team: boolean; todoId: string; refreshKey: string;notes:ProgressNote[];logs:WorkLog[] }): React.JSX.Element {
   const [combined,setCombined]=useState(false)
   const [entries, setEntries] = useState<TodoHistoryEntry[]>([])
   const [hasMore, setHasMore] = useState(false)
@@ -2205,7 +2205,7 @@ function TodoHistory({ todoId, refreshKey,notes,logs }: { todoId: string; refres
   }
   return (
     <section>
-      <SectionHeading title="変更履歴" summary="いつ・誰が変えたか"
+      <SectionHeading title="変更履歴" summary={team ? 'いつ・誰が変えたか' : 'いつ・何を変えたか'}
         action={<button type="button" className="hakobi-detail-button" aria-pressed={combined} title="進捗ログ・返信・作業ログも、時刻の順に一緒に並べます" onClick={()=>setCombined(v=>!v)}>経過も表示</button>} />
       {error ? (
         <div role="alert" style={{ fontSize: 'var(--font-control)', color: 'var(--red-300)' }}>
