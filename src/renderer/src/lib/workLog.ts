@@ -1,5 +1,6 @@
 import type { Todo } from '../types'
 import { diffDays, formatShortDate, toDateKey } from './dueDate'
+import { formatMinutes } from './workHours'
 
 export function workTime(iso: string): string {
   const date = new Date(iso)
@@ -13,12 +14,14 @@ export function workLogRange(log: { start_time: string; end_time: string }, incl
   return `${includeDate ? label(start) : ''}${workTime(log.start_time)}–${start !== end ? label(end) : ''}${workTime(log.end_time)}`
 }
 
+/** 作業した時間。画面のどこでも「4時間15分」の形で出す */
+export function workDuration(seconds: number): string {
+  return seconds > 0 && seconds < 60 ? '1分未満' : formatMinutes(Math.round(seconds / 60))
+}
+
 /** 知らせに添える、記録した時間 */
 export function recordedText(seconds: number): string {
-  if (seconds < 60) return '1分未満'
-  const minutes = Math.round(seconds / 60)
-  const hours = Math.floor(minutes / 60)
-  return `約${hours > 0 ? `${hours}時間` : ''}${minutes % 60 > 0 ? `${minutes % 60}分` : ''}`
+  return seconds < 60 ? '1分未満' : `約${workDuration(seconds)}`
 }
 
 /** 計測したまま忘れていないかを確かめてほしい時間 */
@@ -36,5 +39,5 @@ export function timerWarning(startTime: string | null, now: number): string | nu
 export function timerStopNotice(saved: Todo): string {
   const seconds = saved.stopped_timer_seconds
   if (seconds === undefined) return ''
-  return `。計測も止めました（${seconds < 60 ? '1分未満' : Math.round(seconds / 60) + '分'}）`
+  return `。計測も止めました（${workDuration(Math.max(1, seconds))}）`
 }

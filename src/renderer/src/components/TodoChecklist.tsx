@@ -358,12 +358,12 @@ export function TodoChecklist({ addQueue, stepStore, viewer, todo, items, users,
         </div>
       )}
       {!compact && (
-        <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, fontSize: 'var(--font-control)', color: 'var(--text-subtle)', fontWeight: 700, marginBottom: 8, letterSpacing: '0.05em' }}>
+        <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, fontSize: 'var(--font-control)', color: 'var(--checklist-title, var(--text-subtle))', fontWeight: 700, marginBottom: 8, letterSpacing: '0.05em' }}>
           ToDoリスト
           <span style={{ letterSpacing: 0, color: 'var(--indigo-300)', fontWeight: 700 }}>{checklistBadgeText(summary)}</span>
         </div>
       )}
-      <div style={{ background: 'var(--slate-800)', borderRadius: 10, padding: 12, display: 'flex', flexDirection: 'column', gap: 10, ['--add-bar-background' as string]: 'var(--slate-800)' }}>
+      <div style={{ background: 'var(--checklist-surface, var(--slate-800))', border: '1px solid var(--checklist-line, transparent)', borderRadius: 10, padding: 12, display: 'flex', flexDirection: 'column', gap: 10, ['--add-bar-background' as string]: 'var(--checklist-surface, var(--slate-800))' }}>
         {!compact && (
           <div style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)', lineHeight: 1.5 }}>
             繰り返しの項目は決めた日が来ると未チェックに戻り、繰り返さない項目はチェックすると「済み」に移ります。☑＋ から手順を追加できます。項目名か ✎ を押すと編集、⠿ をドラッグすると並べ替えられます。
@@ -811,7 +811,7 @@ function ItemEditor({ item, users, canMoveUp, canMoveDown, onMove, onDirtyChange
 
 const inputStyle: React.CSSProperties = {
   padding: '7px 9px',
-  background: 'var(--slate-900)',
+  background: 'var(--checklist-field, var(--slate-900))',
   border: '1px solid var(--slate-700)',
   borderRadius: 6,
   color: 'var(--slate-200)',

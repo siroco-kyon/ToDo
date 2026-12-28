@@ -39,10 +39,12 @@ export function progressNoteCaret(text: string): number {
 // 進捗ログの投稿欄に置く「ひな形」「予定どおり」（詳細・報告タブ・進捗タブで共通）。
 // 変化がない週でも一言で報告でき、書き出しに迷う人は枠から書き始められる。
 // どちらも入力欄に文を入れるだけで、投稿は「投稿」ボタンで行う（押し間違いでチームに報告が出ないように）
-export function ProgressNoteHelpers({ draft, disabled = false, showOnTrack = true, inputRef, onInsert }: {
+export function ProgressNoteHelpers({ draft, disabled = false, showOnTrack = true, buttonClassName, inputRef, onInsert }: {
   draft: string
   disabled?: boolean
   showOnTrack?: boolean
+  /** 置く画面のボタンの形に合わせるとき */
+  buttonClassName?: string
   /** 文を入れる欄。入れたら、ここで続きを書ける */
   inputRef: React.RefObject<HTMLTextAreaElement>
   onInsert: (text: string) => void
@@ -62,7 +64,7 @@ export function ProgressNoteHelpers({ draft, disabled = false, showOnTrack = tru
         onMouseDown={keepTyping}
         onClick={() => insert(withProgressNoteTemplate(draft))}
         title="「やったこと／次にやること／困っていること」の枠を入れます"
-        style={helperButtonStyle(disabled)}
+        className={buttonClassName} style={buttonClassName ? undefined : helperButtonStyle(disabled)}
       >
         ひな形
       </button>
@@ -73,7 +75,7 @@ export function ProgressNoteHelpers({ draft, disabled = false, showOnTrack = tru
           onMouseDown={keepTyping}
           onClick={() => insert(ON_TRACK_NOTE)}
           title={hasDraft ? '書きかけの文があるときは使えません' : `「${ON_TRACK_NOTE}」を入力欄に入れます（「投稿」で送ります）`}
-          style={helperButtonStyle(disabled || hasDraft)}
+          className={buttonClassName} style={buttonClassName ? undefined : helperButtonStyle(disabled || hasDraft)}
         >
           予定どおり
         </button>
