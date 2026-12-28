@@ -8,7 +8,8 @@ function dateKey(date: Date): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 }
 
-test('progress digest attributes completions and added subtasks to the member who did them', async () => {
+test('progress digest attributes completions and added subtasks to the member who did them', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 0, 15, 12) })
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'todo-progress-digest-'))
   process.env.TODO_DATA_DIR = dataDir
 
@@ -41,7 +42,10 @@ test('progress digest attributes completions and added subtasks to the member wh
     // 田中が完了にしたあと、佐藤がアーカイブして完了のまま戻す（復元は完了操作に数えない）
     const restored = createTodo({ title: '戻したタスク', assignee_id: 'u1' }, 'u1')
     updateTodo(restored.id, { progress: 100 }, 'u1')
+    // 完了した人は履歴の時刻と completed_at の一致で決まる。復元と同じミリ秒にしない。
+    t.mock.timers.tick(1)
     archiveTodo(restored.id, 'u2')
+    t.mock.timers.tick(1)
     unarchiveTodo(restored.id, 'u2', 'done')
 
     // 未完了のままアーカイブしたタスクを、佐藤が編集で完了にする（新しい完了操作なので佐藤の完了）
@@ -63,6 +67,7 @@ test('progress digest attributes completions and added subtasks to the member wh
     `).run(shared.id, nowIso)
 
     // 佐藤のサブタスクで田中のタスクの期限が延びたら、その変更は佐藤の変更
+    t.mock.timers.tick(1)
     const extended = createTodo({ title: '期限が延びるタスク', assignee_id: 'u1', start_date: today, due_date: today }, 'u1')
     const later = new Date()
     later.setDate(later.getDate() + 5)

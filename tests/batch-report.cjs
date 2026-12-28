@@ -44,10 +44,10 @@ assert.deepEqual(plain(lib.changesSince('t', [], [change('progress', '40', '50',
 const httpError = (status) => Object.assign(new Error(`HTTP ${status}`), { status })
 function fakeServer(plan = {}) {
   const notes = []
-  const flags = []
   const calls = []
   return {
-    notes, flags, calls, plan,
+    notes, calls, plan,
+    get flags() { return notes.filter((entry) => entry.needs_discussion).map((entry) => entry.id) },
     api: {
       userId: 'me',
       create: async (todoId, body, needsDiscussion) => {
@@ -55,12 +55,18 @@ function fakeServer(plan = {}) {
         const step = plan[todoId]?.shift()
         if (step === 'refuse') throw httpError(400)
         if (step === 'offline') throw new Error('サーバーに接続できませんでした')
-        const created = { id: `n${notes.length + 1}`, todo_id: todoId, user_id: 'me', body }
+        const created = { id: `n${notes.length + 1}`, todo_id: todoId, user_id: 'me', body, needs_discussion: Number(needsDiscussion) }
         notes.push(created)
-        if (needsDiscussion) flags.push(created.id)
         if (step === 'lost') throw new Error('応答を確認できませんでした')
         if (step === 'lost500') throw httpError(502)
         return created
+      },
+      setNeedsDiscussion: async (id, value) => {
+        calls.push('flag:' + id)
+        const entry = notes.find((note) => note.id === id)
+        if (plan.flag?.shift() === 'offline') throw new Error('印を保存できませんでした')
+        entry.needs_discussion = Number(value)
+        return entry
       },
       listNotes: async (todoId) => { calls.push(`list:${todoId}`); return notes.filter((item) => item.todo_id === todoId) }
     }
@@ -93,6 +99,23 @@ const item = (todoId, extra = {}) => ({ todoId, body: `${todoId}の報告`, need
     assert.equal(run.states.a.status, 'sent')
     assert.equal(server.notes.filter((entry) => entry.todo_id === 'a').length, 1)
     assert.equal(server.flags.length, 1, '要相談の印は付ける')
+    assert.ok(!server.calls.includes('flag:n1'), '既に同じ印なら更新しない')
+  }
+
+  // 応答が途切れたあとで印を付ける・外す。印の保存が失敗しても、次の再送で同じ投稿を見つけられる
+  for (const checked of [true, false]) {
+    server = fakeServer({ a: ['lost'], flag: ['offline'] })
+    run = await send(server, [item('a', { needsDiscussion: !checked })])
+    const retry = () => send(server, [item('a', { needsDiscussion: checked, state: run.states.a })])
+    run = await retry()
+    assert.deepEqual(run.result, { sent: [], failed: 1 })
+    assert.equal(run.states.a.status, 'failed')
+    assert.equal(server.notes[0].needs_discussion, Number(!checked))
+    run = await retry()
+    assert.deepEqual(run.result, { sent: ['a'], failed: 0 })
+    assert.equal(server.notes.length, 1)
+    assert.equal(server.notes[0].needs_discussion, Number(checked))
+    assert.deepEqual(server.calls, ['create:a', 'list:a', 'flag:n1', 'list:a', 'flag:n1'])
   }
 
   // 前からある同じ文（「予定どおり進んでいます。」など）は、今回の投稿と取り違えない

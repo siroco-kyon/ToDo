@@ -77,10 +77,13 @@ export interface SendItem {
   knownNoteIds: readonly string[] | null
 }
 
+type PostedNote = Pick<ProgressNote, 'id' | 'user_id' | 'body' | 'needs_discussion'>
+
 export interface SendApi {
   userId: string
   create: (todoId: string, body: string, needsDiscussion: boolean) => Promise<unknown>
-  listNotes: (todoId: string) => Promise<ReadonlyArray<Pick<ProgressNote, 'id' | 'user_id' | 'body'>>>
+  listNotes: (todoId: string) => Promise<readonly PostedNote[]>
+  setNeedsDiscussion: (id: string, value: boolean) => Promise<unknown>
 }
 
 const messageOf = (error: unknown): string => error instanceof Error && error.message ? error.message : '投稿できませんでした'
@@ -91,7 +94,7 @@ const httpStatusOf = (error: unknown): number | null => {
 
 /**
  * 上から1件ずつ送る。1件失敗しても次へ進むが、サーバーに届かない・ログインが切れたときは残りを送らない。
- * 投稿の Api には二重送信を防ぐ番号がないので、結果が分からなかった行は、送り直す前に投稿済みかを確かめる
+ * 結果が分からなかった行は、送り直す前に投稿済みかを確かめ、届いていれば「要相談」だけを合わせる。
  */
 export async function sendReports(items: readonly SendItem[], api: SendApi, onState: (todoId: string, state: SendState) => void): Promise<{ sent: string[]; failed: number }> {
   const sent: string[] = []
@@ -106,37 +109,39 @@ export async function sendReports(items: readonly SendItem[], api: SendApi, onSt
     }
     onState(item.todoId, { status: 'sending' })
 
-    let alreadyPosted = false
+    let posted: PostedNote | undefined
     const attempted = previous.status === 'failed' ? previous.attempted : null
     if (known == null || attempted != null) {
       try {
         const notes = await api.listNotes(item.todoId)
         if (attempted != null && known != null) {
           const before = known
-          const posted = notes.find((note) => note.user_id === api.userId && !before.includes(note.id) && note.body.trim() === attempted.trim())
+          posted = notes.find((note) => note.user_id === api.userId && !before.includes(note.id) && note.body.trim() === attempted.trim())
           if (posted && attempted.trim() !== item.body.trim()) {
             fail('書き直す前の文は投稿できていました。書き直した文も送るときは、もう一度押してください', null)
             continue
           }
-          alreadyPosted = posted != null
         }
-        known = notes.map((note) => note.id)
+        // 印の保存に失敗したら、次も同じ投稿を探せるように送信前のIDを保つ。
+        if (!posted) known = notes.map((note) => note.id)
       } catch (error) {
         fail(messageOf(error), attempted)
         break
       }
     }
 
-    if (!alreadyPosted) {
-      try {
+    try {
+      if (!posted) {
         await api.create(item.todoId, item.body, item.needsDiscussion)
-      } catch (error) {
-        const status = httpStatusOf(error)
-        const refused = status != null && status >= 400 && status < 500
-        fail(messageOf(error), refused ? null : item.body)
-        if (status == null || status === 401) break
-        continue
+      } else if (Boolean(posted.needs_discussion) !== item.needsDiscussion) {
+        await api.setNeedsDiscussion(posted.id, item.needsDiscussion)
       }
+    } catch (error) {
+      const status = httpStatusOf(error)
+      const refused = status != null && status >= 400 && status < 500
+      fail(messageOf(error), refused && !posted ? null : item.body)
+      if (status == null || status === 401) break
+      continue
     }
 
     sent.push(item.todoId)

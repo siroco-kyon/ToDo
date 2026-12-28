@@ -1,6 +1,10 @@
 import React, { useState } from 'react'
 
+// 個人用も開発中は HTTP で表示する。チーム用の Web エントリだけが true を渡す。
+export const ServerModeContext = React.createContext(false)
+
 export function ReloadButton({ style }: { style: React.CSSProperties }): React.JSX.Element {
+  const serverMode = React.useContext(ServerModeContext)
   const [checking, setChecking] = useState(false)
   const [failed, setFailed] = useState(false)
 
@@ -8,7 +12,7 @@ export function ReloadButton({ style }: { style: React.CSSProperties }): React.J
     setChecking(true)
     setFailed(false)
     try {
-      if (location.protocol !== 'file:') {
+      if (serverMode) {
         const response = await fetch('/api/health', { cache: 'no-store', signal: AbortSignal.timeout(5000) })
         const status = response.ok && await response.json()
         if (!status?.ok || status.webReady === false) {
