@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { MEETING_ALL, type MeetingNote, type MeetingRecord } from '../../../../server/src/shared/meetings'
+import { MEETING_ALL, type MeetingNote, type MeetingOverview, type MeetingRecord } from '../../../../server/src/shared/meetings'
 import { useJoinedMeeting } from '../hooks/useJoinedMeeting'
 import type { MeetingOverviewState } from '../hooks/useMeetingOverview'
 import type { UpdateMeetingProgress } from '../hooks/useMeetingProgress'
@@ -11,13 +11,13 @@ import { formatShortDate, parseDateOnly, toDateKey } from '../lib/dueDate'
 import { countHiddenChanges, discussionMeta, meetingChanges, readLocalCheckpoint, writeLocalCheckpoint, type LateOf } from '../lib/meetingChanges'
 import { changesMarkdown, formatClock, formatMeetingDay, meetingMinutesMarkdown, memberName, memberRank, recordMembers, recordMinutes, type Minutes } from '../lib/meetingMinutes'
 import { MeetingNoteStore, meetingDraftStorage } from '../lib/meetingNotes'
-import { LOCAL_MEETING, createMeetingProgress, goToPage, joinMeeting, leaveMeeting, pauseMeeting, resumeMeeting, spentSecondsOf, type MeetingProgress } from '../lib/meetingProgress'
+import { LOCAL_MEETING, createMeetingProgress, goToPage, joinMeeting, leaveMeeting, pauseMeeting, resumeMeeting, spentSecondsOf, type DecisionDraft, type MeetingProgress } from '../lib/meetingProgress'
 import { serverNow } from '../lib/serverClock'
 import type { Category, CreateTodoInput, ProgressNote, PublicUser, Todo } from '../types'
 import { MeetingLeftDiscussions } from './MeetingDiscussions'
 import { MeetingHistory } from './MeetingHistory'
 import { MeetingMode, type MeetingGroup } from './MeetingMode'
-import { MeetingDecisions, MeetingNoteEditor, emptyDecision, type DecisionDraft, type NewDecision } from './MeetingPersonPanel'
+import { MeetingDecisions, MeetingNoteEditor, emptyDecision, type NewDecision } from './MeetingPersonPanel'
 import { MeetingRecordView } from './MeetingRecordView'
 import { MeetingStartPage } from './MeetingStartPage'
 
@@ -68,6 +68,10 @@ interface Props {
   onViewChange: (change: Partial<MeetingView>) => void
   /** 一覧の絞り込みの表示 */
   listFilters?: React.ReactNode
+  /** 始まったときの前回・宿題（終わったあとも変えない）。読み込むまでは null。個人用では使わない */
+  basis: MeetingOverview | null
+  /** 1人ずつのページと「報告なし」の判定に使う報告を読み終えた */
+  dataReady: boolean
   /** 前回の定例がないときの、「前回から」の始まり */
   periodFrom: string
   periodLabel: string
@@ -93,7 +97,7 @@ export function ReportMeeting(props: Props): React.JSX.Element | null {
 }
 
 /** 「前回から」のページ */
-function useStartPage({ users, isShown, lateOf, narrowedBy, view, onViewChange, listFilters, onOpenTodo, onShowToast }: Props, { since, through, active, title, homework }: {
+function useStartPage({ users, isShown, lateOf, narrowedBy, view, onViewChange, listFilters, onOpenTodo, onShowToast, dataReady }: Props, { since, through, active, title, homework }: {
   since: number
   /** まだ始まっていないときは null（読んだ時刻まで） */
   through: number | null
@@ -104,13 +108,13 @@ function useStartPage({ users, isShown, lateOf, narrowedBy, view, onViewChange, 
   const { snapshot, failed, retry } = useMeetingSnapshot(since, through, active)
   const { showHidden } = view
   const { summary, hiddenCount } = useMemo(() => {
-    if (!snapshot) return { summary: null, hiddenCount: 0 }
+    if (!snapshot || !dataReady) return { summary: null, hiddenCount: 0 }
     const nameOf = (userId: string): string | null => users.find((user) => user.id === userId)?.display_name ?? null
     return {
       summary: meetingChanges(snapshot, showHidden ? () => true : isShown, nameOf, lateOf),
       hiddenCount: showHidden ? 0 : countHiddenChanges(snapshot, isShown, lateOf)
     }
-  }, [isShown, lateOf, showHidden, snapshot, users])
+  }, [dataReady, isShown, lateOf, showHidden, snapshot, users])
   const page = (
     <>
       {(narrowedBy || listFilters) && (
@@ -147,6 +151,12 @@ async function copy(text: string, message: string, onShowToast: ShowToast): Prom
   }
 }
 
+/** 「決まったこと」の書きかけを、見ているページと一緒に残す（空になったら消す） */
+function withDecision(progress: MeetingProgress, key: string, draft: DecisionDraft): MeetingProgress {
+  const { [key]: _previous, ...others } = progress.decisions
+  return { ...progress, decisions: draft === emptyDecision ? others : { ...others, [key]: draft } }
+}
+
 /** 決まったことをタスクにする。間違えて作ったときのために「元に戻す」（アーカイブ）を付ける */
 async function createDecidedTodo({ onCreateTodo, onShowToast, users }: Props, decision: NewDecision, onUndone?: (todo: Todo) => void): Promise<Todo | null> {
   if (!onCreateTodo) return null
@@ -180,7 +190,7 @@ const subscribeNothing = (): (() => void) => () => {}
 const noRevision = (): number => 0
 
 function TeamMeeting(props: Props & { currentUser: PublicUser }): React.JSX.Element {
-  const { users, currentUser, periodFrom, onProgressChange, onCreateTodo, onOpenTodo, onShowToast, onClose } = props
+  const { users, currentUser, basis, periodFrom, onProgressChange, onCreateTodo, onOpenTodo, onShowToast, onClose } = props
   const { overview, failed, reload, apply } = props.overviewState
   const [initialProgress] = useState(() => createMeetingProgress(null))
   const progress = props.progress ?? initialProgress
@@ -221,7 +231,7 @@ function TeamMeeting(props: Props & { currentUser: PublicUser }): React.JSX.Elem
   }, [currentId, joinedId, onProgressChange, overview])
   // 終わった定例を開いているあいだに次の定例が始まったら、選んで入ってもらう（書き足している途中で切り替えない）
   const enterCurrent = (): void => onProgressChange((previous) => currentId == null ? previous
-    : joinMeeting({ ...createMeetingProgress(null), targetMinutes: previous.targetMinutes }, currentId))
+    : joinMeeting({ ...createMeetingProgress(null), targetMinutes: previous.targetMinutes, decisions: previous.decisions }, currentId))
   /** この画面で消した記録（「削除されました」の知らせを重ねない） */
   const removedRef = useRef<string | null>(null)
   useEffect(() => {
@@ -229,11 +239,6 @@ function TeamMeeting(props: Props & { currentUser: PublicUser }): React.JSX.Elem
     if (removedRef.current !== joinedId) onShowToast(gone === 'deleted' ? 'この定例の記録は削除されました' : '定例は、記録を残さずに終わりました')
     onProgressChange(leaveMeeting)
   }, [gone, joinedId, onProgressChange, onShowToast])
-
-  // 終わったあとも、最初の画面には始まったときの前回・宿題を出し続ける
-  const basisRef = useRef(overview)
-  if (overview && !ended) basisRef.current = overview
-  const basis = basisRef.current ?? overview
 
   const [starting, setStarting] = useState(false)
   const start = async (): Promise<void> => {
@@ -318,7 +323,6 @@ function TeamMeeting(props: Props & { currentUser: PublicUser }): React.JSX.Elem
     homework: basis ? { tasks: basis.homework, previous: basis.previous, onOpenPrevious: () => setHistory({ id: basis.previous?.id ?? null, scrollTop: 0 }) } : undefined
   })
 
-  const [decisions, setDecisions] = useState<Record<string, DecisionDraft>>({})
   const renderAside = (groupKey: string | null): React.ReactNode => {
     const memberId = groupKey ?? MEETING_ALL
     const name = groupKey == null ? '全体' : memberName(groupKey, users, shownRecord)
@@ -326,12 +330,13 @@ function TeamMeeting(props: Props & { currentUser: PublicUser }): React.JSX.Elem
     if (!record && !previousNote && (ended || groupKey == null)) return null
     return (
       <>
-        {record && groupKey != null && onCreateTodo && (
+        {/* 「まとめ」では、だれのページでもないこと（担当のタスクがない人の分・全体のこと）を決めて、全体の決定として残す */}
+        {record && (groupKey != null || progress.page === 'end') && onCreateTodo && (
           <MeetingDecisions
-            key={groupKey} users={users} categories={props.categories} initial={{ assigneeId: users.some((user) => user.id === groupKey) ? groupKey : null, categoryId: null }}
-            draft={decisions[groupKey] ?? emptyDecision} onDraftChange={(draft) => setDecisions((previous) => ({ ...previous, [groupKey]: draft }))}
-            tasks={(shownRecord ? minutesOf(shownRecord).people.find((person) => person.key === groupKey)?.tasks : null) ?? []}
-            onCreate={(decision) => createTask(groupKey, decision)} onOpenTodo={onOpenTodo}
+            key={memberId} users={users} categories={props.categories} initial={{ assigneeId: users.some((user) => user.id === memberId) ? memberId : null, categoryId: null }}
+            draft={progress.decisions[memberId] ?? emptyDecision} onDraftChange={(draft) => onProgressChange((previous) => withDecision(previous, memberId, draft))}
+            tasks={(shownRecord ? minutesOf(shownRecord).people.find((person) => person.key === memberId)?.tasks : null) ?? []}
+            onCreate={(decision) => createTask(memberId, decision)} onOpenTodo={onOpenTodo}
           />
         )}
         {record && store && (
@@ -411,7 +416,7 @@ function TeamMeeting(props: Props & { currentUser: PublicUser }): React.JSX.Elem
         )
       }}
       unsavedKeys={unsavedKeys} initialScrollTop={props.returning?.scrollTop} onClose={close}
-      contentReady={progress.page === 'start' ? startPage.ready : progress.page === 'person' || shownRecord != null}
+      contentReady={progress.page === 'start' ? startPage.ready : progress.page === 'person' ? props.dataReady : shownRecord != null}
     />
   )
 }
@@ -462,7 +467,6 @@ function PersonalMeeting(props: Props): React.JSX.Element {
   const sinceText = since == null ? `報告の期間の初め（${formatShortDate(periodFrom)}）から` : `前回 ${formatMeetingDay(since)}から`
   const startPage = useStartPage(props, { since: since ?? parseDateOnly(periodFrom).getTime(), through: startedAt, active: page === 'start', title: `定例 ${formatMeetingDay(startedAt)}・${sinceText}` })
 
-  const [decisions, setDecisions] = useState<Record<string, DecisionDraft>>({})
   const createTask = async (key: string, decision: NewDecision): Promise<boolean> => {
     const change = (update: (tasks: MeetingProgress['createdTasks'][string]) => MeetingProgress['createdTasks'][string]): void =>
       onProgressChange((previous) => ({ ...previous, createdTasks: { ...previous.createdTasks, [key]: update(previous.createdTasks[key] ?? []) } }))
@@ -478,7 +482,7 @@ function PersonalMeeting(props: Props): React.JSX.Element {
       {onCreateTodo && (
         <MeetingDecisions
           key={key} users={[]} categories={categories} initial={{ assigneeId: null, categoryId: categories.some((category) => category.id === key) ? key : null }}
-          draft={decisions[key] ?? emptyDecision} onDraftChange={(draft) => setDecisions((previous) => ({ ...previous, [key]: draft }))}
+          draft={progress.decisions[key] ?? emptyDecision} onDraftChange={(draft) => onProgressChange((previous) => withDecision(previous, key, draft))}
           tasks={(createdTasks[key] ?? []).map((task) => ({ text: task.title }))} onCreate={(decision) => createTask(key, decision)} onOpenTodo={onOpenTodo}
         />
       )}
@@ -494,7 +498,7 @@ function PersonalMeeting(props: Props): React.JSX.Element {
     <MeetingMode
       groups={groups} moveLabels={{ first: '最初のカテゴリへ', next: '次のカテゴリ', previous: '前のカテゴリ' }}
       progress={progress} onProgressChange={onProgressChange} live subtitle={`${formatMeetingDay(startedAt)}・${sinceText}`}
-      startPage={startPage.page} renderBody={props.renderBody} renderAside={renderAside} unsavedKeys={[]} initialScrollTop={props.returning?.scrollTop} contentReady={page !== 'start' || startPage.ready} onClose={onClose}
+      startPage={startPage.page} renderBody={props.renderBody} renderAside={renderAside} unsavedKeys={[]} initialScrollTop={props.returning?.scrollTop} contentReady={page === 'start' ? startPage.ready : props.dataReady} onClose={onClose}
       endPage={(
         <>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
