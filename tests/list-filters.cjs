@@ -30,6 +30,15 @@ function load(file) {
   assert.equal(lib.matchesAssigneeFilter(task(null, 'ito'), [lib.NO_ASSIGNEE]), false)
   assert.equal(lib.matchesAssigneeFilter({ assignee_id: null }, [lib.NO_ASSIGNEE]), true)
 
+  // 自分が頼んだ: 自分が作って、ほかの人が主担当のもの。人と一緒に選べて、人の数には数えない
+  const asked = lib.requestedBy('me')
+  const made = (created_by, assignee_id, ...co) => ({ ...task(assignee_id, ...co), created_by })
+  assert.deepEqual([made('me', 'ito'), made('me', 'ito', 'me'), made('me', 'me'), made('me', null), made('sato', 'ito'), task('ito')].map((item) => lib.matchesAssigneeFilter(item, [asked])), [true, true, false, false, false, false])
+  assert.equal(lib.matchesAssigneeFilter(made('sato', 'me'), ['me', asked]), true)
+  assert.deepEqual([[asked], ['me', asked], ['ito', 'sato', asked]].map((value) => lib.assigneeFilterLabel(value, () => '伊藤', 'me')), ['自分が頼んだ', '自分＋頼んだ', '伊藤ほか1人＋頼んだ'])
+  assert.deepEqual(lib.parseAssigneeFilter(JSON.stringify([asked, lib.requestedBy('gone')]), ids, 'me'), [asked])
+  assert.equal(lib.defaultAssigneeFor([asked], 'me'), 'me')
+
   // 加える・外す。最後の1人を外したら全員
   assert.deepEqual(lib.toggleAssignee(['me'], 'ito'), ['me', 'ito'])
   assert.deepEqual(lib.toggleAssignee(['me', 'ito'], 'me'), ['ito'])

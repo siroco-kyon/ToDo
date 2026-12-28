@@ -1,5 +1,27 @@
 import { Notification } from 'electron'
-import { getAllTodos, getSetting } from './db'
+import { takeDueReminders } from '../../server/src/shared/reminders'
+import { getAllTodos, getDb, getSetting } from './db'
+
+// 出しているあいだ手放さない（片付けられると、押しても開かない）
+const shown = new Set<Notification>()
+
+/** 「あとで知らせる」の時刻になったタスクを知らせる。押すとタスクを開く。出したら true */
+export function showDueReminders(openTodo: (todoId: string) => void): boolean {
+  try {
+    const due = takeDueReminders(getDb())
+    for (const { todo_id: todoId, title } of due) {
+      const notification = new Notification({ title: '知らせる時刻になりました', body: `「${title}」` })
+      shown.add(notification)
+      notification.on('click', () => { shown.delete(notification); openTodo(todoId) })
+      notification.on('close', () => shown.delete(notification))
+      notification.show()
+    }
+    return due.length > 0
+  } catch (error) {
+    console.error('「あとで知らせる」を確かめられませんでした', error)
+    return false
+  }
+}
 
 export function checkDueNotifications(): void {
   let beforeDays: number

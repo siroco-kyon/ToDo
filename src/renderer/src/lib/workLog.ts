@@ -36,8 +36,10 @@ export function timerWarning(startTime: string | null, now: number): string | nu
   return (now - Date.parse(startTime)) / 1000 > LONG_SECONDS ? '長時間' : null
 }
 
+/** 完了などの知らせに続ける、止めた計測と、次に始められるタスク */
 export function timerStopNotice(saved: Todo): string {
   const seconds = saved.stopped_timer_seconds
-  if (seconds === undefined) return ''
-  return `。計測も止めました（${workDuration(Math.max(1, seconds))}）`
+  const next = saved.next_ready
+  return (seconds === undefined ? '' : `。計測も止めました（${workDuration(Math.max(1, seconds))}）`)
+    + (next ? `。次は「${next.title}」${next.count > 1 ? `ほか${next.count - 1}件` : ''}${next.from ? `（${formatShortDate(next.from)}から）` : ''}` : '')
 }

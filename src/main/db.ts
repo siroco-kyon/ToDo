@@ -6,6 +6,8 @@ import { recurrenceDates, recurringCopyExists } from '../../server/src/shared/re
 import { runBatch, type BatchRequest, type BatchPreview, type BatchUndo } from '../../server/src/shared/batch'
 import { resetRecurringSteps, applyStepDecision, copyUncheckedSteps, installSteps } from '../../server/src/shared/steps'
 import { installTweets } from '../../server/src/shared/tweets'
+import { installReminders } from '../../server/src/shared/reminders'
+import { nextReady, readySuccessors, type NextReady } from '../../server/src/shared/ready-successors'
 export interface DesktopDownloadStat {
   version: string
   downloadCount: number
@@ -50,6 +52,7 @@ export function switchDatabase(dir: string, commit?: () => void): void {
     installTodoRecurrenceConstraint(db)
     installSteps(db)
     installTweets(db, { users: false })
+    installReminders(db, { users: false })
     insertDefaultSettings()
     commit?.()
   } catch (error) {
@@ -866,8 +869,8 @@ export function updateTodo(id: string, data: UpdateTodoInput, subTaskOperationId
   assertDateInputs(data)
   const now = new Date().toISOString()
   let stoppedSeconds: number | undefined
+  const before = getTodoById(id)
   const createdId = db.transaction(() => {
-    const before = getTodoById(id)
     if (!before) throw new Error('タスクが見つかりません。再読み込みしてください')
     assertExpectedValues(before, data)
     if(data.stepDecision && (data.status==='done' || data.progress===100)) applyStepDecision(db,'local',id,null,data.stepDecision,{create:createSubTask,update:updateSubTask,remove:deleteSubTask})
@@ -904,6 +907,8 @@ export function updateTodo(id: string, data: UpdateTodoInput, subTaskOperationId
   const result = getTodoById(id)
   if (createdId) result.recurrence_created_id = createdId
   if (stoppedSeconds !== undefined) result.stopped_timer_seconds = stoppedSeconds
+  const next = before.status !== 'done' && result.status === 'done' ? nextReady(readySuccessors(db, id)) : undefined
+  if (next) result.next_ready = next
   return result
 }
 
@@ -2344,7 +2349,7 @@ export interface UpdateUserInput {
 }
 
 /** User-specific notification shown in the server build. Desktop returns none. */
-export type NotificationType = 'progress_reply' | 'task_assigned' | 'progress_reaction' | 'task_due' | 'mention' | 'report_reminder' | 'tweet'
+export type NotificationType = 'progress_reply' | 'task_assigned' | 'progress_reaction' | 'task_due' | 'mention' | 'report_reminder' | 'tweet' | 'task_ready' | 'request_done' | 'reminder'
 /** 通知の受け取り方。off=受け取らない、list=一覧だけ、popup=デスクトップ版のポップアップも */
 export type NotificationLevel = 'off' | 'list' | 'popup'
 
@@ -2624,6 +2629,8 @@ export interface Todo {
   /** この更新で次回分を作ったときだけ更新結果に付く。 */
   recurrence_created_id?: string
   stopped_timer_seconds?: number
+  /** この更新で終えて、次に始められるようになったタスク（チーム用では自分の担当だけ） */
+  next_ready?: NextReady
   id: string
   title: string
   description: string

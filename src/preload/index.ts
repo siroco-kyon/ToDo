@@ -241,6 +241,10 @@ const api = {
   notificationPreferenceSet: async (_type: string, _level: NotificationLevel): Promise<void> => {},
   todoSubscriptionGet: async (_todoId: string): Promise<{ subscribed: boolean }> => ({ subscribed: false }),
   todoSubscriptionSet: async (_todoId: string, subscribed: boolean): Promise<{ subscribed: boolean }> => ({ subscribed }),
+  /** 「あとで知らせる」に決めた日時（自分の分だけ。なければ null） */
+  todoReminderGet: (todoId: string): Promise<string | null> => invoke('todoReminder:get', todoId),
+  /** null で取り消す */
+  todoReminderSet: (todoId: string, remindAt: string | null): Promise<string | null> => invoke('todoReminder:set', todoId, remindAt),
 
   // Progress notes (shared) / digest (admin report; desktop returns a single bucket)
   progressNoteGetByTodo: (todoId: string): Promise<ProgressNote[]> =>

@@ -1,4 +1,5 @@
 import type { TodoRecurrence } from '../shared/todo-recurrence'
+import type { NextReady } from '../shared/ready-successors'
 
 export type { TodoRecurrence }
 
@@ -48,7 +49,7 @@ export interface Session {
 
 // ─── User notifications ───────────────────────────────────────
 
-export type NotificationType = 'progress_reply' | 'task_assigned' | 'progress_reaction' | 'task_due' | 'mention' | 'report_reminder' | 'tweet'
+export type NotificationType = 'progress_reply' | 'task_assigned' | 'progress_reaction' | 'task_due' | 'mention' | 'report_reminder' | 'tweet' | 'task_ready' | 'request_done' | 'reminder'
 /** 通知の受け取り方。off=受け取らない、list=一覧だけ、popup=デスクトップ版のポップアップも */
 export type NotificationLevel = 'off' | 'list' | 'popup'
 
@@ -98,6 +99,8 @@ export interface Todo {
   /** この更新で次回分を作ったときだけ更新結果に付く。 */
   recurrence_created_id?: string
   stopped_timer_seconds?: number
+  /** この更新で終えて、次に始められるようになったタスク（チーム用では自分の担当だけ） */
+  next_ready?: NextReady
   id: string
   title: string
   description: string

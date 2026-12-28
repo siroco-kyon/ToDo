@@ -98,6 +98,8 @@ import {
   REPORT_MEETING_WEEKDAY_SETTING,
   type CreateNotificationInput
 } from '../db/notifications'
+import { getReminder, setReminder } from '../shared/reminders'
+import { takeTouchedUsers } from '../db/task-events'
 import type { ProgressNote, ProgressNoteComment, Todo } from '../db/types'
 
 export const dataRouter = Router()
@@ -150,6 +152,7 @@ function run<T>(res: Response, fn: () => T, scope?: DataScope | DataScope[]): vo
       const scopes = Array.isArray(scope) ? scope : [scope]
       scopes.forEach(broadcastDataChanged)
     }
+    notifyUnreadChanged(takeTouchedUsers())
     res.json(result === undefined ? { ok: true } : result)
   } catch (e) {
     res.status(e instanceof TodoAccessError ? e.status : 400).json({ error: e instanceof Error ? e.message : 'エラーが発生しました' })
@@ -411,6 +414,13 @@ dataRouter.post('/todos/:todoId/subscription', (req, res) => run(res, () => {
   if (req.body.subscribed) getDb().prepare('INSERT OR IGNORE INTO TodoSubscriptions (user_id, todo_id, created_at) VALUES (?, ?, ?)').run(req.user!.id, req.params.todoId, new Date().toISOString())
   else getDb().prepare('DELETE FROM TodoSubscriptions WHERE user_id = ? AND todo_id = ?').run(req.user!.id, req.params.todoId)
   return { subscribed: Boolean(req.body.subscribed) }
+}))
+dataRouter.get('/todos/:todoId/reminder', (req, res) => run(res, () => ({ remindAt: getReminder(getDb(), req.params.todoId, req.user!.id) })))
+dataRouter.post('/todos/:todoId/reminder', (req, res) => run(res, () => {
+  const remindAt = setReminder(getDb(), req.params.todoId, req.user!.id, req.body.remindAt ?? null)
+  // 同じ人のほかの窓の詳細にも、予定を出し直してもらう
+  notifyUnreadChanged([req.user!.id])
+  return { remindAt }
 }))
 dataRouter.post('/todos/:todoId/subtasks/reorder', (req, res) =>
   run(res, () => reorderSubTasks(req.params.todoId, req.body.orderedIds), 'subtask'))

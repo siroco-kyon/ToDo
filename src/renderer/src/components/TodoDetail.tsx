@@ -25,6 +25,7 @@ import { mergeText } from '../lib/mergeText'
 import { buildEditPatch } from '../lib/editChanges'
 import { ProgressSlider } from './ProgressSlider'
 import { NoteMenu, ProgressNoteThread } from './ProgressNoteThread'
+import { ReminderDialog, ReminderNote, useReminder } from './ReminderDialog'
 import { MentionTextarea } from './MentionTextarea'
 import { ProgressNoteHelpers, cleanProgressNote } from './ProgressNoteHelpers'
 import { TodoChecklist } from './TodoChecklist'
@@ -273,6 +274,8 @@ export function TodoDetail({
   const [subTaskBarOpen, setSubTaskBarOpen] = useState(false)
   const [addedSubTaskId, setAddedSubTaskId] = useState<string | null>(null)
   const [subscribed, setSubscribed] = useState(false)
+  const [reminder, setReminder] = useReminder(todo?.id ?? null, Boolean(currentUser))
+  const [reminderOpen, setReminderOpen] = useState(false)
   const [subscriptionPending, setSubscriptionPending] = useState(false)
   const subscriptionPendingRef = useRef(false)
   // 中の入力欄（返信・サブタスク・日程など）のうち、書きかけがあるもの
@@ -1987,6 +1990,7 @@ export function TodoDetail({
               items={[
                 ...(narrowHeader && !isDone && !isArchived && !isInTodayPlan ? [{ label: '今日の予定に入れる', onSelect: () => void addToToday() }] : []),
                 ...(narrowHeader && currentUser ? [{ icon: subscribed ? 'bell' as const : 'bellOff' as const, label: subscribed ? '更新通知をオフにする' : '更新通知をオンにする', onSelect: () => void toggleSubscription() }] : []),
+                ...(!isDone && !isArchived ? [{ label: reminder ? 'あとで知らせる日時を変える…' : 'あとで知らせる…', onSelect: () => setReminderOpen(true) }] : []),
                 // サーバー版だけ。チャットなどに貼ると、このタスクの詳細を開ける（個人用のデスクトップ版はファイルの URL なので出さない）
                 ...(users.length > 0 ? [{ label: 'リンクをコピー', onSelect: () => void copyTaskLink() }] : []),
                 { label: '複製する（サブタスクも一緒に）', onSelect: () => void duplicateTodo() },
@@ -2011,6 +2015,7 @@ export function TodoDetail({
       {!editing && todo.status === 'on_hold' && (
         <HoldReviewDate todo={todo} currentUserId={currentUser?.id ?? (users.length ? undefined : null)} />
       )}
+      {!editing && reminder && !isDone && !isArchived && <ReminderNote todoId={todo.id} at={reminder} onCleared={() => setReminder(null)} onShowToast={onShowToast} />}
       {saveError && <div role="alert" style={{ padding: 10, color: 'var(--red-200)', border: '1px solid var(--red-500)', borderRadius: 8 }}>{saveError}</div>}
       {todo.status === 'archived' && (
         // アーカイブしたタスクは、何ができる状態かを先に書き、戻す操作をここに置く（知らせの「元に戻す」を逃しても戻せるように）
@@ -2046,6 +2051,7 @@ export function TodoDetail({
       <div aria-hidden="true" style={{ height: 4, flexShrink: 0 }} />
     </div>
     </div>
+    {reminderOpen && <ReminderDialog todo={todo} onClose={() => setReminderOpen(false)} onSaved={setReminder} onShowToast={onShowToast} />}
     {templateOpen && (
       <SaveTemplateDialog
         userId={currentUser?.id ?? null}

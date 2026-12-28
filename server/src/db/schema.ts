@@ -274,6 +274,7 @@ export function createSchema(db: Database.Database): void {
       progress_note_id TEXT,
       progress_comment_id TEXT,
       tweet_id TEXT,
+      cause_todo_id TEXT,
       title TEXT NOT NULL,
       body TEXT NOT NULL,
       created_at TEXT NOT NULL,
@@ -473,6 +474,10 @@ export function runMigrations(db: Database.Database): void {
   const notificationColumns = db.prepare('PRAGMA table_info(Notifications)').all() as { name: string }[]
   if (!notificationColumns.some((c) => c.name === 'tweet_id')) {
     db.prepare('ALTER TABLE Notifications ADD COLUMN tweet_id TEXT REFERENCES Tweets(id) ON DELETE CASCADE').run()
+  }
+  // 「始められます」「頼んだタスクが終わりました」の、もとになった終わったタスク
+  if (!notificationColumns.some((c) => c.name === 'cause_todo_id')) {
+    db.prepare('ALTER TABLE Notifications ADD COLUMN cause_todo_id TEXT').run()
   }
   const preferenceColumns = db.prepare('PRAGMA table_info(NotificationPreferences)').all() as { name: string }[]
   if (!preferenceColumns.some((c) => c.name === 'popup')) {

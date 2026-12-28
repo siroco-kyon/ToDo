@@ -653,6 +653,8 @@ export const api: Api = {
   notificationPreferenceSet: (type, level) => post<void>('/notification-levels', { type, level }),
   todoSubscriptionGet: (todoId) => get<{ subscribed: boolean }>(`/todos/${todoId}/subscription`),
   todoSubscriptionSet: (todoId, subscribed) => post<{ subscribed: boolean }>(`/todos/${todoId}/subscription`, { subscribed }),
+  todoReminderGet: async (todoId) => (await get<{ remindAt: string | null }>(`/todos/${todoId}/reminder`)).remindAt,
+  todoReminderSet: async (todoId, remindAt) => (await post<{ remindAt: string | null }>(`/todos/${todoId}/reminder`, { remindAt })).remindAt,
 
   // ─── Desktop-only surface: stubbed for the web build ─────────
   iconGetDataUrl: async () => DEFAULT_ICON_DATA_URL,
