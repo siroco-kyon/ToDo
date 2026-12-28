@@ -145,7 +145,8 @@ export function registerIpcHandlers(
   ipcMain.handle('todo:update', (_, id: string, data: Parameters<typeof updateTodo>[1]) => {
     const updated = updateTodo(id, data)
     broadcastDataChange('todo')
-    if (data.stepDecision || data.gantt_schedule || data.list_mode !== undefined) broadcastDataChange('subtask')
+    // 日程が動くと後続の子も動き、繰り返しの次回分は子を引き継ぐ
+    if (updated.gantt_undo_id || updated.recurrence_created_id || data.stepDecision || data.list_mode !== undefined) broadcastDataChange('subtask')
     return updated
   })
   ipcMain.handle('todo:archive', handleMutation('todo', (id: string) => archiveTodo(id)))
@@ -157,12 +158,12 @@ export function registerIpcHandlers(
   ipcMain.handle('gantt:change', handleMutation(['todo', 'subtask'], (action: GanttChange) =>
     changeGantt(stepDb(), 'local', action, {
       access: () => {}, create: createTodoDependency, lag: updateTodoDependency, remove: deleteTodoDependency,
-      task: updateTodo, child: updateSubTask, restore: restoreSchedule
+      child: updateSubTask, restore: restoreSchedule
     })))
   ipcMain.handle('todoDependency:getAll', () => getAllTodoDependencies())
-  ipcMain.handle('todoDependency:create', handleMutation('todo', (predecessorTodoId: string, successorTodoId: string, lagDays: number) => createTodoDependency(predecessorTodoId, successorTodoId, lagDays)))
-  ipcMain.handle('todoDependency:update', handleMutation('todo', (id: string, lagDays: number) => updateTodoDependency(id, lagDays)))
-  ipcMain.handle('todoDependency:delete', handleMutation('todo', (id: string) => deleteTodoDependency(id)))
+  ipcMain.handle('todoDependency:create', handleMutation(['todo', 'subtask'], (predecessorTodoId: string, successorTodoId: string, lagDays: number) => createTodoDependency(predecessorTodoId, successorTodoId, lagDays)))
+  ipcMain.handle('todoDependency:update', handleMutation(['todo', 'subtask'], (id: string, lagDays: number) => updateTodoDependency(id, lagDays)))
+  ipcMain.handle('todoDependency:delete', handleMutation(['todo', 'subtask'], (id: string) => deleteTodoDependency(id)))
 
   ipcMain.handle('todo:batch', (_,request:Parameters<typeof batchTodos>[0])=>{
     const result=batchTodos(request)

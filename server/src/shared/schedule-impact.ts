@@ -27,7 +27,9 @@ function shiftDays(before: Dates, after: Dates): number {
 export function scheduleImpact(
   root: string, edges: Edge[], lookup: (id: string) => Task | undefined,
   latestChildDue: (id: string) => string | null, childrenOf: (id: string) => DatedChild[],
-  edit?: ScheduleEdit, edits?: Map<string, ScheduleEdit>
+  edit?: ScheduleEdit, edits?: Map<string, ScheduleEdit>,
+  /** 日付の欄を直して、もう書いてあるとき。起点の、変える前の日付 */
+  written?: Dates
 ): ScheduleImpact {
   const incoming = new Map<string, Edge[]>()
   for (const edge of edges) {
@@ -55,6 +57,8 @@ export function scheduleImpact(
       continue
     }
     const after = direct ? dates(direct) : { ...before }
+    // 日付を直接変えたタスクの、変える前の日付（連鎖だけで動くタスクは undefined）
+    const was = direct ? before : id === root && written ? dates(written) : undefined
     let required: string | null = null
     for (const edge of direct?.keep ? [] : incoming.get(id) ?? []) {
       const prior = calculated.get(edge.predecessor_todo_id) ?? dates(read(edge.predecessor_todo_id))
@@ -66,13 +70,19 @@ export function scheduleImpact(
     const constrained = required && first !== required
     if (required && constrained) {
       const duration = after.start_date && after.due_date ? Math.abs(day(after.due_date) - day(after.start_date)) : 0
+      // 開始だけを後ろへずらして先行の日程まで戻されるときは、期限を動かさない（縮めた分だけ期限が早まってしまう）
+      const pulledBack = was?.start_date && after.start_date && after.due_date && after.due_date === was.due_date
+        && after.start_date > was.start_date && required < after.start_date
       after.start_date = required
-      if (!task.list_mode || after.due_date) after.due_date = plus(required, duration)
+      if (!pulledBack && (!task.list_mode || after.due_date)) after.due_date = plus(required, duration)
     }
-    const delta = (edits || edit?.move) ? shiftDays(before, after) : 0
+    // 直接変えたタスクの子は、日程ごと動かしたときだけ動かす。連鎖で動くタスクの子は、いつも同じ日数だけ動かす
+    const delta = was ? (direct?.move ? shiftDays(before, after) : 0) : constrained && first ? day(required!) - day(first) : 0
     if (!task.list_mode && (constrained || direct)) {
       const max = latestChildDue(id)
-      after.due_date = later(after.due_date, max && delta ? plus(max, delta) : max)
+      const childDue = max && delta ? plus(max, delta) : max
+      // 期限がないときに子の期限を入れても、開始より前にしない
+      after.due_date = later(after.due_date, childDue && !after.due_date ? later(childDue, after.start_date) : childDue)
     }
     calculated.set(id, after)
     if (before.start_date === after.start_date && before.due_date === after.due_date) continue

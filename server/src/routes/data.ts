@@ -148,11 +148,12 @@ function visibleRows<T extends { todo_id: string }>(viewer: NonNullable<Request[
 }
 
 /** Run a handler, broadcast a change scope on success, and map thrown errors to 400. */
-function run<T>(res: Response, fn: () => T, scope?: DataScope | DataScope[]): void {
+function run<T>(res: Response, fn: () => T, scope?: DataScope | DataScope[] | ((result: T) => DataScope | DataScope[])): void {
   try {
     const result = fn()
     if (scope) {
-      const scopes = Array.isArray(scope) ? scope : [scope]
+      const changed = typeof scope === 'function' ? scope(result) : scope
+      const scopes = Array.isArray(changed) ? changed : [changed]
       scopes.forEach(broadcastDataChanged)
     }
     notifyUnreadChanged(takeTouchedUsers())
@@ -367,14 +368,15 @@ dataRouter.put('/todos/:id', (req, res) =>
     const updated = updateTodo(req.params.id, req.body, req.user!.id)
     notifyNewAssignments(req.user!.id, before, updated)
     return updated
-  }, req.body?.stepDecision || req.body?.gantt_schedule || req.body?.list_mode !== undefined ? ['todo', 'subtask'] : 'todo'))
+    // 日程が動くと後続の子も動き、繰り返しの次回分は子を引き継ぐ
+  }, (updated) => updated.gantt_undo_id || updated.recurrence_created_id || req.body.stepDecision || req.body.list_mode !== undefined ? ['todo', 'subtask'] : 'todo'))
 dataRouter.post('/todos/reorder', (req, res) => run(res, () => {
   for (const id of req.body.orderedIds) requireTodoAccess(req.user!, id, true)
   return reorderTodos(req.body.orderedIds)
 }, 'todo'))
 dataRouter.post('/todos/:id/archive', (req, res) => run(res, () => archiveTodo(req.params.id, req.user!.id), 'todo'))
 dataRouter.post('/todos/:id/unarchive', (req, res) => run(res, () => {
-  const restoreStatus = ['not_started', 'active', 'on_hold', 'done'].includes(req.body?.status) ? req.body.status : 'active'
+  const restoreStatus = ['not_started', 'active', 'on_hold', 'done'].includes(req.body?.status) ? req.body.status : undefined
   return unarchiveTodo(req.params.id, req.user!.id, restoreStatus)
 }, 'todo'))
 dataRouter.delete('/todos/:id', (req, res) => run(res, () => deleteTodo(req.params.id), 'todo'))
@@ -387,7 +389,6 @@ dataRouter.post('/gantt/change', (req, res) => run(res, () => {
     create: (from, to, lag) => createTodoDependency(from, to, lag, actor.id),
     lag: (id, lag) => updateTodoDependency(id, lag, actor.id),
     remove: id => deleteTodoDependency(id, actor.id),
-    task: (id, dates) => updateTodo(id, dates, actor.id),
     child: (id, dates) => updateSubTask(id, dates, actor.id),
     restore: impact => restoreSchedule(impact, actor.id)
   })
@@ -401,10 +402,10 @@ dataRouter.post('/dependencies', (req, res) =>
     requireTodoAccess(req.user!, req.body.predecessorTodoId, true)
     requireTodoAccess(req.user!, req.body.successorTodoId, true)
     return createTodoDependency(req.body.predecessorTodoId, req.body.successorTodoId, req.body.lagDays ?? 0, req.user!.id)
-  }, 'todo'))
+  }, ['todo', 'subtask']))
 dataRouter.put('/dependencies/:id', (req, res) =>
-  run(res, () => updateTodoDependency(req.params.id, req.body.lagDays, req.user!.id), 'todo'))
-dataRouter.delete('/dependencies/:id', (req, res) => run(res, () => deleteTodoDependency(req.params.id, req.user!.id), 'todo'))
+  run(res, () => updateTodoDependency(req.params.id, req.body.lagDays, req.user!.id), ['todo', 'subtask']))
+dataRouter.delete('/dependencies/:id', (req, res) => run(res, () => deleteTodoDependency(req.params.id, req.user!.id), ['todo', 'subtask']))
 
 // ─── SubTasks ─────────────────────────────────────────────────
 dataRouter.post('/batch-todos',(req,res)=>run(res,()=>{

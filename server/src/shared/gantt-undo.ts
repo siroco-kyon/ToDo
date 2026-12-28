@@ -18,7 +18,6 @@ type Actions = {
   create: (from: string, to: string, lag: number) => Edge
   lag: (id: string, lag: number) => void
   remove: (id: string) => void
-  task: (id: string, dates: Dates) => void
   child: (id: string, dates: Dates) => void
   /** 計算し直さずに、渡した日付をそのまま書く */
   restore: (impact: ScheduleImpact) => void
@@ -46,6 +45,19 @@ function snapshot(db: Db, root: string) {
 }
 
 type Snapshot = ReturnType<typeof snapshot>
+
+function changesBetween(now: Snapshot, before: Snapshot): ScheduleImpact {
+  type Row = Dates & { id: string }
+  const changed = (rows: Row[], originals: Row[]): ScheduleImpact['tasks'] => {
+    const current = new Map(rows.map((row) => [row.id, row]))
+    return originals.flatMap(({ id, start_date, due_date }) => {
+      const row = current.get(id)
+      if (!row || (row.start_date === start_date && row.due_date === due_date)) return []
+      return [{ id, before: { start_date: row.start_date, due_date: row.due_date }, after: { start_date, due_date } }]
+    })
+  }
+  return { tasks: changed(now.tasks, before.tasks), children: changed(now.children.flat() as Row[], before.children.flat() as Row[]) }
+}
 type Entry = { owner: string } & (
   | { root: string; before: Snapshot; after: Snapshot; reverse: Reverse }
   | { impact: ScheduleImpact; context: ScheduleContext })
@@ -129,14 +141,10 @@ export function changeGantt(db: Db, owner: string, action: GanttChange, ops: Act
     for (const task of after.tasks) ops.access(task.id)
     if (JSON.stringify(snapshot(db, root)) !== JSON.stringify(after)) throw new Error(conflict)
 
-    // 逆操作でも連鎖する。起点から順に、まだ元と異なる日程だけを戻す。
+    // 逆操作でも連鎖する。まだ元と異なる日程は、後続・サブタスクとも控えの日付をそのまま書く。
     if (reverse.kind === 'child') ops.child(reverse.id, reverse.dates)
     else changeEdge(db, reverse, ops)
-    const lookup = db.prepare('SELECT start_date, due_date FROM Todos WHERE id = ?')
-    for (const { id, start_date, due_date } of before.tasks) {
-      const current = lookup.get(id) as Dates
-      if (current.start_date !== start_date || current.due_date !== due_date) ops.task(id, { start_date, due_date })
-    }
+    ops.restore(changesBetween(snapshot(db, root), before))
     const restored = snapshot(db, root)
     if (JSON.stringify(restored.tasks) !== JSON.stringify(before.tasks) ||
         JSON.stringify(restored.children) !== JSON.stringify(before.children)) throw new Error(conflict)
