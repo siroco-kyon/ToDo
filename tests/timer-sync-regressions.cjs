@@ -19,6 +19,12 @@ async function main() {
       import { flushSync } from 'react-dom'
       import { useTimer } from './src/renderer/src/hooks/useTimer'
       import { useElapsedSeconds } from './src/renderer/src/hooks/useElapsedSeconds'
+      import { ReloadButton, ServerModeContext } from './src/renderer/src/components/ReloadButton'
+      window.showReload = (team) => {
+        const root = createRoot(document.getElementById('root'))
+        const button = <ReloadButton style={{}} />
+        flushSync(() => root.render(team ? <ServerModeContext.Provider value={true}>{button}</ServerModeContext.Provider> : button))
+      }
       const intervals = new Map(); let nextInterval = 1; let activeRoot = null
       window.clockListeners = new Set(); window.clockNow = Date.parse('2026-10-09T03:00:00Z')
       window.setInterval = (callback) => { const id = nextInterval++; intervals.set(id, callback); return id }
@@ -166,7 +172,22 @@ async function main() {
       await unmount()
 
       // Real HTTP server commits first, while the response is held independently.
+      let healthChecks = 0, webReady = false, loads = 0
       fixtureServer = http.createServer((request, response) => {
+        if (request.url === '/') {
+          loads++
+          response.setHeader('Content-Type', 'text/html')
+          return response.end(require('node:fs').readFileSync(path.join(temporary, 'index.html')))
+        }
+        if (request.url === '/renderer.js') {
+          response.setHeader('Content-Type', 'text/javascript')
+          return response.end(require('node:fs').readFileSync(path.join(temporary, 'renderer.js')))
+        }
+        if (request.url === '/api/health') {
+          healthChecks++
+          return response.end(JSON.stringify({ ok: true, webReady }))
+        }
+        if (request.url === '/favicon.ico') return response.end()
         response.setHeader('Access-Control-Allow-Origin', '*')
         response.setHeader('Access-Control-Allow-Headers', 'Content-Type')
         response.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
@@ -242,6 +263,22 @@ async function main() {
       await until(async () => (await snapshot()).runningTodoId === 'B')
       assert.equal((await snapshot()).intervals, 1, 'deferred sync recovers another window change during a mutation')
       await unmount()
+      // 個人用の開発画面も HTTP。チーム用だけ配信準備を待つ。
+      await window.loadURL(base)
+      const clickReload = () => js('document.querySelector("button").click()')
+      await js('window.showReload(false)')
+      await clickReload()
+      await until(() => loads === 2 || healthChecks > 0)
+      assert.equal(healthChecks, 0, '個人用の再読み込みでは接続を確かめない')
+      await until(() => !window.webContents.isLoading())
+      await js('window.showReload(true)')
+      await clickReload()
+      await until(() => js('!!document.querySelector("[role=alert]")'))
+      assert.deepEqual([loads, healthChecks], [2, 1])
+      webReady = true
+      await clickReload()
+      await until(() => loads === 3)
+      assert.equal(healthChecks, 2)
       console.log('Timer sync regressions passed: real React/HTTP, old GET, ordered mutations, failed queue continuation, other-window resync, unmount, StrictMode, clock and callback failures')
       finish(0)
     }

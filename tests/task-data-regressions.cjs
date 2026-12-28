@@ -23,6 +23,13 @@ try {
     const api={...require('./db.cjs'), ...require('./undo.cjs'),...require('./preview.cjs')}; api.initDb();
     try { require(${JSON.stringify(path.join(__dirname, 'task-data-scenarios.cjs'))})({...api,getTodoById:(id)=>api.getAllTodos().find(t=>t.id===id)}); console.log('Local task data regressions passed'); }
     finally {api.getDb().close()}
+    api.switchDatabase(${JSON.stringify(path.join(dir, 'monthly'))})
+    try {
+      const jan = api.createTodo({ title: '月末の確認', due_date: '2026-01-31', recurrence: 'monthly', recurrence_copy_subtasks: 1 })
+      api.createSubTask(jan.id, { title: '確認項目', due_date: '2026-01-31' })
+      const feb = api.updateTodo(jan.id, { status: 'done' }).recurrence_created_id
+      api.updateTodo(feb, { title: '2月の確認' })
+    } finally { api.getDb().close() }
   `)
   run(require('electron'), [path.join(dir, 'local.cjs')], { ELECTRON_RUN_AS_NODE: '1' })
   const importPath = (relative) => JSON.stringify(pathToFileURL(path.join(root, relative)).href)
@@ -41,7 +48,27 @@ try {
       const now=new Date().toISOString();
       conn.getDb().prepare('INSERT INTO Users(id,username,display_name,password_hash,created_at,updated_at) VALUES(?,?,?,?,?,?)').run('test-user','test','Test','unused',now,now);
       require(${JSON.stringify(path.join(__dirname, 'task-data-scenarios.cjs'))})({...require('./undo.cjs'),...require('./preview.cjs'),...conn,...todos,...subtasks,...logs,getTodoChangeHistory:progress.getTodoChangeHistory,getTodoChangesByRange:progress.getTodoChangesByRange,startTimer:(id)=>timer.startTimer('test-user',id),stopTimer:()=>timer.stopTimer('test-user')});
-      console.log('Server task data regressions passed');
+      const assert = require('node:assert/strict')
+      const { importDesktopDb } = await import(${importPath('server/src/import/import-desktop-db.ts')})
+      const importMonthly = () => importDesktopDb({
+        webDb: conn.getDb(), sourceDbPath: ${JSON.stringify(path.join(dir, 'monthly', 'todo.db'))}, targetUserId: 'test-user'
+      })
+      const first = importMonthly()
+      assert.deepEqual([first.todos, first.subTasks], [2, 2])
+      const again = importMonthly()
+      assert.deepEqual([again.todos, again.subTasks], [0, 0])
+      const jan = todos.getAllTodos().find(row => row.title === '月末の確認')
+      const feb = todos.getAllTodos().find(row => row.title === '2月の確認')
+      assert.equal(feb.due_date, '2026-02-28')
+      assert.equal(feb.recurrence_source_id, jan.id)
+      const before = todos.getAllTodos().length
+      todos.updateTodo(jan.id, { status: 'active' }, 'test-user')
+      todos.updateTodo(jan.id, { status: 'done' }, 'test-user')
+      assert.equal(todos.getAllTodos().length, before, '改名した次回分も二重に作らない')
+      const march = todos.updateTodo(feb.id, { status: 'done' }, 'test-user').recurrence_created_id
+      assert.equal(todos.getTodoById(march).due_date, '2026-03-31')
+      assert.deepEqual(subtasks.getSubTasksByTodo(march).map(row => row.due_date), ['2026-03-31'])
+      console.log('Server task data regressions passed, including desktop recurrence import');
     } finally {conn.getDb().close()}
   `)
   run(process.execPath, ['--import', pathToFileURL(path.join(root, 'server/node_modules/tsx/dist/loader.mjs')).href, path.join(dir, 'server.mts')], { TODO_ENV_FILE: envFile, TODO_DATA_DIR: path.join(dir, 'server') })

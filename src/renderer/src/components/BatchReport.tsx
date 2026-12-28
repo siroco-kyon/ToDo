@@ -207,7 +207,8 @@ export function BatchReport({ rows, startAt, userId, mentionUsers, periodText, o
       }), {
         userId,
         create: (todoId, body, needsDiscussion) => window.api.progressNoteCreate(todoId, body, { needsDiscussion }),
-        listNotes: (todoId) => window.api.progressNoteGetByTodo(todoId)
+        listNotes: (todoId) => window.api.progressNoteGetByTodo(todoId),
+        setNeedsDiscussion: (id, value) => window.api.progressNoteSetNeedsDiscussion(id, value)
       }, (id, state) => {
         setStates((current) => ({ ...current, [id]: state }))
         if (state.status === 'sent') {

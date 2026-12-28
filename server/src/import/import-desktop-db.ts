@@ -124,15 +124,15 @@ export function importDesktopDb(options: ImportOptions): ImportResult {
       `INSERT OR IGNORE INTO Todos
         (id, title, description, memo, category_id, assignee_id, created_by, status,
          priority, progress, start_date, due_date, sort_order, recurrence, recurrence_copy_subtasks,
-         recurrence_skip_weekends, recurrence_skip_holidays, list_mode,
+         recurrence_skip_weekends, recurrence_skip_holidays, recurrence_source_id, recurrence_basis, list_mode,
          created_at, updated_at, completed_at, archived_at, on_hold_since, personal_owner_id, legacy_excluded)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     const insertSubTask = webDb.prepare(
       `INSERT OR IGNORE INTO SubTasks
         (id, todo_id, title, description, assignee_id, start_date, due_date, progress, done, completed_at, sort_order, created_at, created_by,
-         recurrence, recurrence_workdays, recurrence_day)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         recurrence, recurrence_workdays, recurrence_day, recurrence_basis)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     const insertDependency = webDb.prepare(
       `INSERT OR IGNORE INTO TodoDependencies
@@ -236,6 +236,8 @@ export function importDesktopDb(options: ImportOptions): ImportResult {
         asInt(todo.recurrence_copy_subtasks, 0),
         asInt(todo.recurrence_skip_weekends, 0),
         asInt(todo.recurrence_skip_holidays, 0),
+        asNullableText(todo.recurrence_source_id),
+        asNullableText(todo.recurrence_basis),
         asInt(todo.list_mode, 0) === 1 ? 1 : 0,
         asText(todo.created_at, now),
         updatedAt,
@@ -275,7 +277,8 @@ export function importDesktopDb(options: ImportOptions): ImportResult {
         targetUserId,
         isItemRecurrence(sub.recurrence) ? sub.recurrence : null,
         asInt(sub.recurrence_workdays, 0) === 1 ? 1 : 0,
-        normalizeRecurrenceDay(isItemRecurrence(sub.recurrence) ? sub.recurrence : null, sub.recurrence_day)
+        normalizeRecurrenceDay(isItemRecurrence(sub.recurrence) ? sub.recurrence : null, sub.recurrence_day),
+        asNullableText(sub.recurrence_basis)
       ).changes
       const stored = findSubTask.get(asText(sub.id)) as { todo_id: string } | undefined
       if (stored?.todo_id === todoId) validSubTaskIds.add(asText(sub.id))

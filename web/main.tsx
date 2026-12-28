@@ -1,6 +1,7 @@
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import { App } from '@renderer/App'
+import { ServerModeContext } from '@renderer/components/ReloadButton'
 import type { Api } from '@preload'
 import { api } from './lib/client'
 import { WebUpdateNotice } from './WebUpdateNotice'
@@ -129,14 +130,14 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <RootErrorBoundary>
       {isDownloadPage ? <DesktopDownloadPage /> : <AuthGate>
-        {isTimerWindow ? <TimerWindow /> : isProgressWindow ? <ProgressWindow /> : <>
+        {isTimerWindow ? <TimerWindow /> : isProgressWindow ? <ProgressWindow /> : <ServerModeContext.Provider value={true}>
           {isDesktopMain && <>
             <DesktopCompanion />
             <DesktopUpdateNotice />
           </>}
           <App />
           <WebUpdateNotice />
-        </>}
+        </ServerModeContext.Provider>}
       </AuthGate>}
     </RootErrorBoundary>
   </React.StrictMode>
