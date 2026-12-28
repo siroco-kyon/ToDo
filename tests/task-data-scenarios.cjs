@@ -198,11 +198,16 @@ module.exports = function checkTaskData(api) {
   checkGanttUndo(api)
   checkScheduleUndo(api)
   checkCompletionUndo(api)
+  checkFollowerChildren(api)
+  checkStartOnlyEdit(api)
+  checkReopen(api)
+  checkArchive(api)
+  checkUndatedBatch(api)
 }
 
 const ganttOps = (api) => ({
   access() {}, create: api.createTodoDependency, lag: api.updateTodoDependency, remove: api.deleteTodoDependency,
-  task: api.updateTodo, child: api.updateSubTask, restore: (impact) => api.restoreSchedule(impact, null)
+  child: api.updateSubTask, restore: (impact) => api.restoreSchedule(impact, null)
 })
 // タスクの日程の控えは、保存した人のもの（個人用は 'local'、利用者を渡さない試験では空）
 const undoSchedule = (api, id) => api.changeGantt(api.getDb(), api.scheduleOwner, { kind: 'undo', id }, ganttOps(api))
@@ -222,17 +227,17 @@ function checkScheduleUndo(api) {
     return { first, next }
   }
 
-  // 後続に期限付きのサブタスクがあると、先行を早めたときに後続の期間が延びる。それでも元の期間に戻る
+  // 後続に期限付きのサブタスクがあっても、先行を早めると後続は子ごと動き、期間は変わらない。元にも戻る
   const { first, next } = linked('短縮', { start_date: '2027-03-11', due_date: '2027-03-15' })
   const kid = api.createSubTask(next.id, { title: '子', due_date: '2027-03-15' })
   const early = resize(first, '2027-03-08')
-  assert.deepEqual(span(next.id), ['2027-03-09', '2027-03-15'])
+  assert.deepEqual([span(next.id), child(kid.id)], [['2027-03-09', '2027-03-13'], [null, '2027-03-13']])
   undoSchedule(api, early)
   assert.deepEqual([span(first.id), span(next.id), child(kid.id)], [['2027-03-01', '2027-03-10'], ['2027-03-11', '2027-03-15'], [null, '2027-03-15']])
 
   // 詳細・報告のように日付だけを送ったときも、同じ控えで戻せる
   const typed = api.updateTodo(first.id, { due_date: '2027-03-08' }).gantt_undo_id
-  assert.deepEqual(span(next.id), ['2027-03-09', '2027-03-15'])
+  assert.deepEqual([span(next.id), child(kid.id)], [['2027-03-09', '2027-03-13'], [null, '2027-03-13']])
   undoSchedule(api, typed)
   assert.deepEqual([span(first.id), span(next.id)], [['2027-03-01', '2027-03-10'], ['2027-03-11', '2027-03-15']])
 
@@ -354,4 +359,178 @@ function checkGanttUndo(api) {
   assert.notEqual(dates(), before)
   assert.equal(batch({ undo: saved.undo_id }).skipped, 0)
   assert.equal(dates(), before)
+}
+
+const spanOf = (api, id) => { const row = api.getTodoById(id); return [row.start_date, row.due_date] }
+const childSpan = (api, id) => { const row = api.getAllSubTasks().find((item) => item.id === id); return [row.start_date, row.due_date] }
+/** バーを動かす。画面の予告と保存した結果が、後続・サブタスクまで同じことも確かめる */
+function dragBar(api, id, mode, start, due) {
+  const plan = api.buildPreview(api.getAllTodos(), api.getAllTodoDependencies(), api.getAllSubTasks(), { targetId: id, mode, previewStartDate: start, previewEndDate: due })
+  const undo = api.updateTodo(id, plan.update).gantt_undo_id
+  for (const [taskId, row] of plan.tasks) assert.deepEqual(spanOf(api, taskId), [row.after.start_date, row.after.due_date], '予告と同じ日程')
+  for (const [childId, row] of plan.children) assert.deepEqual(childSpan(api, childId), [row.after.start_date, row.after.due_date], '予告と同じ子の日程')
+  return undo
+}
+
+function checkFollowerChildren(api) {
+  // 先行に押されて動いた後続は、子も同じ日数だけ動く。直接変えたタスクの子は、日程ごと動かしたときだけ動く
+  const first = api.createTodo({ title: '押す先行', start_date: '2027-12-20', due_date: '2027-12-27' })
+  const next = api.createTodo({ title: '押される後続', start_date: '2027-12-28', due_date: '2028-01-05' })
+  const own = api.createSubTask(first.id, { title: '先行の子', start_date: '2027-12-20', due_date: '2027-12-21' })
+  const kids = [['2027-12-28', '2027-12-29'], ['2028-01-03', '2028-01-05']].map(([start_date, due_date], index) => api.createSubTask(next.id, { title: '後続の子' + index, start_date, due_date }))
+  const link = api.createTodoDependency(first.id, next.id, 0)
+  const all = () => [spanOf(api, first.id), spanOf(api, next.id), childSpan(api, own.id), ...kids.map((kid) => childSpan(api, kid.id))]
+  const before = all()
+  const later = dragBar(api, first.id, 'resizeEnd', '2027-12-20', '2027-12-30')
+  assert.deepEqual(all(), [['2027-12-20', '2027-12-30'], ['2027-12-31', '2028-01-08'], ['2027-12-20', '2027-12-21'], ['2027-12-31', '2028-01-01'], ['2028-01-06', '2028-01-08']])
+  undoSchedule(api, later)
+  assert.deepEqual(all(), before)
+  // 詳細などで期限だけを直したとき。早めて、手で元に戻しても期間が延びない
+  api.updateTodo(first.id, { due_date: '2027-12-24' })
+  assert.deepEqual(all(), [['2027-12-20', '2027-12-24'], ['2027-12-25', '2028-01-02'], ['2027-12-20', '2027-12-21'], ['2027-12-25', '2027-12-26'], ['2027-12-31', '2028-01-02']])
+  api.updateTodo(first.id, { due_date: '2027-12-27' })
+  assert.deepEqual(all(), before)
+  // 待機日数・依存関係の解除・サブタスクの移動でも同じで、元に戻せる
+  const edit = (action) => api.changeGantt(api.getDb(), 'actor', action, ganttOps(api))
+  const lag = edit({ kind: 'lag', id: link.id, previous: 0, lag: 3 })
+  assert.deepEqual(all().slice(1), [['2027-12-31', '2028-01-08'], ['2027-12-20', '2027-12-21'], ['2027-12-31', '2028-01-01'], ['2028-01-06', '2028-01-08']])
+  edit({ kind: 'undo', id: lag })
+  assert.deepEqual(all(), before)
+  const pushed = api.moveGanttChild(api.getDb(), 'actor', own.id, () => api.updateSubTask(own.id, { due_date: '2027-12-29' })).gantt_undo_id
+  assert.deepEqual(all()[4], ['2028-01-05', '2028-01-07'], '親の期限が延びた分だけ、後続の子も動く')
+  edit({ kind: 'undo', id: pushed })
+  assert.deepEqual(all(), before)
+  // 開始日だけの後続の子も動く
+  const open = api.createTodo({ title: '期限のない後続', start_date: '2027-12-28' })
+  const openKid = api.createSubTask(open.id, { title: '開始だけの子', start_date: '2027-12-29' })
+  api.createTodoDependency(first.id, open.id, 0)
+  undoSchedule(api, dragBar(api, first.id, 'resizeEnd', '2027-12-20', '2027-12-26'))
+  assert.deepEqual([spanOf(api, open.id), childSpan(api, openKid.id)], [['2027-12-28', null], ['2027-12-29', null]])
+  dragBar(api, first.id, 'resizeEnd', '2027-12-20', '2027-12-30')
+  assert.deepEqual([spanOf(api, open.id)[0], childSpan(api, openKid.id)[0]], ['2027-12-31', '2028-01-01'])
+}
+
+function checkStartOnlyEdit(api) {
+  // 先行のあるタスクの開始だけを後ろへずらすと、開始は先行に合わせて戻る。期限は動かさない
+  const make = () => {
+    const first = api.createTodo({ title: '左端の先行', start_date: '2028-01-01', due_date: '2028-01-02' })
+    const next = api.createTodo({ title: '左端の後続', start_date: '2028-01-03', due_date: '2028-01-12' })
+    api.createTodoDependency(first.id, next.id, 0)
+    return next.id
+  }
+  const typed = make()
+  api.updateTodo(typed, { start_date: '2028-01-05' })
+  assert.deepEqual(spanOf(api, typed), ['2028-01-03', '2028-01-12'])
+  const plan = api.buildPreview(api.getAllTodos(), api.getAllTodoDependencies(), api.getAllSubTasks(), { targetId: typed, mode: 'resizeStart', previewStartDate: '2028-01-05', previewEndDate: '2028-01-12' })
+  assert.equal(plan.tasks.size, 0, '画面の予告も「動かない」')
+  // 左端を前へ・両方の欄を変えたときは、変えた長さのまま先行に合わせる
+  dragBar(api, make(), 'resizeStart', '2028-01-01', '2028-01-12')
+  const longer = make()
+  api.updateTodo(longer, { start_date: '2028-01-01' })
+  assert.deepEqual(spanOf(api, longer), ['2028-01-03', '2028-01-14'])
+  const both = make()
+  api.updateTodo(both, { start_date: '2028-01-05', due_date: '2028-01-10' })
+  assert.deepEqual(spanOf(api, both), ['2028-01-03', '2028-01-08'])
+
+  // 子の期限が開始より前でも、親の期限を外したときに開始より前の期限を入れない
+  const parent = api.createTodo({ title: '期限を外す親', start_date: '2028-01-01', due_date: '2028-01-20' })
+  api.createSubTask(parent.id, { title: '早い子', due_date: '2028-01-05' })
+  api.updateTodo(parent.id, { start_date: '2028-01-10' })
+  assert.deepEqual(spanOf(api, api.updateTodo(parent.id, { due_date: null }).id), ['2028-01-10', '2028-01-10'])
+  const undue = api.createTodo({ title: '期限のない親', start_date: '2028-01-10' })
+  assert.equal(api.createSubTask(undue.id, { title: '早い子', due_date: '2028-01-05' }).parent_due_date_extended_to, '2028-01-10')
+  assert.deepEqual(spanOf(api, undue.id), ['2028-01-10', '2028-01-10'])
+}
+
+function checkReopen(api) {
+  // s2 → s3（完了）→ s4。s2 を延ばしたあとに s3 の完了を取り消すと、s3 と s4 が動く。戻すと日程も状態も元のまま
+  const [s2, s3, s4] = [['2028-02-01', '2028-02-03'], ['2028-02-04', '2028-02-06'], ['2028-02-07', '2028-02-09']]
+    .map(([start_date, due_date], index) => api.createTodo({ title: 's' + (index + 2), start_date, due_date, status: 'active' }).id)
+  api.createTodoDependency(s2, s3, 0)
+  api.createTodoDependency(s3, s4, 0)
+  const kid = api.createSubTask(s4, { title: 's4の子', start_date: '2028-02-07', due_date: '2028-02-08' }).id
+  const s3Kid = api.createSubTask(s3, { title: 's3の子', due_date: '2028-02-05' }).id
+  api.updateTodo(s3, { status: 'done' })
+  api.getDb().prepare('UPDATE Todos SET completed_at = ? WHERE id = ?').run('2026-10-05T01:02:03.000Z', s3)
+  assert.equal(api.updateTodo(s2, { due_date: '2028-02-08' }).schedule_moved_count, undefined, '日付を送った保存には件数を付けない')
+  const state = () => [s3, s4].map((id) => { const row = api.getTodoById(id); return [row.start_date, row.due_date, row.status, row.completed_at] })
+    .concat([childSpan(api, kid), childSpan(api, s3Kid)])
+  const before = state()
+  assert.deepEqual(before[0].slice(0, 2), ['2028-02-04', '2028-02-06'])
+  const reopened = api.updateTodo(s3, { status: 'active' })
+  assert.equal(reopened.schedule_moved_count, 2)
+  assert.deepEqual([spanOf(api, s3), spanOf(api, s4), childSpan(api, kid), childSpan(api, s3Kid)],
+    [['2028-02-09', '2028-02-11'], ['2028-02-12', '2028-02-14'], ['2028-02-12', '2028-02-13'], [null, '2028-02-10']])
+  undoSchedule(api, reopened.gantt_undo_id)
+  api.updateTodo(s3, { status: 'done', restore_completed_at: '2026-10-05T01:02:03.000Z' })
+  assert.deepEqual(state(), before)
+
+  // 日程と関係のない保存では、日程を動かさない（復元したままのタスクが、メモ1字で飛ばない）
+  api.archiveTodo(s3)
+  api.unarchiveTodo(s3, ...(api.timerUser ? [null] : []), 'active')
+  const still = spanOf(api, s3)
+  for (const patch of [{ memo: '1' }, { progress: 30 }, { priority: 1 }, { status: 'on_hold' }, { title: '改名' }]) {
+    const saved = api.updateTodo(s3, patch)
+    assert.deepEqual([spanOf(api, s3), saved.gantt_undo_id, saved.schedule_moved_count], [still, undefined, undefined], JSON.stringify(patch))
+  }
+  // 動かなかったタスクの完了と取り消しで、つながる別のタスクを動かさない
+  api.updateTodo(s2, { status: 'done' })
+  api.updateTodo(s2, { status: 'active' })
+  assert.deepEqual(spanOf(api, s3), still)
+
+  // 保留 → 再開 → 元に戻すで、保留した日時も戻る（再確認日はこの日時と照合している）
+  const since = '2026-11-01T00:00:00.000Z'
+  api.getDb().prepare('UPDATE Todos SET on_hold_since = ? WHERE id = ?').run(since, s3)
+  api.updateTodo(s3, { status: 'active' })
+  assert.equal(api.updateTodo(s3, { status: 'on_hold', restore_on_hold_since: since }).on_hold_since, since)
+  api.updateTodo(s3, { status: 'active' })
+  assert.notEqual(api.updateTodo(s3, { status: 'on_hold', restore_on_hold_since: '2999-01-01T00:00:00.000Z' }).on_hold_since, '2999-01-01T00:00:00.000Z')
+}
+
+function checkArchive(api) {
+  // 状態を渡さずに復元したら、アーカイブする前の状態に戻る。完了・保留の日時も残る
+  const at = '2026-10-05T01:02:03.000Z'
+  const status = (id) => { const row = api.getTodoById(id); return [row.status, row.completed_at, row.on_hold_since] }
+  for (const [before, archive] of [['not_started', 'button'], ['active', 'button'], ['on_hold', 'button'], ['done', 'button'], ['done', 'update'], ['on_hold', 'update']]) {
+    const id = api.createTodo({ title: '復元 ' + before, status: before }).id
+    if (before === 'done') api.getDb().prepare('UPDATE Todos SET completed_at = ? WHERE id = ?').run(at, id)
+    if (before === 'on_hold') api.getDb().prepare('UPDATE Todos SET on_hold_since = ? WHERE id = ?').run(at, id)
+    const original = status(id)
+    if (archive === 'button') api.archiveTodo(id)
+    else api.updateTodo(id, { status: 'archived' })
+    api.unarchiveTodo(id)
+    assert.deepEqual(status(id), original)
+  }
+  // 変更履歴がなければ、残っている日時と進捗から決める
+  for (const [columns, expected] of [["completed_at = '" + at + "'", 'done'], ["on_hold_since = '" + at + "'", 'on_hold'], ['progress = 20', 'active'], ['progress = 0', 'not_started']]) {
+    const id = api.createTodo({ title: '履歴なし ' + expected }).id
+    api.getDb().prepare(`UPDATE Todos SET status = 'archived', archived_at = ?, ${columns} WHERE id = ?`).run(at, id)
+    api.unarchiveTodo(id)
+    assert.equal(status(id)[0], expected)
+  }
+
+  // 計測中のタスクをアーカイブしたら、計測を止めて作業ログに残す
+  if (!api.startTimer) return
+  const timed = api.createTodo({ title: '計測中にアーカイブ', status: 'active' }).id
+  api.startTimer(timed)
+  assert.equal(typeof api.archiveTodo(timed, api.timerUser).stopped_timer_seconds, 'number')
+  assert.equal(api.getDb().prepare('SELECT COUNT(*) AS n FROM RunningState WHERE todo_id = ?').get(timed).n, 0)
+  assert.equal(api.getWorkLogsByTodo(timed).length, 1)
+  assert.equal(api.archiveTodo(api.createTodo({ title: '計測していない' }).id, api.timerUser).stopped_timer_seconds, undefined)
+}
+
+function checkUndatedBatch(api) {
+  // 日付のないタスクが混ざっていても、残りを動かす。外した件数を返す
+  const batch = (request) => api.batchTodos(request, null, () => {})
+  const dated = api.createTodo({ title: '日付あり', start_date: '2028-03-01', due_date: '2028-03-02' }).id
+  const undated = api.createTodo({ title: '日付なし' }).id
+  const shift = { kind: 'shift', ids: [undated, dated], days: 2, business: false }
+  const preview = batch(shift)
+  assert.deepEqual([preview.undated, preview.changes.map((row) => row.id)], [1, [dated]])
+  const saved = batch({ ...shift, expected: preview.signature })
+  assert.equal(saved.undated, 1)
+  assert.deepEqual([spanOf(api, dated), spanOf(api, undated)], [['2028-03-03', '2028-03-04'], [null, null]])
+  assert.equal(batch({ undo: saved.undo_id }).skipped, 0)
+  assert.deepEqual(spanOf(api, dated), ['2028-03-01', '2028-03-02'])
+  assert.throws(() => batch({ ...shift, ids: [undated] }), /日付のない「日付なし」/)
 }

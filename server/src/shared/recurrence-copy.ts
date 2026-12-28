@@ -32,7 +32,7 @@ export function recurrenceDates(source: Source, recurrence: TodoRecurrence, offD
   const rule = activeRecurrenceRule({ recurrence, recurrence_rule: source.recurrence_rule })
   return (row: Parameters<typeof nextRecurrenceDates>[0]) => rule
     ? nextRuleDates(row, source, recurrence, rule, offDays, adjust)
-    : nextRecurrenceDates(row, recurrence, adjust)
+    : nextRecurrenceDates(row, recurrence, adjust, source)
 }
 
 // 新しい行は次回分の名前・日程が変わっても元の ID で見つける。

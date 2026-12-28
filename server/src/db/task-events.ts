@@ -12,6 +12,10 @@ export function takeTouchedUsers(): string[] {
   return users
 }
 
+export function touchNotified(userIds: string[]): void {
+  for (const userId of userIds) touched.add(userId)
+}
+
 const shortDate = (key: string): string => key.split('-').slice(1).map(Number).join('/')
 
 function readyText(finished: Todo, tasks: ReadySuccessor[]): string {

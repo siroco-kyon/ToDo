@@ -6,6 +6,7 @@ import { once } from 'node:events'
 import test from 'node:test'
 import express from 'express'
 import cookieParser from 'cookie-parser'
+import { WebSocket } from 'ws'
 
 test('checklists, dependency-aware batches, response assignments and access boundaries', async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hakobi-personal-'))
@@ -230,6 +231,39 @@ test('checklists, dependency-aware batches, response assignments and access boun
     assert.equal((await rewrite(corrected.id, '@other これでいいですか')).responder, other.id)
     await post('/progress-notes/' + corrected.id + '/responder', { responder: member.id }, 'PUT')
     assert.equal((await rewrite(corrected.id, '@owner これでいいですか')).responder, member.id)
+
+    // ほかの人の画面への合図。子の日程や次回分のサブタスクも変わる保存では subtask も送る
+    const { initRealtime } = await import('../src/realtime')
+    initRealtime(listener)
+    const socket = new WebSocket(`ws://127.0.0.1:${port}/ws`, { headers: { Cookie: `${SESSION_COOKIE}=${token.member}` } })
+    let signals: string[] = []
+    socket.on('message', (data) => {
+      const message = JSON.parse(String(data))
+      if (message.type === 'data:changed') signals.push(message.scope)
+      if (message.type === 'notification:changed') signals.push(`unread ${message.unreadCount}`)
+    })
+    await once(socket, 'open')
+    const signalsOf = async (save: () => Promise<unknown>): Promise<string[]> => {
+      signals = []
+      await save()
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      return signals
+    }
+    const weekly = await create('/todos', { title: '週報', due_date: '2026-12-28', recurrence: 'weekly', recurrence_copy_subtasks: 1 })
+    const follower = await create('/todos', { title: '後続', start_date: '2026-12-29', due_date: '2026-12-30' })
+    const followerChild = await create('/todos/' + follower.id + '/subtasks', { title: '後続の子', due_date: '2026-12-30' })
+    assert.deepEqual(await signalsOf(() => create('/dependencies', { predecessorTodoId: weekly.id, successorTodoId: follower.id, lagDays: 1 })), ['todo', 'subtask'])
+    assert.equal(getDb().prepare('SELECT due_date FROM SubTasks WHERE id=?').pluck().get(followerChild.id), '2026-12-31')
+    assert.deepEqual(await signalsOf(() => post('/todos/' + weekly.id, { memo: '下書き' }, 'PUT')), ['todo'])
+    assert.deepEqual(await signalsOf(() => post('/todos/' + weekly.id, { due_date: '2026-12-29' }, 'PUT')), ['todo', 'subtask'])
+    assert.deepEqual(await signalsOf(() => post('/todos/' + weekly.id, { status: 'done' }, 'PUT')), ['todo', 'subtask'])
+    // タスクを削除すると通知も消えるので、受け取っていた人に未読の件数を送り直す
+    getDb().prepare('UPDATE Notifications SET read_at = created_at WHERE user_id = ?').run(member.id)
+    const doomed = await create('/todos', { title: '消すタスク', assignee_id: member.id })
+    assert.deepEqual(await signalsOf(() => call('owner', '/todos/' + doomed.id, 'DELETE')), ['todo', 'unread 0'])
+    const closing = once(socket, 'close')
+    socket.close()
+    await closing
   } finally {
     await new Promise<void>((resolve, reject) => listener.close((err) => (err ? reject(err) : resolve())))
     getDb().close()

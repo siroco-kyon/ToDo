@@ -147,7 +147,7 @@ const api = {
   todoCreate: (data: CreateTodoInput): Promise<Todo> => invoke('todo:create', data),
   todoUpdate: (id: string, data: UpdateTodoInput): Promise<Todo> =>
     invoke('todo:update', id, data),
-  todoArchive: (id: string): Promise<void> => invoke('todo:archive', id),
+  todoArchive: (id: string): Promise<Pick<Todo, 'stopped_timer_seconds'>> => invoke('todo:archive', id),
   todoUnarchive: (id: string, status?: 'not_started' | 'active' | 'on_hold' | 'done'): Promise<void> => invoke('todo:unarchive', id, status),
   todoDelete: (id: string): Promise<void> => invoke('todo:delete', id),
   todoReorder: (orderedIds: string[]): Promise<void> => invoke('todo:reorder', orderedIds),
