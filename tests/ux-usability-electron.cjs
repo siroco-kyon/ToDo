@@ -678,6 +678,19 @@ async function runElectron() {
     assert.equal((await openPalette())[0],'「'+cardTitle+'」の進捗ログを書く','The focused card is the target')
     await js('(()=>{const i=document.querySelector("[role=dialog] [role=combobox]");Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(i,"期限 2030/1/8");i.dispatchEvent(new Event("input",{bubbles:true}))})()')
     await until('document.querySelector("#hakobi-command-palette-list [role=option]")?.textContent.includes('+JSON.stringify('「'+cardTitle+'」の期限を2030/1/8にする')+')','Typed due date')
+    // Ctrl+K の「記録」。返信も探せて、押すと進捗タブのその返信へ移る。「ほか N件」はパレットを閉じずに続きを出す
+    await js('(async()=>{const t=(await window.api.todoGetAll()).find(t=>t.title==='+JSON.stringify(cardTitle)+');const n=await window.api.progressNoteCreate(t.id,"UX記録の親");await window.api.progressNoteCommentCreate(n.id,"ＵＸ合言葉はひまわり");for(let i=0;i<10;i++)await window.api.tweetCreate("UXたくさん"+i)})()')
+    const typeInPalette = (text) => js('(()=>{const i=document.querySelector("[role=dialog] [role=combobox]");Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(i,'+JSON.stringify(text)+');i.dispatchEvent(new Event("input",{bubbles:true}))})()')
+    const options = 'Array.from(document.querySelectorAll("#hakobi-command-palette-list [role=option]"))'
+    const chooseOption = (text) => js(options+'.find(e=>e.textContent.includes('+JSON.stringify(text)+')).dispatchEvent(new MouseEvent("mousedown",{bubbles:true}));void 0')
+    await typeInPalette('uxたくさん')
+    await until(options+'.length===9','Eight records and the rest')
+    await chooseOption('ほか 2件')
+    await until(options+'.length===10','The rest of the records')
+    await typeInPalette('ux 合言葉')
+    await until(options+'.some(e=>e.textContent.includes("返信・"))','Reply found')
+    await chooseOption('合言葉はひまわり')
+    await until('document.activeElement?.textContent.includes("ＵＸ合言葉はひまわり")&&!document.getElementById("hakobi-command-palette-list")','The reply in the timeline')
     // 計画の繰り越しは、前日ではなく直前に予定のあった日から（月曜→金曜）。アーカイブしたタスクは持ってこない
     await js('(async()=>{const me=(await window.api.authGetCurrentUser()).id;for(const title of ["UX金曜の残り","UX片づけた仕事"]){const t=await window.api.todoCreate({title,assignee_id:me});await window.api.dailyPlanAdd("2030-03-01",t.id,{scheduled_start:"10:00",estimated_minutes:45});await window.api.dailyPlanAdd("2030-03-01",t.id,{allowDuplicate:true,scheduled_start:"14:00"});if(title==="UX片づけた仕事")await window.api.todoArchive(t.id)}})()')
     await main.loadURL(fixture.origin+'/?view=plan')

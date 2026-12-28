@@ -1,6 +1,7 @@
 import { movePlanTimes } from '../shared/plan-time'
 import { changeGantt, moveGanttChild } from '../shared/gantt-undo'
 import { steps, editSteps } from '../shared/steps'
+import { searchRecords } from '../shared/record-search'
 import { createTweet, deleteTweet, getTweet, toggleTweetReaction, tweetTimeline, updateTweet } from '../shared/tweets'
 import fs from 'fs'
 import os from 'os'
@@ -730,6 +731,10 @@ dataRouter.post('/tweets/:id/reactions', (req, res) =>
     }
     return tweet
   }, 'progress'))
+
+// 過去の記録を文で探す（Ctrl+K）
+dataRouter.get('/records/search', (req, res) =>
+  run(res, () => searchRecords(getDb(), { query: String(req.query.q ?? ''), limit: Number(req.query.limit ?? 8), hidePersonal: req.query.hidePersonal === '1' }, req.user!.id)))
 
 // ─── 定例の記録（全員で1つ。メモはだれでも読み書きできる） ─────────────────────
 dataRouter.get('/meetings', (_req, res) => run(res, () => listMeetings()))

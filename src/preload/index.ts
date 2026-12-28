@@ -3,6 +3,7 @@ import type { PlanMove } from '../../server/src/shared/plan-time'
 import type { GanttChange } from '../../server/src/shared/gantt-undo'
 import type { BatchRequest, BatchPreview, BatchUndo } from '../../server/src/shared/batch'
 import type { Step, StepEdit } from '../../server/src/shared/steps'
+import type { RecordSearchResult } from '../../server/src/shared/record-search'
 import type { Tweet } from '../../server/src/shared/tweets'
 import type { MeetingNoteResult, MeetingOverview, MeetingRecord, MeetingSummary } from '../../server/src/shared/meetings'
 import { contextBridge, ipcRenderer } from 'electron'
@@ -290,6 +291,8 @@ const api = {
   tweetUpdate: (id: string, body: string): Promise<Tweet> => invoke('tweet:update', id, body),
   tweetDelete: (id: string): Promise<Tweet | null> => invoke('tweet:delete', id),
   tweetReactionToggle: (id: string, emoji: string): Promise<Tweet> => invoke('tweet:toggleReaction', id, emoji),
+  /** 過去の記録（進捗ログ・返信・つぶやき・定例のメモ）を文で探す。新しい順に limit 件 */
+  recordSearch: (query: string, options: { limit: number; hidePersonal: boolean }): Promise<RecordSearchResult> => invoke('record:search', query, options),
 
   // 定例の記録（チーム用だけ。個人用のメモは端末に残す）
   meetingGetOverview: async (): Promise<MeetingOverview | null> => null,
