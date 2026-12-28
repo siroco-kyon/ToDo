@@ -155,7 +155,7 @@ export function registerIpcHandlers(
 
   ipcMain.handle('todo:batch', (_,request:Parameters<typeof batchTodos>[0])=>{
     const result=batchTodos(request)
-    if(request.expected){broadcastDataChange('todo');broadcastDataChange('subtask')}
+    if('undo' in request||request.expected){broadcastDataChange('todo');broadcastDataChange('subtask')}
     return result
   })
   ipcMain.handle('steps:get', (_, todo?: string) => steps(stepDb(), 'local', todo))

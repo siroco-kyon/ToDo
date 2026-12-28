@@ -385,7 +385,7 @@ dataRouter.post('/batch-todos',(req,res)=>run(res,()=>{
   })
   for(const [id,before] of assigned)notifyNewAssignments(actor.id,before,getTodoById(id))
   return result
-},req.body?.expected?['todo','subtask']:undefined))
+},req.body?.expected||req.body?.undo?['todo','subtask']:undefined))
 dataRouter.get('/steps', (req, res) => run(res, () => {
   const todo = req.query.todo ? String(req.query.todo) : undefined
   if (todo) requireTodoAccess(req.user!, todo, false)

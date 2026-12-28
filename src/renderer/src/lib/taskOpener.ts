@@ -138,6 +138,17 @@ function onScreen(element: HTMLElement): boolean {
   return top < bottom && left < right
 }
 
+/** 本文にあるこのタスクが、画面の外にあるか */
+export function isTaskHidden(todoId: string): boolean {
+  const element = nearestToCenter(openersIn('hakobi-main', todoId))
+  return !element || !onScreen(element)
+}
+
+/** 本文にあるこのタスクが画面の外なら、見える所まで送る（一部でも見えていれば動かさない） */
+export function revealHiddenTask(todoId: string): void {
+  if (isTaskHidden(todoId)) revealTask(todoId, 'hakobi-main')
+}
+
 /** いま見ている行。preferred（押した行）が見えていればそれ、画面の外なら、見えているうちで中央にいちばん近いもの */
 export function rowInView(region: TaskRegion, preferred: HTMLElement | null): HTMLElement | null {
   if (preferred?.closest(`#${region}`) && onScreen(preferred)) return preferred

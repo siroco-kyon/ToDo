@@ -38,6 +38,8 @@ export function buildPreview(todos: Todo[], edges: TodoDependency[], children: S
   return {
     tasks: new Map(impact.tasks.map(row => [row.id, row])),
     children: new Map(impact.children.map(row => [row.id, row])),
+    followers: related.length,
+    adjusted: next.start_date !== start_date || next.due_date !== due_date,
     summary: summary + (impact.children.length ? ' ・ 子' + impact.children.length + '件' : '') +
       (next.start_date !== start_date || next.due_date !== due_date ? ' ・ 先行または子の日程に合わせて補正' : ''),
     update: { start_date, due_date, gantt_schedule: { move, expected: scheduleSignature(impact) } },

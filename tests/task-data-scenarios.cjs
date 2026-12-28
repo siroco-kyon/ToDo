@@ -238,4 +238,15 @@ function checkGanttUndo(api) {
   const remove = edit({kind:'remove',id:link.id,previous:2})
   undo(remove)
   assert.equal(api.getAllTodoDependencies().find(row=>row.successor_todo_id===next.id).lag_days,2)
+
+  // 一括変更は、後続とサブタスクまで元の日程に戻せる
+  const batch = (request) => api.batchTodos(request, null, () => {})
+  const dates = () => JSON.stringify([first, next].map(({ id }) => { const row = api.getTodoById(id); return [row.start_date, row.due_date] })
+    .concat(api.getAllSubTasks().filter(row => row.id === kid.id).map(row => [row.start_date, row.due_date])))
+  const before = dates()
+  const shift = { kind: 'shift', ids: [first.id], days: 4, business: false }
+  const saved = batch({ ...shift, expected: batch(shift).signature })
+  assert.notEqual(dates(), before)
+  assert.equal(batch({ undo: saved.undo_id }).skipped, 0)
+  assert.equal(dates(), before)
 }

@@ -1,15 +1,21 @@
 import type Database from 'better-sqlite3'
 import crypto from 'node:crypto'
 import HolidayJp from '@holiday-jp/holiday_jp'
-import { scheduleImpact, type DatedChild } from './schedule-impact'
+import { scheduleImpact, type DatedChild, type ScheduleImpact } from './schedule-impact'
 import { moveChildren } from './save-schedule'
 
 export type BatchRequest = { ids: string[]; expected?: string; reason?: string } & (
   | { kind: 'shift'; days: number; business: boolean }
   | { kind: 'category' | 'assign'; value: string | null }
 )
+/** 一括変更を元に戻す。undo は、確定したときに返した undo_id */
+export type BatchUndo = { undo: string }
 export type BatchPreview = {
   signature: string
+  /** 確定したときだけ。元に戻すときに渡す */
+  undo_id?: string
+  /** 元に戻したときだけ。あとから変わっていたので戻さなかった件数 */
+  skipped?: number
   changes: {
     id: string
     title: string
@@ -53,15 +59,97 @@ function shift(date: string | null, n: number): string | null {
 function fmt(d: Dates): string {
   return [d.start_date || '未定', d.due_date || '未定'].join(' 〜 ')
 }
+const days = (d: Dates): Dates => ({ start_date: d.start_date?.slice(0, 10) || null, due_date: d.due_date?.slice(0, 10) || null })
+const sameDates = (a: Dates, b: Dates): boolean => fmt(days(a)) === fmt(days(b))
+
+type Write<T> = (task: T, patch: Patch, op: string, now: string, direct: boolean) => void
+type Field = 'category_id' | 'assignee_id'
+type Entry = { owner: string; undo:
+  | { kind: 'shift'; tasks: ScheduleImpact['tasks']; children: ScheduleImpact['children'] }
+  | { kind: Field; rows: { id: string; before: string | null; after: string | null }[] } }
+// gantt-undo と同じく、控えはメモリだけに持つ。DBを替えたときや再起動後は戻せない
+const history = new WeakMap<Database.Database, Map<string, Entry>>()
+function remember(db: Database.Database, entry: Entry): string {
+  const entries = history.get(db) ?? new Map<string, Entry>()
+  history.set(db, entries)
+  const id = crypto.randomUUID()
+  entries.set(id, entry)
+  if (entries.size > 32) entries.delete(entries.keys().next().value!)
+  return id
+}
+const EDGES = 'SELECT predecessor_todo_id,successor_todo_id,lag_days FROM TodoDependencies ORDER BY created_at,id'
+const CHILDREN = 'SELECT id,todo_id,title,start_date,due_date FROM SubTasks WHERE todo_id=? ORDER BY id'
+
+/** 変えた直後の値のままのものだけを、変える前に戻す。あとから変わった分は残して件数を返す */
+function undoBatch<T extends Task>(db: Database.Database, id: string, lookup: (id: string) => T, write: Write<T>, user?: string): BatchPreview {
+  return db.transaction(() => {
+    const entry = history.get(db)?.get(id)
+    if (!entry || entry.owner !== (user ?? '')) throw new Error('変更直後の控えがないため元に戻せません。')
+    const { undo } = entry
+    const op = crypto.randomUUID(),
+      now = new Date().toISOString()
+    const changes: BatchPreview['changes'] = []
+    // 消したタスクと、見られなくなったタスクは戻さない
+    const find = (taskId: string): T | undefined => {
+      try { return lookup(taskId) } catch { return undefined }
+    }
+    let skipped = 0
+    if (undo.kind === 'shift') {
+      const current = new Map<string, DatedChild & { title: string }>()
+      const list = (taskId: string): (DatedChild & { title: string })[] => {
+        const rows = db.prepare(CHILDREN).all(taskId) as (DatedChild & { title: string })[]
+        for (const row of rows) current.set(row.id, row)
+        return rows
+      }
+      const kids = new Map(undo.children.map((row) => [row.id, row]))
+      const moved = (child: DatedChild): boolean => kids.has(child.id) && sameDates(kids.get(child.id)!.after, child)
+      const edits = new Map<string, Dates & { move: true; delta: number }>()
+      for (const row of undo.tasks) {
+        const task = find(row.id)
+        if (!task || !sameDates(task, row.after)) { skipped++; continue }
+        const from = row.after.start_date ?? row.after.due_date, to = row.before.start_date ?? row.before.due_date
+        edits.set(row.id, { ...row.before, move: true, delta: from && to ? (Date.parse(to) - Date.parse(from)) / 86400000 : 0 })
+      }
+      const impact = scheduleImpact('', db.prepare(EDGES).all() as Parameters<typeof scheduleImpact>[1], lookup,
+        (taskId) => {
+          // 動かさないサブタスクの期限より前には、親の期限を戻さない（計算の中で足される分を先に引いておく）
+          const delta = edits.get(taskId)?.delta
+          return list(taskId).map((child) => delta && !moved(child) ? shift(child.due_date, -delta) : child.due_date).filter(Boolean).sort().pop() || null
+        },
+        (taskId) => list(taskId).filter((child) => !edits.has(taskId) || moved(child)), undefined, edits)
+      for (const row of impact.tasks) {
+        const task = lookup(row.id)
+        changes.push({ id: row.id, title: task.title, who: task.assignee_name || '', direct: edits.has(row.id), before: fmt(row.before), after: fmt(row.after) })
+      }
+      const restored = new Set(impact.children.map((row) => row.id))
+      skipped += undo.children.filter((row) => !restored.has(row.id)).length
+      for (const row of impact.tasks) write(lookup(row.id), row.after, op, now, edits.has(row.id))
+      moveChildren(db, impact, op, now, user)
+    } else {
+      const table = undo.kind === 'assignee_id' ? 'Users WHERE is_active=1 AND deleted_at IS NULL AND id=?' : 'Categories WHERE id=?'
+      for (const row of undo.rows) {
+        const task = find(row.id)
+        const gone = row.before !== null && !db.prepare('SELECT 1 FROM ' + table).get(row.before)
+        if (!task || gone || (undo.kind === 'assignee_id' && task.personal_owner_id) || (task[undo.kind] ?? null) !== row.after) { skipped++; continue }
+        changes.push({ id: row.id, title: task.title, who: task.assignee_name || '', direct: true, before: row.after ?? '', after: row.before ?? '' })
+        write(task, { [undo.kind]: row.before }, op, now, true)
+      }
+    }
+    db.prepare('UPDATE TodoChangeLogs SET reason_text=? WHERE operation_id=?').run('一括変更を元に戻しました', op)
+    history.get(db)?.delete(id)
+    return { signature: '', changes, skipped }
+  })()
+}
 
 // 予告も確定も同じ関数を通す。更新するID・日付はDBから組み立てる。
 export function runBatch<T extends Task>(
   db: Database.Database,
-  req: BatchRequest,
+  req: BatchRequest | BatchUndo,
   lookup: (id: string) => T,
-  write: (task: T, patch: Patch, op: string, now: string, direct: boolean) => void,
+  write: Write<T>,
   user?: string
 ): BatchPreview {
+  if ('undo' in req) return undoBatch(db, req.undo, lookup, write, user)
   return db.transaction(() => {
     if (
       !Array.isArray(req.ids) ||
@@ -86,6 +174,7 @@ export function runBatch<T extends Task>(
     const op = crypto.randomUUID(),
       now = new Date().toISOString()
     let move = (): void => {}
+    let undo: Entry['undo']
     const push = (id: string, patch: Patch, before: string, after: string): void => {
       const task = read(id)
       changes.push({ id, title: task.title, who: task.assignee_name || '', direct: selected.has(id), before, after })
@@ -103,10 +192,8 @@ export function runBatch<T extends Task>(
           return [id, { start_date: shift(task.start_date, n), due_date: shift(task.due_date, n), move: true }]
         })
       )
-      const edges = db
-        .prepare('SELECT predecessor_todo_id,successor_todo_id,lag_days FROM TodoDependencies ORDER BY created_at,id')
-        .all() as Parameters<typeof scheduleImpact>[1]
-      const children = db.prepare('SELECT id,todo_id,title,start_date,due_date FROM SubTasks WHERE todo_id=? ORDER BY id')
+      const edges = db.prepare(EDGES).all() as Parameters<typeof scheduleImpact>[1]
+      const children = db.prepare(CHILDREN)
       const childMap = new Map<string, DatedChild & { title: string }>()
       const list = (id: string) => {
         const rows = children.all(id) as (DatedChild & { title: string })[]
@@ -141,6 +228,7 @@ export function runBatch<T extends Task>(
         })
       }
       move = () => moveChildren(db, impact, op, now, user)
+      undo = { kind: 'shift', ...impact }
     } else {
       if (req.kind !== 'assign' && req.kind !== 'category') throw new Error('変更の種類が不正です')
       if (req.kind === 'assign' && !user) throw new Error('担当変更はチーム接続専用です')
@@ -158,6 +246,8 @@ export function runBatch<T extends Task>(
         } else if (task.category_id !== req.value)
           push(id, { category_id: req.value }, task.category_name || '未設定', dest.name)
       }
+      const field = req.kind === 'assign' ? 'assignee_id' : 'category_id'
+      undo = { kind: field, rows: [...patches.keys()].map((id) => ({ id, before: read(id)[field] ?? null, after: req.value })) }
     }
     const signature = crypto
       .createHash('sha256')
@@ -177,6 +267,7 @@ export function runBatch<T extends Task>(
       move()
       if (req.reason?.trim())
         db.prepare('UPDATE TodoChangeLogs SET reason_text=? WHERE operation_id=?').run(req.reason.trim(), op)
+      return { signature, changes, undo_id: remember(db, { owner: user ?? '', undo }) }
     }
     return { signature, changes }
   })()

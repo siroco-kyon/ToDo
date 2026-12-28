@@ -578,7 +578,7 @@ async function runElectron() {
     await until('window.api.subtaskGetByTodo('+JSON.stringify(repeat.id)+').then(rows=>rows.map(r=>r.title).join()==="子1,子2,子3")','Restore both subtasks in order')
     assert.equal(await js('Boolean(document.querySelector("[data-toast][role=alert]"))'),false)
     await js('document.querySelector("[role=slider][aria-label=UX進捗で完了の進捗率]").dispatchEvent(new KeyboardEvent("keydown",{key:"End",bubbles:true}))')
-    await until(undoButtons+'.some(b=>b.parentElement.textContent.includes("100%"))','100% completion offers undo')
+    await until(undoButtons+'.some(b=>b.parentElement.textContent.includes("「UX進捗で完了」を完了にしました"))','100% completion offers undo')
     await js(undoButtons+'[0].click()')
     await until('Array.from(document.querySelectorAll("[data-toast] button")).some(b=>b.textContent==="次回分をアーカイブ")','Progress undo offers archiving the exact copy')
     await click('次回分をアーカイブ')

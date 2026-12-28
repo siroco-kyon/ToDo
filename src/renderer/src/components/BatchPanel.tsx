@@ -14,7 +14,7 @@ export function BatchPanel({
   users: PublicUser[]
   categories: Category[]
   close: () => void
-  finish: (n: number) => void
+  finish: (result: BatchPreview, kind: BatchRequest['kind']) => void
 }): React.JSX.Element {
   const [selected, setSelected] = useState<string[]>([])
   const [kind, setKind] = useState<BatchRequest['kind']>('shift')
@@ -35,7 +35,7 @@ export function BatchPanel({
       const result = await window.api.batchTodos(
         kind === 'shift' ? { ...common, kind, days: Number(days), business } : { ...common, kind, value: value || null }
       )
-      if (preview) finish(result.changes.length)
+      if (preview) finish(result, kind)
       else setPreview(result)
     } catch (e) {
       setPreview(undefined)
