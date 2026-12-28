@@ -4,8 +4,8 @@ const assert = require('node:assert/strict')
 const { buildSync } = require('esbuild')
 
 // ガントの計算（横へ送る位置・期間を伸ばす量）を確かめる
-const load = (file) => {
-  const sandbox = { module: { exports: {} } }
+const load = (file, globals = {}) => {
+  const sandbox = { module: { exports: {} }, ...globals }
   vm.runInNewContext(buildSync({
     entryPoints: [path.join(__dirname, '../src/renderer/src/lib', file)],
     bundle: true, write: false, format: 'cjs', platform: 'node'
@@ -31,7 +31,7 @@ assert.deepEqual(plain(timelineRoom(-392, 800, 2000, 56)), { before: 7, after: 0
 assert.deepEqual(plain(timelineRoom(1300, 800, 2000, 56)), { before: 0, after: 2 }, '右の端より先は後ろへ伸ばす')
 
 // バーは、どの表示単位でも本当の日付の位置に出す
-const { unitPosition, barSpan } = load('ganttScale.ts')
+const { unitPosition, barSpan, draggedDates } = load('ganttScale.ts')
 assert.equal(unitPosition('2027-01-03', '2026-12-28', 'day'), 6)
 assert.equal(unitPosition('2027-01-03', '2026-12-28', 'week'), 6 / 7, '週の途中から始まる')
 assert.equal(unitPosition('2027-01-16', '2026-12-01', 'month'), 1 + 15 / 31)
@@ -43,7 +43,18 @@ assert.deepEqual(span('2027-01-03', '2027-01-09', 'week', '2026-12-28'), { left:
 assert.deepEqual(span('2027-01-03', '2027-01-03', 'week', '2026-12-28'), { left: 61, width: 8 }, '1日でも8pxは残す')
 assert.deepEqual(span('2026-12-01', '2027-06-30', 'week', '2026-12-28'), { left: 1, width: 698 }, '時間軸の外は切る')
 
-const { scheduleNotice, batchNotice, batchUndoNotice } = load('ganttNotice.ts')
+// バー全体を月・年で動かしても、期間の日数は変えない（変わると、サブタスクが付いてこず期限だけ残る）
+const drag = (mode, start, end, scale, units) => { const { startDate, endDate } = draggedDates(mode, start, end, scale, units); return `${startDate}〜${endDate}` }
+assert.equal(drag('move', '2026-12-18', '2027-01-02', 'month', 2), '2027-02-18〜2027-03-05')
+assert.equal(drag('move', '2026-12-18', '2027-01-02', 'month', -1), '2026-11-18〜2026-12-03', '前へ送ると期限も動く')
+assert.equal(drag('move', '2026-12-31', '2027-01-02', 'month', 2), '2027-02-28〜2027-03-02', '同じ日がない月は末日にする')
+assert.equal(drag('move', '2028-02-29', '2028-03-01', 'year', 1), '2029-02-28〜2029-03-01')
+assert.equal(drag('move', '2026-12-28', '2026-12-30', 'week', -1), '2026-12-21〜2026-12-23')
+assert.equal(drag('resizeEnd', '2026-12-18', '2026-12-31', 'month', 2), '2026-12-18〜2027-02-28', '端の伸縮は、その端だけを送る')
+assert.equal(drag('resizeEnd', '2026-12-18', '2027-01-02', 'month', -2), '2026-12-18〜2026-12-18', '期限は開始日より前にしない')
+assert.equal(drag('resizeStart', '2026-12-18', '2027-01-02', 'month', 3), '2027-01-02〜2027-01-02')
+
+const { scheduleNotice, batchNotice, batchUndoNotice, movedTasks, cascadeNotice, shortRange, conflictMessage } = load('ganttNotice.ts')
 const notice = (start_date, due_date, rest = {}) => scheduleNotice({ title: '更新', dates: { start_date, due_date }, ...rest }, '2026-12-28')
 assert.equal(notice('2026-12-30', '2027-01-07', { followers: 1 }), '「更新」を 12/30〜1/7 にしました。後続1件も移動')
 assert.equal(notice('2026-12-30', '2026-12-30', { followers: 2, children: 3, adjusted: true }), '「更新」を 12/30 にしました。後続2件・サブタスク3件も移動。先行やサブタスクの日程に合わせました')
@@ -57,4 +68,32 @@ assert.equal(batchUndoNotice(3, 0), null)
 assert.equal(batchUndoNotice(3, 1), '元に戻しました。あとから変わった日程に合わせたため、1件は元の日付になっていません')
 assert.equal(batchUndoNotice(0, 2), 'あとから変わっていたため、戻したものはありません')
 
-console.log('gantt lib checks passed')
+// 依存関係・サブタスクで日程が動いたときの知らせ
+const task = (id, start_date, due_date, assignee) => ({ id, title: id.toUpperCase(), start_date, due_date, assignee_id: assignee ?? null, assignee_name: assignee ? `${assignee}さん` : null, status: 'active', list_mode: 0 })
+const edges = [['a', 'b'], ['b', 'c'], ['c', 'd']].map(([from, to]) => ({ predecessor_todo_id: from, successor_todo_id: to, lag_days: 0 }))
+const before = [task('a', '2026-12-20', '2026-12-28'), task('b', '2026-12-20', '2026-12-21', 'me'), task('c', '2026-12-22', '2026-12-23', 'sato'), task('d', '2027-01-20', '2027-01-20'), task('x', '2026-12-01', '2026-12-02')]
+const after = [before[0], task('b', '2026-12-29', '2026-12-30', 'me'), task('c', '2026-12-31', '2027-01-01', 'sato'), before[3], task('x', '2026-12-05', '2026-12-06')]
+const moved = movedTasks('b', edges, before, after)
+assert.deepEqual(plain(moved.map((row) => row.id)), ['b', 'c'], '関係のないタスクの変更は数えない')
+assert.equal(cascadeNotice('「A」のあとに「B」をつなぎました', 'b', moved, 'me', '2026-12-28'), '「A」のあとに「B」をつなぎました。「B」は 12/29〜12/30 になりました。後続1件も移動（satoさんの担当を含む）')
+assert.equal(cascadeNotice('つなぎました', 'b', [], 'me', '2026-12-28'), 'つなぎました')
+assert.equal(shortRange('2026-12-22 〜 2027-01-05', '2026-12-28'), '12/22〜1/5')
+assert.equal(shortRange('未定 〜 2026-12-22', '2026-12-28'), '未定〜12/22')
+assert.equal(conflictMessage(new Error('他のメンバーまたは別の画面で「開始日」が変更されています。入力をコピーしてから最新の内容を確認してください'), ''), '他のメンバーまたは別の画面で「開始日」が変更されています。最新の内容を確認してください')
+
+// ドラッグしても動かなかった理由
+const { blockedReason } = load('ganttPreview.ts')
+const linked = [before[0], task('b', '2026-12-29', '2026-12-30')]
+assert.equal(blockedReason(linked, edges, [], { targetId: 'b', mode: 'move', previewStartDate: '2027-01-05', previewEndDate: '2027-01-06' }), '先行（A）の日程により動かせません')
+assert.equal(blockedReason(linked, edges, [{ id: 's', todo_id: 'b', title: '確認', start_date: null, due_date: '2026-12-30' }], { targetId: 'b', mode: 'resizeEnd', previewStartDate: '2026-12-29', previewEndDate: '2026-12-29' }), 'サブタスク（確認）の期限より前にはできません')
+
+// 残っている手順の確認で「戻る」を押したら、失敗ではなく自分でやめたと分かる
+const element = () => ({ style: {}, append() {}, addEventListener() {}, remove() {}, showModal() { this.returnValue = 'cancel'; this.onclose() } })
+const { withSteps, isStepsCancelled } = load('stepCompletion.ts', {
+  document: { createElement: element, body: element() },
+  window: { api: { stepsGet: async () => [{ id: 's', todo_id: 't', subtask_id: null, title: '確認', done: 0 }] } }
+})
+withSteps('t', null, { status: 'done' }).then(() => assert.fail('やめたら送らない'), (error) => assert.equal(isStepsCancelled(error), true)).then(() => {
+  assert.equal(isStepsCancelled(new Error('保存できませんでした')), false)
+  console.log('gantt lib checks passed')
+}).catch((error) => { console.error(error); process.exitCode = 1 })

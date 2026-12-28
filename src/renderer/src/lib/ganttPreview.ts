@@ -1,5 +1,6 @@
 import type { Todo, SubTask, TodoDependency } from '../types'
 import { scheduleImpact, scheduleSignature } from '../../../../server/src/shared/schedule-impact'
+import { addDays } from './ganttScale'
 
 interface Drag {
   targetId: string
@@ -43,4 +44,26 @@ export function buildPreview(todos: Todo[], edges: TodoDependency[], children: S
       (next.start_date !== start_date || next.due_date !== due_date ? ' ・ 先行または子の日程に合わせて補正' : ''),
     update: { start_date, due_date, gantt_schedule: { move, expected: scheduleSignature(impact) } }
   }
+}
+
+/** ドラッグしても日程が変わらなかった理由。先行に合わせて戻されるときは、いちばん遅い先行の名前を出す */
+export function blockedReason(todos: Todo[], edges: TodoDependency[], children: SubTask[], drag: Drag): string {
+  const tasks = new Map(todos.map(todo => [todo.id, todo]))
+  const root = tasks.get(drag.targetId)
+  let required = ''
+  let predecessor = ''
+  for (const edge of edges) {
+    if (edge.successor_todo_id !== drag.targetId) continue
+    const prior = tasks.get(edge.predecessor_todo_id)
+    const end = [prior?.start_date?.slice(0, 10) ?? '', prior?.due_date?.slice(0, 10) ?? ''].sort()[1]
+    if (!prior || !end) continue
+    const start = addDays(end, 1 + Math.max(0, Math.min(60, Math.round(edge.lag_days || 0))))
+    if (start > required) { required = start; predecessor = prior.title }
+  }
+  const first = root?.start_date || drag.mode === 'resizeStart' ? drag.previewStartDate : drag.previewEndDate
+  if (required && first !== required) return `先行（${predecessor}）の日程により動かせません`
+  const last = children.filter(child => child.todo_id === drag.targetId && child.due_date && child.due_date.slice(0, 10) > drag.previewEndDate)
+    .sort((a, b) => a.due_date! < b.due_date! ? 1 : -1)[0]
+  if (last) return `サブタスク（${last.title}）の期限より前にはできません`
+  return '先行またはサブタスクの日程により動かせません'
 }

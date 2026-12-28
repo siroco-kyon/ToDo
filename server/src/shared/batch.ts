@@ -19,6 +19,8 @@ export type BatchPreview = {
   undo_id?: string
   /** 元に戻したときだけ。あとから変わっていたので戻さなかった件数 */
   skipped?: number
+  /** 日程の移動で、日付がないので対象から外した件数 */
+  undated?: number
   changes: {
     id: string
     title: string
