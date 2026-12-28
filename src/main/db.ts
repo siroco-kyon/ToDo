@@ -1,3 +1,4 @@
+import { installWorkLogVersion, changeWorkLog, type WorkLogChange } from '../../server/src/shared/worklog-edit'
 import { checkCategoryName } from '../../server/src/shared/category-name'
 import { normalizeTimeKey, shiftTimeKey } from '../../server/src/shared/plan-time'
 import { insertProgressNote, type ProgressPostOptions } from '../../server/src/shared/progress-create'
@@ -44,6 +45,7 @@ export function switchDatabase(dir: string, commit?: () => void): void {
     db.pragma('foreign_keys = ON')
     createTables()
     migrateDb()
+    installWorkLogVersion(db)
     installTodoRecurrenceConstraint(db)
     installSteps(db)
     installTweets(db, { users: false })
@@ -844,6 +846,7 @@ function spawnNextRecurrence(source: Todo): string | undefined {
 export function updateTodo(id: string, data: UpdateTodoInput, subTaskOperationId?: string): Todo {
   assertDateInputs(data)
   const now = new Date().toISOString()
+  let stoppedSeconds: number | undefined
   const createdId = db.transaction(() => {
     const before = getTodoById(id)
     if (!before) throw new Error('タスクが見つかりません。再読み込みしてください')
@@ -871,13 +874,17 @@ export function updateTodo(id: string, data: UpdateTodoInput, subTaskOperationId
     resolveDependencyCascade(id, now, operationId)
     const updated = getTodoById(id)
     recordTodoChanges(before, updated, now, operationId, subTaskOperationId ? 'subtask' : 'direct')
-    if (before.status !== 'done' && updated.status === 'done' && updated.recurrence && !updated.list_mode) {
-      return spawnNextRecurrence(updated)
+    if (before.status !== 'done' && updated.status === 'done') {
+      if (getRunningState()?.todo_id === id) {
+        stoppedSeconds = stopTimer().duration_seconds
+      }
+      if (updated.recurrence && !updated.list_mode) return spawnNextRecurrence(updated)
     }
     return undefined
   })()
   const result = getTodoById(id)
   if (createdId) result.recurrence_created_id = createdId
+  if (stoppedSeconds !== undefined) result.stopped_timer_seconds = stoppedSeconds
   return result
 }
 
@@ -1472,6 +1479,10 @@ export function getRunningState(): RunningState | undefined {
 
 // ─── WorkLogs ─────────────────────────────────────────────────
 
+export function editWorkLog(change: WorkLogChange): { token: string | null } {
+  return changeWorkLog(db, null, change)
+}
+
 export function getWorkLogsByTodo(todoId: string): WorkLog[] {
   return db
     .prepare('SELECT * FROM WorkLogs WHERE todo_id = ? ORDER BY start_time DESC')
@@ -1501,7 +1512,7 @@ export function getAllWorkLogRows(): WorkLogSummaryRow[] {
     .prepare(
       `SELECT wl.id, wl.todo_id, t.title,
               c.name as category_name, c.color as category_color,
-              wl.start_time, wl.end_time, wl.duration_seconds, wl.note
+              wl.start_time, wl.end_time, wl.duration_seconds, wl.note, wl.edit_version
        FROM WorkLogs wl
        JOIN Todos t ON wl.todo_id = t.id
        LEFT JOIN Categories c ON t.category_id = c.id
@@ -1515,7 +1526,7 @@ export function getWorkLogsByDate(dateStr: string): WorkLogSummaryRow[] {
     .prepare(
       `SELECT wl.id, wl.todo_id, t.title,
               c.name as category_name, c.color as category_color,
-              wl.start_time, wl.end_time, wl.duration_seconds, wl.note
+              wl.start_time, wl.end_time, wl.duration_seconds, wl.note, wl.edit_version
        FROM WorkLogs wl
        JOIN Todos t ON wl.todo_id = t.id
        LEFT JOIN Categories c ON t.category_id = c.id
@@ -1534,7 +1545,7 @@ export function getWorkLogsSummary(days: number): WorkLogSummaryRow[] {
     .prepare(
       `SELECT wl.id, wl.todo_id, t.title,
               c.name as category_name, c.color as category_color,
-              wl.start_time, wl.end_time, wl.duration_seconds, wl.note
+              wl.start_time, wl.end_time, wl.duration_seconds, wl.note, wl.edit_version
        FROM WorkLogs wl
        JOIN Todos t ON wl.todo_id = t.id
        LEFT JOIN Categories c ON t.category_id = c.id
@@ -2591,6 +2602,7 @@ export interface Todo {
   recurrence_basis?: string | null
   /** この更新で次回分を作ったときだけ更新結果に付く。 */
   recurrence_created_id?: string
+  stopped_timer_seconds?: number
   id: string
   title: string
   description: string
@@ -2789,6 +2801,8 @@ export interface UpdateTodoInput {
 
 export interface WorkLog {
   id: string
+  edit_version: string | null
+  user_id?: string
   todo_id: string
   start_time: string
   end_time: string
@@ -2809,6 +2823,7 @@ export interface TodayWorkLog extends WorkLog {
 
 export interface WorkLogSummaryRow {
   id: string
+  edit_version: string | null
   todo_id: string
   title: string
   category_name: string | null

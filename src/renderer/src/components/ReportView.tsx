@@ -1,3 +1,4 @@
+import { timerStopNotice } from '../lib/workLog'
 import { LinkedText } from './LinkedText'
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { copyTextToClipboard } from '../lib/clipboard'
@@ -93,7 +94,7 @@ interface Props {
   onSelectTodo: (id: string) => void
   /** 全画面の詳細へ移る（定例モードは画面全体を覆うので、右のパネルが見えない） */
   onOpenTodoFull: (id: string) => void
-  onUpdateTodo: (id: string, data: UpdateTodoInput) => Promise<void>
+  onUpdateTodo: (id: string, data: UpdateTodoInput) => Promise<Todo>
   onUpdateSubTask: (id: string, data: UpdateSubTaskInput) => Promise<void>
   onCreateSubTask: (todoId: string, data: CreateSubTaskInput) => Promise<void>
   onShowToast: ShowToast
@@ -1562,10 +1563,11 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
     // 進捗で状態も変わる（100%で完了、未着手から進行中）ので、戻すときは状態も一緒に戻す
     if (data.progress !== undefined && data.status === undefined && (data.progress >= 100 || todo.status === 'not_started')) previous.status = todo.status
     try {
-      await onUpdateTodo(todo.id, data)
+      const saved = await onUpdateTodo(todo.id, data)
       // メモは最終報告日時に、進捗・期限は期間中の変化の表示に影響するので取り直す
       await load()
-      onShowToast(successMessage, 'success', {
+      const completed = saved.status === 'done' && todo.status !== 'done' && (data.status === 'done' || data.progress === 100)
+      onShowToast((completed ? '完了にしました' : successMessage) + timerStopNotice(saved), 'success', {
         label: '元に戻す',
         // 同じタスクの同じ項目を続けて変えたときは、知らせを1枚にまとめる
         key: `report:${todo.id}:${fields.sort().join(',')}`,

@@ -46,6 +46,7 @@ import {
 } from '../db/subtasks'
 import { startTimer, stopTimer, getRunningState } from '../db/timer'
 import { createQuickProgress, cutExpectedTimer, stopExpectedTimer } from '../db/desktop'
+import { changeWorkLog } from '../shared/worklog-edit'
 import { getWorkLogsByTodo, getAllWorkLogRows, getWorkLogsByDate, getWorkLogsSummary } from '../db/worklogs'
 import { getUserById, listUsers } from '../db/users'
 import { getDb } from '../db/connection'
@@ -431,6 +432,8 @@ dataRouter.post('/desktop/quick-progress', (req, res) => run(res, () => getDb().
 
 // ─── WorkLogs ─────────────────────────────────────────────────
 dataRouter.get('/todos/:todoId/worklogs', (req, res) => run(res, () => getWorkLogsByTodo(req.params.todoId)))
+dataRouter.post('/worklogs/change', (req, res) => run(res, () =>
+  changeWorkLog(getDb(), req.user!.id, req.body, (id) => requireTodoAccess(req.user!, id, true)), 'todo'))
 dataRouter.get('/worklogs/all', (req, res) => run(res, () => getAllWorkLogRows(req.user!.id)))
 dataRouter.get('/worklogs/by-date', (req, res) =>
   run(res, () => getWorkLogsByDate(req.user!.id, String(req.query.date ?? ''))))

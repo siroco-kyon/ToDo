@@ -1,3 +1,4 @@
+import { timerStopNotice } from './lib/workLog'
 import { shiftTimeKey, type PlanMove } from '../../../server/src/shared/plan-time'
 import { useUnloadGuard } from './hooks/useUnloadGuard'
 import { withSteps } from './lib/stepCompletion'
@@ -1421,8 +1422,19 @@ export function App(): React.JSX.Element {
     return saved
   }, [loadTodos, loadSelectedPlan, planDate, showToast, syncTimer])
   const handleUpdate = useCallback(async (id: string, data: UpdateTodoInput) => {
-    await handleDetailUpdate(id, data)
-  }, [handleDetailUpdate])
+    const before = data.progress === 100 ? todosRef.current.find((t) => t.id === id) : undefined
+    const saved = await handleDetailUpdate(id, data)
+    if (before && before.status !== 'done' && saved.status === 'done') {
+      showToast('進捗が100%になったので完了にしました' + timerStopNotice(saved), 'success', {
+        label: '元に戻す', key: 'progress:' + id,
+        run: () => void handleDetailUpdate(id, { progress: before.progress, status: before.status,
+          expected_values: { progress: saved.progress, status: saved.status } }).then(
+          () => showToast('元に戻しました'),
+          (error: unknown) => showToast(error instanceof Error ? error.message : '元に戻せませんでした', 'error')
+        )
+      })
+    }
+  }, [handleDetailUpdate, showToast])
 
   // 依存関係の後続が自動で動いたことの知らせ（後続はほかの人のタスクのこともあり、気づかないと計画を読み違える）
   useEffect(() => {
@@ -1606,7 +1618,7 @@ export function App(): React.JSX.Element {
           if (openCount > 0) openSubTaskNote = `（未完了のサブタスクが${openCount}件あります）`
         } catch { /* 数えられなくても完了の知らせは出す */ }
       }
-      showToast(`「${todo.title}」を完了にしました${openSubTaskNote}${recurrenceMessage ? `。${recurrenceMessage}` : ''}`, 'success', {
+      showToast(`「${todo.title}」を完了にしました${timerStopNotice(saved)}${openSubTaskNote}${recurrenceMessage ? `。${recurrenceMessage}` : ''}`, 'success', {
         label: '元に戻す',
         key: `status:${todo.id}`,
         run: () => {
@@ -1639,7 +1651,7 @@ export function App(): React.JSX.Element {
     // 列を移したことを知らせ、その場で戻せるようにする（キーボードで移したときの読み上げにもなる）
     const recurrenceMessage = status === 'done' ? recurrenceDoneMessage(saved) : null
     const previousStatus = todo.status
-    showToast(`「${todo.title}」を${KANBAN_STATUS_LABELS[status]}にしました${recurrenceMessage ? `。${recurrenceMessage}` : ''}`, 'success', {
+    showToast(`「${todo.title}」を${KANBAN_STATUS_LABELS[status]}にしました${timerStopNotice(saved)}${recurrenceMessage ? `。${recurrenceMessage}` : ''}`, 'success', {
       label: '元に戻す',
       // 同じカードを続けて動かしたときは、前の「元に戻す」を置き換える（古い方を押すと逆の操作になる）
       key: `status:${todo.id}`,
@@ -2432,7 +2444,7 @@ export function App(): React.JSX.Element {
               onCarryOver={handleCarryOverPlan}
             />
           ) : activeView === 'log' ? (
-            <WorkLogSummary viewSwitch={viewSwitch} hiddenTodoIds={hiddenPrivateTodoIds} />
+            <WorkLogSummary showToast={showToast} viewSwitch={viewSwitch} hiddenTodoIds={hiddenPrivateTodoIds} />
           ) : activeView === 'progress' ? (
             <ProgressTimeline
               // 投稿先の選択肢。タイムライン自体はタスク一覧の絞り込みと関係ないので、絞り込み前のタスクから選べるようにする
@@ -2456,7 +2468,7 @@ export function App(): React.JSX.Element {
               onSelectTodo={openTodoDetail}
               onOpenTodoFull={openTodoFull}
               meetingOpenRef={meetingOpenRef}
-              onUpdateTodo={handleUpdate}
+              onUpdateTodo={handleDetailUpdate}
               onUpdateSubTask={handleUpdateSubTask}
               onCreateSubTask={handleCreateSubTask}
               onShowToast={showToast}

@@ -1,3 +1,4 @@
+import { installWorkLogVersion } from '../shared/worklog-edit'
 import type Database from 'better-sqlite3'
 import { migrateChangeHistory } from '../shared/change-history'
 
@@ -367,6 +368,7 @@ export function createSchema(db: Database.Database): void {
  * versions. Safe to run on every boot.
  */
 export function runMigrations(db: Database.Database): void {
+  installWorkLogVersion(db)
   migrateChangeHistory(db)
   const userColumns = db.prepare('PRAGMA table_info(Users)').all() as { name: string }[]
   if (!userColumns.some((c) => c.name === 'deleted_at')) {

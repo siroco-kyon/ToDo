@@ -473,6 +473,7 @@ export const api: Api = {
   timerGetRunning: () => get<RunningState | null>('/timer/running'),
 
   // WorkLogs / overview
+  worklogChange: (change) => post<{ token: string | null }>('/worklogs/change', change),
   worklogGetByTodo: (todoId) => get<WorkLog[]>(`/todos/${todoId}/worklogs`),
   worklogGetAll: () => get<WorkLogSummaryRow[]>('/worklogs/all'),
   worklogGetByDate: (dateStr) => get<WorkLogSummaryRow[]>('/worklogs/by-date', { date: dateStr }),

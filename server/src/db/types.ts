@@ -95,6 +95,7 @@ export interface Todo {
   recurrence_basis?: string | null
   /** この更新で次回分を作ったときだけ更新結果に付く。 */
   recurrence_created_id?: string
+  stopped_timer_seconds?: number
   id: string
   title: string
   description: string
@@ -298,6 +299,7 @@ export interface SubTaskCheckSummary {
 
 export interface WorkLog {
   id: string
+  edit_version: string | null
   todo_id: string
   user_id: string
   start_time: string
@@ -320,6 +322,7 @@ export interface TodayWorkLog extends WorkLog {
 
 export interface WorkLogSummaryRow {
   id: string
+  edit_version: string | null
   todo_id: string
   title: string
   category_name: string | null

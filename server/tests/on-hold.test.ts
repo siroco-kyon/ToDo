@@ -48,6 +48,33 @@ test('保留・再開・ログ保存・依存関係を両モード共通のシ�
     const workload = team.getTeamWorkloads().find((item) => item.user_id === 'u1')!
     assert.equal(workload.on_hold_tasks, 1)
     assert.equal(team.getTeamDeadlines().overdue.find((item) => item.todo_id === shared.id)?.status, 'on_hold')
+
+    const { changeWorkLog } = await import('../src/shared/worklog-edit')
+    const { getOverviewData } = await import('../src/db/overview')
+    const { getProgressDigest } = await import('../src/db/progress')
+    const db = connection.getDb()
+    db.prepare("UPDATE Users SET role='admin' WHERE id='u2'").run()
+    require('../../tests/worklog-edits.cjs')({
+      ...connection, ...todos, ...logs,
+      change: (change: Parameters<typeof changeWorkLog>[2]) => changeWorkLog(db, 'u1', change),
+      complete: (id: string, data: Parameters<typeof todos.updateTodo>[1]) => todos.updateTodo(id, data, 'u1'),
+      startTimer: (id: string) => timer.startTimer('u1', id),
+      startOther: (id: string) => timer.startTimer('u2', id),
+      getRunningState: () => timer.getRunningState('u1'),
+      verifyOther: (id: string) => {
+        assert.equal(timer.getRunningState('u2')?.todo_id, id)
+        timer.stopTimer('u2')
+      },
+      verifyAccess: (expected: ReturnType<typeof logs.getWorkLogsByTodo>[number], token: string) => {
+        assert.throws(() => changeWorkLog(db, 'u2', { kind: 'delete', expected }), /自分の作業ログ/)
+        assert.throws(() => changeWorkLog(db, 'u2', { kind: 'edit', expected, start: '', end: '' }), /自分の作業ログ/)
+        assert.throws(() => changeWorkLog(db, 'u2', { kind: 'undo', token }), /戻せません/)
+      },
+      summary: () => logs.getWorkLogsSummary('u1', 1),
+      overview: () => getOverviewData({ assigneeId: 'u1' }),
+      member: () => team.getTeamWorkloads().find((item) => item.user_id === 'u1'),
+      digest: (day: string) => getProgressDigest(day, day, ['u1'])
+    })
   } finally {
     connection.getDb().close()
     fs.rmSync(dir, { recursive: true, force: true })

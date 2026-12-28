@@ -2,9 +2,12 @@ import React, { useState, useEffect, useCallback, useRef } from 'react'
 import type { WorkLogSummaryRow } from '../types'
 import { useTodayKey } from '../hooks/useTodayKey'
 import { dataInk } from '../lib/theme'
+import { WorkLogEditor, type ShowLogToast } from './WorkLogEditor'
+import { workLogRange } from '../lib/workLog'
 import { ViewHeader } from './ViewHeader'
 
 interface Props {
+  showToast: ShowLogToast
   /** タブの中の画面の切り替え（上の段のいちばん左に出す） */
   viewSwitch?: React.ReactNode
   hiddenTodoIds?: Set<string>
@@ -43,11 +46,6 @@ function formatDate(isoStr: string): string {
   return `${d.getMonth() + 1}/${d.getDate()} (${WEEK_DAYS[d.getDay()]})`
 }
 
-function formatTime(isoStr: string): string {
-  const d = new Date(isoStr)
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
-}
-
 function formatDuration(seconds: number): string {
   if (seconds > 0 && seconds < 60) return '1分未満'
   const minutes = Math.round(seconds / 60)
@@ -77,7 +75,8 @@ function groupByTask(rows: WorkLogSummaryRow[]): TaskGroup[] {
   return [...map.values()].sort((a, b) => b.total_seconds - a.total_seconds)
 }
 
-export function WorkLogSummary({ viewSwitch, hiddenTodoIds = NO_HIDDEN_TODOS }: Props): React.JSX.Element {
+export function WorkLogSummary({ showToast, viewSwitch, hiddenTodoIds = NO_HIDDEN_TODOS }: Props): React.JSX.Element {
+  const [editing, setEditing] = useState<WorkLogSummaryRow | null>(null)
   const [days, setDays] = useState(7)
   const today = useTodayKey()
   const [result, setResult] = useState<{ days: number; rows: WorkLogSummaryRow[] } | null>(null)
@@ -102,6 +101,8 @@ export function WorkLogSummary({ viewSwitch, hiddenTodoIds = NO_HIDDEN_TODOS }: 
 
   useEffect(() => { void load(days); return () => { requestRef.current++ } }, [days, today, hiddenTodoIds, load])
 
+  useEffect(() => window.api.onDataChanged((scope) => { if (scope === 'todo') void load(days) }), [days, load])
+
   const toggleExpand = (id: string): void => {
     setExpandedIds((prev) => {
       const next = new Set(prev)
@@ -114,6 +115,7 @@ export function WorkLogSummary({ viewSwitch, hiddenTodoIds = NO_HIDDEN_TODOS }: 
 
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+      {editing && <WorkLogEditor log={editing} title={editing.title} close={() => setEditing(null)} showToast={showToast} />}
       <ViewHeader name="作業時間">
         {viewSwitch}
         <span role="group" aria-label="集計期間" className="hakobi-head-segment">
@@ -233,11 +235,12 @@ export function WorkLogSummary({ viewSwitch, hiddenTodoIds = NO_HIDDEN_TODOS }: 
                             }}
                           >
                             <span style={{ fontSize: 'var(--font-note)', color: 'var(--slate-400)', fontFamily: 'monospace', flexShrink: 0 }}>
-                              {formatTime(entry.start_time)}–{formatTime(entry.end_time)}
+                              {workLogRange(entry, false)}
                             </span>
                             <span style={{ fontSize: 'var(--font-note)', color: 'var(--green-400)', flexShrink: 0 }}>
                               {formatDuration(entry.duration_seconds)}
                             </span>
+                            <button type="button" className="flow-chip" onClick={() => setEditing(entry)}>直す</button>
                             {entry.note && (
                               <span style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                 — {entry.note}

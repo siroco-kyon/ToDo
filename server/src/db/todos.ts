@@ -5,7 +5,7 @@ import { createSubTask,updateSubTask,deleteSubTask } from './subtasks'
 import { assertAssignableUser } from './users'
 import crypto from 'crypto'
 import { assertCanMakePersonal, isPersonalTodo } from './todo-access'
-import { stopTimer } from './timer'
+import { getRunningState, stopTimer } from './timer'
 import { getDb } from './connection'
 import { assertDateInputs } from '../shared/date-key'
 import { assertExpectedValues } from '../shared/todo-update-guard'
@@ -371,6 +371,7 @@ export function updateTodo(id: string, data: UpdateTodoInput, changedByUserId: s
   assertDateInputs(data)
   const db = getDb()
   const now = new Date().toISOString()
+  let stoppedSeconds: number | undefined
   const createdId = db.transaction(() => {
     const before = getTodoById(id)
     if (!before) throw new Error('タスクが見つかりません。再読み込みしてください')
@@ -413,13 +414,17 @@ export function updateTodo(id: string, data: UpdateTodoInput, changedByUserId: s
     resolveDependencyCascade(id, now, changedByUserId, operationId)
     const updated = getTodoById(id)
     recordTodoChanges(before, updated, changedByUserId, now, operationId, subTaskOperationId ? 'subtask' : 'direct')
-    if (before.status !== 'done' && updated.status === 'done' && updated.recurrence && !updated.list_mode) {
-      return spawnNextRecurrence(updated)
+    if (before.status !== 'done' && updated.status === 'done') {
+      if (changedByUserId && getRunningState(changedByUserId)?.todo_id === id) {
+        stoppedSeconds = stopTimer(changedByUserId).duration_seconds
+      }
+      if (updated.recurrence && !updated.list_mode) return spawnNextRecurrence(updated)
     }
     return undefined
   })()
   const result = getTodoById(id)
   if (createdId) result.recurrence_created_id = createdId
+  if (stoppedSeconds !== undefined) result.stopped_timer_seconds = stoppedSeconds
   return result
 }
 

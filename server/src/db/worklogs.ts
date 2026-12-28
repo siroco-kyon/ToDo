@@ -32,7 +32,7 @@ export function getAllWorkLogRows(userId: string): WorkLogSummaryRow[] {
     .prepare(
       `SELECT wl.id, wl.todo_id, t.title,
               c.name AS category_name, c.color AS category_color,
-              wl.start_time, wl.end_time, wl.duration_seconds, wl.note
+              wl.start_time, wl.end_time, wl.duration_seconds, wl.note, wl.edit_version
        FROM WorkLogs wl
        JOIN Todos t ON wl.todo_id = t.id
        LEFT JOIN Categories c ON t.category_id = c.id
@@ -47,7 +47,7 @@ export function getWorkLogsByDate(userId: string, dateStr: string): WorkLogSumma
     .prepare(
       `SELECT wl.id, wl.todo_id, t.title,
               c.name AS category_name, c.color AS category_color,
-              wl.start_time, wl.end_time, wl.duration_seconds, wl.note
+              wl.start_time, wl.end_time, wl.duration_seconds, wl.note, wl.edit_version
        FROM WorkLogs wl
        JOIN Todos t ON wl.todo_id = t.id
        LEFT JOIN Categories c ON t.category_id = c.id
@@ -66,7 +66,7 @@ export function getWorkLogsSummary(userId: string, days: number): WorkLogSummary
     .prepare(
       `SELECT wl.id, wl.todo_id, t.title,
               c.name AS category_name, c.color AS category_color,
-              wl.start_time, wl.end_time, wl.duration_seconds, wl.note
+              wl.start_time, wl.end_time, wl.duration_seconds, wl.note, wl.edit_version
        FROM WorkLogs wl
        JOIN Todos t ON wl.todo_id = t.id
        LEFT JOIN Categories c ON t.category_id = c.id

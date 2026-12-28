@@ -1,3 +1,4 @@
+import type { WorkLogChange } from '../../server/src/shared/worklog-edit'
 import type { PlanMove } from '../../server/src/shared/plan-time'
 import type { GanttChange } from '../../server/src/shared/gantt-undo'
 import type { BatchRequest, BatchPreview } from '../../server/src/shared/batch'
@@ -178,6 +179,7 @@ const api = {
   timerGetRunning: (): Promise<RunningState | null> => invoke('timer:getRunning'),
 
   // WorkLogs
+  worklogChange: (change: WorkLogChange): Promise<{ token: string | null }> => invoke('worklog:change', change),
   worklogGetByTodo: (todoId: string): Promise<WorkLog[]> =>
     invoke('worklog:getByTodo', todoId),
   worklogGetAll: (): Promise<WorkLogSummaryRow[]> => invoke('worklog:getAll'),
