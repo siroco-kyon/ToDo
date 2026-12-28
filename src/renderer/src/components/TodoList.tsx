@@ -8,6 +8,8 @@ import { checklistBadgeText, checklistBadgeTitle, type ChecklistSummary } from '
 import { dataInk, inkOnData } from '../lib/theme'
 import { todoRecurrenceLabel } from '../lib/recurrence'
 import { confirmAction } from '../lib/confirm'
+import { markTerms, searchTerms } from '../lib/textSearch'
+import { MarkedText } from './MarkedText'
 
 const EXPANDED_LISTS_KEY = 'todoList.expandedLists'
 
@@ -78,21 +80,6 @@ function progressColor(p: number): string {
   if (p >= 70) return 'var(--indigo-300)'
   if (p >= 30) return 'var(--indigo-400)'
   return 'var(--slate-400)'
-}
-
-function Highlight({ text, query }: { text: string; query: string }): React.JSX.Element {
-  if (!query) return <>{text}</>
-  const idx = text.toLowerCase().indexOf(query.toLowerCase())
-  if (idx < 0) return <>{text}</>
-  return (
-    <>
-      {text.slice(0, idx)}
-      <mark style={{ background: 'color-mix(in srgb, var(--amber-500) 25.1%, transparent)', color: 'var(--amber-500)', borderRadius: 2 }}>
-        {text.slice(idx, idx + query.length)}
-      </mark>
-      {text.slice(idx + query.length)}
-    </>
-  )
 }
 
 function TodoItem({
@@ -244,7 +231,7 @@ function TodoItem({
                 textDecoration: todo.status === 'done' || isArchived ? 'line-through' : 'none',
                 overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0
               }} title={todo.title}>
-                {todo.is_personal ? <span title="自分だけのタスク"><LineIcon name="lock" size="0.875rem" inline /> </span> : null}<Highlight text={todo.title} query={searchQuery} />
+                {todo.is_personal ? <span title="自分だけのタスク"><LineIcon name="lock" size="0.875rem" inline /> </span> : null}{searchQuery ? <MarkedText parts={markTerms(todo.title, searchTerms(searchQuery))} /> : todo.title}
               </span>
               {isRunning && (
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 'var(--font-caption)', background: 'color-mix(in srgb, var(--green-400) 12.5%, transparent)', color: 'var(--green-200)', padding: '1px 5px', borderRadius: 99, flexShrink: 0 }}>

@@ -1,6 +1,7 @@
 import React, { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Todo } from '../types'
 import { taskOptionLabel, taskScheduleLabel } from '../lib/taskLabel'
+import { hasTerms, normalizeText, searchTerms } from '../lib/textSearch'
 import { HeaderPopover } from './HeaderPopover'
 import { LineIcon } from './LineIcon'
 import './dependency-picker.css'
@@ -13,8 +14,6 @@ interface Props {
   /** false なら「選択を外す」を出さない */
   clearable?: boolean
 }
-
-const normalize = (value: string): string => value.normalize('NFKC').toLowerCase()
 
 export function DependencyPicker({ tasks, value, onChange, label, clearable }: Props): React.JSX.Element {
   const host = useRef<HTMLDivElement>(null)
@@ -44,10 +43,10 @@ function TaskOptions({ tasks, value, onChange, label, clearable = true }: Props)
   const [query, setQuery] = useState('')
   const [index, setIndex] = useState(0)
   const options = useMemo(() => {
-    const words = normalize(query.trim()).split(/\s+/)
+    const words = searchTerms(query)
     const matches = tasks.filter((task) => {
-      const text = normalize([taskOptionLabel(task), task.assignee_name, task.category_name, task.due_date].join(' '))
-      return words.every((word) => text.includes(word))
+      const text = normalizeText([taskOptionLabel(task), task.assignee_name, task.category_name, task.due_date].join(' '))
+      return hasTerms(text, words)
     })
     return matches.sort((a, b) => Number(a.status === 'done') - Number(b.status === 'done'))
   }, [query, tasks])

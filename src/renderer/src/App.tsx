@@ -2,7 +2,7 @@ import { timerStopNotice } from './lib/workLog'
 import { shiftTimeKey, type PlanMove } from '../../../server/src/shared/plan-time'
 import { useUnloadGuard } from './hooks/useUnloadGuard'
 import { withSteps } from './lib/stepCompletion'
-import React, { lazy, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import type { AddDailyPlanItemOptions, Category, CreateSubTaskInput, CreateTodoInput, DailyPlanItem, PublicUser, SubTask, Todo, UpdateDailyPlanItemInput, UpdateSubTaskInput, UpdateTodoInput, UserNotification } from './types'
 import { useTimer } from './hooks/useTimer'
@@ -37,7 +37,7 @@ import { defaultAssigneeFor, keepKnownAssignees, matchesAssigneeFilter, parseAss
 import { buildChecklistSummaries, buildTodayGroups, countRemaining, groupListItems, isActiveList, isMyList } from './lib/todoList'
 import { mergeSubsetOrder } from './lib/reorder'
 import { clearReportReturn, markReportReturn } from './lib/reportReturn'
-import { findTaskOpener, holdMain, openTaskMark, readTaskOrder, revealTask, rowInView, type TaskOrder } from './lib/taskOpener'
+import { findTaskOpener, focusedTaskId, holdMain, openTaskMark, readTaskOrder, revealTask, rowInView, type TaskOrder } from './lib/taskOpener'
 import { taskPosition, type TaskPosition } from './lib/taskSequence'
 import { buildUrlSearch, parseUrlState } from './lib/urlState'
 import { parseStartView, START_VIEW_KEY, tabOf, VIEW_LABELS, viewTabs, viewToOpen, type CenterView, type ViewTab } from './lib/viewTabs'
@@ -45,6 +45,9 @@ import { recurrenceDoneMessage, recurrenceReopenMessage } from './lib/recurrence
 import { notifyReopenedRecurrence } from './lib/recurrenceUndo'
 import { elapsedSecondsSince } from './hooks/useElapsedSeconds'
 import { formatShortDate, shiftDateKey } from './lib/dueDate'
+import { lazyView } from './lib/lazyView'
+import { dueChoices } from './lib/paletteDue'
+import { hasTerms, searchTerms, todoSearchText } from './lib/textSearch'
 import { GANTT_VIEW_EVENT, requestTaskDetailFocus, type GanttViewRequest, type TaskDetailFocusTarget } from './lib/appEvents'
 import { CommandPalette, type PaletteCommand } from './components/CommandPalette'
 import { confirmAction } from './lib/confirm'
@@ -62,21 +65,21 @@ interface QuickAddDefaults {
 }
 
 // 最初に開くガント・タスク一覧・詳細以外の画面と、設定などの小窓は、開いたときに読み込む（起動を軽くする）
-const SettingsModal = lazy(() => import('./components/SettingsModal').then((module) => ({ default: module.SettingsModal })))
-const UserManagementModal = lazy(() => import('./components/UserManagementModal').then((module) => ({ default: module.UserManagementModal })))
-const ProgressReportModal = lazy(() => import('./components/ProgressReportModal').then((module) => ({ default: module.ProgressReportModal })))
-const TaskReportWindow = lazy(() => import('./components/TaskReportWindow').then((module) => ({ default: module.TaskReportWindow })))
-const DesktopImportModal = lazy(() => import('./components/DesktopImportModal').then((module) => ({ default: module.DesktopImportModal })))
-const GettingStartedModal = lazy(() => import('./components/GettingStartedModal').then((module) => ({ default: module.GettingStartedModal })))
-const SetupWizardModal = lazy(() => import('./components/SetupWizardModal').then((module) => ({ default: module.SetupWizardModal })))
-const WorkLogSummary = lazy(() => import('./components/WorkLogSummary').then((module) => ({ default: module.WorkLogSummary })))
-const ProgressTimeline = lazy(() => import('./components/ProgressTimeline').then((module) => ({ default: module.ProgressTimeline })))
-const PlanView = lazy(() => import('./components/PlanView').then((module) => ({ default: module.PlanView })))
-const KanbanView = lazy(() => import('./components/KanbanView').then((module) => ({ default: module.KanbanView })))
-const TeamDashboard = lazy(() => import('./components/TeamDashboard').then((module) => ({ default: module.TeamDashboard })))
-const OverviewDashboard = lazy(() => import('./components/OverviewDashboard').then((module) => ({ default: module.OverviewDashboard })))
-const ReportView = lazy(() => import('./components/ReportView').then((module) => ({ default: module.ReportView })))
-const TodoListsView = lazy(() => import('./components/TodoListsView').then((module) => ({ default: module.TodoListsView })))
+const SettingsModal = lazyView(() => import('./components/SettingsModal'), (module) => module.SettingsModal)
+const UserManagementModal = lazyView(() => import('./components/UserManagementModal'), (module) => module.UserManagementModal)
+const ProgressReportModal = lazyView(() => import('./components/ProgressReportModal'), (module) => module.ProgressReportModal)
+const TaskReportWindow = lazyView(() => import('./components/TaskReportWindow'), (module) => module.TaskReportWindow)
+const DesktopImportModal = lazyView(() => import('./components/DesktopImportModal'), (module) => module.DesktopImportModal)
+const GettingStartedModal = lazyView(() => import('./components/GettingStartedModal'), (module) => module.GettingStartedModal)
+const SetupWizardModal = lazyView(() => import('./components/SetupWizardModal'), (module) => module.SetupWizardModal)
+const WorkLogSummary = lazyView(() => import('./components/WorkLogSummary'), (module) => module.WorkLogSummary)
+const ProgressTimeline = lazyView(() => import('./components/ProgressTimeline'), (module) => module.ProgressTimeline)
+const PlanView = lazyView(() => import('./components/PlanView'), (module) => module.PlanView)
+const KanbanView = lazyView(() => import('./components/KanbanView'), (module) => module.KanbanView)
+const TeamDashboard = lazyView(() => import('./components/TeamDashboard'), (module) => module.TeamDashboard)
+const OverviewDashboard = lazyView(() => import('./components/OverviewDashboard'), (module) => module.OverviewDashboard)
+const ReportView = lazyView(() => import('./components/ReportView'), (module) => module.ReportView)
+const TodoListsView = lazyView(() => import('./components/TodoListsView'), (module) => module.TodoListsView)
 
 type SortField = 'created_at' | 'updated_at' | 'priority' | 'progress' | 'due_date' | 'title' | 'sort_order'
 
@@ -305,6 +308,8 @@ export function App(): React.JSX.Element {
   // 今の画面の右に、選んだタスクの詳細を開いているか
   const [detailPanelOpen, setDetailPanelOpen] = useState(initialUrlState.view !== null && initialUrlState.view !== 'detail' && Boolean(initialUrlState.taskId))
   const [showCommandPalette, setShowCommandPalette] = useState(false)
+  // Ctrl+K を開く前に、フォーカスがあった行・カードのタスク
+  const [paletteFocusId, setPaletteFocusId] = useState<string | null>(null)
   // 左の一覧は閉じて始め、開閉は「ガント／ほかの画面」と画面の幅ごとに覚える（lib/paneVisibility.ts）
   const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth)
   const [initialPanes] = useState(() => loadPaneLayouts((key) => {
@@ -613,7 +618,11 @@ export function App(): React.JSX.Element {
       if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'k') return
       event.preventDefault()
       // すぐに描いて入力欄へフォーカスを移す（Ctrl+K の直後に打った文字を取りこぼさない）
-      flushSync(() => setShowCommandPalette((previous) => !previous))
+      const focusedId = focusedTaskId()
+      flushSync(() => {
+        setPaletteFocusId(focusedId)
+        setShowCommandPalette((previous) => !previous)
+      })
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
@@ -942,7 +951,7 @@ export function App(): React.JSX.Element {
 
   // 検索の絞り込みは入力より少し遅れて反映してよい。1文字ごとに全画面を描き直すと入力が重くなるため
   const deferredSearchQuery = useDeferredValue(searchQuery)
-  const q = deferredSearchQuery.trim().toLowerCase()
+  const q = deferredSearchQuery.trim()
   const multiUser = users.length > 0
   const isAdmin = currentUser?.role === 'admin'
 
@@ -1003,15 +1012,19 @@ export function App(): React.JSX.Element {
     [hiddenPrivateTodoIds, scopeLens, selectedPlanItems]
   )
 
-  // サブタスクの検索用の文字列（タスクごと）。検索のたびに全サブタスクを見直さないよう、先にまとめておく
-  const subTaskSearchTextByTodo = useMemo(() => {
-    const map = new Map<string, string>()
+  // 検索用の文字列（タスクごと）。1文字ごとに全タスクを見直さないよう、検索しているあいだはまとめておく
+  const searching = q !== ''
+  const searchTextByTodo = useMemo(() => {
+    if (!searching) return null
+    const subTasksByTodo = new Map<string, SubTask[]>()
     for (const subTask of allSubTasks) {
-      const text = `${subTask.title}\n${subTask.description}\n${subTask.assignee_name ?? ''}`.toLowerCase()
-      map.set(subTask.todo_id, `${map.get(subTask.todo_id) ?? ''}\n${text}`)
+      const list = subTasksByTodo.get(subTask.todo_id)
+      if (list) list.push(subTask)
+      else subTasksByTodo.set(subTask.todo_id, [subTask])
     }
-    return map
-  }, [allSubTasks])
+    return new Map(todos.map((todo) => [todo.id, todoSearchText(todo, subTasksByTodo.get(todo.id))]))
+  }, [allSubTasks, searching, todos])
+  const searchWords = useMemo(() => searchTerms(q), [q])
 
   // タスク一覧の絞り込み（アーカイブ・カテゴリ・担当・検索）。
   // 報告タブは独自の担当絞り込みを持つので、ignoreAssignee で一覧の担当絞り込みを外して使う。
@@ -1020,20 +1033,10 @@ export function App(): React.JSX.Element {
     if (categoryFilter.length > 0 && !categoryFilter.includes(todo.category_id ?? '')) return false
     if (!ignoreAssignee && !matchesAssigneeFilter(todo, assigneeFilter)) return false
 
-    if (q) {
-      const hit = todo.title.toLowerCase().includes(q)
-        || todo.description.toLowerCase().includes(q)
-        || todo.memo.toLowerCase().includes(q)
-        || (todo.category_name?.toLowerCase().includes(q) ?? false)
-        || (todo.assignee_name?.toLowerCase().includes(q) ?? false)
-        || (todo.co_assignees ?? []).some((assignee) => assignee.display_name.toLowerCase().includes(q))
-        || (subTaskSearchTextByTodo.get(todo.id)?.includes(q) ?? false)
-
-      if (!hit) return false
-    }
+    if (searchTextByTodo && !hasTerms(searchTextByTodo.get(todo.id) ?? '', searchWords)) return false
 
     return true
-  }, [assigneeFilter, categoryFilter, q, showArchived, subTaskSearchTextByTodo])
+  }, [assigneeFilter, categoryFilter, searchTextByTodo, searchWords, showArchived])
 
   const compareTodos = useCallback((a: Todo, b: Todo): number => {
     if (a.status === 'archived' && b.status !== 'archived') return 1
@@ -1311,6 +1314,15 @@ export function App(): React.JSX.Element {
       showToast(error instanceof Error ? error.message : '通知を更新できませんでした', 'error')
     }
   }, [confirmLeaveDetail, loadNotifications, openTodoDetail, showToast])
+
+  const handleMarkNotificationRead = useCallback(async (notification: UserNotification): Promise<void> => {
+    try {
+      await window.api.notificationMarkRead(notification.id)
+      await loadNotifications()
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : '通知を既読にできませんでした', 'error')
+    }
+  }, [loadNotifications, showToast])
 
   const handleMarkAllNotificationsRead = useCallback(async (): Promise<void> => {
     try {
@@ -1996,6 +2008,17 @@ export function App(): React.JSX.Element {
       })
     }
   }
+  // Ctrl+K から期限を変える。サブタスクの期限より前にはならないので、保存された日付で知らせる
+  const changeDueDate = (todo: Todo, date: string): void => {
+    const before = todo.due_date?.slice(0, 10) ?? null
+    void handleDetailUpdate(todo.id, { due_date: date, expected_values: { due_date: before } }).then(
+      (saved) => showToast(`「${todo.title}」の期限を${saved.due_date ? formatShortDate(saved.due_date) : 'なし'}にしました${saved.due_date && saved.due_date.slice(0, 10) !== date ? '（サブタスクの期限に合わせました）' : ''}`, 'success', {
+        label: '元に戻す',
+        run: () => void handleDetailUpdate(todo.id, { due_date: before, expected_values: { due_date: saved.due_date?.slice(0, 10) ?? null } }).then(() => showToast('期限を元に戻しました'), (error) => showToast(error instanceof Error ? error.message : '元に戻せませんでした', 'error'))
+      }),
+      (error) => showToast(error instanceof Error ? error.message : '期限を変えられませんでした', 'error')
+    )
+  }
   // Ctrl+K のパレットの項目（画面・操作）
   // 以前の名前（計画・ToDo・記録・チーム）でも見つかるようにする
   const paletteViews: { view: CenterView; keywords: string }[] = [
@@ -2011,64 +2034,60 @@ export function App(): React.JSX.Element {
   ]
   // いちばん新しい「元に戻す」などの操作つきの知らせ（キーボードで知らせまで行かなくても、Ctrl+K から押せるように）
   const latestActionToast = [...toasts].reverse().find((toast) => toast.actionLabel && toast.onAction)
-  // 詳細に出ているタスクの操作は、Ctrl+K の先頭に出す（↓を1、2回押せば完了や計測に届く）。
-  // すぐ Enter を押しても何も変わらないよう、いちばん上は「進捗ログを書く」にする。
-  // 詳細を閉じた後も最後のタスクを覚えているので、そのときは「操作」の中に出す
-  const taskDetailShown = urlTaskId !== null
-  const taskCommandGroup: PaletteCommand['group'] = taskDetailShown ? '開いているタスク' : '操作'
-  const taskCommands: PaletteCommand[] = selectedTodo && selectedTodo.status !== 'archived' ? [
+  // タスクの操作は、開いている詳細のタスク、なければ Ctrl+K を押したときにフォーカスがあった行・カードのタスクに対して、先頭に出す
+  // （↓を1、2回押せば完了や計測に届く）。すぐ Enter を押しても何も変わらないよう、いちばん上は「進捗ログを書く」にする。
+  // 詳細は閉じた後も最後のタスクを覚えているが、見えていないタスクには効かせない（定例モードの裏にある詳細も同じ）
+  const taskDetailShown = urlTaskId !== null && !meetingOpenRef.current
+  const taskCommandGroup: PaletteCommand['group'] = taskDetailShown ? '開いているタスク' : '選んでいるタスク'
+  const paletteTask = taskDetailShown ? selectedTodo : lensTodos.find((todo) => todo.id === paletteFocusId) ?? null
+  const taskCommands: PaletteCommand[] = paletteTask && paletteTask.status !== 'archived' ? [
     {
-      key: 'task-log', group: taskCommandGroup, label: `「${selectedTodo.title}」の進捗ログを書く`, keywords: '進捗 ログ 報告 書く',
+      key: 'task-log', group: taskCommandGroup, label: `「${paletteTask.title}」の進捗ログを書く`, keywords: '進捗 ログ 報告 書く',
       run: () => {
-        if (!taskDetailShown || meetingOpenRef.current) void openTodoDetail(selectedTodo.id, 'progressLog')
+        if (!taskDetailShown) void openTodoDetail(paletteTask.id, 'progressLog')
         else window.setTimeout(() => requestTaskDetailFocus('progressLog'), 30)
       }
     },
     {
       key: 'task-done', group: taskCommandGroup,
-      label: selectedTodo.status === 'done' ? `「${selectedTodo.title}」の完了を取り消す` : `「${selectedTodo.title}」を完了にする`,
+      label: paletteTask.status === 'done' ? `「${paletteTask.title}」の完了を取り消す` : `「${paletteTask.title}」を完了にする`,
       keywords: '完了 done 終わり',
-      run: () => void handleToggleDone(selectedTodo)
+      run: () => void handleToggleDone(paletteTask)
     },
     {
       key: 'task-timer', group: taskCommandGroup,
-      label: runningTodoId === selectedTodo.id ? `「${selectedTodo.title}」の計測を止める` : `「${selectedTodo.title}」の計測を始める`,
+      label: runningTodoId === paletteTask.id ? `「${paletteTask.title}」の計測を止める` : `「${paletteTask.title}」の計測を始める`,
       keywords: '計測 タイマー timer 開始 停止',
-      run: () => { if (runningTodoId === selectedTodo.id) stopFromToolbar(); else void start(selectedTodo.id) }
+      run: () => { if (runningTodoId === paletteTask.id) stopFromToolbar(); else void start(paletteTask.id) }
     },
     {
       key: 'task-add', group: taskCommandGroup,
-      label: `「${selectedTodo.title}」に${selectedTodo.list_mode ? '項目' : 'サブタスク'}を追加`,
+      label: `「${paletteTask.title}」に${paletteTask.list_mode ? '項目' : 'サブタスク'}を追加`,
       keywords: 'サブタスク 項目 追加 add',
       run: () => {
-        if (!taskDetailShown || meetingOpenRef.current) void openTodoDetail(selectedTodo.id, 'add')
+        if (!taskDetailShown) void openTodoDetail(paletteTask.id, 'add')
         else window.setTimeout(() => requestTaskDetailFocus('add'), 30)
       }
     },
-    ...(selectedTodo.due_date && selectedTodo.status !== 'done' ? [{
-      key: 'task-due-1', group: taskCommandGroup, label: `「${selectedTodo.title}」の期限を1日延ばす（${formatShortDate(selectedTodo.due_date)} → ${formatShortDate(shiftDateKey(selectedTodo.due_date, 1))}）`,
+    ...(paletteTask.due_date && paletteTask.status !== 'done' ? [{
+      key: 'task-due-1', group: taskCommandGroup, label: `「${paletteTask.title}」の期限を1日延ばす（${formatShortDate(paletteTask.due_date)} → ${formatShortDate(shiftDateKey(paletteTask.due_date, 1))}）`,
       keywords: '期限 延期 延ばす due',
-      run: () => {
-        const id = selectedTodo.id
-        const before = selectedTodo.due_date!.slice(0, 10)
-        const next = shiftDateKey(before, 1)
-        void handleUpdate(id, { due_date: next }).then(
-          () => showToast(`期限を${formatShortDate(next)}にしました`, 'success', {
-            label: '元に戻す',
-            run: () => void handleUpdate(id, { due_date: before }).then(() => showToast('期限を元に戻しました'), (error) => showToast(error instanceof Error ? error.message : '元に戻せませんでした', 'error'))
-          }),
-          (error) => showToast(error instanceof Error ? error.message : '期限を変えられませんでした', 'error')
-        )
-      }
+      run: () => changeDueDate(paletteTask, shiftDateKey(paletteTask.due_date!, 1))
     }] : []),
     {
-      key: 'task-focus', group: taskCommandGroup, label: `「${selectedTodo.title}」の詳細へ移る`, keywords: '詳細 移動 フォーカス',
+      key: 'task-focus', group: taskCommandGroup, label: `「${paletteTask.title}」の詳細へ移る`, keywords: '詳細 移動 フォーカス',
       run: () => {
-        if (!taskDetailShown || meetingOpenRef.current) void openTodoDetail(selectedTodo.id, 'title')
+        if (!taskDetailShown) void openTodoDetail(paletteTask.id, 'title')
         else window.setTimeout(requestTaskDetailFocus, 30)
       }
     }
   ] : []
+  // 「期限」と打ったときの、今日・明日・1週間後と、続けて打った日付
+  const dueCommands = (query: string): PaletteCommand[] => !paletteTask || paletteTask.status === 'archived' || paletteTask.status === 'done' ? []
+    : dueChoices(query, paletteTask, todayKey).map(({ date, label, blocked }) => ({
+      key: `task-due:${date}`, group: taskCommandGroup, label: `「${paletteTask.title}」の期限を${label}にする`, detail: blocked,
+      run: () => { if (blocked) showToast(blocked, 'info'); else changeDueDate(paletteTask, date) }
+    }))
   const paletteCommands: PaletteCommand[] = [
     ...(latestActionToast ? [{
       key: `toast:${latestActionToast.id}`, group: '直前の操作' as const,
@@ -2076,7 +2095,13 @@ export function App(): React.JSX.Element {
       keywords: '元に戻す 取り消し undo',
       run: () => { latestActionToast.onAction?.(); removeToast(latestActionToast.id) }
     }] : []),
-    ...(taskDetailShown ? taskCommands : []),
+    ...taskCommands,
+    // 計測中は、どのタスクを選んでいても止められるようにする（計測中のタスクを選んでいるときは、上に同じ操作がある）
+    ...(isRunning && runningTodoId !== paletteTask?.id ? [{
+      key: 'timer-stop', group: '計測中' as const,
+      label: runningTodo && !hiddenPrivateTodoIds.has(runningTodo.id) ? `「${runningTodo.title}」の計測を止める` : '計測を止める',
+      keywords: '計測 タイマー timer 停止 終わり', run: stopFromToolbar
+    }] : []),
     // 画面を開いたら、フォーカスもその画面（本文）へ移す（パレットを開く前の場所に戻ると、続けて Tab で新しい画面に入れない）
     ...paletteViews.map(({ view, keywords }) => ({
       key: `view:${view}`, group: '画面' as const, label: `${VIEW_LABELS[view]}を開く`, keywords,
@@ -2109,7 +2134,6 @@ export function App(): React.JSX.Element {
         window.setTimeout(() => window.dispatchEvent(new CustomEvent<GanttViewRequest>(GANTT_VIEW_EVENT, { detail: item.request })), 30)
       }
     })),
-    ...(taskDetailShown ? [] : taskCommands),
     ...(currentUser ? [{ key: 'mine', group: '操作' as const, label: '自分の担当だけを表示', keywords: '担当 絞り込み 自分', run: () => setAssigneeFilter([currentUser.id]) }] : []),
     { key: 'clear-filters', group: '操作', label: '一覧の絞り込みを解除', keywords: '絞り込み 解除 全員', run: clearListFilters },
     { key: 'pane-category', group: '操作', label: categoryPaneVisible ? 'カテゴリ一覧を隠す' : 'カテゴリ一覧を表示', keywords: 'パネル 表示', run: () => togglePane('category') },
@@ -2192,7 +2216,7 @@ export function App(): React.JSX.Element {
         showArchived={showArchived}
         onToggleArchived={() => setShowArchived((prev) => !prev)}
         onOpenSettings={() => setShowSettings(true)}
-        onOpenCommandPalette={() => setShowCommandPalette(true)}
+        onOpenCommandPalette={() => { setPaletteFocusId(null); setShowCommandPalette(true) }}
         tabs={tabs}
         activeView={activeView}
         onOpenTab={openTab}
@@ -2571,7 +2595,9 @@ export function App(): React.JSX.Element {
       {showCommandPalette && (
         <CommandPalette
           commands={paletteCommands}
+          commandsFor={dueCommands}
           todos={lensTodos}
+          subTasks={allSubTasks}
           recentTasksKey={recentKey}
           openTodoId={urlTaskId}
           onOpenTodo={(id) => void openTodoDetail(id, 'title')}
@@ -2624,6 +2650,7 @@ export function App(): React.JSX.Element {
           onPageChange={setShowNotifications}
           onClose={() => setShowNotifications(false)}
           onSelect={(notification) => void handleSelectNotification(notification)}
+          onMarkRead={handleMarkNotificationRead}
           onMarkAllRead={() => void handleMarkAllNotificationsRead()}
           onShowToast={showToast}
         />

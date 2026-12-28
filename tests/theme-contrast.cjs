@@ -32,6 +32,8 @@ const pairs = [
   ['on-fill-blue-50', 'blue-600', 4.5],
   ['blue-200', 'blue-950', 4.5],
   ['blue-100', 'blue-950', 4.5],
+  // 通知から開いた投稿の面
+  ...['slate-200', 'slate-300', 'slate-400', 'text-subtle'].map((text) => [text, 'blue-950', 4.5]),
   // 入力欄の枠は、これより薄くしない
   ['slate-700', 'slate-900', 1.35]
 ]

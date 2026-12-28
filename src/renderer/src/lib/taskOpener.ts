@@ -171,3 +171,17 @@ export function keepInPlace(element: HTMLElement, top = element.getBoundingClien
   }
   align()
 }
+
+/** 1つのタスクの行やカード */
+const TASK_ROW = 'article, li, .hakobi-agenda-row, [data-gantt-todo-id]'
+
+/** フォーカスのある行・カードのタスク。行の中のボタンや入力欄にあるときも、その行のタスクにする。2件以上を囲む枠なら、どれか分からないので null */
+export function focusedTaskId(focused: Element | null = document.activeElement): string | null {
+  const opener = focused?.closest<HTMLElement>('[data-open-task]')
+  if (opener) return opener.dataset.openTask || null
+  const row = focused?.closest<HTMLElement>(TASK_ROW)
+  if (!row) return null
+  if (row.dataset.ganttTodoId) return row.dataset.ganttTodoId
+  const ids = new Set(Array.from(row.querySelectorAll<HTMLElement>('[data-open-task]'), (element) => element.dataset.openTask))
+  return ids.size === 1 ? [...ids][0] || null : null
+}

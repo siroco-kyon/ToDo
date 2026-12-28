@@ -200,6 +200,13 @@ function noteElementId(id: string): string {
   return `progress-note-${id}`
 }
 
+const ARRIVED_MS = 5000
+
+/** 色は面だけに薄く付け、時間がたったらゆっくり消す */
+function arrivedStyle(arrived: boolean): React.CSSProperties {
+  return { transition: 'background-color 600ms ease', ...(arrived ? { background: 'var(--blue-950)' } : {}) }
+}
+
 function commentElementId(id: string): string {
   return `progress-comment-${id}`
 }
@@ -225,6 +232,13 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
   }, [lastTodoKey])
   const [focusedNoteId, setFocusedNoteId] = useState<string | null>(null)
   const [focusedCommentId, setFocusedCommentId] = useState<string | null>(null)
+  /** 通知から開いた投稿の要素。どれを開いたか分かるよう、しばらく色を付ける */
+  const [arrivedId, setArrivedId] = useState<string | null>(null)
+  useEffect(() => {
+    if (!arrivedId) return
+    const timer = window.setTimeout(() => setArrivedId(null), ARRIVED_MS)
+    return () => window.clearTimeout(timer)
+  }, [arrivedId])
   const [timelineFilter, setTimelineFilter] = useState<TimelineFilter>('all')
   // 表示中は新着の印を固定する。新着に絞って読んでいる途中で行が消えないようにする
   const userId = currentUser?.id ?? null
@@ -373,6 +387,8 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
       const element = document.getElementById(targetId)
       if (!element) return
       element.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      setArrivedId(targetId)
+      if (!isDialogOpen()) element.focus({ preventScroll: true })
       // フォーカスは一度だけ。クリアしないと notes 更新のたびに再スクロールする
       setFocusedNoteId(null)
       setFocusedCommentId(null)
@@ -692,7 +708,8 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
       <div
         id={commentElementId(comment.id)}
         key={comment.id}
-        style={{ ...commentThreadStyle, marginLeft: displayDepth * 18 }}
+        tabIndex={-1}
+        style={{ ...commentThreadStyle, marginLeft: displayDepth * 18, borderRadius: 8, ...arrivedStyle(arrivedId === commentElementId(comment.id)) }}
       >
         <div style={{ position: 'relative', width: 34, display: 'flex', justifyContent: 'center' }}>
           {replies.length > 0 && <div style={verticalLineStyle} />}
@@ -907,7 +924,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
             return (
               <React.Fragment key={note.id}>
               {showHeading && <div style={groupHeadingStyle}>{heading}</div>}
-              <article id={noteElementId(note.id)} style={{ ...postStyle, boxShadow: noteIsNew || hasNewReply ? 'inset 3px 0 0 var(--blue-500)' : undefined }}>
+              <article id={noteElementId(note.id)} tabIndex={-1} style={{ ...postStyle, boxShadow: noteIsNew || hasNewReply ? 'inset 3px 0 0 var(--blue-500)' : undefined, ...arrivedStyle(arrivedId === noteElementId(note.id)) }}>
                 <div style={{ position: 'relative', width: 52, display: 'flex', justifyContent: 'center' }}>
                   {comments.length > 0 && <div style={{ ...verticalLineStyle, top: 48 }} />}
                   <Avatar name={authorName} color={authorColor} size={42} />

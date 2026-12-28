@@ -1,8 +1,7 @@
 import React, { useSyncExternalStore } from 'react'
 import { currentWebVersion, subscribeServerClock } from '@renderer/lib/serverClock'
+import { loadedWebVersion as version } from '@renderer/lib/serverState'
 import { ReloadButton } from '@renderer/components/ReloadButton'
-
-const version = document.querySelector('script[type="module"][src]')?.getAttribute('src')
 
 export function WebUpdateNotice(): React.JSX.Element | null {
   const latest = useSyncExternalStore(subscribeServerClock, currentWebVersion)

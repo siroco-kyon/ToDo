@@ -58,6 +58,10 @@ function testNotifications() {
   const single = plain(feed.toDesktopNotifications([notification('g', '2026-10-13T00:00:01.000Z')]))
   assert.deepEqual(single, [{ notificationId: 'g', title: 'gのタイトル', body: 'gの本文（山田）' }])
   assert.deepEqual(plain(feed.toDesktopNotifications([notification('h', 'x', { actor_name: null })]))[0].body, 'hの本文')
+  assert.equal(plain(feed.toDesktopNotifications([notification('m', 'x', { type: 'mention', excerpt: '@私 図面を見てください' })]))[0].body,
+    '「設計」\n山田：@私 図面を見てください', 'a mention shows what was written')
+  assert.equal(plain(feed.toDesktopNotifications([notification('t', 'x', { type: 'tweet', todo_id: null, todo_title: null, excerpt: 'あ'.repeat(120) })]))[0].body,
+    '山田：' + 'あ'.repeat(80) + '…', 'a long post is cut')
   const three = feed.toDesktopNotifications(['1', '2', '3'].map((id) => notification(id, id)))
   assert.equal(three.length, 3)
   const burst = plain(feed.toDesktopNotifications(['1', '2', '3', '4', '5'].map((id) => notification(id, id))))
