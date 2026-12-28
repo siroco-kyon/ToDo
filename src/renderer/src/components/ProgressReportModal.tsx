@@ -3,7 +3,7 @@ import { LinkedText } from './LinkedText'
 import React, { useCallback, useEffect, useMemo, useState, useRef } from 'react'
 import { useDialogFocus } from '../hooks/useDialogFocus'
 import { confirmAction } from '../lib/confirm'
-import { copyTextToClipboard } from '../lib/clipboard'
+import { copyMarkdownToClipboard } from '../lib/clipboard'
 import { writeTaskReportSnapshot } from '../lib/taskReportSnapshot'
 import { recurrenceKindLabel } from '../lib/recurrence'
 import { changeFieldLabel } from '../lib/changeFields'
@@ -517,7 +517,7 @@ export function ProgressReportModal({ users, onClose, onShowToast, selfOnly = fa
     if (reportIncludesPersonal && !(await confirmAction('「自分だけ」のタスクを含むレポートをコピーします。週報などに貼り付ける前に、共有する内容を確認してください。', { confirmLabel: 'コピーする' }))) return
     if (version !== requestVersion.current || !reportReady.current) return
     try {
-      await copyTextToClipboard(digestToMarkdown(digest, displayedTaskReport))
+      await copyMarkdownToClipboard(digestToMarkdown(digest, displayedTaskReport))
       onShowToast('Markdownをコピーしました')
     } catch {
       onShowToast('クリップボードへのコピーに失敗しました', 'error')

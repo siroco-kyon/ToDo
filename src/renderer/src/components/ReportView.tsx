@@ -1,7 +1,7 @@
 import { timerStopNotice } from '../lib/workLog'
 import { LinkedText } from './LinkedText'
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { copyTextToClipboard } from '../lib/clipboard'
+import { copyMarkdownToClipboard, copyTextToClipboard } from '../lib/clipboard'
 import { dateStamp, downloadCsv, toCsv } from '../lib/csv'
 import { diffDaysFromToday, dueStateSuffix, formatShortDate as formatShortDateKey, getDueDateColor, isoToDateKey, toDateKey } from '../lib/dueDate'
 import { MentionTextarea } from './MentionTextarea'
@@ -72,6 +72,7 @@ import { keepInPlace } from '../lib/taskOpener'
 import { ATTENTION_SECTIONS, attentionSectionOf, groupByAttention, type AttentionSection } from '../lib/reportAttention'
 import type { LateOf } from '../lib/meetingChanges'
 import { ReportAttentionRow, type AttentionRowView } from './ReportAttentionRow'
+import { SettleButton } from './MeetingDiscussions'
 import { BatchReport, canReopenBatch, type BatchReportRow } from './BatchReport'
 import { AssigneeFilterPicker, moveBetweenRows } from './AssigneeFilterPicker'
 import { HeaderPopover } from './HeaderPopover'
@@ -1030,6 +1031,10 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
   const [activity, setActivity] = useState<Map<string, TodoReportActivity>>(() => new Map())
   const [changes, setChanges] = useState<TodoChangeEntry[]>([])
   const [discussions, setDiscussions] = useState<ProgressNote[]>([])
+  // 定例で相談済みにした要相談。見ていた行を消さずに「元に戻す」を出すため、定例を閉じるまで控える
+  const [settledNotes, setSettledNotes] = useState<ReadonlyMap<string, ProgressNote>>(() => new Map())
+  useEffect(() => { if (!meetingOpen) setSettledNotes((previous) => previous.size > 0 ? new Map() : previous) }, [meetingOpen])
+  const settledTodoIds = useMemo(() => new Set([...settledNotes.values()].map((note) => note.todo_id)), [settledNotes])
   const [checkSummaries, setCheckSummaries] = useState<SubTaskCheckSummary[]>([])
   const [loadedPreset, setLoadedPreset] = useState<PeriodPreset | null>(null)
   const [loadedRangeKey, setLoadedRangeKey] = useState('')
@@ -1254,8 +1259,8 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
       behindOf(todo),
       selectedUserId
     ))
-    .filter((row) => matchesScopeSetting(row, settings.scope, range)),
-  [activity, behindOf, changesByTodo, checkSummariesByTodo, discussionsByTodo, effectiveAssigneeFilter, excludeCoAssigned, hiddenCategoryKeySet, hiddenTodoIdSet, notesByTodo, range, selectedUserId, settings.scope, settings.statuses, subTasksByTodo, todos])
+    .filter((row) => matchesScopeSetting(row, settings.scope, range) || settledTodoIds.has(row.todo.id)),
+  [activity, behindOf, changesByTodo, checkSummariesByTodo, discussionsByTodo, effectiveAssigneeFilter, excludeCoAssigned, hiddenCategoryKeySet, hiddenTodoIdSet, notesByTodo, range, selectedUserId, settings.scope, settings.statuses, settledTodoIds, subTasksByTodo, todos])
 
   // 表示設定のカテゴリの選択肢。検索などで今は出ていないカテゴリも選べるよう、カテゴリ一覧のすべてを並べる（未分類は最後）
   const categoryOptions = useMemo(() => {
@@ -1280,12 +1285,13 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
   const rows = useMemo(() => baseRows
     // 「報告なし」で絞っているあいだに書いたタスクは、すぐに消さず残す（書いた内容を確かめ・直せるように）
     .filter((row) => matchesQuickFilter(row, effectiveQuickFilter, currentUserId)
+      || (effectiveQuickFilter === 'discussion' && settledTodoIds.has(row.todo.id))
       || (reportedNowIds.has(row.todo.id) && (
         (effectiveQuickFilter === 'needsReport' && (selectedUserId == null || row.todo.assignee_id === selectedUserId))
         || (effectiveQuickFilter === 'myNeedsReport' && row.todo.assignee_id === currentUserId))))
     // 保留中だけを見るときは、保留が長いものから並べる
     .sort((a, b) => effectiveQuickFilter === 'onHold' ? (a.todo.on_hold_since ?? '9999').localeCompare(b.todo.on_hold_since ?? '9999') : 0),
-  [baseRows, currentUserId, effectiveQuickFilter, reportedNowIds, selectedUserId])
+  [baseRows, currentUserId, effectiveQuickFilter, reportedNowIds, selectedUserId, settledTodoIds])
 
   const groups = useMemo(
     () => groupRows(rows, effectiveGroupMode, users, currentUser?.id ?? null, selectedUserId),
@@ -1445,6 +1451,7 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
   // 期間内の一覧と「要相談」一覧の両方に同じ進捗ログが載りうるので、両方を差し替える
   const patchNote = useCallback((updated: ProgressNote): void => {
     setNotes((previous) => previous.map((note) => note.id === updated.id ? updated : note))
+    setSettledNotes((previous) => previous.has(updated.id) ? new Map(previous).set(updated.id, updated) : previous)
     setDiscussions((previous) => {
       const others = previous.filter((note) => note.id !== updated.id)
       if (updated.needs_discussion !== 1) return others
@@ -1615,11 +1622,27 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
     mentionUsers: users.filter((user) => user.id !== currentUser?.id)
   }), [canModifyNote, createNote, createSubTask, currentUser, deleteNote, onSelectTodo, onShowToast, replyNote, setTodoHidden, toggleDiscussion, toggleReaction, updateNote, updateSubTask, updateTask, users])
 
-  const meetingActions = useMemo<ReportCardActions>(() => ({ ...actions, onSelectTodo: onOpenTodoFull }), [actions, onOpenTodoFull])
+  const settleNote = useCallback(async (note: ProgressNote, settled: boolean): Promise<void> => {
+    if (settled) setSettledNotes((previous) => new Map(previous).set(note.id, note))
+    try {
+      patchNote(await window.api.progressNoteSetNeedsDiscussion(note.id, !settled))
+    } catch (error) {
+      if (settled) setSettledNotes((previous) => { const next = new Map(previous); next.delete(note.id); return next })
+      onShowToast(error instanceof Error ? error.message : '要相談を切り替えられませんでした', 'error')
+    }
+  }, [onShowToast, patchNote])
+  const meetingActions = useMemo<ReportCardActions>(() => ({
+    ...actions,
+    onSelectTodo: onOpenTodoFull,
+    onToggleDiscussion: (noteId, value) => {
+      const note = [...discussions, ...notes].find((item) => item.id === noteId)
+      if (note) void settleNote(note, !value)
+    }
+  }), [actions, discussions, notes, onOpenTodoFull, settleNote])
 
   const handleCopyMarkdown = async (): Promise<void> => {
     try {
-      await copyTextToClipboard(reportToMarkdown(groups, range, {
+      await copyMarkdownToClipboard(reportToMarkdown(groups, range, {
         period: range,
         mode: effectiveGroupMode,
         multiUser,
@@ -1750,17 +1773,24 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
       summary: [`${group.rows.length}件`, needs > 0 ? `報告なし ${needs}` : null, discussions > 0 ? `要相談 ${discussions}` : null].filter(Boolean).join('・')
     }
   })
+  /** 要相談と、この定例で相談済みにした分（新しい順）。相談済みの中身は、控えたあとの返信も入るように読み直した方を使う */
+  const talkedNotes = (open: ProgressNote[], isIncluded: (todoId: string) => boolean): ProgressNote[] => [
+    ...open,
+    ...[...settledNotes.values()].filter((note) => isIncluded(note.todo_id) && !open.some((item) => item.id === note.id))
+      .map((note) => ({ ...(notes.find((item) => item.id === note.id) ?? note), needs_discussion: 0 }))
+  ].sort((a, b) => b.created_at.localeCompare(a.created_at))
   const renderMeetingBody = (groupKey: string): React.ReactNode => {
     const group = meetingRowGroups.find((item) => item.key === groupKey)
     if (!group) return <div style={emptyStyle}>今の期間と絞り込みで出せるタスクはありません</div>
-    const discussions = group.rows.flatMap((row) => row.discussions).sort((a, b) => b.created_at.localeCompare(a.created_at))
+    const discussions = talkedNotes(group.rows.flatMap((row) => row.discussions), (todoId) => group.rows.some((row) => row.todo.id === todoId))
+    const openCount = discussions.filter((note) => note.needs_discussion === 1).length
     const { talk, quiet } = meetingRowsOf(group)
     return (
       <>
         {discussions.length > 0 && (
           <div style={discussionBoxStyle}>
-            <div style={{ fontSize: 'var(--font-control)', color: 'var(--slate-300)', fontWeight: 700 }}>要相談（{discussions.length}件）</div>
-            {discussions.map((note) => <InteractiveNote key={`meeting-discussion-${note.id}`} note={note} actions={meetingActions} showTask />)}
+            <div style={{ fontSize: 'var(--font-control)', color: 'var(--slate-300)', fontWeight: 700 }}>要相談（{openCount}件{openCount < discussions.length ? `・相談済み ${discussions.length - openCount}件` : ''}）</div>
+            {discussions.map((note) => <InteractiveNote key={`meeting-discussion-${note.id}`} note={note} actions={meetingActions} showTask extraAction={<SettleButton note={note} onSettle={settleNote} />} />)}
           </div>
         )}
         {talk.map((row) => renderCard(row, true))}
@@ -1783,6 +1813,11 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
     return isMyTask(todo, effectiveAssigneeFilter === 'mineWithSubTasks' ? subTasksByTodo.get(todo.id) ?? [] : [], selectedUserId)
       && (!excludeCoAssigned || todo.assignee_id === selectedUserId)
   }, [effectiveAssigneeFilter, excludeCoAssigned, hiddenCategoryKeySet, hiddenTodoIdSet, listFilters, selectedUserId, subTasksByTodo, todoIds])
+  const meetingDiscussions = useMemo(() => {
+    if (!meetingOpen) return []
+    const shown = new Set(todos.filter((todo) => !todo.is_personal && !todo.legacy_excluded && isShownInMeeting(todo)).map((todo) => todo.id))
+    return talkedNotes(discussions.filter((note) => shown.has(note.todo_id)), (todoId) => shown.has(todoId))
+  }, [discussions, isShownInMeeting, meetingOpen, notes, settledNotes, todos])
   const meetingNarrowedBy = [
     effectiveAssigneeFilter === 'all' ? null : `担当 ${users.find((user) => user.id === selectedUserId)?.display_name ?? '自分'}`,
     effectiveQuickFilter === 'all' ? null : quickFilterChips.find((chip) => chip.value === effectiveQuickFilter)?.label ?? '自分の未報告'
@@ -1835,6 +1870,7 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
               startAt={batchStartRef.current}
               userId={currentUserId}
               mentionUsers={actions.mentionUsers}
+              periodFrom={range.from}
               periodText={`${formatShortDate(range.from)}（${weekdayLabel(range.from)}）～ ${formatShortDate(range.to)}（${weekdayLabel(range.to)}）`}
               onUpdateTask={updateTask}
               onSelectTodo={onSelectTodo}
@@ -1863,7 +1899,7 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
             <HeaderPopover name="ほかの操作" label={<LineIcon name="more" size="1rem" />} title="Markdownのコピー・CSVの保存" bare align="end">
               {(close) => (
                 <div onClick={close} onKeyDown={moveBetweenRows}>
-                  <div className="hakobi-pick-row"><button type="button" data-pick="" onClick={() => void handleCopyMarkdown()} disabled={loading || !loaded || Boolean(loadError)} title="表示中の内容をMarkdownでコピーします（議事録などに貼れます）">Markdownをコピー</button></div>
+                  <div className="hakobi-pick-row"><button type="button" data-pick="" onClick={() => void handleCopyMarkdown()} disabled={loading || !loaded || Boolean(loadError)} title="表示中の内容をMarkdownでコピーします。メールや Word には、見出しと箇条書きのまま貼れます">Markdownをコピー</button></div>
                   <div className="hakobi-pick-row"><button type="button" data-pick="" onClick={handleDownloadCsv} disabled={loading || !loaded || Boolean(loadError)} title="表示中の内容をCSVで保存します（Excelで開けます）">CSVで保存</button></div>
                 </div>
               )}
@@ -2077,6 +2113,8 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
             renderBody={renderMeetingBody}
             isShown={isShownInMeeting}
             lateOf={lateOf}
+            discussions={meetingDiscussions}
+            onSettle={settleNote}
             narrowedBy={meetingNarrowedBy}
             view={meeting.view}
             onViewChange={(change) => setMeeting((previous) => previous && { ...previous, view: { ...previous.view, ...change } })}
@@ -2228,7 +2266,7 @@ interface ReportCardActions {
 }
 
 /** 報告タブ用に操作をすべて有効にした進捗ログ表示 */
-function InteractiveNote({ note, actions, showTask = false }: { note: ProgressNote; actions: ReportCardActions; showTask?: boolean }): React.JSX.Element {
+function InteractiveNote({ note, actions, showTask = false, extraAction }: { note: ProgressNote; actions: ReportCardActions; showTask?: boolean; extraAction?: React.ReactNode }): React.JSX.Element {
   return (
     <ProgressNoteThread
       userId={actions.userId}
@@ -2243,6 +2281,7 @@ function InteractiveNote({ note, actions, showTask = false }: { note: ProgressNo
       canModify={actions.canModifyNote(note)}
       onUpdate={actions.onUpdateNote}
       onDelete={actions.onDeleteNote}
+      extraAction={extraAction}
     />
   )
 }

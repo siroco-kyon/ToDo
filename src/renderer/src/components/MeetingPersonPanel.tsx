@@ -3,11 +3,15 @@ import { mainButtonStyle, plainButtonStyle, segmentButtonStyle } from '../lib/bu
 import { formatShortDate, shiftDateKey, toDateKey } from '../lib/dueDate'
 import { formatClock, type MinutesPerson } from '../lib/meetingMinutes'
 import type { MeetingNoteView } from '../lib/meetingNotes'
+import type { Category, PublicUser } from '../types'
 import { DateInput } from './DateInput'
 import { MeetingTaskRow, meetingDetailStyle, meetingRowStyle } from './MeetingTaskRow'
 
 const headingStyle: React.CSSProperties = { margin: 0, fontSize: 'var(--font-control)', fontWeight: 700, color: 'var(--slate-100)' }
 const fieldStyle: React.CSSProperties = { padding: '7px 9px', borderRadius: 7, border: '1px solid var(--slate-700)', background: 'var(--c-0b1220)', color: 'var(--slate-200)', fontSize: 'var(--font-control)' }
+
+const choiceStyle: React.CSSProperties = { ...meetingDetailStyle, flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }
+const selectStyle: React.CSSProperties = { ...fieldStyle, flex: 1, minWidth: 0, padding: '4px 6px', fontSize: 'var(--font-note)' }
 
 /** 決まったことの期限の近道（なし・今週金曜・来週金曜・2週間後） */
 function dueChoices(today = new Date()): Array<{ label: string; value: string | null }> {
@@ -23,21 +27,32 @@ function dueChoices(today = new Date()): Array<{ label: string; value: string | 
   ]
 }
 
-export interface DecisionDraft { title: string; due: string | null }
+export interface DecisionDraft {
+  title: string
+  due: string | null
+  /** 選び直したときだけ入る（入れなければ、ページごとの初めの値） */
+  assigneeId?: string | null
+  categoryId?: string | null
+}
 export const emptyDecision: DecisionDraft = { title: '', due: null }
+export type NewDecision = Required<DecisionDraft>
 
 /** 決まったことを、その場でタスクにする */
-export function MeetingDecisions({ hint, draft, onDraftChange, tasks, onCreate, onOpenTodo }: {
-  /** 担当・カテゴリの説明（例: 「担当: 佐藤」） */
-  hint: string
+export function MeetingDecisions({ users, categories, initial, draft, onDraftChange, tasks, onCreate, onOpenTodo }: {
+  /** 担当の選択肢。個人用は空で、担当の欄を出さない */
+  users: PublicUser[]
+  categories: Category[]
+  /** 担当とカテゴリの初めの値 */
+  initial: { assigneeId: string | null; categoryId: string | null }
   draft: DecisionDraft
   onDraftChange: (draft: DecisionDraft) => void
   tasks: MinutesPerson['tasks']
   /** 作れたら true */
-  onCreate: (title: string, due: string | null) => Promise<boolean>
+  onCreate: (decision: NewDecision) => Promise<boolean>
   onOpenTodo: (id: string) => void
 }): React.JSX.Element {
   const [creating, setCreating] = useState(false)
+  const { assigneeId, categoryId } = { ...initial, ...draft }
   const ready = draft.title.trim() !== '' && !creating
   const draftRef = useRef(draft)
   draftRef.current = draft
@@ -45,7 +60,7 @@ export function MeetingDecisions({ hint, draft, onDraftChange, tasks, onCreate, 
     event.preventDefault()
     if (!ready) return
     setCreating(true)
-    const created = await onCreate(draft.title.trim(), draft.due)
+    const created = await onCreate({ title: draft.title.trim(), due: draft.due, assigneeId, categoryId })
     setCreating(false)
     // 作っているあいだに次の題名を打ち始めていたら、消さない
     if (created && draftRef.current === draft) onDraftChange(emptyDecision)
@@ -74,8 +89,24 @@ export function MeetingDecisions({ hint, draft, onDraftChange, tasks, onCreate, 
         ))}
         <DateInput draft dueFrom={null} aria-label="期限の日付" value={draft.due ?? ''} onDateChange={(due) => onDraftChange({ ...draft, due: due || null })} style={{ ...fieldStyle, padding: '3px 6px', fontSize: 'var(--font-note)' }} />
       </div>
+      <div style={{ display: 'flex', gap: 10 }}>
+        {users.length > 0 && (
+          <label style={choiceStyle}>担当
+            <select value={assigneeId ?? ''} onChange={(event) => onDraftChange({ ...draft, assigneeId: event.target.value || null })} style={selectStyle}>
+              <option value="">なし</option>
+              {users.filter((user) => user.is_active || user.id === assigneeId).map((user) => <option key={user.id} value={user.id}>{user.display_name}</option>)}
+            </select>
+          </label>
+        )}
+        <label style={choiceStyle}>カテゴリ
+          <select value={categoryId ?? ''} onChange={(event) => onDraftChange({ ...draft, categoryId: event.target.value || null })} style={selectStyle}>
+            <option value="">なし</option>
+            {categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
+          </select>
+        </label>
+      </div>
       </form>
-      <div style={meetingDetailStyle}>{hint}・開始日は今日</div>
+      <div style={meetingDetailStyle}>開始日は今日</div>
       {tasks.length > 0 && (
         <ul aria-label="この定例で決まったこと" style={{ margin: 0, padding: 0 }}>
           {tasks.map(({ text, task }, index) => task ? <MeetingTaskRow key={task.todo_id} task={task} onOpen={onOpenTodo} /> : <li key={index} style={meetingRowStyle}>{text}</li>)}

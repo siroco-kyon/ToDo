@@ -200,6 +200,18 @@ async function runElectron() {
     await openMeeting()
     await until('('+column('予定の変更')+').includes("5/11")','Changes during the last meeting appear next time')
     assert.equal((await js(column('前回の宿題'))).includes('見積書を出し直す'),true,'Decisions become homework')
+    // 相談済みにしても行は消えず、その場で元に戻せる
+    const talk = await js('(async()=>{const [me,todos]=await Promise.all([window.api.authGetCurrentUser(),window.api.todoGetAll()]);const note=await window.api.progressNoteCreate(todos.find(t=>t.title==="担当ありの報告").id,"UX相談の件",{needsDiscussion:true});return {id:note.id,name:me.display_name}})()')
+    await inMeeting(talk.name)
+    const settle = '[...document.querySelectorAll("[aria-label=定例モード] button")].find(b=>b.textContent==="✓ 相談済みにする")'
+    await until('Boolean('+settle+')','Discussion can be settled in the meeting')
+    await js(settle+'.focus();'+settle+'.click()')
+    await until('document.activeElement?.textContent==="元に戻す"','Settling keeps the row and the focus')
+    assert.equal((await js('window.api.progressNoteGetOpenDiscussions()')).some(n=>n.id===talk.id),false)
+    await js('document.activeElement.click()')
+    await until('Boolean('+settle+')','Settling can be undone in place')
+    assert.equal((await js('window.api.progressNoteGetOpenDiscussions()')).some(n=>n.id===talk.id),true)
+    await js('window.api.progressNoteDelete('+JSON.stringify(talk.id)+')')
     await inMeeting('閉じる')
     await setReportDue(null)
     await js('window.api.meetingGetOverview().then(({homework})=>window.api.todoArchive(homework[0].todo_id))')

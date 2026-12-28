@@ -1,15 +1,16 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useUnloadGuard } from '../hooks/useUnloadGuard'
 import { readStoredDrafts, useStoredDrafts } from '../hooks/useStoredDrafts'
-import { changesSince, latestOwnNote, nextActionOf, sendReports, type ChangesSince, type SendState } from '../lib/batchReport'
-import { formatShortDate, isoToDateKey, toDateKey } from '../lib/dueDate'
+import { changesSince, factLines, latestOwnNote, nextActionOf, ownWorkSince, sendReports, withFactLines, type ChangesSince, type OwnWork, type SendState } from '../lib/batchReport'
+import { diffDaysFromToday, formatShortDate, isoToDateKey, parseDateOnly, toDateKey } from '../lib/dueDate'
 import { restAfterSent } from '../lib/draftText'
 import { announceProgressDraftChanges, subscribeProgressDraftChanges } from '../lib/legacyProgressDrafts'
 import { isProgressDraftSending, lockProgressDrafts } from '../lib/progressDraftLock'
 import { mainButtonStyle, plainButtonStyle } from '../lib/buttonStyles'
 import { serverNow } from '../lib/serverClock'
 import { keepInPlace, rowInView } from '../lib/taskOpener'
-import type { ProgressNote, PublicUser, SubTask, Todo, TodoChangeEntry, UpdateTodoInput } from '../types'
+import { formatMinutes } from '../lib/workHours'
+import type { ProgressNote, PublicUser, SubTask, Todo, TodoChangeEntry, UpdateTodoInput, WorkLogSummaryRow } from '../types'
 import { MentionTextarea } from './MentionTextarea'
 import { ON_TRACK_NOTE, cleanProgressNote } from './ProgressNoteHelpers'
 import { ProgressSlider } from './ProgressSlider'
@@ -34,7 +35,9 @@ export interface BatchReportRow {
 
 interface PreviousInfo {
   note: ProgressNote | null
+  /** 前回の自分の報告から（なければ、この期間の初めから）の変化。読めなければ null */
   changes: ChangesSince | null
+  work: OwnWork | null
   noteIds: string[]
 }
 
@@ -60,12 +63,14 @@ export function canReopenBatch(rows: BatchReportRow[], userId: string): boolean 
 }
 
 /** 自分の担当で、まだ報告していないタスクを1枚に並べ、書いた分だけをまとめて投稿する */
-export function BatchReport({ rows, startAt, userId, mentionUsers, periodText, onUpdateTask, onSelectTodo, onSendingChange, onSent, onClose }: {
+export function BatchReport({ rows, startAt, userId, mentionUsers, periodFrom, periodText, onUpdateTask, onSelectTodo, onSendingChange, onSent, onClose }: {
   rows: BatchReportRow[]
   /** 全画面の詳細から戻ったときに、続きを書けるようにするタスク */
   startAt?: string
   userId: string
   mentionUsers: PublicUser[]
+  /** 報告の期間の初めの日 */
+  periodFrom: string
   periodText: string
   onUpdateTask: (todo: Todo, data: UpdateTodoInput, successMessage: string) => Promise<boolean>
   onSelectTodo: (id: string) => void
@@ -125,7 +130,7 @@ export function BatchReport({ rows, startAt, userId, mentionUsers, periodText, o
     return () => stops.forEach((stop) => stop())
   }, [shownKey, userId])
 
-  // 前回の自分の報告と、そこからの変化
+  // 前回の自分の報告と、そこからの変化・自分の作業時間
   const subTasksRef = useRef(byId)
   subTasksRef.current = byId
   const heldRowRef = useRef<{ row: HTMLElement; top: number } | null>(null)
@@ -134,18 +139,20 @@ export function BatchReport({ rows, startAt, userId, mentionUsers, periodText, o
     heldRowRef.current = null
     if (held?.row.isConnected) keepInPlace(held.row, held.top)
   }, [previous])
-  const requestedRef = useRef(new Set<string>())
+  const periodStart = parseDateOnly(periodFrom).toISOString()
   const loadPrevious = useCallback(async (ids: string[]): Promise<void> => {
     if (ids.length === 0) return
     const results = await Promise.all(ids.map(async (id) => {
       try { return { id, notes: await window.api.progressNoteGetByTodo(id) } } catch { return { id, notes: null } }
     }))
     const found = results.map(({ id, notes }) => ({ id, notes, note: notes && latestOwnNote(notes, userId) }))
-    const oldest = found.reduce<string | null>((min, { note }) => note && (!min || note.created_at < min) ? note.created_at : min, null)
-    let changes: TodoChangeEntry[] | null = []
-    if (oldest) {
-      try { changes = await window.api.todoChangeGetByRange(isoToDateKey(oldest), toDateKey(new Date())) } catch { changes = null }
-    }
+    const sinceOf = (note: ProgressNote | null): string => note?.created_at ?? periodStart
+    const oldest = isoToDateKey(found.reduce((min, { note }) => sinceOf(note) < min ? sinceOf(note) : min, new Date().toISOString()))
+    const [changes, logs] = await Promise.all([
+      window.api.todoChangeGetByRange(oldest, toDateKey(new Date())).catch((): TodoChangeEntry[] | null => null),
+      // 前の日に始めて日をまたいだ記録も入るように、1日多く読む
+      window.api.worklogGetSummary(2 - diffDaysFromToday(oldest)).catch((): WorkLogSummaryRow[] | null => null)
+    ])
     // 上の行に前回の報告が入って伸びても、書いている行（画面の外なら、見えている行）の高さを変えない
     const focused = document.activeElement?.closest('[data-batch-row]')?.querySelector<HTMLElement>('[data-open-task]') ?? null
     const row = rowInView('hakobi-main', focused)
@@ -155,15 +162,19 @@ export function BatchReport({ rows, startAt, userId, mentionUsers, periodText, o
       ...Object.fromEntries(found.map(({ id, notes, note }) => [id, notes == null ? 'error' as const : {
         note: note ?? null,
         noteIds: notes.map((item) => item.id),
-        changes: note && changes ? changesSince(id, subTasksRef.current.get(id)?.subTasks ?? [], changes, note.created_at) : null
+        changes: changes && changesSince(id, subTasksRef.current.get(id)?.subTasks ?? [], changes, sinceOf(note)),
+        work: logs && ownWorkSince(id, logs, sinceOf(note))
       }]))
     }))
-  }, [userId])
+  }, [periodStart, userId])
+  // 開いたときと、この画面や右のパネルで進捗・期限・サブタスクを変えたときに読む
+  const requestedRef = useRef(new Map<string, string>())
+  const shownState = JSON.stringify(shown.map(({ todo, subTasks }) => [todo.id, `${periodFrom}|${todo.progress}|${todo.due_date}|${subTasks.filter((subTask) => subTask.done === 1).length}`]))
   useEffect(() => {
-    const ids = (shownKey ? shownKey.split('|') : []).filter((id) => !requestedRef.current.has(id))
-    ids.forEach((id) => requestedRef.current.add(id))
-    void loadPrevious(ids)
-  }, [loadPrevious, shownKey])
+    const changed = (JSON.parse(shownState) as Array<[string, string]>).filter(([id, state]) => requestedRef.current.get(id) !== state)
+    changed.forEach(([id, state]) => requestedRef.current.set(id, state))
+    void loadPrevious(changed.map(([id]) => id))
+  }, [loadPrevious, shownState])
 
   // 開いたら、最初の（戻ったときは見ていたタスクの）入力欄から書き始められるようにする
   const startAtRef = useRef(startAt)
@@ -186,6 +197,18 @@ export function BatchReport({ rows, startAt, userId, mentionUsers, periodText, o
   })
   const failedCount = toSend.filter((row) => stateOf(row.todo.id).status === 'failed').length
   const sentCount = shown.filter((row) => stateOf(row.todo.id).status === 'sent').length
+  const postedInPanel = (row: BatchReportRow): boolean => ['idle', 'failed'].includes(stateOf(row.todo.id).status) && (drafts[row.todo.id] ?? '').trim() === '' && postedElsewhere(row)
+  /** 「要相談」を付けただけで、文がない行。このままでは投稿されない */
+  const missingTopic = shown.filter((row) => {
+    const { id } = row.todo
+    return Boolean(discussion[id]) && !['sending', 'sent'].includes(stateOf(id).status) && cleanProgressNote(drafts[id] ?? '') === '' && !postedInPanel(row)
+  })
+  const inputOf = (id: string): HTMLTextAreaElement | null | undefined => rootRef.current?.querySelector<HTMLTextAreaElement>(`[data-batch-row="${CSS.escape(id)}"] textarea`)
+  const goToMissing = (): void => {
+    const input = inputOf(missingTopic[0].todo.id)
+    input?.scrollIntoView({ block: 'center' })
+    input?.focus({ preventScroll: true })
+  }
 
   const submit = async (): Promise<void> => {
     if (sending || toSend.length === 0) return
@@ -233,7 +256,7 @@ export function BatchReport({ rows, startAt, userId, mentionUsers, periodText, o
     checkDiscussion(id, false)
     setStates((current) => ({ ...current, [id]: { status: 'idle' } }))
     void loadPrevious([id])
-    window.requestAnimationFrame(() => rootRef.current?.querySelector<HTMLElement>(`[data-batch-row="${CSS.escape(id)}"] textarea`)?.focus())
+    window.requestAnimationFrame(() => inputOf(id)?.focus())
   }
 
   const commitProgress = async (row: BatchReportRow, value: number): Promise<void> => {
@@ -270,8 +293,11 @@ export function BatchReport({ rows, startAt, userId, mentionUsers, periodText, o
           const id = todo.id
           const state = stateOf(id)
           const draft = drafts[id] ?? ''
-          const postedInPanel = ['idle', 'failed'].includes(state.status) && draft.trim() === '' && postedElsewhere(row)
-          const posted = state.status === 'sent' || postedInPanel
+          const posted = state.status === 'sent' || postedInPanel(row)
+          const info = previous[id]
+          const facts = info && info !== 'error' ? factLines(info.changes, info.work) : []
+          const withFacts = withFactLines(draft, facts)
+          const needsTopic = missingTopic.includes(row)
           const sendingInPanel = !sending && isProgressDraftSending(draftKey(userId, id))
           const locked = sending || sendingInPanel
           const undo = todo.status === 'done' ? completedFrom[id] : undefined
@@ -294,7 +320,7 @@ export function BatchReport({ rows, startAt, userId, mentionUsers, periodText, o
               </div>
 
               <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 7 }}>
-                <PreviousReport info={previous[id]} />
+                <PreviousReport info={info} periodFrom={periodFrom} />
                 {row.othersReport && !posted && <div style={{ fontSize: 'var(--font-note)', color: 'var(--slate-300)' }}>{row.othersReport}</div>}
                 {posted ? (
                   <div style={{ display: 'flex', alignItems: 'center', gap: 12, fontSize: 'var(--font-control)' }}>
@@ -310,10 +336,22 @@ export function BatchReport({ rows, startAt, userId, mentionUsers, periodText, o
                       disabled={locked}
                       rows={Math.min(8, Math.max(2, draft.split('\n').length))}
                       aria-label={`${todo.title}の進捗ログ`}
+                      aria-describedby={needsTopic ? `batch-topic-${id}` : undefined}
                       placeholder="進んだこと、困っていることなど"
                       style={inputStyle}
                     />
+                    {needsTopic && <div id={`batch-topic-${id}`} role="status" style={{ fontSize: 'var(--font-note)', color: 'var(--amber-200)' }}>相談したいことを書くと投稿できます</div>}
                     <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+                      {facts.length > 0 && (
+                        <button
+                          type="button" disabled={locked || withFacts === draft}
+                          title={withFacts === draft ? 'もう入っています' : `入力欄に入れます:\n${facts.join('\n')}`}
+                          onClick={() => { changeDraft(id, withFacts); inputOf(id)?.focus() }}
+                          style={{ ...plainButtonStyle, padding: '3px 10px', color: withFacts === draft ? 'var(--slate-500)' : 'var(--slate-200)' }}
+                        >
+                          文に入れる
+                        </button>
+                      )}
                       {row.lateReasons.length === 0 && todo.status !== 'done' && (
                         <button type="button" disabled={locked || draft.trim() !== ''} title={draft.trim() ? '書きかけの文があるときは使えません' : `「${ON_TRACK_NOTE}」を入力欄に入れます`} onClick={() => changeDraft(id, ON_TRACK_NOTE)} style={{ ...plainButtonStyle, padding: '3px 10px', color: draft.trim() ? 'var(--slate-500)' : 'var(--slate-200)' }}>
                           予定どおり
@@ -347,6 +385,9 @@ export function BatchReport({ rows, startAt, userId, mentionUsers, periodText, o
                 : toSend.length > 0 ? `${toSend.length}件を書きました`
                   : sentCount > 0 ? `${sentCount}件を投稿しました` : 'まだ何も書いていません'}
           </span>
+          {!sending && missingTopic.length > 0 && (
+            <button type="button" onClick={goToMissing} title="その行の入力欄へ移ります" style={{ ...linkStyle, fontSize: 'var(--font-control)', color: 'var(--amber-200)' }}>要相談の文がまだ{missingTopic.length}件</button>
+          )}
           <button type="button" onClick={() => void submit()} disabled={sending || toSend.length === 0} style={{ ...mainButtonStyle(!sending && toSend.length > 0), marginLeft: 'auto', minWidth: 130 }}>
             {sending ? '投稿中…' : failedCount > 0 ? `残り${toSend.length}件をもう一度` : `${toSend.length}件を投稿`}
           </button>
@@ -356,23 +397,29 @@ export function BatchReport({ rows, startAt, userId, mentionUsers, periodText, o
   )
 }
 
-function PreviousReport({ info }: { info: PreviousInfo | 'error' | undefined }): React.JSX.Element {
+function PreviousReport({ info, periodFrom }: { info: PreviousInfo | 'error' | undefined; periodFrom: string }): React.JSX.Element {
   if (!info) return <div style={previousStyle}>前回の報告を読み込んでいます…</div>
   if (info === 'error') return <div style={previousStyle}>前回の報告を読み込めませんでした（このまま書いて投稿できます）</div>
-  if (!info.note) return <div style={previousStyle}>前回の報告はありません</div>
-  const { changes, note } = info
+  const { changes, note, work } = info
   const parts = changes ? [
     changes.progress && `進捗 ${changes.progress.from}% → ${changes.progress.to}%`,
     changes.due && `期限 ${changes.due.from ? formatShortDate(changes.due.from) : 'なし'} → ${changes.due.to ? formatShortDate(changes.due.to) : 'なし'}`,
     changes.finishedSubTasks.length > 0 && `終わったサブタスク: ${changes.finishedSubTasks.slice(0, 3).join('、')}${changes.finishedSubTasks.length > 3 ? ` ほか${changes.finishedSubTasks.length - 3}件` : ''}`
   ].filter(Boolean) : null
-  const next = nextActionOf(note.body)
+  const next = note && nextActionOf(note.body)
+  const minutes = work ? Math.round(work.seconds / 60) : 0
   return (
     <div style={previousStyle}>
-      <div>前回の自分の報告（{formatShortDate(isoToDateKey(note.created_at))}）から: <span style={{ color: 'var(--slate-200)' }}>{parts == null ? '変化を読み込めませんでした' : parts.length > 0 ? parts.join(' ／ ') : '変化なし'}</span></div>
-      <div title={note.body} style={{ display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+      <div>{note ? `前回の自分の報告（${formatShortDate(isoToDateKey(note.created_at))}）から` : `前回の報告はありません。${formatShortDate(periodFrom)}から`}: <span style={{ color: 'var(--slate-200)' }}>{parts == null ? '変化を読み込めませんでした' : parts.length > 0 ? parts.join(' ／ ') : '変化なし'}</span></div>
+      {!work ? <div>自分の作業時間を読み込めませんでした</div> : (
+        <div style={{ overflowWrap: 'anywhere' }}>
+          自分の作業時間: <span style={{ color: 'var(--slate-200)' }}>{work.seconds <= 0 ? 'なし' : minutes < 1 ? '1分未満' : formatMinutes(minutes)}</span>
+          {work.memos.length > 0 && <>　止めたときのメモ: <span style={{ color: 'var(--slate-200)' }}>{work.memos.join(' ／ ')}</span></>}
+        </div>
+      )}
+      {note && <div title={note.body} style={{ display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
         {next ? '前回の「次にやること」: ' : '前回の文: '}<span style={{ color: 'var(--slate-200)' }}>{next ?? note.body}</span>
-      </div>
+      </div>}
     </div>
   )
 }

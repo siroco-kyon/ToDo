@@ -1,5 +1,5 @@
 // 報告タブの「まとめて報告」の計算と送信（React に依存しない）。
-import type { ProgressNote, SubTask, TodoChangeEntry } from '../types'
+import type { ProgressNote, SubTask, TodoChangeEntry, WorkLogSummaryRow } from '../types'
 
 const NOTE_HEADINGS = ['やったこと', '次にやること', '困っていること']
 
@@ -59,6 +59,48 @@ export function changesSince(
     due: due && { from: due.from?.slice(0, 10) ?? null, to: due.to?.slice(0, 10) ?? null },
     finishedSubTasks: subTasks.filter((subTask) => subTask.done === 1 && finishedIds.has(subTask.id)).map((subTask) => subTask.title)
   }
+}
+
+export interface OwnWork {
+  seconds: number
+  /** 計測を止めたときに書いたメモ（古い順。同じ文は1つにする） */
+  memos: string[]
+}
+
+/** sinceIso より後の、自分の作業時間と停止メモ。途中で報告した記録は、報告のあとの分だけを数える */
+export function ownWorkSince(todoId: string, logs: ReadonlyArray<Pick<WorkLogSummaryRow, 'todo_id' | 'start_time' | 'end_time' | 'duration_seconds' | 'note'>>, sinceIso: string): OwnWork {
+  const since = Date.parse(sinceIso)
+  const later = logs.filter((log) => log.todo_id === todoId && Date.parse(log.end_time) > since)
+    .sort((a, b) => a.end_time.localeCompare(b.end_time))
+  return {
+    seconds: later.reduce((sum, log) => sum + Math.min(log.duration_seconds, (Date.parse(log.end_time) - Math.max(since, Date.parse(log.start_time))) / 1000), 0),
+    memos: [...new Set(later.map((log) => log.note.trim()).filter(Boolean))]
+  }
+}
+
+/** 「文に入れる」で欄に入れる行（終わったサブタスク・進捗の変化・停止メモ） */
+export function factLines(changes: ChangesSince | null, work: OwnWork | null): string[] {
+  return [
+    ...(changes && changes.finishedSubTasks.length > 0 ? [`終わったサブタスク: ${changes.finishedSubTasks.join('、')}`] : []),
+    ...(changes?.progress ? [`進捗 ${changes.progress.from}% → ${changes.progress.to}%`] : []),
+    ...(work?.memos ?? [])
+  ]
+}
+
+const PROGRESS_FACT = /^進捗 \d+% → \d+%$/
+
+/** 書きかけの文に、まだ入っていない行だけを足す。ひな形の「やったこと：」があれば、その中に入れる */
+export function withFactLines(draft: string, facts: readonly string[]): string {
+  // 入れたあとに進捗を変えたときは、前に入れた進捗の行を書き換える
+  const progress = facts.find((line) => PROGRESS_FACT.test(line))
+  const current = progress ? draft.split('\n').map((line) => PROGRESS_FACT.test(line) ? progress : line).join('\n') : draft
+  const missing = facts.filter((line) => !current.includes(line))
+  if (missing.length === 0) return current
+  const lines = current.trimEnd() === '' ? [] : current.trimEnd().split('\n')
+  const done = lines.findIndex((line) => headingOf(line)?.name === 'やったこと')
+  const next = done < 0 ? -1 : lines.findIndex((line, index) => index > done && headingOf(line) != null)
+  lines.splice(next < 0 ? lines.length : next, 0, ...missing)
+  return lines.join('\n')
 }
 
 export type SendState =
