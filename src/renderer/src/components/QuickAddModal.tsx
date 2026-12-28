@@ -8,9 +8,11 @@ import { confirmAction } from '../lib/confirm'
 import { AssigneePicker } from './AssigneePicker'
 import { CategorySelect } from './CategorySelect'
 import { DateInput } from './DateInput'
+import { PasteTableForm } from './PasteTableForm'
 import { SimilarTasks } from './SimilarTasks'
 import { mainButtonStyle } from '../lib/buttonStyles'
 import { formatShortDate, toDateKey } from '../lib/dueDate'
+import { readPastedTable, type PastedTable } from '../lib/pasteTable'
 import { TODO_RECURRENCE_OPTIONS, todoRecurrenceLabel } from '../lib/recurrence'
 
 interface Props {
@@ -37,6 +39,9 @@ interface Props {
   onAdd: (data: CreateTodoInput) => Promise<Todo>
   /** 追加がすべて終わったときに、作ったタスクを渡す */
   onAdded?: (created: Todo[]) => void
+  /** 表の1行を追加する（一覧の読み直しは onTableAdded でまとめて行う） */
+  onAddRow: (data: CreateTodoInput) => Promise<Todo>
+  onTableAdded: (created: Todo[]) => void
   /** 「追加して計測」で作ったタスクの計測を始める */
   onStartTimer: (todoId: string) => Promise<void>
   onClose: () => void
@@ -109,6 +114,8 @@ export function QuickAddModal({
   onListAdded,
   onAdd,
   onAdded,
+  onAddRow,
+  onTableAdded,
   onStartTimer,
   onClose,
   onShowToast
@@ -174,9 +181,11 @@ export function QuickAddModal({
   const [mailDue, setMailDue] = useState('')
   // 貼り付けた複数行は、1件にまとめる前にも下書きに書かない。
   const [pasted, setPasted] = useState(false)
+  // Excel などの表を貼ったら、行ごとに確かめる画面に切り替える
+  const [table, setTable] = useState<{ text: string; read: PastedTable } | null>(null)
   const title = mail ? mail.title : appending ? itemTitle : taskTitle
   const nameLabel = appending ? '項目名' : 'タスク名'
-  const temporary = Boolean(mail || appending || pasted || (personal && teamView))
+  const temporary = Boolean(table || mail || appending || pasted || (personal && teamView))
   const modes: Array<{ kind: Kind; label: string; hint: string }> = [
     { kind: 'task', label: 'タスク', hint: '新しいタスクを作ります' },
     ...(!mail ? [{ kind: 'list' as const, label: 'ToDoリスト', hint: '新しいToDoリストを作ります' }] : []),
@@ -212,7 +221,7 @@ export function QuickAddModal({
   const canSubmit = titles.length > 0 && !blocked
   // 計測できるのは1件だけなので、何行か書いたときは出さない
   const canTime = kind === 'task' && titles.length <= 1 && (Boolean(mail) || (status !== 'done' && status !== 'on_hold'))
-  useUnloadGuard(() => Boolean(submitting || taskTitle.trim() || itemTitle.trim() || description.trim() || memo.trim()
+  useUnloadGuard(() => Boolean(submitting || table || taskTitle.trim() || itemTitle.trim() || description.trim() || memo.trim()
     || mail?.title || mail?.text || mail?.link || captureStart || dueDate || mailDue || recurrence))
   const [titleRequiredShown, setTitleRequiredShown] = useState(false)
   const titleMissing = titleRequiredShown && titles.length === 0
@@ -290,7 +299,7 @@ export function QuickAddModal({
       if (slowSubmit && await confirmAction('追加の応答を待たずに閉じますか？\n追加されたかどうかは、一覧で確かめてください。' + (temporary ? 'この入力は下書きに残りません。' : '書いた内容は下書きに残ります。'), { confirmLabel: '待たずに閉じる', cancelLabel: '待つ' })) closeOnce()
       return
     }
-    const dirty = title.trim() || mail?.text || mail?.link || (!appending && !mail && (description.trim() || memo.trim()))
+    const dirty = table || title.trim() || mail?.text || mail?.link || (!appending && !mail && (description.trim() || memo.trim()))
     if (dirty && !(await confirmAction('入力中の内容があります。閉じますか？\n' + (temporary ? 'この入力は下書きに残りません。' : '下書きは次回まで保存されます。'), { confirmLabel: '閉じる', cancelLabel: '入力を続ける' }))) return
     closeOnce()
   }
@@ -305,7 +314,7 @@ export function QuickAddModal({
 
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [description, memo, onClose, title, slowSubmit, temporary, mail, appending, away])
+  }, [description, memo, onClose, title, slowSubmit, temporary, mail, appending, away, table])
 
   const applyTemplate = (name: string): void => {
     const source = templates.find((item) => item.name === name)
@@ -453,6 +462,13 @@ export function QuickAddModal({
     timedRef.current = false
   }
 
+  const slowNotice = slowSubmit && (
+    <div role="status" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 'var(--font-control)', color: 'var(--amber-200)' }}>
+      応答がまだありません。待っても終わらないときは、閉じて一覧で追加されたかを確かめてください。
+      <button type="button" onClick={() => void requestClose()} style={{ padding: '4px 10px', borderRadius: 6, border: '1px solid var(--slate-600)', background: 'transparent', color: 'var(--slate-200)', cursor: 'pointer' }}>待たずに閉じる</button>
+    </div>
+  )
+
   return (
     <div
       style={{
@@ -479,7 +495,7 @@ export function QuickAddModal({
           background: 'var(--surface-overlay)',
           borderRadius: 12,
           padding: 20,
-          width: '36rem',
+          width: table ? '72rem' : '36rem',
           maxWidth: '100%',
           maxHeight: '100%',
           overflowY: 'auto',
@@ -489,10 +505,33 @@ export function QuickAddModal({
         }}
       >
         <h2 id="quick-add-title" style={{ margin: '0 0 14px', fontSize: 'var(--font-title)', color: 'var(--slate-200)' }}>
-          {mail ? 'メールや選択文から1件追加' : appending ? 'ToDoリストに追加' : 'タスクを追加'}
+          {table ? '表からタスクを追加' : mail ? 'メールや選択文から1件追加' : appending ? 'ToDoリストに追加' : 'タスクを追加'}
         </h2>
 
-        <form ref={formRef} onSubmit={handleSubmit} onKeyDown={(event) => {
+        {table ? (
+          <PasteTableForm
+            pasted={table.read}
+            users={users}
+            categories={categories}
+            userId={userId}
+            defaultAssigneeId={assigneeId}
+            defaultCategoryId={categoryId}
+            defaultPersonal={personal}
+            onCreate={onAddRow}
+            onCreated={onTableAdded}
+            onBusy={(busy) => { submittingRef.current = busy; if (mountedRef.current) setSubmitting(busy) }}
+            onLateError={(message) => onShowToast(message, 'error')}
+            onPlainText={() => {
+              setPasted(true)
+              setTaskTitle((previous) => previous + table.text)
+              setTable(null)
+              window.setTimeout(() => inputRef.current?.focus(), 0)
+            }}
+            onCancel={() => void requestClose()}
+            onDone={closeOnce}
+            slowNotice={slowNotice}
+          />
+        ) : <form ref={formRef} onSubmit={handleSubmit} onKeyDown={(event) => {
           // どの欄からでも Ctrl+Enter で追加して計測する
           if (event.key !== 'Enter' || !(event.ctrlKey || event.metaKey) || event.nativeEvent.isComposing) return
           event.preventDefault()
@@ -571,6 +610,12 @@ export function QuickAddModal({
                 if (mail) {
                   event.preventDefault()
                   setMail(makeMailDraft(text, teamView))
+                } else if (kind === 'task') {
+                  const read = readPastedTable(text, { users, categories, today: toDateKey(new Date()) })
+                  if (read) {
+                    event.preventDefault()
+                    setTable({ text, read })
+                  } else if (/[\r\n]/.test(text)) setPasted(true)
                 } else if (!appending && /[\r\n]/.test(text)) setPasted(true)
               }}
               onChange={(event) => {
@@ -624,7 +669,7 @@ export function QuickAddModal({
               </div>
             )}
             <div style={{ marginTop: 4, fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>
-              {mail ? 'Enter で1件追加。貼り付けた内容は下書きに残りません。' : `Enter で追加・${canTime ? 'Ctrl+Enter で追加して計測・' : ''}Shift+Enter で改行。複数行は1行ずつ追加します。`}
+              {mail ? 'Enter で1件追加。貼り付けた内容は下書きに残りません。' : `Enter で追加・${canTime ? 'Ctrl+Enter で追加して計測・' : ''}Shift+Enter で改行。複数行は1行ずつ追加し、Excel の表も貼れます。`}
               {titles.length > 1 && (
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
                   <strong style={{ color: 'var(--blue-300)' }}>行ごとに{titles.length}件</strong>
@@ -885,13 +930,8 @@ export function QuickAddModal({
             </button>
           </div>
           </fieldset>
-          {slowSubmit && (
-            <div role="status" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 'var(--font-control)', color: 'var(--amber-200)' }}>
-              応答がまだありません。待っても終わらないときは、閉じて一覧で追加されたかを確かめてください。
-              <button type="button" onClick={() => void requestClose()} style={{ padding: '4px 10px', borderRadius: 6, border: '1px solid var(--slate-600)', background: 'transparent', color: 'var(--slate-200)', cursor: 'pointer' }}>待たずに閉じる</button>
-            </div>
-          )}
-        </form>
+          {slowNotice}
+        </form>}
       </div>
     </div>
   )

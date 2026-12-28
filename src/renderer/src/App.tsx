@@ -17,6 +17,7 @@ import { TaskSidePanel } from './components/TaskSidePanel'
 import { TodoDetail } from './components/TodoDetail'
 import { QuickAddModal } from './components/QuickAddModal'
 import { registerNoticeHost } from './lib/notice'
+import { notifyBulkAdded } from './lib/bulkAdd'
 import { Toast } from './components/Toast'
 import type { ToastMessage } from './components/Toast'
 import { FONT_SCALE_DEFAULT, resolveFontFamily } from './lib/fontSettings'
@@ -1396,6 +1397,12 @@ export function App(): React.JSX.Element {
     })
   }
 
+  const handleTableAdded = (created: Todo[]): void => {
+    const hidden = created.filter((todo) => (scopeLens === 'team' && Boolean(todo.is_personal)) || !matchesListFilters(todo)).length
+    void loadTodos().catch((error) => showToast(error instanceof Error ? error.message : '追加したタスクを読み込めませんでした', 'error'))
+    notifyBulkAdded(created, hidden, showToast, loadTodos)
+  }
+
   const defaultNewTaskAssigneeId = defaultAssigneeFor(assigneeFilter, currentUser?.id ?? null)
   // 1つのカテゴリに絞っているときは、新しいタスクもそのカテゴリにする
   const defaultNewTaskCategoryId = categoryFilter.length === 1 ? categoryFilter[0] || null : null
@@ -2592,6 +2599,8 @@ export function App(): React.JSX.Element {
           defaultListMode={quickAddDefaults?.listMode ?? false}
           onAdd={handleAdd}
           onAdded={handleAdded}
+          onAddRow={(data) => window.api.todoCreate(data)}
+          onTableAdded={handleTableAdded}
           onStartTimer={start}
           onClose={() => { setShowQuickAdd(false); setQuickAddAway(false) }}
           onShowToast={showToast}
