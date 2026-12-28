@@ -1,7 +1,8 @@
 import React from 'react'
 import type { PublicUser } from '../types'
-import { assigneeFilterLabel, NO_ASSIGNEE, toggleAssignee, type AssigneeFilterValue } from '../lib/assigneeFilter'
+import { assigneeFilterLabel, isRequested, NO_ASSIGNEE, requestedBy, toggleAssignee, type AssigneeFilterValue } from '../lib/assigneeFilter'
 import { HeaderPopover } from './HeaderPopover'
+import { LineIcon } from './LineIcon'
 import { PersonMark } from './PersonMark'
 
 interface Props {
@@ -22,7 +23,7 @@ interface Props {
 
 /** 担当の絞り込み。名前を押すとその人だけ、左のチェックで何人でも選べる */
 export function AssigneeFilterPicker({ value: selected, users, currentUserId, onChange, single = false, caption = '担当', title = '担当で絞り込みます。タスク一覧・ガント・カンバンで共通です', peopleOnly = false, footer }: Props): React.JSX.Element {
-  const value = single && selected && selected.length > 1 ? null : selected
+  const value = single && selected && (selected.length > 1 || isRequested(selected[0])) ? null : selected
   const label = assigneeFilterLabel(value, (id) => users.find((user) => user.id === id)?.display_name, currentUserId)
   const people = [
     ...users.filter((user) => user.id === currentUserId),
@@ -62,6 +63,7 @@ export function AssigneeFilterPicker({ value: selected, users, currentUserId, on
               <PersonMark name={user.display_name} color={user.color} />
             ))}
             {!peopleOnly && row(NO_ASSIGNEE, '未割り当て', <PersonMark name={null} color={null} />)}
+            {!peopleOnly && !single && currentUserId && row(requestedBy(currentUserId), '自分が頼んだ', <LineIcon name="up" />)}
           </div>
           {footer}
         </>

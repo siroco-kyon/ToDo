@@ -116,6 +116,8 @@ export interface Todo {
   assignee_id: string | null
   assignee_name: string | null
   assignee_color: string | null
+  /** 作った人（チーム用だけ） */
+  created_by?: string | null
   status: TodoStatus
   priority: number
   progress: number

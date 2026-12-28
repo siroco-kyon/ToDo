@@ -35,7 +35,7 @@ import { ViewSwitch } from './components/ViewSwitch'
 import type { MovedPlace } from './components/GettingStartedModal'
 import { keepKnownCategories, readCategoryFilter } from './lib/categoryFilter'
 import { GANTT_VIEW_SETTINGS_STORAGE_KEY } from './lib/scheduleHealth'
-import { defaultAssigneeFor, keepKnownAssignees, matchesAssigneeFilter, parseAssigneeFilter, serializeAssigneeFilter, type AssigneeFilterValue } from './lib/assigneeFilter'
+import { defaultAssigneeFor, isRequested, keepKnownAssignees, matchesAssigneeFilter, parseAssigneeFilter, requestedBy, serializeAssigneeFilter, type AssigneeFilterValue } from './lib/assigneeFilter'
 import { buildChecklistSummaries, buildTodayGroups, countRemaining, groupListItems, isActiveList, isMyList } from './lib/todoList'
 import { mergeSubsetOrder } from './lib/reorder'
 import { clearReportReturn, markReportReturn } from './lib/reportReturn'
@@ -1874,8 +1874,8 @@ export function App(): React.JSX.Element {
     ],
     clear: clearCategoryAndSearch
   }), [assigneeFilter, categories, categoryFilter, clearCategoryAndSearch, currentUser?.id, multiUser, q, searchQuery, users])
-  // 概要の集計は1人か全員だけなので、2人以上を選んでいるあいだは全員として出す
-  const overviewAssigneeId = assigneeFilter?.length === 1 ? assigneeFilter[0] : null
+  // 概要の集計は1人か全員だけなので、2人以上や「自分が頼んだ」を選んでいるあいだは全員として出す
+  const overviewAssigneeId = assigneeFilter?.length === 1 && !isRequested(assigneeFilter[0]) ? assigneeFilter[0] : null
   // カテゴリと検索は集計に効かないので、概要には出さず、計測中のタスクを選ぶときにも使わない
   const overviewTodos = useMemo(() => {
     const assignee = overviewAssigneeId === null ? null : [overviewAssigneeId]
@@ -2124,7 +2124,8 @@ export function App(): React.JSX.Element {
         window.setTimeout(() => window.dispatchEvent(new CustomEvent<GanttViewRequest>(GANTT_VIEW_EVENT, { detail: item.request })), 30)
       }
     })),
-    ...(currentUser ? [{ key: 'mine', group: '操作' as const, label: '自分の担当だけを表示', keywords: '担当 絞り込み 自分', run: () => setAssigneeFilter([currentUser.id]) }] : []),
+    ...(currentUser ? [{ key: 'mine', group: '操作' as const, label: '自分の担当だけを表示', keywords: '担当 絞り込み 自分', run: () => setAssigneeFilter([currentUser.id]) },
+      { key: 'requested', group: '操作' as const, label: '自分が頼んだタスクだけを表示', keywords: '担当 絞り込み 依頼 頼んだ', run: () => setAssigneeFilter([requestedBy(currentUser.id)]) }] : []),
     { key: 'clear-filters', group: '操作', label: '一覧の絞り込みを解除', keywords: '絞り込み 解除 全員', run: clearListFilters },
     { key: 'pane-category', group: '操作', label: categoryPaneVisible ? 'カテゴリ一覧を隠す' : 'カテゴリ一覧を表示', keywords: 'パネル 表示', run: () => togglePane('category') },
     { key: 'pane-task', group: '操作', label: taskPaneVisible ? 'タスク一覧を隠す' : 'タスク一覧を表示', keywords: 'パネル 表示', run: () => togglePane('task') },
@@ -2409,7 +2410,7 @@ export function App(): React.JSX.Element {
           ) : activeView === 'kanban' ? (
             <KanbanView
               focusTodoId={showDetailPanel ? selectedTodoId : null}
-              singleAssignee={Boolean(assigneeFilter?.length === 1 && assigneeFilter[0])}
+              singleAssignee={Boolean(assigneeFilter?.length === 1 && assigneeFilter[0] && !isRequested(assigneeFilter[0]))}
               todos={filteredTodos}
               categories={categories}
               runningTodoId={runningTodoId}

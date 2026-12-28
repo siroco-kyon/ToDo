@@ -1,7 +1,7 @@
 import { changeReplyDraft, replyDraftKey, replyStorageKey, useStoredDrafts } from '../hooks/useStoredDrafts'
 import React, { useMemo, useState } from 'react'
 import type { ProgressNote, PublicUser, Todo, TodoDependency } from '../types'
-import { NO_ASSIGNEE, type AssigneeFilterValue } from '../lib/assigneeFilter'
+import { isKnownAssignee, NO_ASSIGNEE, type AssigneeFilterValue } from '../lib/assigneeFilter'
 import { ganttStatesLabel, GANTT_STATE_LABELS, GANTT_STATES, OPEN_STATES, readGanttStates, toggleGanttState, type GanttState } from '../lib/ganttStates'
 import { moveBetweenRows } from './AssigneeFilterPicker'
 import { FlowPanel } from './FlowPanel'
@@ -61,7 +61,7 @@ export function useGanttFocus({ tasks, visible, viewer, edges, ready, notes, rep
   }
   function apply({ focus }: Saved): void {
     // 保存したあとで削除された人は外す。だれも残らなければ、担当は変えない
-    const people = focus.people.map((id) => id === '-' ? NO_ASSIGNEE : id).filter((id) => id === NO_ASSIGNEE || users.some((user) => user.id === id))
+    const people = focus.people.map((id) => id === '-' ? NO_ASSIGNEE : id).filter((id) => isKnownAssignee(id, users.map((user) => user.id)))
     if (focus.people.includes('*')) onApplyAssignee(null)
     else if (people.length > 0) onApplyAssignee(people)
     onStatesChange(readGanttStates(focus.states))
