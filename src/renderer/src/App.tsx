@@ -61,7 +61,7 @@ import { GANTT_VIEW_EVENT, requestTaskDetailFocus, type GanttViewRequest, type T
 import type { RecordTarget } from './lib/recordSearch'
 import { CommandPalette, type PaletteCommand } from './components/CommandPalette'
 import { confirmAction } from './lib/confirm'
-import { findPreviousPlannedDay } from './lib/planCarryOver'
+import { findPreviousPlans } from './lib/planCarryOver'
 import { parseRecentTasks, pushRecentTask, recentTasksKey } from './lib/recentTasks'
 import { isDialogOpen } from './lib/openDialog'
 import { planUndoHistory } from './lib/planOrder'
@@ -185,6 +185,7 @@ const KANBAN_MIN_BOARD_WIDTH = 4 * 200 + 3 * 10 + 24 + 6
 const SCHEDULE_TOAST_KEY = 'schedule-change'
 /** 詳細から離れる前の保存を待っている知らせ */
 const LEAVE_TOAST_KEY = 'leave-detail'
+const REMINDER_TOAST_KEY = 'reminder'
 /** 詳細を右に並べたとき、本文に残す幅。これより狭くなる窓では、今の画面と並べずに全画面の詳細を開く */
 const MIN_WIDTH_BESIDE_DETAIL = 560
 /** これより狭いと、ガントの日付が数日分しか見えない（左の表の幅を含む） */
@@ -366,7 +367,7 @@ export function App(): React.JSX.Element {
 
   // action.key が同じ知らせは、新しいもので置き換える（進捗を続けて変えたときに知らせが積み重ならないように）
   // ボタンのない知らせにも key を付けられる（「元に戻しました」で、前の知らせを置き換えるときなど）
-  const showToast = useCallback((message: string, type: 'success' | 'error' | 'info' = 'success', action?: { label?: string; run?: () => void; key?: string; also?: ToastMessage['also'] }) => {
+  const showToast = useCallback((message: string, type: 'success' | 'error' | 'info' = 'success', action?: { label?: string; run?: () => void } & Pick<ToastMessage, 'key' | 'also' | 'stay' | 'onClose'>) => {
     const id = ++toastIdRef.current
     setToasts((prev) => [
       // 成功したら、前に出ていた失敗の知らせは片付ける（再試行して成功したのに「✗」が残り、まだ失敗しているように見えていた）
@@ -376,7 +377,7 @@ export function App(): React.JSX.Element {
         .filter((toast) => type !== 'error' || toast.type !== 'error' || toast.message !== message)
         // 続けて書くとき、同じ完了通知を積み重ねない。元に戻す等の操作はそれぞれ残す
         .filter((toast) => type !== 'success' || action || toast.type !== type || toast.actionLabel || toast.key || toast.message !== message),
-      { id, message, type, actionLabel: action?.label && action.run ? action.label : undefined, onAction: action?.label ? action.run : undefined, also: action?.also, key: action?.key }
+      { id, message, type, actionLabel: action?.label && action.run ? action.label : undefined, onAction: action?.label ? action.run : undefined, also: action?.also, key: action?.key, stay: action?.stay, onClose: action?.onClose }
     ])
   }, [])
 
@@ -1362,11 +1363,16 @@ export function App(): React.JSX.Element {
   }, [loadNotifications, showToast])
 
   // デスクトップ版の OS 通知をクリックしたときも、通知一覧で選んだときと同じ画面を開く
-  const notificationActionsRef = useRef({ openNotifications, handleSelectNotification })
-  notificationActionsRef.current = { openNotifications, handleSelectNotification }
-  useReminderToast(currentUser?.id ?? null, isRunning, (notification) => showToast(`${notification.body}を知らせる時刻になりました`, 'info', {
-    label: '開く', run: () => void notificationActionsRef.current.handleSelectNotification(notification)
-  }))
+  const notificationActionsRef = useRef({ openNotifications, handleSelectNotification, handleMarkNotificationRead })
+  notificationActionsRef.current = { openNotifications, handleSelectNotification, handleMarkNotificationRead }
+  // 開くか閉じると既読になり、残りがあれば次の1件に替わる
+  useReminderToast(currentUser?.id ?? null, isRunning, (notification, others) => {
+    if (!notification) { setToasts((prev) => prev.some((toast) => toast.key === REMINDER_TOAST_KEY) ? prev.filter((toast) => toast.key !== REMINDER_TOAST_KEY) : prev); return }
+    showToast(`${notification.body}を知らせる時刻になりました${others > 0 ? `（ほか${others}件）` : ''}`, 'info', {
+      label: '開く', run: () => void notificationActionsRef.current.handleSelectNotification(notification),
+      key: REMINDER_TOAST_KEY, stay: true, onClose: () => void notificationActionsRef.current.handleMarkNotificationRead(notification)
+    })
+  })
   useEffect(() => {
     if (!currentUser) return undefined
     return window.api.onOpenNotification((notificationId) => {
@@ -1851,10 +1857,10 @@ export function App(): React.JSX.Element {
   }, [planDate, refreshSelectedPlan])
 
   // 繰り越しの元。前日ではなく、直前に予定のあった日（月曜なら金曜。休みの日を挟んでも拾えるように）
-  const loadPreviousPlan = useCallback((date: string) => findPreviousPlannedDay(date, async (dateKey) => {
+  const loadPreviousPlan = useCallback((date: string, isRest: (dateKey: string) => boolean) => findPreviousPlans(date, async (dateKey) => {
     const items = await window.api.dailyPlanGetByDate(dateKey)
     return scopeLens === 'personal' ? items : items.filter((item) => !hiddenPrivateTodoIds.has(item.todo_id))
-  }), [hiddenPrivateTodoIds, scopeLens])
+  }, isRest), [hiddenPrivateTodoIds, scopeLens])
 
   const [planUndo] = useState(planUndoHistory)
   /** 前回の残り（一覧に出しているもの）を、時刻と見積もりもそのままで入れる */
@@ -2025,7 +2031,7 @@ export function App(): React.JSX.Element {
     { view: 'overview', keywords: 'overview ダッシュボード' }
   ]
   // いちばん新しい「元に戻す」などの操作つきの知らせ（キーボードで知らせまで行かなくても、Ctrl+K から押せるように）
-  const latestActionToast = [...toasts].reverse().find((toast) => toast.actionLabel && toast.onAction)
+  const latestActionToast = [...toasts].reverse().find((toast) => toast.actionLabel && toast.onAction && !toast.stay)
   // タスクの操作は、開いている詳細のタスク、なければ Ctrl+K を押したときにフォーカスがあった行・カードのタスクに対して、先頭に出す
   // （↓を1、2回押せば完了や計測に届く）。すぐ Enter を押しても何も変わらないよう、いちばん上は「進捗ログを書く」にする。
   // 詳細は閉じた後も最後のタスクを覚えているが、見えていないタスクには効かせない（定例モードの裏にある詳細も同じ）

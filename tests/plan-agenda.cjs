@@ -62,11 +62,16 @@ const states = buildPlanAgenda({ ...input, planItems: [], previousItems: [], run
   make('added', { status: 'not_started', created_at: today + 'T08:00:00' }),
   make('starts', { status: 'not_started', start_date: today, due_date: '2026-12-31', created_at: '2026-12-01T08:00:00' }),
   make('idle', { status: 'not_started' }), make('future', { start_date: '2026-12-20', created_at: today + 'T08:00:00' }),
-  make('waits'), make('running-list', { list_mode: 1 })
+  make('waits'), make('running-list', { list_mode: 1 }),
+  // 開始日を過ぎた未着手は、進行中と期限の近いもののあとに出す。先行待ちと保留は出さない
+  make('late-start', { status: 'not_started', start_date: '2026-12-11', due_date: '2026-12-25', created_at: '2026-12-01T08:00:00' }),
+  make('late-high', { status: 'not_started', start_date: '2026-12-10', priority: 5 }), make('late-soon', { status: 'not_started', start_date: '2026-12-10', due_date: '2026-12-16' }),
+  make('late-hold', { status: 'on_hold', start_date: '2026-12-10' }), make('high', { status: 'not_started', priority: 5 })
 ] })
 assert.deepEqual(states.candidates.map((row) => [row.todo.id, row.note]), [
   ['running', '計測中'], ['starts', '今日から'], ['added', '今日追加'],
-  ['active-soon', '進行中'], ['active-late', '進行中'], ['active', '進行中'], ['due-soon', '']
+  ['active-soon', '進行中'], ['active-late', '進行中'], ['active', '進行中'], ['due-soon', ''], ['late-soon', '開始日を過ぎた'],
+  ['late-start', '開始日を過ぎた'], ['late-high', '開始日を過ぎた・優先度が高い'], ['high', '優先度が高い']
 ])
 assert.deepEqual(ids(states.waiting).sort(), ['future', 'waits'])
 assert.deepEqual(ids(agenda.waiting), ['waits'])
