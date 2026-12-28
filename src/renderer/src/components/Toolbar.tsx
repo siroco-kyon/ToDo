@@ -1,7 +1,7 @@
 import { LineIcon } from './LineIcon'
 import React, { useEffect, useId, useRef, useState } from 'react'
 import type { PublicUser } from '../types'
-import { RunningTimerDisplay } from './TimerDisplay'
+import { TimerChip } from './TimerChip'
 import { handleTablistKeyDown, tabStopIndex } from '../lib/tablistKeys'
 import { VIEW_LABELS, type CenterView, type ViewTab } from '../lib/viewTabs'
 import './Toolbar.css'
@@ -281,33 +281,7 @@ export function Toolbar({
 
       <div ref={rightGroupRef} style={tabsOwnRow ? { display: 'flex', alignItems: 'center', gap: 8, marginLeft: 'auto', flexWrap: 'wrap', maxWidth: '75vw', gridColumn: '2 / -1', justifySelf: 'end' } : { display: 'flex', alignItems: 'center', gap: 8, marginLeft: 'auto', flexWrap: 'wrap', maxWidth: '55vw' }}>
         {isTimerRunning && (
-          <span style={{ display: 'inline-flex', alignItems: 'center', fontSize: 'var(--font-caption)', color: 'var(--green-400)', background: 'var(--green-950)', border: '1px solid var(--green-900)', borderRadius: 999, whiteSpace: 'nowrap', overflow: 'hidden' }}>
-            {runningTask?.title && onOpenRunningTask ? (
-              <button
-                type="button"
-                onClick={onOpenRunningTask}
-                title={`計測中: ${runningTask.title}（押すとこのタスクを開きます）`}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '5px 8px 5px 10px', background: 'transparent', border: 'none', color: 'inherit', cursor: 'pointer', font: 'inherit', minHeight: 28 }}
-              >
-                <span aria-hidden="true">●</span>
-                <span style={{ maxWidth: 160, overflow: 'hidden', textOverflow: 'ellipsis' }}>{runningTask.title}</span>
-                <RunningTimerDisplay startTime={runningTask.startTime} />
-              </button>
-            ) : (
-              <span style={{ display: 'inline-flex', gap: 6, padding: '5px 10px' }}>計測中{runningTask && <RunningTimerDisplay startTime={runningTask.startTime} />}</span>
-            )}
-            {onStopTimer && (
-              <button
-                type="button"
-                onClick={onStopTimer}
-                aria-label="計測を止める"
-                title="計測を止める"
-                style={{ alignSelf: 'stretch', minWidth: 30, padding: '0 9px', background: 'transparent', border: 'none', borderLeft: '1px solid var(--green-900)', color: 'inherit', cursor: 'pointer', fontSize: 'var(--font-note)' }}
-              >
-                ■
-              </button>
-            )}
-          </span>
+          <TimerChip title={runningTask?.title ?? null} startTime={runningTask?.startTime ?? null} onOpen={onOpenRunningTask} onStop={onStopTimer} />
         )}
 
         {/* ふだんと違う表示にしているときだけ、外せる印を出す（メニューにしまうと気付けないため） */}

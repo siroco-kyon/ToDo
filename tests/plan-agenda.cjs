@@ -53,7 +53,22 @@ assert.deepEqual(ids(agenda.dueOnDate), ['due-high', 'due'])
 assert.deepEqual(ids(agenda.candidates), ['sub', 'soon', 'stale'], '自分が担当・サブ担当のものだけを、期限の近い順に。「今日のToDo」に項目が出ている ToDoリストは重ねて出さない')
 // 今日やる項目がない ToDoリストは、ほかのタスクと同じ条件で候補に出す
 assert.ok(ids(buildPlanAgenda({ ...input, listedIds: new Set() }).candidates).includes('list'))
-assert.equal(agenda.candidates[2].note, 'しばらく更新なし')
+assert.deepEqual(agenda.candidates.map((row) => row.note), ['進行中', '進行中', '進行中・しばらく更新なし'])
+// 計測中 → 今日足した・今日始まる → 進行中（期限順）→ ほかの候補。先行待ちと開始前には一言も付けず、上にも出さない
+const states = buildPlanAgenda({ ...input, planItems: [], previousItems: [], runningTodoId: 'running', todos: [
+  make('due-soon', { status: 'not_started', due_date: '2026-12-15' }),
+  make('active-late', { due_date: '2027-01-20' }), make('active-soon', { due_date: '2026-12-20' }), make('active', {}),
+  make('running', { due_date: '2027-02-01' }),
+  make('added', { status: 'not_started', created_at: today + 'T08:00:00' }),
+  make('starts', { status: 'not_started', start_date: today, due_date: '2026-12-31', created_at: '2026-12-01T08:00:00' }),
+  make('idle', { status: 'not_started' }), make('future', { start_date: '2026-12-20', created_at: today + 'T08:00:00' }),
+  make('waits'), make('running-list', { list_mode: 1 })
+] })
+assert.deepEqual(states.candidates.map((row) => [row.todo.id, row.note]), [
+  ['running', '計測中'], ['starts', '今日から'], ['added', '今日追加'],
+  ['active-soon', '進行中'], ['active-late', '進行中'], ['active', '進行中'], ['due-soon', '']
+])
+assert.deepEqual(ids(states.waiting).sort(), ['future', 'waits'])
 assert.deepEqual(ids(agenda.waiting), ['waits'])
 assert.deepEqual(ids(buildPlanAgenda({ ...input, listedIds: new Set(['list', 'waits']) }).waiting), [], 'まだ始められないものにも重ねて出さない')
 const everything = [agenda.leftovers, agenda.overdue, agenda.dueOnDate, agenda.candidates, agenda.waiting].flatMap(ids)

@@ -70,6 +70,8 @@ async function runElectron() {
     await main.loadURL(fixture.origin+'/?view=log')
     await until('document.body.innerText.includes("この期間の作業ログはありません")', 'Empty record')
     assert.equal(await js('document.body.innerText.includes("計測開始")'),true)
+    const pickedPeriod = 'document.querySelector("[aria-label=集計期間] [aria-pressed=true]").textContent'
+    assert.equal(await js(pickedPeriod),'今日','Work time starts from today')
     await js('window.originalSummary=window.api.worklogGetSummary;window.api.worklogGetSummary=async()=>{throw new Error("UX通信失敗")};window.unhandled=[];window.addEventListener("unhandledrejection",e=>{window.unhandled.push(String(e.reason));e.preventDefault()})')
     await click('14日')
     await until('document.body.innerText.includes("UX通信失敗")', 'Record load error')
@@ -101,6 +103,8 @@ async function runElectron() {
     await delay(60)
     assert.equal(await js('window.workScroll.scrollTop'),200,'Keep the previous work log while refreshing')
     await js('window.summaryResolvers[7](window.workRows);void 0')
+    await main.loadURL(fixture.origin+'/?view=log')
+    await until('Boolean(document.querySelector("[aria-label=集計期間]"))&&'+pickedPeriod+'==="7日"','The chosen period is remembered')
     await main.loadURL(fixture.origin+'/?view=kanban')
     await until('Boolean(document.querySelector("button[aria-label=未着手にタスクを追加]"))','Kanban ready')
     await js('document.querySelector("button[aria-label=未着手にタスクを追加]").click();void 0')

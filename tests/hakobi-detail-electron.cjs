@@ -1040,6 +1040,44 @@ async function runElectron() {
     const timerLogs = await js('window.api.worklogGetByTodo(window.tasks.b.id)')
     assert.equal(timerLogs.length, 1)
     assert.equal(timerLogs[0].note, '失敗しても残す停止メモ')
+    // 詳細から止めたときも、知らせからその記録の時刻を直せる
+    await click('時刻を直す')
+    await untilDOM(() => document.querySelector('dialog[aria-label=作業時間を直す]')?.textContent.includes('別メンバーの変更'), 'Stopped record did not open')
+    await runDOM(() => document.querySelector('dialog[aria-label=作業時間を直す] header button').click())
+    await untilDOM(() => !document.querySelector('dialog[open]'), 'Stopped record did not close')
+
+    // 追加の途中でカテゴリを作り、Ctrl+Enter で追加して計測する。切り替えた知らせから元のタスクに戻れる
+    await openQuickAdd()
+    await untilDOM(() => !!document.querySelector('#quick-add-category'), 'Quick add did not open for the category')
+    await runDOM(() => {
+      const type = (field, value) => {
+        Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value').set.call(field, value)
+        field.dispatchEvent(new Event(field.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }))
+      }
+      window.typeInto = type
+      type(document.querySelector('#quick-add-input'), '追加して計測するタスク')
+      type(document.querySelector('#quick-add-category'), '__new__')
+    })
+    await untilDOM(() => document.activeElement?.getAttribute('aria-label') === 'カテゴリ名', 'Category name was not focused')
+    await runDOM(() => {
+      const field = document.querySelector('input[aria-label=カテゴリ名]')
+      window.typeInto(field, '追加の途中で作る')
+      field.form.requestSubmit()
+    })
+    await untilDOM(() => document.querySelector('#quick-add-category')?.selectedOptions[0].textContent === '追加の途中で作る' && !document.querySelector('dialog[open]'), 'New category was not selected')
+    assert.equal(await runDOM(() => document.querySelector('#quick-add-input').value), '追加して計測するタスク', 'Creating a category submitted the task')
+    await runDOM(() => document.querySelector('#quick-add-input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true })))
+    await untilDOM(() => !document.querySelector('#quick-add-input') && !!document.querySelector('[title^="計測中: 追加して計測するタスク"]'), 'Ctrl+Enter did not add and start')
+    const timed = (await js('window.api.todoGetAll()')).filter(todo => todo.title === '追加して計測するタスク')
+    assert.deepEqual(timed.map(todo => todo.category_name), ['追加の途中で作る'])
+    await click('計測開始')
+    await untilDOM(() => Array.from(document.querySelectorAll('[data-toast] button')).some(e => e.textContent.endsWith('に戻る')), 'Switching did not offer a way back')
+    assert.equal((await js('window.api.timerGetRunning()')).todo_id, tasks.b.id)
+    await runDOM(() => Array.from(document.querySelectorAll('[data-toast] button')).find(e => e.textContent.endsWith('に戻る')).click())
+    await until('window.api.timerGetRunning().then(running=>running.todo_id===' + JSON.stringify(timed[0].id) + ')', 'Could not go back to the previous task')
+    await runDOM(() => document.querySelector('button[aria-label="計測を止める"]').click())
+    await until('window.api.timerGetRunning().then(running=>!running)', 'Timer did not stop')
+    await js('window.api.todoDelete(' + JSON.stringify(timed[0].id) + ')')
 
     // Background category/plan refresh failures must be visible and handled too.
     await js('window.fetch=async(...args)=>{if(String(args[0])==="/api/categories"&&args[1]?.method==="GET")return new Response(JSON.stringify({error:"カテゴリ同期テスト失敗"}),{status:500,headers:{"Content-Type":"application/json"}});return window.originalFetch(...args);};void 0;')

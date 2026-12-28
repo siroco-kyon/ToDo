@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
-import type { RunningState } from '../types'
+import type { RunningState, WorkLog } from '../types'
 
 // 経過秒数はここでは持たない。表示する部品が useElapsedSeconds(startTime) で数える
 // （ここで毎秒 state を変えると、これを使う App 全体が毎秒描き直される）
@@ -11,7 +11,8 @@ interface TimerState {
 
 interface UseTimerReturn extends TimerState {
   start: (todoId: string) => Promise<void>
-  stop: (note?: string) => Promise<void>
+  /** 止めて、残した記録を返す */
+  stop: (note?: string) => Promise<WorkLog | null>
   restore: (running: RunningState) => void
   sync: () => Promise<void>
 }
@@ -116,13 +117,17 @@ export function useTimer(onStopped?: () => void | Promise<void>): UseTimerReturn
   }), [applyRunning, enqueueMutation, notifyStopped])
 
   const stop = useCallback(
-    (note?: string) => enqueueMutation(async (lifecycle) => {
-      await window.api.timerStop(note)
-      if (!mountedRef.current || lifecycle !== lifecycleRef.current) return
-      generationRef.current += 1
-      clearRunning()
-      notifyStopped()
-    }),
+    async (note?: string) => {
+      let log: WorkLog | null = null
+      await enqueueMutation(async (lifecycle) => {
+        log = await window.api.timerStop(note)
+        if (!mountedRef.current || lifecycle !== lifecycleRef.current) return
+        generationRef.current += 1
+        clearRunning()
+        notifyStopped()
+      })
+      return log
+    },
     [clearRunning, enqueueMutation, notifyStopped]
   )
 

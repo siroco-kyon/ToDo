@@ -82,7 +82,7 @@ const PLACE_MINUTES = 60
 const ESTIMATES = [15, 30, 45, 60, 90, 120, 180, 240, 360, 480]
 /** はじめに見せる件数。残りは折りたたむ */
 const FIRST_OVERDUE = 5
-const FIRST_CANDIDATES = 3
+const FIRST_CANDIDATES = 5
 
 export function PlanAgenda(props: Props): React.JSX.Element {
   const { date, today, planItems, agenda, todos, currentUserId, todayGroups, answers, reviews, onSelectTodo } = props

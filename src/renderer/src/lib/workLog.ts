@@ -1,5 +1,5 @@
 import type { Todo } from '../types'
-import { toDateKey } from './dueDate'
+import { diffDays, formatShortDate, toDateKey } from './dueDate'
 
 export function workTime(iso: string): string {
   const date = new Date(iso)
@@ -11,6 +11,26 @@ export function workLogRange(log: { start_time: string; end_time: string }, incl
   const end = toDateKey(new Date(log.end_time))
   const label = (key: string) => key.replaceAll('-', '/') + ' '
   return `${includeDate ? label(start) : ''}${workTime(log.start_time)}–${start !== end ? label(end) : ''}${workTime(log.end_time)}`
+}
+
+/** 知らせに添える、記録した時間 */
+export function recordedText(seconds: number): string {
+  if (seconds < 60) return '1分未満'
+  const minutes = Math.round(seconds / 60)
+  const hours = Math.floor(minutes / 60)
+  return `約${hours > 0 ? `${hours}時間` : ''}${minutes % 60 > 0 ? `${minutes % 60}分` : ''}`
+}
+
+/** 計測したまま忘れていないかを確かめてほしい時間 */
+const LONG_SECONDS = 8 * 3600
+
+/** 日をまたいだ・8時間を超えた計測に添える一言。ふつうの計測は null */
+export function timerWarning(startTime: string | null, now: number): string | null {
+  if (!startTime) return null
+  const days = -diffDays(toDateKey(new Date(startTime)), toDateKey(new Date(now)))
+  if (days === 1) return '昨日から'
+  if (days > 1) return `${formatShortDate(toDateKey(new Date(startTime)), new Date(now))}から`
+  return (now - Date.parse(startTime)) / 1000 > LONG_SECONDS ? '長時間' : null
 }
 
 export function timerStopNotice(saved: Todo): string {

@@ -3,13 +3,15 @@ import { formatShortDate, shiftDateKey, toDateKey } from './dueDate'
 
 interface Candidate {
   todo: Todo
+  /** 計測中・今日から・進行中の一言。どれでもなければ空 */
+  state?: string
   reason: string
   priority: number
   predecessor?: Todo
 }
 
 export function planSuggestions(
-  unplanned: Todo[], visible: Todo[], edges: TodoDependency[], date: string, today: string
+  unplanned: Todo[], visible: Todo[], edges: TodoDependency[], date: string, today: string, runningTodoId: string | null = null
 ): { ready: Candidate[]; waiting: Candidate[] } {
   const byId = new Map(visible.map(todo => [todo.id, todo]))
   const incoming = new Map<string, TodoDependency[]>()
@@ -58,8 +60,23 @@ export function planSuggestions(
       todo.priority >= 4 && '優先度が高い',
       !todo.list_mode && toDateKey(new Date(todo.updated_at)) <= stale && 'しばらく更新なし'
     ]
-    const priority = reasons.findIndex(Boolean)
-    if (priority >= 0) ready.push({ todo, priority, reason: String(reasons[priority]) })
+    const found = reasons.findIndex(Boolean)
+    // 計測中 → 今日足した → 進行中 → 今の候補の順。前の3つの中は渡された順（期限の近い順）のまま
+    const states = [
+      todo.id === runningTodoId && '計測中',
+      // ToDoリストはいつも進行中なので、ここには入れない
+      !todo.list_mode && (todo.start_date?.slice(0, 10) === date ? (date === today ? '今日から' : 'この日から')
+        : Boolean(todo.created_at) && toDateKey(new Date(todo.created_at)) === today && '今日追加'),
+      !todo.list_mode && todo.status === 'active' && (!due || due > date) && '進行中'
+    ]
+    const group = states.findIndex(Boolean)
+    if (group < 0 && found < 0) continue
+    ready.push({
+      todo,
+      state: group < 0 ? undefined : String(states[group]),
+      reason: found < 0 ? '' : String(reasons[found]),
+      priority: group < 0 ? states.length + found : group
+    })
   }
   return { ready: ready.sort((a, b) => a.priority - b.priority), waiting }
 }

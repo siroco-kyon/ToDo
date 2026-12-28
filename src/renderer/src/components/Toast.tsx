@@ -7,6 +7,8 @@ export interface ToastMessage {
   type: 'success' | 'error' | 'info'
   actionLabel?: string
   onAction?: () => void
+  /** もう1つの操作。2つあるときは、文の下に並べる */
+  also?: { label: string; run: () => void }
   /** 同じ key の知らせは新しいもので置き換える */
   key?: string
 }
@@ -94,6 +96,9 @@ function ToastItem({ toast, onRemove }: { toast: ToastMessage; onRemove: (id: nu
       else document.getElementById('hakobi-main')?.focus({ preventScroll: true })
     }, 0)
   }
+  const actionButton = (label: string, run: () => void): React.JSX.Element => (
+    <button onClick={() => { run(); removeAndReturn() }} style={{ marginLeft: toast.also ? 0 : 12, flexShrink: 0, whiteSpace: 'nowrap', border: '1px solid currentColor', borderRadius: 6, background: 'transparent', color: 'inherit', cursor: 'pointer', padding: '3px 7px' }}>{label}</button>
+  )
   useEffect(() => {
     if (held) return
     // 操作ボタン付きは押す時間が要るので長めに出す
@@ -134,8 +139,12 @@ function ToastItem({ toast, onRemove }: { toast: ToastMessage; onRemove: (id: nu
       boxShadow: '0 4px 12px rgba(0,0,0,0.4)',
       pointerEvents: 'auto', userSelect: 'none'
     }}>
-      <span style={{ flex: '1 1 auto', minWidth: 0 }}>{toast.type === 'success' ? <span aria-hidden="true" style={{ color: quiet ? 'var(--green-400)' : undefined }}>✓ </span> : toast.type === 'info' ? 'ⓘ ' : '✗ '}{toast.message}</span>
-      {toast.actionLabel && toast.onAction && <button onClick={() => { toast.onAction?.(); removeAndReturn() }} style={{ marginLeft: 12, flexShrink: 0, whiteSpace: 'nowrap', border: '1px solid currentColor', borderRadius: 6, background: 'transparent', color: 'inherit', cursor: 'pointer', padding: '3px 7px' }}>{toast.actionLabel}</button>}
+      <span style={{ flex: '1 1 auto', minWidth: 0 }}>{toast.type === 'success' ? <span aria-hidden="true" style={{ color: quiet ? 'var(--green-400)' : undefined }}>✓ </span> : toast.type === 'info' ? 'ⓘ ' : '✗ '}{toast.message}
+        {toast.also && toast.actionLabel && toast.onAction && (
+          <span style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>{actionButton(toast.actionLabel, toast.onAction)}{actionButton(toast.also.label, toast.also.run)}</span>
+        )}
+      </span>
+      {!toast.also && toast.actionLabel && toast.onAction && actionButton(toast.actionLabel, toast.onAction)}
       <button onClick={removeAndReturn} aria-label="この知らせを閉じる" style={{ marginLeft: 8, flexShrink: 0, minWidth: '1.75rem', minHeight: '1.75rem', border: 0, borderRadius: 6, background: 'transparent', color: 'inherit', cursor: 'pointer', fontSize: 'var(--font-title)' }}>×</button>
     </div>
   )

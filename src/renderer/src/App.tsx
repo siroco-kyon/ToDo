@@ -6,6 +6,8 @@ import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useSt
 import { flushSync } from 'react-dom'
 import type { AddDailyPlanItemOptions, Category, CreateSubTaskInput, CreateTodoInput, DailyPlanItem, PublicUser, SubTask, Todo, UpdateDailyPlanItemInput, UpdateSubTaskInput, UpdateTodoInput, UserNotification } from './types'
 import { useTimer } from './hooks/useTimer'
+import { useTimerActions } from './hooks/useTimerActions'
+import { WorkLogEditor } from './components/WorkLogEditor'
 import { useProgressUnseenCount } from './hooks/useProgressUnseenCount'
 import { useTodayKey } from './hooks/useTodayKey'
 import { Toolbar } from './components/Toolbar'
@@ -43,7 +45,6 @@ import { buildUrlSearch, parseUrlState } from './lib/urlState'
 import { parseStartView, START_VIEW_KEY, tabOf, VIEW_LABELS, viewTabs, viewToOpen, type CenterView, type ViewTab } from './lib/viewTabs'
 import { recurrenceDoneMessage, recurrenceReopenMessage } from './lib/recurrence'
 import { notifyReopenedRecurrence } from './lib/recurrenceUndo'
-import { elapsedSecondsSince } from './hooks/useElapsedSeconds'
 import { formatShortDate, shiftDateKey } from './lib/dueDate'
 import { lazyView } from './lib/lazyView'
 import { dueChoices } from './lib/paletteDue'
@@ -352,7 +353,7 @@ export function App(): React.JSX.Element {
 
   // action.key が同じ知らせは、新しいもので置き換える（進捗を続けて変えたときに知らせが積み重ならないように）
   // ボタンのない知らせにも key を付けられる（「元に戻しました」で、前の知らせを置き換えるときなど）
-  const showToast = useCallback((message: string, type: 'success' | 'error' | 'info' = 'success', action?: { label?: string; run?: () => void; key?: string }) => {
+  const showToast = useCallback((message: string, type: 'success' | 'error' | 'info' = 'success', action?: { label?: string; run?: () => void; key?: string; also?: ToastMessage['also'] }) => {
     const id = ++toastIdRef.current
     setToasts((prev) => [
       // 成功したら、前に出ていた失敗の知らせは片付ける（再試行して成功したのに「✗」が残り、まだ失敗しているように見えていた）
@@ -362,7 +363,7 @@ export function App(): React.JSX.Element {
         .filter((toast) => type !== 'error' || toast.type !== 'error' || toast.message !== message)
         // 続けて書くとき、同じ完了通知を積み重ねない。元に戻す等の操作はそれぞれ残す
         .filter((toast) => type !== 'success' || action || toast.type !== type || toast.actionLabel || toast.key || toast.message !== message),
-      { id, message, type, actionLabel: action?.label && action.run ? action.label : undefined, onAction: action?.label ? action.run : undefined, key: action?.key }
+      { id, message, type, actionLabel: action?.label && action.run ? action.label : undefined, onAction: action?.label ? action.run : undefined, also: action?.also, key: action?.key }
     ])
   }, [])
 
@@ -473,43 +474,18 @@ export function App(): React.JSX.Element {
     void Promise.all([loadTodos(), loadAllSubTasks()]).catch(() => undefined)
   }, [loadAllSubTasks, loadTodos, todayKey])
 
-  const { isRunning, runningTodoId, startTime: timerStartTime, start: startTimer, stop: stopTimer, sync: syncTimer } = useTimer(loadTodos)
+  const timer = useTimer(loadTodos)
+  const { isRunning, runningTodoId, startTime: timerStartTime, sync: syncTimer } = timer
   const runningTodo = useMemo(() => (runningTodoId ? todos.find((todo) => todo.id === runningTodoId) ?? null : null), [runningTodoId, todos])
   const todosRef = useRef(todos)
   todosRef.current = todos
   const scheduleWatchRef = useRef<{ editedId: string; before: Map<string, string> } | null>(null)
 
-  const stop = useCallback(async (note?: string) => {
-    try { await stopTimer(note) }
-    catch (error) {
-      showToast(error instanceof Error ? error.message : '計測を停止できませんでした', 'error')
-      // The caller keeps the stop memo on failure. List/detail handlers consume this rejection.
-      throw error
-    }
-  }, [showToast, stopTimer])
-
-  // ヘッダーの■から止めたときは、記録した時間を知らせる
-  const stopFromToolbar = useCallback(() => {
-    const seconds = elapsedSecondsSince(timerStartTime)
-    const recorded = seconds < 60 ? '1分未満' : `約${Math.round(seconds / 60)}分`
-    void stop().then(() => showToast(`計測を止めました（${recorded}を記録）`), () => { /* 失敗は stop が知らせる */ })
-  }, [showToast, stop, timerStartTime])
-
-  const start = useCallback(async (todoId: string) => {
-    if (todos.find((todo) => todo.id === todoId)?.status === 'on_hold') {
-      void openTodoDetailRef.current(todoId)
-      showToast('保留中のタスクは、進行中に戻してから計測を開始してください')
-      return
-    }
-    const previousTitle = runningTodoId && runningTodoId !== todoId ? todos.find((todo) => todo.id === runningTodoId)?.title ?? null : null
-    try {
-      await startTimer(todoId)
-      // 別のタスクを計測中だったときは、止めて切り替えたことを知らせる（黙って止まると記録が分かれたことに気付けない）
-      if (previousTitle) showToast(`「${previousTitle}」の計測を止めて、「${todos.find((todo) => todo.id === todoId)?.title ?? 'このタスク'}」の計測を始めました`)
-    } catch (error) {
-      showToast(error instanceof Error ? error.message : '計測を開始できませんでした', 'error')
-    }
-  }, [runningTodoId, showToast, startTimer, todos])
+  const { start, stop, stopQuietly, editingLog: editingTimerLog, closeEditor: closeTimerLog } = useTimerActions({
+    timer, todos, userId: currentUser?.id ?? null, showToast,
+    isHidden: (id) => hiddenPrivateTodoIds.has(id),
+    onOpenTodo: (id) => void openTodoDetailRef.current(id)
+  })
 
   useEffect(() => {
     window.api.appIsFirstLaunch().then(setIsFirstLaunch)
@@ -2060,7 +2036,7 @@ export function App(): React.JSX.Element {
       key: 'task-timer', group: taskCommandGroup,
       label: runningTodoId === paletteTask.id ? `「${paletteTask.title}」の計測を止める` : `「${paletteTask.title}」の計測を始める`,
       keywords: '計測 タイマー timer 開始 停止',
-      run: () => { if (runningTodoId === paletteTask.id) stopFromToolbar(); else void start(paletteTask.id) }
+      run: () => { if (runningTodoId === paletteTask.id) stopQuietly(); else void start(paletteTask.id) }
     },
     {
       key: 'task-add', group: taskCommandGroup,
@@ -2207,7 +2183,7 @@ export function App(): React.JSX.Element {
         isTimerRunning={isRunning}
         runningTask={runningTodo ? { title: hiddenPrivateTodoIds.has(runningTodo.id) ? null : runningTodo.title, startTime: timerStartTime } : null}
         onOpenRunningTask={runningTodoId ? () => openTodoDetail(runningTodoId) : undefined}
-        onStopTimer={stopFromToolbar}
+        onStopTimer={stopQuietly}
         onOpenQuickAdd={() => openQuickAdd()}
         onOpenGettingStarted={() => setShowGettingStarted(true)}
         onOpenMySummary={multiUser ? () => setShowMySummary(true) : undefined}
@@ -2454,7 +2430,7 @@ export function App(): React.JSX.Element {
               onToggleItem={handleToggleListItem}
               runningTodoId={runningTodoId}
               onStartTimer={start}
-              onStopTimer={stopFromToolbar}
+              onStopTimer={stopQuietly}
               onSelectTodo={openTodoDetail}
               onToggleDone={handleToggleDone}
               onAddTodo={handleSelectedPlanAdd}
@@ -2471,7 +2447,8 @@ export function App(): React.JSX.Element {
               onCarryOver={handleCarryOverPlan}
             />
           ) : activeView === 'log' ? (
-            <WorkLogSummary showToast={showToast} viewSwitch={viewSwitch} hiddenTodoIds={hiddenPrivateTodoIds} tasks={sortedLensTodos} />
+            <WorkLogSummary showToast={showToast} viewSwitch={viewSwitch} hiddenTodoIds={hiddenPrivateTodoIds} tasks={sortedLensTodos}
+              runningTodo={runningTodo} timerStartTime={timerStartTime} onSelectTodo={openTodoDetail} />
           ) : activeView === 'progress' ? (
             <ProgressTimeline
               // 投稿先の選択肢。タイムライン自体はタスク一覧の絞り込みと関係ないので、絞り込み前のタスクから選べるようにする
@@ -2587,9 +2564,14 @@ export function App(): React.JSX.Element {
           defaultListMode={quickAddDefaults?.listMode ?? false}
           onAdd={handleAdd}
           onAdded={handleAdded}
+          onStartTimer={start}
           onClose={() => setShowQuickAdd(false)}
           onShowToast={showToast}
         />
+      )}
+
+      {editingTimerLog && (
+        <WorkLogEditor key={editingTimerLog.id} log={editingTimerLog} title={todos.find((todo) => todo.id === editingTimerLog.todo_id)?.title ?? ''} tasks={sortedLensTodos} close={closeTimerLog} showToast={showToast} />
       )}
 
       <Toast toasts={toasts} onRemove={removeToast} />
