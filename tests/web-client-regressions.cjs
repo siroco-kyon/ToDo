@@ -22,7 +22,7 @@ function createClient(fallbackSucceeds = true, fakeTimers = false) {
     closest() { return null }
   }
   const module = { exports: {} }
-  const context = vm.createContext({ module, exports: module.exports, require, console, URLSearchParams, URL, Blob, AbortController, WebSocket, location: { protocol: 'http:', host: 'localhost' },
+  const context = vm.createContext({ module, exports: module.exports, require, console, URLSearchParams, URL, Blob, AbortController, WebSocket, location: { protocol: 'http:', host: 'localhost', pathname: '/', hash: '' },
     setTimeout: fakeTimers ? (callback, ms) => { const id = {}; events.timers.set(id, { callback: () => { events.timers.delete(id); callback() }, ms }); return id } : setTimeout,
     clearTimeout: fakeTimers ? (id) => events.timers.delete(id) : clearTimeout,
     navigator: { clipboard: { writeText: async () => { events.deniedWrites++; throw new Error('Write permission denied') } } },
@@ -42,7 +42,7 @@ function createClient(fallbackSucceeds = true, fakeTimers = false) {
   })
   vm.runInContext("Date.now = () => Date.parse('2026-12-31T15:00:00Z')", context)
   vm.runInContext(bundle, context)
-  return { sockets, bind: module.exports.bindSession, api: module.exports.api, fetchDesktopTaskSnapshot: module.exports.fetchDesktopTaskSnapshot, events }
+  return { sockets, bind: module.exports.bindSession, api: module.exports.api, fetchDesktopTaskSnapshot: module.exports.fetchDesktopTaskSnapshot, events, window: context.window, location: context.location }
 }
 
 async function main() {
@@ -142,6 +142,16 @@ async function main() {
   assert.ok(writeDeadline, 'writes have a default deadline')
   writeDeadline.callback()
   await writeRejection
+  // 別ウィンドウのガントは詳細を持たないので、新しいタブで開く。ふつうの画面では、その画面の中で開く
+  const pages = createClient()
+  const opened = [], navigated = []
+  pages.window.open = (...args) => { opened.push(args) }
+  pages.api.onNavigateTodo((id) => navigated.push(id))
+  await pages.api.windowOpenTodo('task-1')
+  assert.deepEqual([opened, navigated], [[], ['task-1']])
+  pages.location.hash = '#gantt-only'
+  await pages.api.windowOpenTodo('task-2')
+  assert.deepEqual([opened, navigated], [[['/?view=detail&task=task-2', '_blank', 'noopener']], ['task-1']])
   console.log('Web client regressions passed: clipboard fallback, abortable desktop refresh and bounded draft recovery account checks, Japanese network errors and default write deadline')
 }
 main().catch((error) => { console.error(error); process.exitCode = 1 })

@@ -1,5 +1,6 @@
 import { LineIcon } from './LineIcon'
 import { useUnloadGuard } from '../hooks/useUnloadGuard'
+import { isDraftStored } from '../hooks/useStoredDrafts'
 import { Responder } from './GanttFocus'
 import { withSteps } from '../lib/stepCompletion'
 import { StepButton, useSteps } from './WorkSteps'
@@ -47,8 +48,11 @@ import { dependencyCandidates } from '../lib/dependencyCandidates'
 import { DependencyPicker } from './DependencyPicker'
 import { GrowingTextarea } from './GrowingTextarea'
 import { recurrenceDoneMessage, recurrenceKindLabel, recurrenceReopenMessage, todoRecurrenceLabel } from '../lib/recurrence'
-import { notifyReopenedRecurrence, tellUndone } from '../lib/recurrenceUndo'
-import { restoredCompletion, undoTodoUpdate } from '../lib/undoTodo'
+import { tellUndone } from '../lib/recurrenceUndo'
+import { guardedUndo, restoredStatus, scheduleMovedNote, undoTodoUpdate } from '../lib/undoTodo'
+import { suggestedDependencyLag } from '../lib/dependencyLag'
+import { duplicateTask } from '../lib/duplicateTask'
+import { changedScheduleText, savedScheduleNotice, scheduleOf } from '../lib/scheduleNotice'
 import { activeRecurrenceRule } from '../../../../server/src/shared/recurrence-rule'
 import { RecurrencePicker, type RecurrenceValue } from './RecurrencePicker'
 import { confirmAction } from '../lib/confirm'
@@ -85,6 +89,8 @@ interface Props {
   onOpenLinked: (id: string) => void
   /** 依存関係からたどって来たとき、元のタスクへ戻るボタン */
   linkedFrom?: { title: string; onReturn: () => void } | null
+  /** 開いていたタスクが、ほかの人の操作で見られなくなったときの名前 */
+  goneTitle?: string | null
   /** タスクを選んでいないときに「タスク一覧を開く」を出す（一覧を閉じているときだけ渡す） */
   onShowTaskList?: () => void
 }
@@ -236,6 +242,7 @@ export function TodoDetail({
   returnTo = null,
   onOpenLinked,
   linkedFrom = null,
+  goneTitle = null,
   onShowTaskList
 }: Props): React.JSX.Element {
   const [logs, setLogs] = useState<WorkLog[]>([])
@@ -351,11 +358,12 @@ export function TodoDetail({
   const [dependencyDraft, setDependencyDraft] = useState<{
     mode: 'predecessor' | 'successor'
     relatedTodoId: string
-    lagDays: string
+    /** 打った待機日数。打っていない（null）あいだは、いまの間隔（足しただけでは後続が動かない日数）を使う */
+    lagDays: string | null
   }>({
     mode: 'predecessor',
     relatedTodoId: '',
-    lagDays: '0'
+    lagDays: null
   })
   const initializedTodoIdRef = useRef<string | undefined>(undefined)
 
@@ -430,8 +438,10 @@ export function TodoDetail({
   const changeNoteDraft = (value: string): void => {
     setNoteDraft(value)
     if (!todoId) return
-    if (value) window.localStorage.setItem(progressDraftKey, value)
-    else window.localStorage.removeItem(progressDraftKey)
+    try {
+      if (value) window.localStorage.setItem(progressDraftKey, value)
+      else window.localStorage.removeItem(progressDraftKey)
+    } catch { /* 残せなくても書き続けられる。離れるときに引き止める */ return }
     announceProgressDraftChanges([progressDraftKey])
   }
 
@@ -511,7 +521,8 @@ export function TodoDetail({
     }, 1500)
     return () => window.clearTimeout(timer)
   }, [runningTodoId, todoId])
-  useUnloadGuard(() => hasUnsavedEdits() || addQueue.snapshot().pending || Boolean(noteDraft.trim()))
+  // 進捗ログの書きかけは端末に残る。残せなかったときだけ引き止める
+  useUnloadGuard(() => hasUnsavedEdits() || addQueue.snapshot().pending || (Boolean(noteDraft.trim()) && !isDraftStored(progressDraftKey, noteDraft)))
   const hasUnsavedEditsRef = useRef(hasUnsavedEdits)
   hasUnsavedEditsRef.current = hasUnsavedEdits
   const { settle: settleDescription, discard: discardDescription } = description
@@ -586,7 +597,7 @@ export function TodoDetail({
 
     if (selectedTodoChanged) {
       setAddingDependency(false)
-      setDependencyDraft({ mode: 'predecessor', relatedTodoId: '', lagDays: '0' })
+      setDependencyDraft({ mode: 'predecessor', relatedTodoId: '', lagDays: null })
       setEditing(false)
       setSaveError('')
       setEditData(createEditData(todo))
@@ -657,54 +668,53 @@ export function TodoDetail({
   const progressSaveChainRef = useRef<Promise<void>>(Promise.resolve())
   // 同じ表示値から連続操作したときだけ直前の保存を引き継ぐ。保存完了より先に再読込が届く場合もある。
   const progressSource = useMemo(() => ({
-    todoId: todo?.id, progress: todo?.progress ?? 0, status: todo?.status ?? 'not_started'
-  }), [todo?.id, todo?.progress, todo?.status])
-  const lastSavedProgressRef = useRef<{ source: typeof progressSource; progress: number; status: Todo['status'] } | null>(null)
+    todoId: todo?.id, progress: todo?.progress ?? 0, status: todo?.status ?? 'not_started' as const,
+    completed_at: todo?.completed_at ?? null, on_hold_since: todo?.on_hold_since ?? null
+  }), [todo?.id, todo?.progress, todo?.status, todo?.completed_at, todo?.on_hold_since])
+  type ProgressState = Pick<Todo, 'progress' | 'status' | 'completed_at' | 'on_hold_since'>
+  const lastSavedProgressRef = useRef<(ProgressState & { source: typeof progressSource }) | null>(null)
   // サブタスクをチェックする前の進捗（チェックを外したときに戻す）
   const progressBeforeDoneRef = useRef(new Map<string, number>())
   // 続けて進捗を変えたときは、知らせを1枚にまとめ、「元に戻す」で最初の値まで戻す
-  const progressUndoBaseRef = useRef<{ todoId: string; progress: number; status: Todo['status']; at: number; after: number; afterStatus: Todo['status'] } | null>(null)
+  const progressUndoBaseRef = useRef<(ProgressState & { todoId: string; at: number; after: number; afterStatus: Todo['status'] }) | null>(null)
   const handleProgressCommit = (progress: number): Promise<void> => {
     const run = progressSaveChainRef.current.then(() => commitProgress(progress))
     progressSaveChainRef.current = run.catch(() => undefined)
     return run
   }
   const commitProgress = async (progress: number): Promise<void> => {
-    if (!todoId) return
+    if (!todo) return
+    const todoId = todo.id
     const saved = lastSavedProgressRef.current
-    const previous = saved?.source === progressSource ? saved : progressSource
+    const previous: ProgressState = saved?.source === progressSource ? saved : progressSource
     if (progress === previous.progress) return
     try {
       const updated = await onUpdate(todoId, { progress, expected_values: { progress: previous.progress } })
-      const afterStatus = progress >= 100 && previous.status !== 'on_hold' ? 'done' : previous.status === 'not_started' && progress > 0 ? 'active' : previous.status
-      lastSavedProgressRef.current = { source: progressSource, progress, status: afterStatus }
+      const { status: afterStatus, completed_at, on_hold_since } = updated
+      lastSavedProgressRef.current = { source: progressSource, progress, status: afterStatus, completed_at, on_hold_since }
       // バーを押し間違えたときにすぐ戻せるようにする（状態が自動で変わった分も戻す）。
       // 12秒以内に続けて変えたときは、最初に変える前の値へ戻す
       const recentBase = progressUndoBaseRef.current
       const base = recentBase && recentBase.todoId === todoId && recentBase.after === previous.progress && recentBase.afterStatus === previous.status && Date.now() - recentBase.at < 12000
         ? recentBase
-        : { todoId, progress: previous.progress, status: previous.status, at: 0 }
+        : { todoId, progress: previous.progress, status: previous.status, completed_at: previous.completed_at, on_hold_since: previous.on_hold_since }
       progressUndoBaseRef.current = { ...base, after: progress, afterStatus, at: Date.now() }
       const undo = {
         label: '元に戻す',
         key: `progress:${todoId}`,
         run: () => {
           progressUndoBaseRef.current = null
-          void onUpdate(todoId, { progress: base.progress, status: base.status, ...(todo && base.status === 'done' && restoredCompletion(todo)), expected_values: { progress, status: afterStatus } }).then(
+          void undoTodoUpdate(updated, guardedUndo({ progress: base.progress, ...restoredStatus(base) }, updated), (patch) => onUpdate(todoId, patch)).then(
             () => {
               lastSavedProgressRef.current = null
-              if (todo && afterStatus === 'done' && base.status !== 'done' && recurrenceKindLabel(todo.recurrence)) {
-                void notifyReopenedRecurrence(todo, updated.recurrence_created_id, onShowToast, () => undefined)
-              } else {
-                onShowToast(`進捗を${base.progress}%に戻しました`)
-              }
+              void tellUndone(todo, updated, `進捗を${base.progress}%に戻しました`, onShowToast, () => undefined)
             },
             (error: unknown) => onShowToast(error instanceof Error ? error.message : '元に戻せませんでした', 'error')
           )
         }
       }
       onShowToast(updated.status === 'done' && previous.status !== 'done'
-        ? `「${updated.title}」を完了にしました` + timerStopNotice(updated)
+        ? `「${updated.title}」を完了にしました` + statusNotes(updated)
         : `進捗を${progress}%にしました${base.progress !== previous.progress ? `（${base.progress}%から）` : ''}`, 'success', undo)
     } catch (error) {
       lastSavedProgressRef.current = null
@@ -712,45 +722,45 @@ export function TodoDetail({
     }
   }
 
+  // 状態の変更（上のボタンと「状態」の欄で共通）。送っているあいだは次を受けない（続けて押すと2回送り、次回分の知らせが消えていた）
+  const statusPendingRef = useRef(false)
+  const changeStatus = async (status: Todo['status'], message?: string): Promise<void> => {
+    if (!todo || statusPendingRef.current || status === todo.status) return
+    statusPendingRef.current = true
+    const source = todo
+    try {
+      const saved = await onUpdate(source.id, { status })
+      let text = message ?? `状態を「${STATUS_OPTIONS.find((option) => option.value === status)?.label ?? status}」にしました`
+      if (status === 'done') {
+        // サブタスクが残ったまま完了にしたときは件数を書き添える（一覧で完了にしたときと同じ）
+        const openSubTaskCount = source.list_mode ? 0 : subTasks.filter((subTask) => subTask.progress < 100).length
+        text = `「${saved.title}」を完了にしました` + (openSubTaskCount > 0 ? `（未完了のサブタスクが${openSubTaskCount}件あります）` : '')
+      }
+      const reopenMessage = source.status === 'done' ? recurrenceReopenMessage(source) : null
+      onShowToast(text + statusNotes(saved) + (reopenMessage ? `。${reopenMessage}` : ''), 'success', {
+        label: '元に戻す',
+        // 完了と取り消しを続けたとき、前の知らせ（古い「元に戻す」）を置き換える
+        key: `status:${source.id}`,
+        run: () => {
+          void undoTodoUpdate(saved, guardedUndo(restoredStatus(source), saved), (patch) => onUpdate(source.id, patch)).then(
+            // 繰り返しの完了を戻したときは、作られた次回分も片付けられるようにする
+            () => tellUndone(source, saved, '元に戻しました', onShowToast, () => undefined),
+            (error: unknown) => onShowToast(error instanceof Error ? error.message : '元に戻せませんでした', 'error')
+          )
+        }
+      })
+    } catch (error) {
+      onShowToast(error instanceof Error ? error.message : '状態を変更できませんでした', 'error')
+    } finally {
+      statusPendingRef.current = false
+    }
+  }
+
   // 完了・完了の取り消し（タスク一覧の丸と同じ動き）
   const toggleDone = async (): Promise<void> => {
     if (!todo) return
-    const nextStatus: Todo['status'] = todo.status === 'done'
-      ? (todo.progress > 0 ? 'active' : 'not_started')
-      : 'done'
-    const previousStatus = todo.status
-    const todoId = todo.id
-    let saved: Todo
-    const source = todo
-    // 一覧で完了にしたときと同じく、知らせから元に戻せるようにする。繰り返しの完了を戻したときは、作られた次回分も片付けられるようにする
-    const undo = {
-      label: '元に戻す',
-      // 完了と取り消しを続けたとき、前の知らせ（古い「元に戻す」）を置き換える
-      key: `status:${todoId}`,
-      run: () => {
-        void onUpdate(todoId, { status: previousStatus, ...restoredCompletion(source) }).then(
-          () => nextStatus === 'done' && recurrenceKindLabel(source.recurrence)
-            ? void notifyReopenedRecurrence(source, saved.recurrence_created_id, onShowToast, () => undefined)
-            : onShowToast('元に戻しました'),
-          (error: unknown) => onShowToast(error instanceof Error ? error.message : '元に戻せませんでした', 'error')
-        )
-      }
-    }
-    try {
-      saved = await onUpdate(todo.id, { status: nextStatus })
-      if (nextStatus === 'done') {
-        const recurrenceMessage = recurrenceDoneMessage(saved)
-        // サブタスクが残ったまま完了にしたときは件数を書き添える（一覧で完了にしたときと同じ）
-        const openSubTaskCount = todo.list_mode ? 0 : subTasks.filter((subTask) => subTask.progress < 100).length
-        const doneMessage = `「${saved.title}」を完了にしました` + (openSubTaskCount > 0 ? `（未完了のサブタスクが${openSubTaskCount}件あります）` : '')
-        onShowToast(doneMessage + timerStopNotice(saved) + (recurrenceMessage ? `。${recurrenceMessage}` : ''), 'success', undo)
-      } else {
-        const reopenMessage = recurrenceReopenMessage(todo)
-        onShowToast(reopenMessage ? `完了を取り消しました。${reopenMessage}` : '完了を取り消しました', 'success', undo)
-      }
-    } catch (error) {
-      onShowToast(error instanceof Error ? error.message : '状態を変更できませんでした', 'error')
-    }
+    if (todo.status !== 'done') await changeStatus('done')
+    else await changeStatus(todo.progress > 0 ? 'active' : 'not_started', '完了を取り消しました')
   }
 
   // 元に戻すたびに新しいIDになる。連続して押しても作成と並べ替えを1件ずつ行う。
@@ -977,10 +987,12 @@ export function TodoDetail({
       const completed = savedTask?.status === 'done' && todo.status !== 'done' && (taskPatch.status === 'done' || taskPatch.progress === 100)
       const message = completed ? `「${savedTask?.title ?? todo.title}」を完了にしました` : 'タスクを更新しました'
       const extension = extendedTo ? '。親期限を' + extendedTo + 'まで延長しました' : ''
-      onShowToast(message + (savedTask ? timerStopNotice(savedTask) : '') + extension, 'success', completed && savedTask ? {
+      // 日付も一緒に直したときは、知らせの「元に戻す」で日付まで戻さない
+      const datesEdited = taskPatch.start_date !== undefined || taskPatch.due_date !== undefined
+      onShowToast(message + (savedTask ? statusNotes(savedTask) : '') + extension, 'success', completed && savedTask ? {
         label: '元に戻す', key: 'status:' + todo.id,
-        run: () => void onUpdate(todo.id, { status: todo.status, progress: todo.progress,
-          expected_values: { status: 'done', progress: savedTask?.progress } }).then(
+        run: () => void undoTodoUpdate(datesEdited ? {} : savedTask!, guardedUndo({ ...restoredStatus(todo), progress: todo.progress }, savedTask!),
+          (patch) => onUpdate(todo.id, patch)).then(
           () => tellUndone(todo, savedTask!, '完了を取り消しました', onShowToast, () => undefined),
           (e: unknown) => onShowToast(e instanceof Error ? e.message : '元に戻せませんでした', 'error')
         )
@@ -1050,17 +1062,18 @@ export function TodoDetail({
       return
     }
 
-    const lagDays = clampLag(Number(dependencyDraft.lagDays || '0'))
+    const lagDays = clampLag(Number(dependencyDraft.lagDays || suggestedLag))
     const predecessorTodoId = dependencyDraft.mode === 'predecessor' ? dependencyDraft.relatedTodoId : todoId
     const successorTodoId = dependencyDraft.mode === 'predecessor' ? todoId : dependencyDraft.relatedTodoId
     dependencyPending.current = true
     setLinking(true)
     try {
-      await window.api.todoDependencyCreate(predecessorTodoId, successorTodoId, lagDays)
-      await loadDependencies(todoId)
+      const reload = (): Promise<void> => loadDependencies(todoId)
+      const { moved, id } = await movedTodosAfter(() => window.api.ganttChange({ kind: 'create', from: predecessorTodoId, to: successorTodoId, lag: lagDays }), reload)
       setDependencyDraft((previous) => previous === dependencyDraft
-        ? { ...previous, relatedTodoId: '', lagDays: String(lagDays) } : previous)
-      onShowToast('依存関係を追加しました')
+        ? { ...previous, relatedTodoId: '', lagDays: null } : previous)
+      onShowToast(`依存関係を追加しました（待機${lagDays}日）${movedText(moved)}`, 'success',
+        dependencyUndo(id, reload, '依存関係の追加を取り消しました', onShowToast))
     } catch (reason) {
       onShowToast(reason instanceof Error ? reason.message : '依存関係を追加できませんでした', 'error')
     } finally {
@@ -1162,7 +1175,11 @@ export function TodoDetail({
   if (!todo) {
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'center', justifyContent: 'center', height: '100%', color: 'var(--text-subtle)' }}>
-        タスクを選択してください
+        {goneTitle === null ? 'タスクを選択してください' : (
+          <div role="status" style={{ maxWidth: '32em', padding: '0 20px', textAlign: 'center', overflowWrap: 'anywhere' }}>
+            「{goneTitle}」は、削除されたか、ほかの人が「自分だけ」にしたため、表示できません
+          </div>
+        )}
         {onShowTaskList && <button type="button" onClick={onShowTaskList} style={{ padding: '7px 12px', borderRadius: 8, border: '1px solid var(--slate-700)', background: 'var(--slate-900)', color: 'var(--slate-200)', cursor: 'pointer' }}>タスク一覧を開く</button>}
       </div>
     )
@@ -1215,6 +1232,10 @@ export function TodoDetail({
     (dependency) => dependency.predecessor_todo_id === todo.id && visibleTodoIds.has(dependency.successor_todo_id)
   )
   const candidates = dependencyCandidates(allTodos, dependencies, todo.id)
+  // 相手を選ぶと、いまの間隔を待機日数の初期値にする
+  const linkedCandidate = candidates.find((candidate) => candidate.id === dependencyDraft.relatedTodoId)
+  const suggestedLag = !linkedCandidate ? 0
+    : dependencyDraft.mode === 'predecessor' ? suggestedDependencyLag(linkedCandidate, todo) : suggestedDependencyLag(todo, linkedCandidate)
   const canLink = !linking && candidates.some((candidate) => candidate.id === dependencyDraft.relatedTodoId)
 
   const startEditing = async (): Promise<void> => {
@@ -1254,27 +1275,13 @@ export function TodoDetail({
   const duplicateTodo = async (): Promise<void> => {
     if (duplicatingRef.current) return
     duplicatingRef.current = true
-    let copied = false
     try {
-      const created = await window.api.todoCreate({
-        title: `${todo.title}（コピー）`, description: todo.description, memo: todo.memo,
-        category_id: todo.category_id, assignee_id: todo.assignee_id, priority: todo.priority,
-        status: 'not_started', progress: 0, start_date: todo.start_date, due_date: todo.due_date,
-        list_mode: todo.list_mode,
-        is_personal: todo.is_personal
-      })
-      copied = true
-      for (const subTask of subTasks) {
-        await window.api.subtaskCreate(created.id, {
-          title: subTask.title, description: subTask.description, assignee_id: subTask.assignee_id,
-          start_date: subTask.start_date, due_date: subTask.due_date, progress: 0,
-          recurrence: subTask.recurrence, recurrence_workdays: subTask.recurrence_workdays, recurrence_day: subTask.recurrence_day
-        })
-      }
-      onShowToast(`「${created.title}」を作成しました`)
+      const { created, failure } = await duplicateTask(window.api, todo, subTasks, users)
+      const open = { label: '開く', run: () => onOpenLinked(created.id) }
+      if (failure) onShowToast(`「${created.title}」を作りましたが、${failure}`, 'error', open)
+      else onShowToast(`「${created.title}」を作成しました${todo.recurrence ? '（繰り返しは付けていません）' : ''}`, 'success', open)
     } catch (error) {
-      const message = copied ? 'タスクは複製しましたが、サブタスクをすべて追加できませんでした。' : 'タスクを複製できませんでした。'
-      onShowToast(message + (error instanceof Error ? error.message : ''), 'error')
+      onShowToast('タスクを複製できませんでした。' + (error instanceof Error ? error.message : ''), 'error')
     } finally {
       duplicatingRef.current = false
     }
@@ -1298,7 +1305,9 @@ export function TodoDetail({
               todo={todo}
               categories={categories}
               users={users}
+              latestSubTaskDue={subTasks.map((subTask) => subTask.due_date?.slice(0, 10) ?? '').sort().at(-1) || null}
               onUpdate={onUpdate}
+              onChangeStatus={changeStatus}
               onShowToast={onShowToast}
             />
           )}
@@ -1858,7 +1867,7 @@ export function TodoDetail({
                   </select>
                   <DependencyPicker label="依存させるタスク" tasks={candidates} value={dependencyDraft.relatedTodoId}
                     onChange={(relatedTodoId) => setDependencyDraft((previous) => ({ ...previous, relatedTodoId }))} />
-                  <input type="number" min={0} max={60} value={dependencyDraft.lagDays} onChange={(event) => setDependencyDraft((previous) => ({ ...previous, lagDays: event.target.value }))} placeholder="待機日数" aria-label="待機日数" title="先行タスクの完了から、何日空けて始めるか" style={{ ...inputStyle, flex: '0 0 88px', width: 88 }} />
+                  <input type="number" min={0} max={60} value={dependencyDraft.lagDays ?? String(suggestedLag)} onChange={(event) => setDependencyDraft((previous) => ({ ...previous, lagDays: event.target.value }))} placeholder={String(suggestedLag)} aria-label="待機日数" title="先行タスクの完了から、何日空けて始めるか" style={{ ...inputStyle, flex: '0 0 88px', width: 88 }} />
                   <button disabled={!canLink} onClick={() => void handleCreateDependency()} className="hakobi-detail-button is-main">追加</button>
                 </div>
               )}
@@ -1883,6 +1892,7 @@ export function TodoDetail({
                   <div key={log.id} className="hakobi-detail-row" style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '2px 8px', minHeight: 28, fontSize: 'var(--font-note)', color: 'var(--slate-400)' }}>
                     <span style={{ color: 'var(--slate-200)' }}>{workLogRange(log, true)}</span>
                     <span style={{ color: 'var(--green-400)' }}>{workDuration(log.duration_seconds)}</span>
+                    {users.length > 0 && log.user_name && <span>{log.user_name}</span>}
                     {(log.user_id ?? null) === (currentUser?.id ?? null) && <button type="button" className="hakobi-detail-button" style={{ marginLeft: 'auto' }} onClick={() => setEditingLog(log)}>直す</button>}
                     {log.note && <span style={{ width: '100%', overflowWrap: 'anywhere' }}>メモ: {log.note}</span>}
                   </div>
@@ -2200,7 +2210,7 @@ function TodoHistory({ team, todoId, refreshKey,notes,logs }: { team: boolean; t
       if(note.resolved_at)events.push({id:note.id+'-resolved',at:note.resolved_at,author:null,text:'相談を解決　'+note.body})
       replies(note.comments)
     }
-    for(const log of logs)events.push({id:log.id,at:log.end_time,author:null,text:'作業 '+workDuration(log.duration_seconds)+'　'+(log.note||'')})
+    for(const log of logs)events.push({id:log.id,at:log.end_time,author:log.user_name??null,text:'作業 '+workDuration(log.duration_seconds)+'　'+(log.note||'')})
     events.sort((a,b)=>Date.parse(b.at)-Date.parse(a.at))
   }
   return (
@@ -2233,50 +2243,50 @@ function TodoHistory({ team, todoId, refreshKey,notes,logs }: { team: boolean; t
   )
 }
 
+// 依存関係を足す・待機日数を変える・依存関係を外すと、後続のタスクの日程が自動で動く。何件動いたかを知らせ、元に戻せるようにする
+// （期限の変更と同じ。黙って動くと、ほかの人のタスクの日程が変わったことに気付けない）
+async function movedTodosAfter(change: () => Promise<string | null>, reload: () => Promise<void>): Promise<{ id: string | null; moved: Todo[] }> {
+  const scheduleKey = (todo: Todo): string => `${todo.start_date?.slice(0, 10) ?? ''}/${todo.due_date?.slice(0, 10) ?? ''}`
+  const before = new Map((await window.api.todoGetAll()).map((todo) => [todo.id, scheduleKey(todo)]))
+  const id = await change()
+  await reload()
+  // 変更は済んでいる。数えられなくても失敗とは知らせない
+  const moved = (await window.api.todoGetAll().catch(() => [])).filter((todo) => before.has(todo.id) && before.get(todo.id) !== scheduleKey(todo))
+  return { id, moved }
+}
+
+function movedText(moved: Todo[]): string {
+  return moved.length === 0 ? '' : `。後続の${moved.length}件（「${moved[0].title}」${moved.length > 1 ? 'ほか' : ''}）の日程も動きました`
+}
+
+function dependencyUndo(id: string | null, reload: () => Promise<void>, message: string, onShowToast: Props['onShowToast']): { label: string; run: () => void } {
+  return {
+    label: '元に戻す',
+    run: () => {
+      if (!id) return
+      void window.api.ganttChange({ kind: 'undo', id }).then(() => reload()).then(
+        () => onShowToast(message),
+        (error: unknown) => onShowToast(error instanceof Error ? error.message : '元に戻せませんでした', 'error')
+      )
+    }
+  }
+}
+
 function DependencyList({ title, items, getTodoId, getTitle, reload, onOpen, onShowToast }: { title: string; items: TodoDependency[]; getTodoId: (item: TodoDependency) => string; getTitle: (item: TodoDependency) => string; reload: () => Promise<void>; onOpen: (id: string) => void; onShowToast: Props['onShowToast'] }): React.JSX.Element | null {
   if (!items.length) return null
-  // 待機日数を変える・依存関係を外すと、後続のタスクの日程が自動で動く。何件動いたかを知らせ、元に戻せるようにする
-  // （期限の変更と同じ。黙って動くと、ほかの人のタスクの日程が変わったことに気付けない）
-  const scheduleKey = (todo: Todo): string => `${todo.start_date?.slice(0, 10) ?? ''}/${todo.due_date?.slice(0, 10) ?? ''}`
-  const movedTodosAfter = async (change: () => Promise<string | null>) => {
-    const before = new Map((await window.api.todoGetAll()).map((todo) => [todo.id, scheduleKey(todo)]))
-    const id = await change()
-    await reload()
-    const moved = (await window.api.todoGetAll()).filter((todo) => before.has(todo.id) && before.get(todo.id) !== scheduleKey(todo))
-    return { id, moved }
-  }
-  const movedText = (moved: Todo[]): string => moved.length === 0 ? '' : `。後続の${moved.length}件（「${moved[0].title}」${moved.length > 1 ? 'ほか' : ''}）の日程も動きました`
   const changeLag = async (item: TodoDependency, nextLag: number): Promise<void> => {
     if (nextLag === item.lag_days) return
     try {
-      const { moved, id } = await movedTodosAfter(() => window.api.ganttChange({ kind: 'lag', id: item.id, previous: item.lag_days, lag: nextLag }))
-      onShowToast(`「${getTitle(item)}」との待機を${nextLag}日にしました${movedText(moved)}`, 'success', {
-        label: '元に戻す',
-        run: () => {
-          if (!id) return
-          void window.api.ganttChange({ kind: 'undo', id }).then(() => reload()).then(
-            () => onShowToast('待機日数を元に戻しました'),
-            (error: unknown) => onShowToast(error instanceof Error ? error.message : '元に戻せませんでした', 'error')
-          )
-        }
-      })
+      const { moved, id } = await movedTodosAfter(() => window.api.ganttChange({ kind: 'lag', id: item.id, previous: item.lag_days, lag: nextLag }), reload)
+      onShowToast(`「${getTitle(item)}」との待機を${nextLag}日にしました${movedText(moved)}`, 'success', dependencyUndo(id, reload, '待機日数を元に戻しました', onShowToast))
     } catch (error) {
       onShowToast(error instanceof Error ? error.message : '待機日数を変えられませんでした', 'error')
     }
   }
   const removeDependency = async (item: TodoDependency): Promise<void> => {
     try {
-      const { moved, id } = await movedTodosAfter(() => window.api.ganttChange({ kind: 'remove', id: item.id, previous: item.lag_days }))
-      onShowToast(`「${getTitle(item)}」との依存関係を外しました${movedText(moved)}`, 'success', {
-        label: '元に戻す',
-        run: () => {
-          if (!id) return
-          void window.api.ganttChange({ kind: 'undo', id }).then(() => reload()).then(
-            () => onShowToast('依存関係を元に戻しました'),
-            (error: unknown) => onShowToast(error instanceof Error ? error.message : '元に戻せませんでした', 'error')
-          )
-        }
-      })
+      const { moved, id } = await movedTodosAfter(() => window.api.ganttChange({ kind: 'remove', id: item.id, previous: item.lag_days }), reload)
+      onShowToast(`「${getTitle(item)}」との依存関係を外しました${movedText(moved)}`, 'success', dependencyUndo(id, reload, '依存関係を元に戻しました', onShowToast))
     } catch (error) {
       onShowToast(error instanceof Error ? error.message : '依存関係を外せませんでした', 'error')
     }
@@ -2653,6 +2663,12 @@ const PRIORITY_OPTIONS = [
   { value: 5, label: '最高' }
 ]
 
+/** 状態を変えた知らせに添える文（止めた計測・動いた日程・作った次回分） */
+function statusNotes(saved: Todo): string {
+  const recurrence = saved.status === 'done' ? recurrenceDoneMessage(saved) : null
+  return timerStopNotice(saved) + scheduleMovedNote(saved) + (recurrence ? `。${recurrence}` : '')
+}
+
 function dueRemainingLabel(dueDate: string): string {
   const diff = diffDaysFromToday(dueDate)
   if (diff < 0) return `${Math.abs(diff)}日超過`
@@ -2660,22 +2676,16 @@ function dueRemainingLabel(dueDate: string): string {
   return `あと${diff}日`
 }
 
-function scheduleOf(todo: Todo) {
-  return {
-    start_date: todo.start_date?.slice(0, 10) ?? null,
-    due_date: todo.due_date?.slice(0, 10) ?? null,
-    recurrence: todo.recurrence ?? null,
-    recurrence_rule: todo.recurrence_rule ?? null
-  }
-}
-
 // 「編集」を押さなくても、よく変える項目（状態・優先度・カテゴリ・担当・日程）をその場で変えられる欄。
 // 選択肢はその場で保存する。日付は年の入力途中で保存すると依存関係の再計算が走るので、「変更」→「保存」の明示操作にする。
-function QuickProperties({ todo, categories, users, onUpdate, onShowToast }: {
+function QuickProperties({ todo, categories, users, latestSubTaskDue, onUpdate, onChangeStatus, onShowToast }: {
   todo: Todo
   categories: Category[]
   users: PublicUser[]
+  /** サブタスクのいちばん遅い期限（親の期限はこれより前にならない） */
+  latestSubTaskDue: string | null
   onUpdate: (id: string, data: UpdateTodoInput) => Promise<Todo>
+  onChangeStatus: (status: Todo['status']) => Promise<void>
   onShowToast: (message: string, type?: 'success' | 'error' | 'info', action?: { label?: string; run?: () => void; key?: string }) => void
 }): React.JSX.Element {
   const [saving, setSaving] = useState(false)
@@ -2684,6 +2694,8 @@ function QuickProperties({ todo, categories, users, onUpdate, onShowToast }: {
   const [dueDraft, setDueDraft] = useState('')
   const [repeatDraft, setRepeatDraft] = useState<RecurrenceValue>({ recurrence: null, recurrence_rule: null })
   const [scheduleBase, setScheduleBase] = useState(() => scheduleOf(todo))
+  // ほかの人の変更とぶつかって保存できなかったときの、いまの日程（編集欄に隠れて見えないため）
+  const [scheduleNow, setScheduleNow] = useState('')
   const listMode = isListTodo(todo)
   const scheduleDraft = {
     start_date: startDraft || null, due_date: dueDraft || null,
@@ -2699,16 +2711,21 @@ function QuickProperties({ todo, categories, users, onUpdate, onShowToast }: {
   const dueColor = todo.status === 'done' ? '' : getDueDateColor(todo.due_date)
   const recurrenceLabel = listMode ? null : todoRecurrenceLabel(todo)
 
-  const save = async (data: UpdateTodoInput, message: string, undo?: UpdateTodoInput): Promise<boolean> => {
+  const save = async (
+    data: UpdateTodoInput,
+    result: { message: string; undo?: UpdateTodoInput } | ((saved: Todo) => { message: string; undo?: UpdateTodoInput }),
+    explain?: () => Promise<string>
+  ): Promise<boolean> => {
     setSaving(true)
     try {
       const saved = await onUpdate(todo.id, data)
+      const { message, undo } = typeof result === 'function' ? result(saved) : result
       // 日程などは、知らせから元に戻せるようにする（依存関係の後続も元の日程で計算し直される）。
       // 戻したら、後続が動いた知らせを「元に戻しました」で置き換える（古い知らせが残って、戻ったか分からなくならないように）
       onShowToast(message + timerStopNotice(saved), 'success', undo ? {
         label: '元に戻す',
         run: () => {
-          void undoTodoUpdate(saved, undo, (patch) => onUpdate(todo.id, patch)).then(
+          void undoTodoUpdate(saved, undo.expected_values ? undo : guardedUndo(undo, saved), (patch) => onUpdate(todo.id, patch)).then(
             () => onShowToast('元に戻しました', 'success', { key: 'schedule-change' }),
             (error: unknown) => onShowToast(error instanceof Error ? error.message : '元に戻せませんでした', 'error')
           )
@@ -2716,7 +2733,7 @@ function QuickProperties({ todo, categories, users, onUpdate, onShowToast }: {
       } : undefined)
       return true
     } catch (error) {
-      onShowToast(error instanceof Error ? error.message : '変更できませんでした', 'error')
+      onShowToast((error instanceof Error ? error.message : '変更できませんでした') + (await explain?.() ?? ''), 'error')
       return false
     } finally {
       setSaving(false)
@@ -2728,6 +2745,7 @@ function QuickProperties({ todo, categories, users, onUpdate, onShowToast }: {
     setStartDraft(todo.start_date?.slice(0, 10) ?? '')
     setDueDraft(todo.due_date?.slice(0, 10) ?? '')
     setRepeatDraft({ recurrence: todo.recurrence ?? null, recurrence_rule: todo.recurrence_rule ?? null })
+    setScheduleNow('')
     setEditingSchedule(true)
   }
 
@@ -2739,19 +2757,19 @@ function QuickProperties({ todo, categories, users, onUpdate, onShowToast }: {
   const saveSchedule = async (event: React.FormEvent): Promise<void> => {
     event.preventDefault()
     if (scheduleInvalid || saving) return
-    // 開いたときから自分が変えた欄だけを送る。元に戻すときも、送った値を照合する。
+    // 開いたときから自分が変えた欄だけを送る。元に戻すときも、保存された値を照合する。
     const data = schedulePatch
-    const undo = buildEditPatch(scheduleDraft, scheduleBase)
     if (!data.expected_values) {
       setEditingSchedule(false)
       return
     }
-    const message = data.due_date !== undefined && data.due_date
-      ? `期限を${formatShortDate(data.due_date)}にしました`
-      : Object.keys(data.expected_values).every((field) => field.startsWith('recurrence'))
-        ? `繰り返しを「${todoRecurrenceLabel({ ...repeatDraft, start_date: null, due_date: null }) ?? 'なし'}」にしました`
-        : '日程を変更しました'
-    if (await save(data, message, undo)) setEditingSchedule(false)
+    const explain = async (): Promise<string> => {
+      const latest = (await window.api.todoGetAll().catch(() => [])).find((row) => row.id === todo.id)
+      const now = latest ? changedScheduleText(data, scheduleBase, latest) : ''
+      setScheduleNow(now)
+      return now && `（今は ${now}）`
+    }
+    if (await save(data, (saved) => savedScheduleNotice(data, scheduleBase, saved, latestSubTaskDue), explain)) setEditingSchedule(false)
   }
 
   // 期限を延ばす近道（今の期限、なければ今日から）。押すと期限の欄に入る。保存は「保存」で
@@ -2784,10 +2802,8 @@ function QuickProperties({ todo, categories, users, onUpdate, onShowToast }: {
             disabled={saving}
             aria-label="状態"
             onChange={(event) => {
-              const status = event.target.value as Todo['status']
-              const label = STATUS_OPTIONS.find((option) => option.value === status)?.label ?? status
-              // 状態・優先度・カテゴリ・担当も、知らせから元に戻せる（押し間違えたときに元の値を覚えていなくてよい）
-              void save({ status }, `状態を「${label}」にしました`, { status: todo.status })
+              setSaving(true)
+              void onChangeStatus(event.target.value as Todo['status']).finally(() => setSaving(false))
             }}
             style={{ ...compactSelectStyle, color: statusTone, fontWeight: 700 }}
           >
@@ -2803,7 +2819,8 @@ function QuickProperties({ todo, categories, users, onUpdate, onShowToast }: {
           aria-label="優先度"
           onChange={(event) => {
             const priority = Number(event.target.value)
-            void save({ priority }, `優先度を「${PRIORITY_OPTIONS.find((option) => option.value === priority)?.label ?? priority}」にしました`, { priority: todo.priority })
+            // 優先度・カテゴリ・担当も、知らせから元に戻せる（押し間違えたときに元の値を覚えていなくてよい）
+            void save({ priority }, { message: `優先度を「${PRIORITY_OPTIONS.find((option) => option.value === priority)?.label ?? priority}」にしました`, undo: { priority: todo.priority } })
           }}
           style={compactSelectStyle}
         >
@@ -2818,7 +2835,7 @@ function QuickProperties({ todo, categories, users, onUpdate, onShowToast }: {
           value={todo.category_id ?? ''}
           disabled={saving || isArchived}
           aria-label="カテゴリ"
-          onChange={(id, name) => void save({ category_id: id }, `カテゴリを「${name}」にしました`, { category_id: todo.category_id ?? null })}
+          onChange={(id, name) => void save({ category_id: id }, { message: `カテゴリを「${name}」にしました`, undo: { category_id: todo.category_id ?? null } })}
           style={{ ...compactSelectStyle, color: dataInk(todo.category_color ?? 'var(--slate-200)') }}
         />
       </div>
@@ -2834,9 +2851,12 @@ function QuickProperties({ todo, categories, users, onUpdate, onShowToast }: {
                 assignee_id: assigneeId,
                 // 主担当にした人はサブ担当から外す（編集画面と同じ）
                 co_assignee_ids: (todo.co_assignees ?? []).map((item) => item.user_id).filter((id) => id !== assigneeId)
-              }, `担当を「${users.find((user) => user.id === assigneeId)?.display_name ?? '未割り当て'}」にしました`, {
-                assignee_id: todo.assignee_id ?? null,
-                co_assignee_ids: (todo.co_assignees ?? []).map((item) => item.user_id)
+              }, {
+                message: `担当を「${users.find((user) => user.id === assigneeId)?.display_name ?? '未割り当て'}」にしました`,
+                undo: {
+                  assignee_id: todo.assignee_id ?? null,
+                  co_assignee_ids: (todo.co_assignees ?? []).map((item) => item.user_id)
+                }
               })
             }}
             selectStyle={compactSelectStyle}
@@ -2908,6 +2928,11 @@ function QuickProperties({ todo, categories, users, onUpdate, onShowToast }: {
             {scheduleInvalid && (
               <span id={scheduleErrorId} role="alert" style={{ width: '100%', fontSize: 'var(--font-caption)', color: 'var(--red-300)', fontWeight: 700 }}>
                 開始日が期限より後になっています。期限か開始日を直してください
+              </span>
+            )}
+            {scheduleNow && (
+              <span role="alert" style={{ width: '100%', fontSize: 'var(--font-caption)', color: 'var(--red-300)', fontWeight: 700 }}>
+                ほかの人か別の画面で変更されています。今は {scheduleNow} です。「取消」を押して開き直すと、今の日程から変えられます
               </span>
             )}
             <button type="button" onClick={() => setEditingSchedule(false)} className="hakobi-detail-button">取消</button>

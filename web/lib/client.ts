@@ -42,6 +42,7 @@ import { confirmAction } from '@renderer/lib/confirm'
 import { hasUnsavedChanges } from '@renderer/lib/unsaved'
 import { taskReportSnapshotKey } from '@renderer/lib/taskReportSnapshot'
 import { copyTextToClipboard } from '@renderer/lib/clipboard'
+import { taskLinkFor } from '@renderer/lib/urlState'
 import type { DesktopPreferences } from '../../src/shared/desktop'
 
 // ─── HTTP plumbing ────────────────────────────────────────────
@@ -679,6 +680,11 @@ export const api: Api = {
   },
   windowOpenTodo: async (todoId) => {
     if (window.desktop) return window.desktop.openMain(todoId)
+    // 別ウィンドウのガントは詳細を持たないので、新しいタブで詳細を開く
+    if (location.hash === '#gantt-only') {
+      window.open(taskLinkFor('', location.pathname, todoId), '_blank', 'noopener')
+      return
+    }
     emit(navigateTodoListeners, todoId)
   },
   windowOpenTaskReport: async () => {

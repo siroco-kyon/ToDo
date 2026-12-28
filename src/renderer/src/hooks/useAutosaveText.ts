@@ -6,7 +6,7 @@ const AUTOSAVE_DELAY_MS = 1500
 
 export interface AutosaveText extends Omit<TextDraft, 'current'> {
   saving: boolean
-  /** いまの内容の保存に失敗している。同じ内容は自動では送り直さない（書き直すか「再試行」で保存する） */
+  /** いまの内容の保存に失敗している。サーバーにつながり直したときに1回だけ送り直す（ほかは、書き直すか「再試行」で保存する） */
   failed: boolean
   /** すぐ保存する。保存するものがないときも true */
   save: () => Promise<boolean>
@@ -106,6 +106,21 @@ export function useAutosaveText(enabled: boolean, write: (draft: string, base: s
     const timer = window.setTimeout(() => { void save() }, AUTOSAVE_DELAY_MS)
     return () => window.clearTimeout(timer)
   }, [base, draft, enabled, failedDraft, save, saving, theirs])
+
+  // サーバーが止まっていて保存できなかった文は、つながり直したら1回だけ送り直す。送っている途中でつながったときは、その結果を待つ
+  const failedRef = useRef(failedDraft)
+  failedRef.current = failedDraft
+  const enabledRef = useRef(enabled)
+  enabledRef.current = enabled
+  useEffect(() => window.api.onConnectionChange((connected) => {
+    if (!connected) return
+    void (async () => {
+      const token = generation.current
+      const inFlight = pendingRef.current
+      const lost = inFlight ? !(await inFlight) : failedRef.current !== null && failedRef.current === current().draft
+      if (lost && enabledRef.current && generation.current === token && hasUnsaved()) void save()
+    })()
+  }), [current, hasUnsaved, save])
 
   // 失敗したあとに「編集」などほかの方法で保存できたら、失敗の表示を残さない
   const failed = failedDraft !== null && draft === failedDraft && draft !== base
