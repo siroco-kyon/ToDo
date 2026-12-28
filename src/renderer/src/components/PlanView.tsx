@@ -5,6 +5,7 @@ import { mainButtonStyle, plainButtonStyle } from '../lib/buttonStyles'
 import { dueLabel, parseDateOnly, shiftDateKey } from '../lib/dueDate'
 import { dueHoldReviews, holdReviewDate, setHoldReviewDate } from '../lib/holdReview'
 import { isDialogOpen } from '../lib/openDialog'
+import { isRestDay } from '../lib/planCarryOver'
 import { actualByItem, actualSeconds } from '../lib/planActual'
 import { buildPlanAgenda, isFinished, isPlannable } from '../lib/planAgenda'
 import { type planUndoHistory, rememberOrder, restoreOrder, sortByTime } from '../lib/planOrder'
@@ -12,6 +13,7 @@ import { serverNow } from '../lib/serverClock'
 import { workDuration } from '../lib/workLog'
 import { DEFAULT_WORK_HOURS, WORK_HOURS_SETTING, formatMinutes, parseWorkHours, planLoad, workMinutesLeft } from '../lib/workHours'
 import { Discussions } from './GanttFocus'
+import { useOffDays } from '../hooks/useOffDays'
 import { useHoldReviewRevision } from './HoldReview'
 import { PlanAgenda, type AgendaSource, type LoadFailure, type PlacementDraft, type WaitingAnswer } from './PlanAgenda'
 import { ViewHeader } from './ViewHeader'
@@ -41,8 +43,8 @@ interface Props extends AgendaSource {
   onDateChange: (date: string) => void
   /** 「自分だけのタスクを隠す」の状態。切り替えたら、直前に予定のあった日を探し直す */
   scopeLens: string
-  /** 直前に予定のあった日と、その日の予定 */
-  onLoadPrevious: (date: string) => Promise<{ dateKey: string; items: DailyPlanItem[] } | null>
+  /** 直前に予定のあった日の予定（その日が休みなら、その前の稼働日の分も） */
+  onLoadPrevious: (date: string, isRest: (dateKey: string) => boolean) => Promise<DailyPlanItem[]>
   undoHistory: ReturnType<typeof planUndoHistory>
   onCarryOver: (items: DailyPlanItem[]) => Promise<void>
 }
@@ -443,14 +445,21 @@ export function PlanView({
   interactionRef.current = interaction
 
   const edges = useLoaded('edges', () => window.api.todoDependencyGetAll(), 'todo')
-  // 予定のある日が見つからなかったときは空にする（null は読み込めなかったときに使う）
-  const previous = useLoaded(date < today ? null : `${date} ${scopeLens}`, async () => (await onLoadPrevious(date)) ?? { dateKey: null, items: [] }, 'plan')
+  const { names: offDayNames } = useOffDays()
+  const previous = useLoaded(date < today ? null : `${date} ${scopeLens}`, () => onLoadPrevious(date, (dateKey) => isRestDay(dateKey, offDayNames)), 'plan')
+  // 祝日と休業日はあとから届くことがある。届いたら、どの日まで集めるかを決め直す
+  const offDaysSeen = useRef(offDayNames)
+  useEffect(() => {
+    if (offDaysSeen.current === offDayNames) return
+    offDaysSeen.current = offDayNames
+    previous.reload()
+  }, [offDayNames, previous])
   const discussions = useLoaded(isToday && currentUserId ? currentUserId : null, () => window.api.progressNoteGetOpenDiscussions(), 'progress')
   // 明日へ移したタスクを、今日の候補にすすめ直さない
   const tomorrowItems = useLoaded(isToday ? date : null, () => window.api.dailyPlanGetByDate(shiftDateKey(date, 1)), 'plan').value
   const agenda = useMemo(
     () => buildPlanAgenda({
-      date, today, todos, userId: currentUserId, edges: edges.value ?? null, planItems, previousItems: previous.value?.items ?? [],
+      date, today, todos, userId: currentUserId, edges: edges.value ?? null, planItems, previousItems: previous.value ?? [],
       listedIds: new Set(date === today ? [
         ...todayGroups.map((group) => group.todo.id),
         ...(tomorrowItems ?? []).map((item) => item.todo_id).filter((id) => id !== runningTodoId)
@@ -1432,7 +1441,6 @@ export function PlanView({
                 planItems={agendaItems}
                 agenda={agenda}
                 actual={actual}
-                previousDate={previous.value?.dateKey ?? null}
                 failures={failures}
                 answers={answers}
                 onAnswer={setAnswering}

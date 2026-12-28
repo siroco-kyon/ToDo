@@ -11,6 +11,10 @@ export interface ToastMessage {
   also?: { label: string; run: () => void }
   /** 同じ key の知らせは新しいもので置き換える */
   key?: string
+  /** 時間では消さず、押すか閉じるまで残す */
+  stay?: boolean
+  /** × か Esc で閉じたとき */
+  onClose?: () => void
 }
 
 /** 知らせが重なると困る、操作中の部品（本文全体や小窓そのものにフォーカスがあるだけなら、下に出したままにする） */
@@ -98,15 +102,16 @@ function ToastItem({ toast, onRemove }: { toast: ToastMessage; onRemove: (id: nu
       else document.getElementById('hakobi-main')?.focus({ preventScroll: true })
     }, 0)
   }
+  const close = (): void => { toast.onClose?.(); removeAndReturn() }
   const actionButton = (label: string, run: () => void): React.JSX.Element => (
     <button onClick={() => { run(); removeAndReturn() }} style={{ marginLeft: toast.also ? 0 : 12, flexShrink: 0, whiteSpace: 'nowrap', border: '1px solid currentColor', borderRadius: 6, background: 'transparent', color: 'inherit', cursor: 'pointer', padding: '3px 7px' }}>{label}</button>
   )
   useEffect(() => {
-    if (held) return
+    if (held || toast.stay) return
     // 操作ボタン付きは押す時間が要るので長めに出す
     const timer = setTimeout(() => onRemove(toast.id), toast.type === 'error' ? 12000 : toast.actionLabel ? 12000 : 5000)
     return () => clearTimeout(timer)
-  }, [held, toast.id, toast.actionLabel, toast.type, onRemove])
+  }, [held, toast.id, toast.actionLabel, toast.stay, toast.type, onRemove])
 
   return (
     <div
@@ -124,7 +129,7 @@ function ToastItem({ toast, onRemove }: { toast: ToastMessage; onRemove: (id: nu
         if (event.key !== 'Escape') return
         event.preventDefault()
         event.stopPropagation()
-        removeAndReturn()
+        close()
       }}
       style={{
       padding: quiet ? '4px 8px 4px 12px' : '10px 16px',
@@ -147,7 +152,7 @@ function ToastItem({ toast, onRemove }: { toast: ToastMessage; onRemove: (id: nu
         )}
       </span>
       {!toast.also && toast.actionLabel && toast.onAction && actionButton(toast.actionLabel, toast.onAction)}
-      <button onClick={removeAndReturn} aria-label="この知らせを閉じる" style={{ marginLeft: 8, flexShrink: 0, minWidth: '1.75rem', minHeight: '1.75rem', border: 0, borderRadius: 6, background: 'transparent', color: 'inherit', cursor: 'pointer', fontSize: 'var(--font-title)' }}>×</button>
+      <button onClick={close} aria-label="この知らせを閉じる" style={{ marginLeft: 8, flexShrink: 0, minWidth: '1.75rem', minHeight: '1.75rem', border: 0, borderRadius: 6, background: 'transparent', color: 'inherit', cursor: 'pointer', fontSize: 'var(--font-title)' }}>×</button>
     </div>
   )
 }

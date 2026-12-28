@@ -4,7 +4,8 @@ import type { TodayWorkLog, WorkLog, WorkLogSummaryRow } from './types'
 /** All time logged against a single todo, across the whole team. */
 export function getWorkLogsByTodo(todoId: string): WorkLog[] {
   return getDb()
-    .prepare('SELECT * FROM WorkLogs WHERE todo_id = ? ORDER BY start_time DESC')
+    .prepare(`SELECT wl.*, u.display_name AS user_name FROM WorkLogs wl LEFT JOIN Users u ON u.id = wl.user_id
+      WHERE wl.todo_id = ? ORDER BY wl.start_time DESC`)
     .all(todoId) as WorkLog[]
 }
 

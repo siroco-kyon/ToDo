@@ -264,6 +264,21 @@ test('checklists, dependency-aware batches, response assignments and access boun
     const closing = once(socket, 'close')
     socket.close()
     await closing
+    // 回答者を替えたら、前の人のまだ読んでいない依頼は消す
+    const requests = (user: string) => getDb().prepare("SELECT COUNT(*) FROM Notifications WHERE progress_note_id=? AND user_id=? AND title='回答を依頼されました'").pluck().get(corrected.id, user)
+    assert.deepEqual([requests(member.id), requests(other.id)], [1, 0])
+    await post('/progress-notes/' + corrected.id + '/responder', { responder: other.id }, 'PUT')
+    assert.deepEqual([requests(member.id), requests(other.id)], [0, 1])
+    await post('/progress-notes/' + corrected.id + '/responder', { responder: null }, 'PUT')
+    assert.deepEqual([requests(member.id), requests(other.id)], [0, 0])
+
+    // だれが計測したかを返す。SQLite の英語のエラーは、日本語にして返す
+    getDb().prepare("INSERT INTO WorkLogs (id, todo_id, user_id, start_time, end_time, duration_seconds, created_at) VALUES ('named', ?, ?, '2026-12-01T00:00:00.000Z', '2026-12-01T01:00:00.000Z', 3600, '2026-12-01T01:00:00.000Z')").run(a.id, member.id)
+    const logs = await (await call('owner', '/todos/' + a.id + '/worklogs', 'GET')).json() as Array<{ id: string; user_name: string }>
+    assert.equal(logs.find((log) => log.id === 'named')?.user_name, getDb().prepare('SELECT display_name FROM Users WHERE id=?').pluck().get(member.id))
+    const refused = await call('owner', '/todos', 'POST', { title: '消えたカテゴリ', category_id: 'gone' })
+    assert.equal(refused.status, 400)
+    assert.match((await refused.json()).error, /^選んだカテゴリやメンバーなどが見つかりません/)
   } finally {
     await new Promise<void>((resolve, reject) => listener.close((err) => (err ? reject(err) : resolve())))
     getDb().close()

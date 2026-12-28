@@ -1,4 +1,5 @@
 // 「あとで知らせる」の候補と、日時の書き方（React 非依存）
+import type { UserNotification } from '../types'
 import { formatShortDate, shiftDateKey, toDateKey } from './dueDate'
 
 export interface ReminderChoice {
@@ -30,4 +31,10 @@ export function reminderChoices(now = new Date()): ReminderChoice[] {
     { name: '今日の夕方', at: dateTimeAt(today, '17:00'), time: '17:00' },
     { name: '明日の朝', at: dateTimeAt(shiftDateKey(today, 1), '09:00'), time: `${formatShortDate(shiftDateKey(today, 1), now)} 9:00` }
   ].filter((choice) => choice.at > now).map(({ name, at, time }) => ({ label: `${name}（${time}）`, at }))
+}
+
+/** 右下に出す「あとで知らせる」の知らせ。まだ読んでいない、since（画面を開いた日の0時）からあとの分を、新しい順に */
+export function pendingReminders(items: readonly UserNotification[], since: string): UserNotification[] {
+  return items.filter((item) => item.type === 'reminder' && item.popup && item.read_at == null && item.created_at >= since)
+    .sort((a, b) => b.created_at.localeCompare(a.created_at))
 }

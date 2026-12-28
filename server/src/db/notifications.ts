@@ -2,6 +2,7 @@ import crypto from 'crypto'
 import { getDb } from './connection'
 import { isPersonalTodo } from './todo-access'
 import { getSetting } from './settings'
+import { recurrenceOffDays } from '../shared/recurrence-copy'
 import { takeDueReminders } from '../shared/reminders'
 import type { NotificationLevel, NotificationType, UserNotification } from './types'
 
@@ -150,7 +151,7 @@ export function listUnreportedTodos(userId: string, now = new Date(), includePri
 }
 
 /**
- * 報告のリマインド。定例の前日の17時を過ぎたら、直近7日に進捗ログもメモの更新もない担当タスク
+ * 報告のリマインド。定例の前日の17時を過ぎたら（定例の日が祝日・休業日なら出さない）、直近7日に進捗ログもメモの更新もない担当タスク
  * （未着手・進行中。保留中・完了・ToDoリスト・まだ始まらないタスクは除く）がある人に1日1回知らせる
  */
 export function ensureReportReminder(userId: string, now = new Date()): UserNotification | null {
@@ -164,13 +165,17 @@ export function ensureReportReminder(userId: string, now = new Date()): UserNoti
     .get(userId, localDayStartIso(now))
   if (sent) return null
 
+  const meeting = localDateKey(1, now)
+  if (recurrenceOffDays(db).has(meeting)) return null
+
   const rows = listUnreportedTodos(userId, now)
   if (rows.length === 0) return null
 
   return createNotification({
     userId,
     type: 'report_reminder',
-    title: '明日は定例です',
+    // 次の日や、休み明けに読んでも日がずれないように、日付で書く
+    title: `${shortDate(meeting)}（${'日月火水木金土'[Number(setting)]}）は定例です`,
     body: `報告がまだのタスクが${rows.length}件あります（「${rows[0].title}」${rows.length > 1 ? 'ほか' : ''}）`
   })
 }
@@ -194,12 +199,17 @@ export function runReminders(now = new Date()): string[] {
     }))]
 }
 
-/** 期限の通知の見出しと本文（今の期限で書く。日付は画面と同じ「10/22」の書き方） */
+/** 画面と同じ「10/22」の書き方 */
+function shortDate(dateKey: string): string {
+  const [, month, day] = dateKey.slice(0, 10).split('-').map(Number)
+  return `${month}/${day}`
+}
+
+/** 期限の通知の見出しと本文（今の期限で書く） */
 function dueNotificationText(title: string, dueDate: string, today: string): { title: string; body: string } {
-  const [, month, day] = dueDate.slice(0, 10).split('-').map(Number)
   return {
     title: dueDate.slice(0, 10) < today ? '期限を過ぎたタスクがあります' : '期限が近いタスクがあります',
-    body: `「${title}」の期限は${month}/${day}です`
+    body: `「${title}」の期限は${shortDate(dueDate)}です`
   }
 }
 
@@ -299,6 +309,47 @@ export function createNotification(input: CreateNotificationInput, only?: Notifi
     )
 
   return getNotificationForUser(input.userId, id) ?? null
+}
+
+/** 知らせを消してから、同じ人が間違いを戻したときに、消した分だけを元に戻すための控え */
+interface Withdrawn { actor: string; at: number; rows: Array<Record<string, unknown>> }
+const withdrawn = new Map<string, Withdrawn>()
+const WITHDRAWN_LIMIT = 500
+/** 担当を外してからこの時間のうちに同じ人が戻したら、選び間違いを直したとみなす */
+const REASSIGN_MS = 5 * 60_000
+const withdrawnKey = (todoId: string, userId: string): string => `${todoId} ${userId}`
+
+/** 担当を外れた人・片付けたタスクの担当の、まだ読んでいない「担当に追加されました」を消す。sentBy を渡すと、その人が出した分だけ。消した分があれば true */
+export function withdrawAssignment(actorUserId: string, todoId: string, userId: string, sentBy: string | null = null): boolean {
+  const rows = getDb().prepare(
+    "DELETE FROM Notifications WHERE read_at IS NULL AND type = 'task_assigned' AND todo_id = ? AND user_id = ? AND (? IS NULL OR actor_user_id = ?) RETURNING *"
+  ).all(todoId, userId, sentBy, sentBy) as Withdrawn['rows']
+  const key = withdrawnKey(todoId, userId)
+  withdrawn.delete(key)
+  withdrawn.set(key, { actor: actorUserId, at: Date.now(), rows })
+  if (withdrawn.size > WITHDRAWN_LIMIT) withdrawn.delete(withdrawn.keys().next().value!)
+  return rows.length > 0
+}
+
+/**
+ * 外した担当を同じ人がすぐ戻したとき、消した知らせを、届いた時刻もそのままで戻す。読んでいた人には何も出さない。
+ * actorUserId が null なら、だれがいつ戻してもよい（片付けたタスクを戻したとき）。控えがなければ null（新しく知らせる）、戻した知らせがあれば true
+ */
+export function restoreAssignment(actorUserId: string | null, todoId: string, userId: string): boolean | null {
+  const key = withdrawnKey(todoId, userId)
+  const kept = withdrawn.get(key)
+  withdrawn.delete(key)
+  if (!kept || (actorUserId !== null && (kept.actor !== actorUserId || Date.now() - kept.at > REASSIGN_MS))) return null
+  try {
+    for (const row of kept.rows) {
+      const fields = Object.keys(row)
+      getDb().prepare(`INSERT INTO Notifications (${fields.join(', ')}) VALUES (${fields.map((field) => '@' + field).join(', ')})`).run(row)
+    }
+  } catch (error) {
+    // 担当や状態の変更はもう終わっているので、知らせを戻せなくても失敗にしない
+    console.error('Failed to restore assignment notification', error)
+  }
+  return kept.rows.length > 0
 }
 
 export function markNotificationRead(userId: string, id: string): UserNotification | undefined {

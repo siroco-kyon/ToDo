@@ -46,7 +46,7 @@ test('報告のリマインドは定例の前日の17時から、報告がまだ
     assert.deepEqual(notifications.runReportReminders(thursday(17)), ['u1'], '報告がまだのタスクがある有効な人だけ')
     const sent = db.prepare("SELECT title, body FROM Notifications WHERE user_id = 'u1' AND type = 'report_reminder'").all() as Array<{ title: string; body: string }>
     assert.equal(sent.length, 1)
-    assert.equal(sent[0].title, '明日は定例です')
+    assert.equal(sent[0].title, '10/16（金）は定例です', '次の日や休み明けに読んでも、日がずれない')
     assert.equal(sent[0].body, '報告がまだのタスクが1件あります（「見積もり回答」）', '保留中・まだ始まらない・ToDoリストは数えない')
 
     assert.deepEqual(notifications.runReportReminders(thursday(20)), [], '同じ日には2回出さない')
@@ -67,6 +67,19 @@ test('報告のリマインドは定例の前日の17時から、報告がまだ
     const team = await import('../src/db/team')
     const workloads = team.getTeamWorkloads()
     assert.equal(workloads.find((member) => member.user_id === 'u1')?.unreported_tasks, notifications.listUnreportedTodos('u1').length, 'チームの集計は今日の時点で数える')
+
+    // 定例の日が休業日・祝日なら出さない
+    const { saveCompanyDay, deleteCompanyDay } = await import('../src/shared/company-days')
+    db.prepare("DELETE FROM Notifications WHERE type = 'report_reminder'").run()
+    const event = saveCompanyDay(db, { kind: 'event', name: '監査', start_date: '2026-10-16' })
+    const closed = saveCompanyDay(db, { kind: 'closed', name: '創立記念日', start_date: '2026-10-16' })
+    assert.deepEqual(notifications.runReportReminders(thursday(18)), [], '休業日')
+    deleteCompanyDay(db, closed.id)
+    assert.deepEqual(notifications.runReportReminders(thursday(18)), ['u1'], '行事の日は出す')
+    deleteCompanyDay(db, event.id)
+    settings.setSetting(notifications.REPORT_MEETING_WEEKDAY_SETTING, '2')
+    assert.deepEqual(notifications.runReportReminders(new Date(2026, 10, 2, 18)), [], '11/3（火）は祝日')
+    settings.setSetting(notifications.REPORT_MEETING_WEEKDAY_SETTING, '5')
 
     // 通知設定で止めた人には出さない
     db.prepare("DELETE FROM Notifications WHERE type = 'report_reminder'").run()
