@@ -31,6 +31,26 @@ export function CategoryList({ categories, selectedIds, onSelect, onAdd, onUpdat
       (category.name !== editName || category.color !== editColor || (category.description ?? '') !== editDesc)))
   })
   const [hoveredId, setHoveredId] = useState<string | null>(null)
+  // 編集・削除のボタンは、キーボードで選んだ行にも出す
+  const [focusedId, setFocusedId] = useState<string | null>(null)
+  // 追加・名前の変更ができなかった理由（開いている欄の下に出す）
+  const [formError, setFormError] = useState<{ form: 'add' | 'edit'; message: string } | null>(null)
+  const [saving, setSaving] = useState(false)
+  const submit = async (form: 'add' | 'edit', send: () => Promise<void>, failure: string): Promise<boolean> => {
+    if (saving) return false
+    setSaving(true)
+    setFormError(null)
+    try {
+      await send()
+      return true
+    } catch (error) {
+      setFormError({ form, message: error instanceof Error ? error.message : failure })
+      return false
+    } finally {
+      setSaving(false)
+    }
+  }
+  const errorLine = (form: 'add' | 'edit'): React.ReactNode => formError?.form === form && <p role="alert" style={{ margin: '4px 0', color: 'var(--red-400)', fontSize: 'var(--font-caption)', overflowWrap: 'anywhere' }}>{formError.message}</p>
 
   // ─── ドラッグ並び替え ──────────────────────────────────────
   const [draggedId, setDraggedId] = useState<string | null>(null)
@@ -56,7 +76,7 @@ export function CategoryList({ categories, selectedIds, onSelect, onAdd, onUpdat
   const handleAdd = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault()
     if (!newName.trim()) return
-    await onAdd(newName.trim(), newColor, false)
+    if (!(await submit('add', () => onAdd(newName.trim(), newColor, false), 'カテゴリを追加できませんでした'))) return
     setNewName('')
     setNewColor(CATEGORY_COLORS[0])
     setAdding(false)
@@ -65,6 +85,7 @@ export function CategoryList({ categories, selectedIds, onSelect, onAdd, onUpdat
   // ─── カテゴリ編集 ──────────────────────────────────────────
   const startEdit = (cat: Category, e: React.MouseEvent): void => {
     e.stopPropagation()
+    setFormError(null)
     setEditingId(cat.id)
     setEditName(cat.name)
     setEditColor(cat.color)
@@ -74,7 +95,8 @@ export function CategoryList({ categories, selectedIds, onSelect, onAdd, onUpdat
   const handleUpdate = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault()
     if (!editingId || !editName.trim()) return
-    await onUpdate(editingId, editName.trim(), editColor, editDesc, Boolean(categories.find((category) => category.id === editingId)?.is_private))
+    const isPrivate = Boolean(categories.find((category) => category.id === editingId)?.is_private)
+    if (!(await submit('edit', () => onUpdate(editingId, editName.trim(), editColor, editDesc, isPrivate), 'カテゴリを変更できませんでした'))) return
     setEditingId(null)
   }
 
@@ -103,7 +125,9 @@ export function CategoryList({ categories, selectedIds, onSelect, onAdd, onUpdat
           すべて
         </button>
 
-        {categories.map((cat) => (
+        {categories.map((cat) => {
+          const showTools = hoveredId === cat.id || focusedId === cat.id
+          return (
           <div key={cat.id}>
             {editingId === cat.id ? (
               <form onSubmit={handleUpdate} style={{ padding: '8px 12px', borderBottom: '1px solid var(--slate-800)' }}>
@@ -138,8 +162,9 @@ export function CategoryList({ categories, selectedIds, onSelect, onAdd, onUpdat
                   rows={2}
                   style={{ ...inputStyle, resize: 'vertical', marginBottom: 4 }}
                 />
+                {errorLine('edit')}
                 <div style={{ display: 'flex', gap: 4 }}>
-                  <button type="submit" style={btnStyle('var(--blue-600)')}>保存</button>
+                  <button type="submit" disabled={saving} style={btnStyle('var(--blue-600)')}>保存</button>
                   <button type="button" onClick={() => setEditingId(null)} aria-label="編集をやめる" title="編集をやめる" style={btnStyle('var(--slate-700)')}>×</button>
                 </div>
               </form>
@@ -151,6 +176,8 @@ export function CategoryList({ categories, selectedIds, onSelect, onAdd, onUpdat
                 onDrop={(e) => { e.preventDefault(); if (dragging.current) handleDrop(cat.id) }}
                 onMouseEnter={() => setHoveredId(cat.id)}
                 onMouseLeave={() => setHoveredId(null)}
+                onFocus={(event) => { if (event.target.matches(':focus-visible')) setFocusedId(cat.id) }}
+                onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setFocusedId(null) }}
                 style={{
                   position: 'relative',
                   borderTop: dragOverId === cat.id ? '2px solid var(--indigo-500)' : '2px solid transparent'
@@ -158,7 +185,7 @@ export function CategoryList({ categories, selectedIds, onSelect, onAdd, onUpdat
               >
                 <button
                   onClick={() => onSelect(cat.id)}
-                  style={{ ...itemStyle(selectedIds.includes(cat.id)), paddingRight: hoveredId === cat.id ? 60 : 12 }}
+                  style={{ ...itemStyle(selectedIds.includes(cat.id)), paddingRight: showTools ? 60 : 12 }}
                 >
                   <span style={{ width: 6, height: 20, borderRadius: 2, background: 'var(--slate-700)', display: 'inline-block', marginRight: 6, flexShrink: 0, cursor: 'grab' }} />
                   <span style={{ width: 8, height: 8, borderRadius: '50%', background: cat.color, display: 'inline-block', marginRight: 8, flexShrink: 0 }} />
@@ -166,39 +193,41 @@ export function CategoryList({ categories, selectedIds, onSelect, onAdd, onUpdat
                     {cat.name}
                   </span>
                 </button>
-                {cat.description && hoveredId !== cat.id && (
-                  <div style={{
-                    fontSize: 'var(--font-caption)', color: 'var(--slate-400)', padding: '0 12px 4px 34px',
+                {cat.description && (
+                  <div title={cat.description} style={{
+                    fontSize: 'var(--font-caption)', color: 'var(--slate-400)', padding: `0 ${showTools ? 60 : 12}px 4px 34px`,
                     overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                     lineHeight: 1.4
                   }}>
                     {cat.description}
                   </div>
                 )}
-                {hoveredId === cat.id && (
-                  <div style={{ position: 'absolute', right: 4, top: '50%', transform: 'translateY(-50%)', display: 'flex', gap: 2 }}>
-                    <button
-                      onClick={(e) => startEdit(cat, e)}
-                      title="名前・色・説明を編集"
-                      aria-label={`${cat.name}を編集`}
-                      style={iconBtn('var(--slate-700)', 'var(--slate-400)')}
-                    >
-                      ✏
-                    </button>
-                    <button
-                      onClick={(e) => handleDelete(cat, e)}
-                      title="カテゴリを削除（タスクは消えず「未分類」になります）"
-                      aria-label={`${cat.name}を削除`}
-                      style={iconBtn('var(--red-900)', 'var(--red-500)')}
-                    >
-                      🗑
-                    </button>
-                  </div>
-                )}
+                {/* 出さないときも残しておく（Tab で離れるときに消えると、フォーカスが次の行へ進まない） */}
+                <div aria-hidden={!showTools} style={{ position: 'absolute', right: 4, top: '50%', transform: 'translateY(-50%)', display: 'flex', gap: 2, ...(showTools ? {} : { opacity: 0, pointerEvents: 'none' as const }) }}>
+                  <button
+                    tabIndex={showTools ? 0 : -1}
+                    onClick={(e) => startEdit(cat, e)}
+                    title="名前・色・説明を編集"
+                    aria-label={`${cat.name}を編集`}
+                    style={iconBtn('var(--slate-700)', 'var(--slate-400)')}
+                  >
+                    ✏
+                  </button>
+                  <button
+                    tabIndex={showTools ? 0 : -1}
+                    onClick={(e) => handleDelete(cat, e)}
+                    title="カテゴリを削除（タスクは消えず「未分類」になります）"
+                    aria-label={`${cat.name}を削除`}
+                    style={iconBtn('var(--red-900)', 'var(--red-500)')}
+                  >
+                    🗑
+                  </button>
+                </div>
               </div>
             )}
           </div>
-        ))}
+          )
+        })}
       </div>
 
       {adding ? (
@@ -226,14 +255,15 @@ export function CategoryList({ categories, selectedIds, onSelect, onAdd, onUpdat
               />
             ))}
           </div>
+          {errorLine('add')}
           <div style={{ display: 'flex', gap: 4 }}>
-            <button type="submit" style={btnStyle('var(--blue-600)')}>追加</button>
+            <button type="submit" disabled={saving} style={btnStyle('var(--blue-600)')}>追加</button>
             <button type="button" onClick={() => setAdding(false)} aria-label="追加をやめる" title="追加をやめる" style={btnStyle('var(--slate-700)')}>×</button>
           </div>
         </form>
       ) : (
         <button
-          onClick={() => setAdding(true)}
+          onClick={() => { setFormError(null); setAdding(true) }}
           style={{
             display: 'flex', alignItems: 'center', justifyContent: 'center',
             width: 'calc(100% - 16px)', margin: '8px', padding: '7px',

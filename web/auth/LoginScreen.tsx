@@ -47,7 +47,8 @@ export function LoginScreen({ onSuccess, resume }: { resume?: CurrentUser; onSuc
             </svg>
           </div>}
           <div>
-            <div style={styles.title}>{resume ? 'もう一度ログインしてください' : 'HAKOBI'}</div>
+            {/* 言葉の途中で折り返さない（文字を大きくしていると「…してくださ／い」と割れていた） */}
+            <div style={resume ? { ...styles.title, letterSpacing: 'normal', wordBreak: 'keep-all' } : styles.title}>{resume ? <>もう一度<wbr />ログインしてください</> : 'HAKOBI'}</div>
             <div style={styles.subtitle}>{resume ? '同じアカウントで入力を続けられます。' : 'チームの仕事を、前へ。'}</div>
           </div>
         </div>
@@ -81,7 +82,7 @@ export function LoginScreen({ onSuccess, resume }: { resume?: CurrentUser; onSuc
         {error && <div style={styles.error}>{error}</div>}
 
         <button type="submit" style={{ ...styles.button, opacity: submitting ? 0.6 : 1 }} disabled={submitting}>
-          {submitting ? 'サインイン中…' : 'サインイン'}
+          {submitting ? 'ログイン中…' : 'ログイン'}
         </button>
 
         {!resume && <div style={styles.hint}>

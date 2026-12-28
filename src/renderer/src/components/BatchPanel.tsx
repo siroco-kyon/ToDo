@@ -2,6 +2,8 @@ import React, { useState } from 'react'
 import type { BatchPreview, BatchRequest } from '../../../../server/src/shared/batch'
 import type { Category, PublicUser, Todo } from '../types'
 import { FlowPanel } from './FlowPanel'
+import { shortRange } from '../lib/ganttNotice'
+import { formatShortDate, toDateKey } from '../lib/dueDate'
 
 export function BatchPanel({
   tasks,
@@ -53,6 +55,10 @@ export function BatchPanel({
           .filter((s) => s !== '未定')
           .sort() ?? [])
       : []
+  // 日程の移動では、日付のないタスクはサーバーが対象から外す
+  const undated = preview?.undated ?? 0
+  const unchanged = preview ? ids.length - direct - undated : 0
+  const text = (value: string): string => kind === 'shift' ? shortRange(value, toDateKey(new Date())) : value
   const time = (date: string): number => Date.parse(date + 'T00:00:00Z')
   const span = dates.length ? time(dates[dates.length - 1]) - time(dates[0]) + 86400000 : 1
   function bar(text: string, old: boolean): React.JSX.Element {
@@ -100,7 +106,7 @@ export function BatchPanel({
                   />
                   {t.title}{' '}
                   <small>
-                    {t.assignee_name}　{t.due_date?.slice(0, 10)}
+                    {t.assignee_name}　{t.due_date && formatShortDate(t.due_date)}
                   </small>
                 </label>
               ))}
@@ -169,15 +175,16 @@ export function BatchPanel({
             <strong>
               直接変更 {direct}件　連動 {preview.changes.length - direct - children}件　サブタスク {children}件
             </strong>
-            {ids.length > direct && <p>選択中の{ids.length - direct}件は変更がありません。</p>}
+            {undated > 0 && <p>日付のない{undated}件は対象外です。</p>}
+            {unchanged > 0 && <p>選択中の{unchanged}件は変更がありません。</p>}
             {dates.length > 0 && (
               <p>
                 点線は変更前、青は変更後　／　変更後の最終日{' '}
-                {preview.changes
+                {text(preview.changes
                   .flatMap((row) => row.after.split(' 〜 '))
                   .filter((s) => s !== '未定')
                   .sort()
-                  .pop()}
+                  .pop() ?? '')}
               </p>
             )}
             <div style={{ maxHeight: '42vh', overflow: 'auto' }}>
@@ -187,7 +194,7 @@ export function BatchPanel({
                     {row.child ? '子　' : row.direct ? '' : '連動　'}
                     {row.title}
                   </b>
-                  　{row.who}　{row.before} → {row.after}
+                  <span style={{ marginLeft: '1em' }}>{[row.who, `${text(row.before)} → ${text(row.after)}`].filter(Boolean).join('　')}</span>
                   {dates.length > 0 && (
                     <>
                       {bar(row.before, true)}

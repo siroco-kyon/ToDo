@@ -3,14 +3,14 @@ import fs from 'fs'
 import { guardQuit, guardWindow } from './unload'
 import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
-import { initDb } from './db'
+import { openLocalData } from './local-data'
 import { runArchiveCleanupSafely } from './archive'
 import { registerIpcHandlers } from './ipc'
 import { createTray, destroyTray, updateTrayIcon } from './tray'
 import { registerShortcuts, unregisterShortcuts } from './shortcuts'
 import { loadAppIcon } from './icon'
 import { isFirstLaunch } from './config'
-import { checkDueNotifications } from './notifications'
+import { startDueNotifications } from './notifications'
 import { DesktopController } from './desktop-controller'
 import { LOGIN_ARGUMENT } from './login-item'
 import { parseLaunchRequest, WINDOWS_APP_ID } from './windows-branding'
@@ -19,6 +19,8 @@ let mainWindow: BrowserWindow | null = null
 let ganttWindow: BrowserWindow | null = null
 let taskReportWindow: BrowserWindow | null = null
 let desktopController: DesktopController | null = null
+/** 個人用のデータを開けた（または、これから初めて設定する）。案内を出しているあいだや終了のときは画面を作らない */
+let localReady = false
 const DEV_USER_DATA_DIR = join(app.getPath('appData'), 'ToDo-dev')
 const DEV_RENDERER_RETRY_LIMIT = 20
 const DEV_RENDERER_RETRY_DELAY_MS = 500
@@ -141,12 +143,11 @@ function attachExternalLinkGuard(targetWindow: BrowserWindow): void {
 function createWindow(): void {
   debugLog('createWindow')
   const icon = loadAppIcon()
+  const defaults = { width: 1200, height: 800, minWidth: 800, minHeight: 600 }
+  const placement = desktopController?.mainWindowPlacement(defaults)
 
   mainWindow = new BrowserWindow({
-    width: 1200,
-    height: 800,
-    minWidth: 800,
-    minHeight: 600,
+    ...(placement ?? defaults),
     show: is.dev,
     autoHideMenuBar: true,
     title: 'HAKOBI',
@@ -160,9 +161,12 @@ function createWindow(): void {
     }
   })
 
+  const target = mainWindow
+  const show = (placement && desktopController?.rememberMainWindow(target, placement)) ?? (() => target.show())
+
   mainWindow.on('ready-to-show', () => {
     debugLog('main ready-to-show')
-    mainWindow?.show()
+    show()
   })
 
   mainWindow.on('closed', () => {
@@ -203,7 +207,7 @@ function openGanttWindow(): void {
     minHeight: 640,
     show: is.dev,
     autoHideMenuBar: true,
-    title: 'ガントチャート',
+    title: 'ガント - HAKOBI',
     icon,
     backgroundColor: '#0f172a',
     webPreferences: {
@@ -213,6 +217,9 @@ function openGanttWindow(): void {
       nodeIntegration: false
     }
   })
+
+  // 画面の題名（HAKOBI）に替わると、タスクバーでメイン画面と見分けられない
+  ganttWindow.on('page-title-updated', (event) => event.preventDefault())
 
   ganttWindow.on('ready-to-show', () => {
     debugLog('gantt ready-to-show')
@@ -276,13 +283,14 @@ function openTaskReportWindow(): void {
   loadRendererWindow(taskReportWindow, 'task-report-only')
 }
 
-function openTodoInMainWindow(todoId: string): void {
+/** メイン画面を前に出して、読み込みが済んでから移り先を伝える */
+function navigateMainWindow(channel: 'navigation:openTodo' | 'navigation:openPlan', todoId?: string): void {
   const revealMainWindow = (): void => {
     if (!mainWindow) return
     if (mainWindow.isMinimized()) mainWindow.restore()
     mainWindow.show()
     mainWindow.focus()
-    mainWindow.webContents.send('navigation:openTodo', todoId)
+    mainWindow.webContents.send(channel, todoId)
   }
 
   if (!mainWindow || mainWindow.isDestroyed()) {
@@ -303,6 +311,13 @@ function openTodoInMainWindow(todoId: string): void {
 
   revealMainWindow()
 }
+
+const openTodoInMainWindow = (todoId: string): void => navigateMainWindow('navigation:openTodo', todoId)
+
+const watchDueNotifications = (): void => startDueNotifications((todoIds) => {
+  if (todoIds.length === 1) openTodoInMainWindow(todoIds[0])
+  else navigateMainWindow('navigation:openPlan')
+})
 
 if (!gotSingleInstanceLock) {
   app.quit()
@@ -345,15 +360,18 @@ if (!gotSingleInstanceLock) {
     desktopController = new DesktopController(() => {
       let cleanupWarning: string | null = null
       if (!isFirstLaunch()) {
-        initDb()
+        if (!openLocalData()) {
+          app.quit()
+          return false
+        }
         cleanupWarning = runArchiveCleanupSafely()
-        checkDueNotifications()
-        setInterval(() => { try { checkDueNotifications() } catch { /* ignore */ } }, 60 * 60 * 1000)
+        watchDueNotifications()
       }
+      localReady = true
       createWindow()
       if (mainWindow) {
         createTray(mainWindow, loadAppIcon(), () => desktopController?.showConnectionSettings())
-        registerIpcHandlers(mainWindow, updateTrayIcon, openGanttWindow, openTodoInMainWindow, openTaskReportWindow)
+        registerIpcHandlers(mainWindow, updateTrayIcon, openGanttWindow, openTodoInMainWindow, openTaskReportWindow, watchDueNotifications)
         registerShortcuts(mainWindow)
         if (cleanupWarning) {
           const warning = cleanupWarning
@@ -363,7 +381,9 @@ if (!gotSingleInstanceLock) {
           })
         }
       }
+      return true
     }, () => {
+      if (!localReady) return
       if (!mainWindow || mainWindow.isDestroyed()) createWindow()
       if (mainWindow?.isMinimized()) mainWindow.restore()
       mainWindow?.show()

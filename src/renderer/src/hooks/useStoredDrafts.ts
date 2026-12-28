@@ -10,6 +10,11 @@ export function readStoredDrafts(key: string): Record<string, string> {
   } catch { return {} }
 }
 
+/** この文が端末に残っているか。残っていれば、再読み込みやログアウトで失われないので引き止めない */
+export function isDraftStored(key: string, text: string): boolean {
+  try { return window.localStorage.getItem(key) === text } catch { return false }
+}
+
 /** つぶやきの書きかけのキー（進捗タブと、デスクトップ版のすぐ書く画面で共通） */
 export const tweetDraftKey = (userId?: string | null): string => `progress-timeline-tweet-draft${userId ? `:${userId}` : ''}`
 
@@ -39,7 +44,13 @@ export function useStoredDrafts(key: string): [Record<string, string>, React.Dis
   const [state, setState] = useState(() => ({ key, values: readStoredDrafts(key) }))
   useEffect(() => { setState((value) => value.key === key ? value : { key, values: readStoredDrafts(key) }) }, [key])
   useEffect(() => subscribeProgressDraftChanges(key, () => setState({ key, values: readStoredDrafts(key) })), [key])
-  useUnloadGuard(() => Object.values(state.values).some(value => typeof value === 'string' && value.trim().length > 0))
+  // 端末に残せた文は続きを書けるので引き止めない。残せなかった（容量不足など）ときだけ引き止める
+  useUnloadGuard(() => {
+    const written = Object.entries(state.values).filter(([, value]) => typeof value === 'string' && value.trim().length > 0)
+    if (!written.length) return false
+    const stored = readStoredDrafts(state.key)
+    return written.some(([id, value]) => stored[id] !== value)
+  })
   const update: React.Dispatch<React.SetStateAction<Record<string, string>>> = (value) => {
     const values = typeof value === 'function' ? value(readStoredDrafts(key)) : value
     setState({ key, values })

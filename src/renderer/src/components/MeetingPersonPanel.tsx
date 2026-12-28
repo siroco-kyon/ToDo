@@ -3,6 +3,7 @@ import { mainButtonStyle, plainButtonStyle, segmentButtonStyle } from '../lib/bu
 import { formatShortDate, shiftDateKey, toDateKey } from '../lib/dueDate'
 import { formatClock, type MinutesPerson } from '../lib/meetingMinutes'
 import type { MeetingNoteView } from '../lib/meetingNotes'
+import type { DecisionDraft } from '../lib/meetingProgress'
 import type { Category, PublicUser } from '../types'
 import { DateInput } from './DateInput'
 import { MeetingTaskRow, meetingDetailStyle, meetingRowStyle } from './MeetingTaskRow'
@@ -27,13 +28,6 @@ function dueChoices(today = new Date()): Array<{ label: string; value: string | 
   ]
 }
 
-export interface DecisionDraft {
-  title: string
-  due: string | null
-  /** 選び直したときだけ入る（入れなければ、ページごとの初めの値） */
-  assigneeId?: string | null
-  categoryId?: string | null
-}
 export const emptyDecision: DecisionDraft = { title: '', due: null }
 export type NewDecision = Required<DecisionDraft>
 

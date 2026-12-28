@@ -391,9 +391,12 @@ function MemberActivityCard({
 
 function TaskRow({
   item,
+  team,
   onSelect
 }: {
   item: OverviewTaskItem
+  /** 個人用（false）では担当を出さない */
+  team: boolean
   onSelect: (id: string) => void
 }): React.JSX.Element {
   const tone = reasonTone(item.reason)
@@ -448,9 +451,9 @@ function TaskRow({
         {item.title}
       </div>
 
-      <div style={{ marginTop: 7 }}>
+      {team && <div style={{ marginTop: 7 }}>
         <AssigneeLabels assigneeName={item.assigneeName} assigneeColor={item.assigneeColor} coAssignees={item.coAssignees} label="担当" />
-      </div>
+      </div>}
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginTop: 10 }}>
         <span style={{ fontSize: 'var(--font-caption)', color: 'var(--blue-300)' }}>
@@ -477,12 +480,14 @@ function TaskList({
   subtitle,
   items,
   emptyLabel,
+  team,
   onSelectTodo
 }: {
   title: string
   subtitle?: string
   items: OverviewTaskItem[]
   emptyLabel: string
+  team: boolean
   onSelectTodo: (id: string) => void
 }): React.JSX.Element {
   return (
@@ -494,7 +499,7 @@ function TaskList({
           </div>
         ) : (
           items.map((item) => (
-            <TaskRow key={`${title}-${item.todoId}`} item={item} onSelect={onSelectTodo} />
+            <TaskRow key={`${title}-${item.todoId}`} item={item} team={team} onSelect={onSelectTodo} />
           ))
         )}
       </div>
@@ -504,9 +509,11 @@ function TaskList({
 
 function CompletedSubTaskRow({
   item,
+  team,
   onSelect
 }: {
   item: OverviewCompletedSubTaskItem
+  team: boolean
   onSelect: (id: string) => void
 }): React.JSX.Element {
   return (
@@ -559,12 +566,12 @@ function CompletedSubTaskRow({
       <div style={{ marginTop: 6, fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>
         親タスク: {item.todo_title}
       </div>
-      <div style={{ marginTop: 7, display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+      {team && <div style={{ marginTop: 7, display: 'flex', gap: 12, flexWrap: 'wrap' }}>
         {item.assignee_name && (
           <AssigneeLabels assigneeName={item.assignee_name} assigneeColor={item.assignee_color} label="サブタスク担当" />
         )}
         <AssigneeLabels assigneeName={item.parent_assignee_name} assigneeColor={item.parent_assignee_color} coAssignees={item.parent_co_assignees} label="親担当" />
-      </div>
+      </div>}
     </button>
   )
 }
@@ -709,14 +716,14 @@ export function OverviewDashboard({
             />
           </div>
 
-          <Section title={selectedAssigneeId === null ? 'メンバーそれぞれの活動' : `${scopeLabel}の活動`} subtitle={`${data.activityFrom}〜${data.activityTo}・作業 ${formatMinutes(activityWorkMinutes)} / ${activityLogCount}回 記録`}>
+          <Section title={selectedAssigneeId === null && users.length > 0 ? 'メンバーそれぞれの活動' : `${scopeLabel}の活動`} subtitle={`${data.activityFrom}〜${data.activityTo}・作業 ${formatMinutes(activityWorkMinutes)} / ${activityLogCount}回 記録`}>
             {selectedAssigneeId === '' ? (
               <div style={{ color: 'var(--text-subtle)', fontSize: 'var(--font-note)', padding: '8px 2px' }}>
                 未割り当てタスクには、メンバーに紐づく活動集計はありません。
               </div>
             ) : data.memberActivity.length === 0 ? (
               <div style={{ color: 'var(--text-subtle)', fontSize: 'var(--font-note)', padding: '8px 2px' }}>
-                この期間に表示できるメンバー活動はありません。
+                {users.length > 0 ? 'この期間に表示できるメンバー活動はありません。' : 'この期間の活動はありません。'}
               </div>
             ) : (
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(320px, 100%), 1fr))', gap: 10, alignItems: 'start' }}>
@@ -741,7 +748,7 @@ export function OverviewDashboard({
                 </div>
               ) : (
                 data.completedSubTasks.map((item) => (
-                  <CompletedSubTaskRow key={item.id} item={item} onSelect={onSelectTodo} />
+                  <CompletedSubTaskRow key={item.id} item={item} team={users.length > 0} onSelect={onSelectTodo} />
                 ))
               )}
             </div>
@@ -759,6 +766,7 @@ export function OverviewDashboard({
 
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(260px, 100%), 1fr))', gap: 16 }}>
                 <TaskList
+                  team={users.length > 0}
                   title="期限が今日"
                   subtitle="期限が今日のタスク"
                   items={data.dueToday}
@@ -766,6 +774,7 @@ export function OverviewDashboard({
                   onSelectTodo={onSelectTodo}
                 />
                 <TaskList
+                  team={users.length > 0}
                   title="完了間近"
                   subtitle="すぐ終わらせやすいタスク"
                   items={data.nearlyDone}
@@ -823,6 +832,7 @@ export function OverviewDashboard({
               </Section>
 
               <TaskList
+                team={users.length > 0}
                 title="ウォッチリスト"
                 subtitle="先に見たほうがいいタスク"
                 items={data.risks}
@@ -830,6 +840,7 @@ export function OverviewDashboard({
                 onSelectTodo={onSelectTodo}
               />
               <TaskList
+                team={users.length > 0}
                 title="高優先度"
                 subtitle="重要度の高い進行中タスク"
                 items={data.highPriority}
@@ -837,6 +848,7 @@ export function OverviewDashboard({
                 onSelectTodo={onSelectTodo}
               />
               <TaskList
+                team={users.length > 0}
                 title="停滞中"
                 subtitle="しばらく更新がないタスク"
                 items={data.stale}

@@ -19,6 +19,8 @@ export type BatchPreview = {
   undo_id?: string
   /** 元に戻したときだけ。あとから変わっていたので戻さなかった件数 */
   skipped?: number
+  /** 日程の移動だけ。日付がないので対象から外した件数 */
+  undated?: number
   changes: {
     id: string
     title: string
@@ -191,6 +193,7 @@ export function runBatch<T extends Task>(
       now = new Date().toISOString()
     let move = (): void => {}
     let undo: Entry['undo']
+    let undated: number | undefined
     const push = (id: string, patch: Patch, before: string, after: string): void => {
       const task = read(id)
       changes.push({ id, title: task.title, who: task.assignee_name || '', direct: selected.has(id), before, after })
@@ -200,11 +203,14 @@ export function runBatch<T extends Task>(
       if (!Number.isInteger(req.days) || !req.days || Math.abs(req.days) > 365 || typeof req.business !== 'boolean')
         throw new Error('移動は前後1〜365日で指定してください')
       const closed = req.business ? listCompanyDays(db).filter((day) => day.kind === 'closed') : []
+      // 日付のないタスクは動かせないので外し、残りだけを動かす
+      const dated = req.ids.filter((id) => read(id).start_date || read(id).due_date)
+      if (!dated.length) throw new Error('日付のない「' + read(req.ids[0]).title + '」を選択から外してください')
+      undated = req.ids.length - dated.length
       const edits = new Map(
-        req.ids.map((id) => {
+        dated.map((id) => {
           const task = read(id),
-            anchor = task.start_date || task.due_date
-          if (!anchor) throw new Error('日付のない「' + task.title + '」を選択から外してください')
+            anchor = (task.start_date || task.due_date)!
           const n = delta(anchor, req.days, req.business, closed)
           return [id, { start_date: shift(task.start_date, n), due_date: shift(task.due_date, n), move: true }]
         })
@@ -231,6 +237,7 @@ export function runBatch<T extends Task>(
         undefined,
         edits
       )
+      for (const id of req.ids) if (!edits.has(id)) selected.delete(id)
       for (const row of impact.tasks) push(row.id, row.after, fmt(row.before), fmt(row.after))
       for (const row of impact.children) {
         const child = childMap.get(row.id)!
@@ -288,8 +295,8 @@ export function runBatch<T extends Task>(
       move()
       if (req.reason?.trim())
         db.prepare('UPDATE TodoChangeLogs SET reason_text=? WHERE operation_id=?').run(req.reason.trim(), op)
-      return { signature, changes, undo_id: remember(db, { owner: user ?? '', undo }) }
+      return { signature, changes, undated, undo_id: remember(db, { owner: user ?? '', undo }) }
     }
-    return { signature, changes }
+    return { signature, changes, undated }
   })()
 }

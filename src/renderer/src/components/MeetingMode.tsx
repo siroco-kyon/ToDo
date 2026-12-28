@@ -92,11 +92,19 @@ export function MeetingMode({ groups, moveLabels, progress, onProgressChange, li
 
   // 開いたときは、次に押すボタンへフォーカスを置く
   useLayoutEffect(() => { (startRef.current ?? nextRef.current)?.focus({ preventScroll: true }) }, [])
-  // ページが変わって押したボタンがなくなっても、← → と Esc を続けて使えるように、次に押すボタンへフォーカスを移す。
+  // ページを移ったら本文へフォーカスを置く（上のボタンに残すと、End や PageDown で下へ送れない）。
+  // 始めた・過去の定例から戻ったなどで押したボタンがなくなったときは、次に押すボタンへ移す。
   // ほかの人の操作で変わったときは、続けて Enter を押しても何も起きないよう、小窓そのものへ移す（知らないうちに次の定例を始めてしまわないように）
+  const shownPageRef = useRef(pageKey)
   useEffect(() => {
     const operated = operatedRef.current
     operatedRef.current = false
+    const moved = shownPageRef.current !== pageKey
+    shownPageRef.current = pageKey
+    if (operated && moved) {
+      scrollRef.current?.focus({ preventScroll: true })
+      return
+    }
     const active = document.activeElement
     if (active && dialogRef.current?.contains(active) && getComputedStyle(active).visibility !== 'hidden') return
     ((operated ? startRef.current ?? nextRef.current : null) ?? dialogRef.current)?.focus({ preventScroll: true })
@@ -192,7 +200,7 @@ export function MeetingMode({ groups, moveLabels, progress, onProgressChange, li
       <div style={{ flex: 1, minHeight: 0, position: 'relative', display: 'flex' }}>
         {/* 過去の定例を読んでいるあいだも、見ていたページは残しておく（戻ったときに、同じ位置と書きかけの返信から続けられるように） */}
         <div style={{ flex: 1, minWidth: 0, display: 'flex', visibility: showHistory ? 'hidden' : undefined }}>
-          <div key={pageKey} ref={scrollRef} data-meeting-scroll="" style={{ flex: 1, minWidth: 0, overflowY: 'auto', padding: '18px 20px 40px' }}>
+          <div key={pageKey} ref={scrollRef} data-meeting-scroll="" role="region" aria-label={`${title}の内容`} tabIndex={-1} style={{ outline: 'none', flex: 1, minWidth: 0, overflowY: 'auto', padding: '18px 20px 40px' }}>
             <div style={{ maxWidth: group ? 1100 : 1600, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 10 }}>
               {group ? renderBody(group.key) : pageIndex < 0 ? startPage : endPage}
             </div>

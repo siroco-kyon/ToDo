@@ -34,7 +34,7 @@ export interface ViewTab {
 
 const GANTT: ViewTab = { key: 'gantt', label: 'ガント', description: '開始日から期限までを横棒で表示します。バーをドラッグすると日程を変えられます', views: ['gantt'] }
 const KANBAN: ViewTab = { key: 'kanban', label: 'カンバン', description: '未着手・進行中・保留中・完了の列に分けて表示します。カードを動かすと状態を変えられます', views: ['kanban'] }
-const PROGRESS: ViewTab = { key: 'progress', label: '進捗', description: 'みんなの進捗ログとつぶやきを新しい順に読めます。投稿・返信・いいねもできます', views: ['progress'] }
+const progressTab = (multiUser: boolean): ViewTab => ({ key: 'progress', label: '進捗', description: `${multiUser ? 'みんなの進捗ログ' : '進捗ログ'}とつぶやきを新しい順に読めます。投稿・返信・いいねもできます`, views: ['progress'] })
 const REPORT_DESCRIPTION = '定例ミーティング用に、タスクごとの進み具合と報告の有無を並べて表示します'
 const TEAM_DESCRIPTION = '誰が何を計測中か、期限超過・期限が近いタスク、メンバーごとの件数を表示します'
 
@@ -45,10 +45,10 @@ export function viewTabs(multiUser: boolean, classic = false): ViewTab[] {
       GANTT,
       KANBAN,
       ...(multiUser ? [{ key: 'team', label: 'チーム', description: TEAM_DESCRIPTION, views: ['team'] } satisfies ViewTab] : []),
-      PROGRESS,
+      progressTab(multiUser),
       { key: 'report', label: '報告', description: REPORT_DESCRIPTION, views: ['report'] },
       { key: 'plan', label: '計画', description: '「今日のToDo」と予定を確かめて、時間割に並べます', views: ['plan'] },
-      { key: 'todo', label: 'ToDo', description: 'リストごとに項目を追加・チェックできます。今日の分は「予定」の「今日のToDo」にも出ます', views: ['todo'] },
+      { key: 'todo', label: 'ToDo', description: 'リストごとに項目を追加・チェックできます。今日の分は「計画」の「今日のToDo」にも出ます', views: ['todo'] },
       { key: 'log', label: '記録', description: 'タイマーで計測した作業時間を表示します', views: ['log'] }
     ]
   }
@@ -56,7 +56,7 @@ export function viewTabs(multiUser: boolean, classic = false): ViewTab[] {
     GANTT,
     KANBAN,
     { key: 'today', label: '今日', description: '「今日のToDo」と予定を確かめて、時間割に並べます。ToDoリストと、計った作業時間もここです', views: ['plan', 'todo', 'log'] },
-    PROGRESS,
+    progressTab(multiUser),
     {
       key: 'report',
       label: '報告',

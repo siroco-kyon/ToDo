@@ -36,16 +36,46 @@ interface DbBundleInfo {
 // read must never run legacy recovery over an intentionally emptied live DB.
 let resolvedDataDir: { bootstrapFile: string; dir: string } | null = null
 
+/** 設定ファイルとして読めない中身なら null */
+function parseConfig(text: string): BootstrapConfig | null {
+  const config = JSON.parse(text) as BootstrapConfig | null
+  if (!config || typeof config !== 'object' || Array.isArray(config)) return null
+  return config.dataDir === undefined || (typeof config.dataDir === 'string' && config.dataDir.trim()) ? config : null
+}
+
 function readConfig(): BootstrapConfig {
   const bootstrapFile = getBootstrapFile()
   try {
-    if (fs.existsSync(bootstrapFile)) {
-      return JSON.parse(fs.readFileSync(bootstrapFile, 'utf-8')) as BootstrapConfig
-    }
+    if (fs.existsSync(bootstrapFile)) return parseConfig(fs.readFileSync(bootstrapFile, 'utf-8')) ?? {}
   } catch {
     // ignore malformed config
   }
   return {}
+}
+
+/**
+ * 設定ファイル（config.json）はあるのに中身を読めないとき、文字から拾えた前の保存先を返す。読めれば null。
+ * 読めないまま進めると既定の場所を使うことになり、保存先を移していた人には全部消えたように見える
+ */
+export function brokenConfig(): { file: string; dataDir: string | null } | null {
+  const file = getBootstrapFile()
+  if (!fs.existsSync(file)) return null
+  let text = ''
+  try {
+    text = fs.readFileSync(file, 'utf-8')
+    if (parseConfig(text)) return null
+  } catch { /* 下で、文字から保存先を拾う */ }
+  let dataDir: string | null = null
+  try {
+    const found = JSON.parse(/"dataDir"\s*:\s*("(?:[^"\\]|\\.)+")/.exec(text)?.[1] ?? 'null') as string | null
+    dataDir = found?.trim() || null
+  } catch { /* 途中で切れていたら分からない */ }
+  return { file, dataDir }
+}
+
+/** 開けないデータを、旧版のデータや空のデータで置き換えないための確認 */
+function hasUnreadableDb(dir: string, info: DbBundleInfo | null): boolean {
+  return !info && fs.existsSync(path.join(dir, 'todo.db'))
 }
 
 function writeConfig(config: BootstrapConfig): void {
@@ -267,6 +297,7 @@ function migrateLegacyPackagedDataDir(config: BootstrapConfig): string {
     if (!fs.existsSync(persistentDir)) fs.mkdirSync(persistentDir, { recursive: true })
 
     const targetInfo = getDbBundleInfo(persistentDir)
+    if (hasUnreadableDb(persistentDir, targetInfo)) return configuredDir
     const overwrite = !targetInfo || targetInfo.todoCount <= 0
     copyDbBundle(configuredDir, persistentDir, overwrite, () => {
       config.dataDir = persistentDir
@@ -290,6 +321,10 @@ function recoverDbFromLegacyCandidates(config: BootstrapConfig, currentDir: stri
       writeConfig(config)
       return currentDir
     }
+
+    if (hasUnreadableDb(currentDir, currentInfo)) return currentDir
+    // 前に使っていた保存先が見つからないときは、昔のデータで黙って始めずに案内を出す（local-data.ts）
+    if (config.dataDir && !currentInfo) return currentDir
 
     const candidates = [
       legacyPackagedDataDir(),

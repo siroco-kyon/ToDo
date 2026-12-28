@@ -1,7 +1,7 @@
 import { timerStopNotice } from './lib/workLog'
 import { shiftTimeKey, type PlanMove } from '../../../server/src/shared/plan-time'
 import { useUnloadGuard } from './hooks/useUnloadGuard'
-import { withSteps } from './lib/stepCompletion'
+import { isStepsCancelled, withSteps } from './lib/stepCompletion'
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import type { AddDailyPlanItemOptions, Category, CreateSubTaskInput, CreateTodoInput, DailyPlanItem, PublicUser, SubTask, Todo, UpdateDailyPlanItemInput, UpdateSubTaskInput, UpdateTodoInput, UserNotification } from './types'
@@ -52,7 +52,8 @@ import { parseStartView, START_VIEW_KEY, tabOf, VIEW_LABELS, viewTabs, viewToOpe
 import { recurrenceDoneMessage, recurrenceReopenMessage } from './lib/recurrence'
 import { notifyReopenedRecurrence, tellUndone } from './lib/recurrenceUndo'
 import { withStopNote } from './lib/stopNoteDraft'
-import { restoredCompletion, undoTodoUpdate } from './lib/undoTodo'
+import { guardedUndo, restoredStatus, scheduleMovedNote, undoTodoUpdate } from './lib/undoTodo'
+import { conflictMessage } from './lib/ganttNotice'
 import { formatShortDate, shiftDateKey } from './lib/dueDate'
 import { lazyView } from './lib/lazyView'
 import { dueChoices } from './lib/paletteDue'
@@ -61,7 +62,7 @@ import { GANTT_VIEW_EVENT, requestTaskDetailFocus, type GanttViewRequest, type T
 import type { RecordTarget } from './lib/recordSearch'
 import { CommandPalette, type PaletteCommand } from './components/CommandPalette'
 import { confirmAction } from './lib/confirm'
-import { findPreviousPlannedDay } from './lib/planCarryOver'
+import { findPreviousPlans } from './lib/planCarryOver'
 import { parseRecentTasks, pushRecentTask, recentTasksKey } from './lib/recentTasks'
 import { isDialogOpen } from './lib/openDialog'
 import { planUndoHistory } from './lib/planOrder'
@@ -185,6 +186,7 @@ const KANBAN_MIN_BOARD_WIDTH = 4 * 200 + 3 * 10 + 24 + 6
 const SCHEDULE_TOAST_KEY = 'schedule-change'
 /** 詳細から離れる前の保存を待っている知らせ */
 const LEAVE_TOAST_KEY = 'leave-detail'
+const REMINDER_TOAST_KEY = 'reminder'
 /** 詳細を右に並べたとき、本文に残す幅。これより狭くなる窓では、今の画面と並べずに全画面の詳細を開く */
 const MIN_WIDTH_BESIDE_DETAIL = 560
 /** これより狭いと、ガントの日付が数日分しか見えない（左の表の幅を含む） */
@@ -366,7 +368,7 @@ export function App(): React.JSX.Element {
 
   // action.key が同じ知らせは、新しいもので置き換える（進捗を続けて変えたときに知らせが積み重ならないように）
   // ボタンのない知らせにも key を付けられる（「元に戻しました」で、前の知らせを置き換えるときなど）
-  const showToast = useCallback((message: string, type: 'success' | 'error' | 'info' = 'success', action?: { label?: string; run?: () => void; key?: string; also?: ToastMessage['also'] }) => {
+  const showToast = useCallback((message: string, type: 'success' | 'error' | 'info' = 'success', action?: { label?: string; run?: () => void } & Pick<ToastMessage, 'key' | 'also' | 'stay' | 'onClose'>) => {
     const id = ++toastIdRef.current
     setToasts((prev) => [
       // 成功したら、前に出ていた失敗の知らせは片付ける（再試行して成功したのに「✗」が残り、まだ失敗しているように見えていた）
@@ -376,7 +378,7 @@ export function App(): React.JSX.Element {
         .filter((toast) => type !== 'error' || toast.type !== 'error' || toast.message !== message)
         // 続けて書くとき、同じ完了通知を積み重ねない。元に戻す等の操作はそれぞれ残す
         .filter((toast) => type !== 'success' || action || toast.type !== type || toast.actionLabel || toast.key || toast.message !== message),
-      { id, message, type, actionLabel: action?.label && action.run ? action.label : undefined, onAction: action?.label ? action.run : undefined, also: action?.also, key: action?.key }
+      { id, message, type, actionLabel: action?.label && action.run ? action.label : undefined, onAction: action?.label ? action.run : undefined, also: action?.also, key: action?.key, stay: action?.stay, onClose: action?.onClose }
     ])
   }, [])
 
@@ -538,6 +540,15 @@ export function App(): React.JSX.Element {
     }
     const unsubscribe = window.api.onNavigateTodo((todoId) => { void open(todoId) })
     return () => unsubscribe()
+  }, [confirmLeaveDetail])
+  useEffect(() => {
+    const open = async (): Promise<void> => {
+      if (!(await confirmLeaveDetail('「今日の予定」へ移動しますか？'))) return
+      setPickedPlanDate(null)
+      setActiveView('plan')
+      setDetailPanelOpen(false)
+    }
+    return window.api.onNavigatePlan(() => { void open() })
   }, [confirmLeaveDetail])
 
   // 右のパネルで詳細を開くのに押したボタンやカード（閉じたときにフォーカスを戻す）
@@ -900,10 +911,15 @@ export function App(): React.JSX.Element {
       showToast(moved
         ? `画面の場所が変わりました。計画・ToDo・記録は「今日」${hasTeam ? '、チームは「報告」' : ''}の中にあります`
         : 'はじめての方へ: 毎日することを3つの手順にまとめました',
-      'info', { label: moved ? '変わった場所を見る' : '使い方を見る', run: () => setShowGettingStarted(true) })
+      'info', { key: 'getting-started', label: moved ? '変わった場所を見る' : '使い方を見る', run: () => setShowGettingStarted(true) })
     }, 1200)
     return () => window.clearTimeout(timer)
   }, [gettingStartedKey, hasTeam, initialDataLoaded, initialPanes, isFirstLaunch, isStandaloneGanttWindow, isStandaloneTaskReportWindow, showToast])
+
+  // 案内を開いたら、同じ案内の知らせは消す（小窓の手前に残って文を隠していた）
+  useEffect(() => {
+    if (showGettingStarted && toasts.some((toast) => toast.key === 'getting-started')) setToasts((prev) => prev.filter((toast) => toast.key !== 'getting-started'))
+  }, [showGettingStarted, toasts])
 
   // 詳細を開いたタスクを覚え、Ctrl+K の「最近開いたタスク」に出す
   const recentKey = recentTasksKey(currentUser?.id)
@@ -1115,6 +1131,11 @@ export function App(): React.JSX.Element {
   }), [allSubTasks, categories, todos, users])
 
   const selectedTodo = lensTodos.find((todo) => todo.id === selectedTodoId) ?? null
+  // 開いていたタスクが読み直しで消えたら（ほかの人が削除したなど）、詳細にその理由を出す
+  const lastSelectedRef = useRef<Todo | null>(null)
+  if (selectedTodo) lastSelectedRef.current = selectedTodo
+  const goneTodo = !selectedTodo && lastSelectedRef.current?.id === selectedTodoId && !todos.some((todo) => todo.id === selectedTodoId)
+    ? lastSelectedRef.current : null
 
   // ほかの画面から全画面の詳細に移ったときは、詳細にその画面へ戻るボタンを出す。タブで画面を変えたら消す
   const [detailReturnView, setDetailReturnView] = useState<CenterView | null>(null)
@@ -1232,8 +1253,10 @@ export function App(): React.JSX.Element {
 
   // 「戻る」や再読み込みで開いたパネルは、その画面の並びをまだ読んでいない。画面が描かれるのを待って読む
   const taskOrderView = taskOrder?.view
+  // 担当の絞り込みが決まる前の並びで決めると、「次のタスク」で隠れている人のタスクへ進んでしまう
+  const assigneeFilterSettled = usersLoaded && (assigneeDefaultApplied || !currentUser || users.length === 0)
   useEffect(() => {
-    if (activeView === 'detail' || !detailPanelOpen || !selectedTodoId || taskOrderView === activeView) return
+    if (!assigneeFilterSettled || activeView === 'detail' || !detailPanelOpen || !selectedTodoId || taskOrderView === activeView) return
     let tries = 0
     const timer = window.setInterval(() => {
       const order = readTaskOrder(selectedTodoId, null)
@@ -1243,7 +1266,7 @@ export function App(): React.JSX.Element {
       setTaskOrder({ view: activeView, ...order })
     }, 100)
     return () => window.clearInterval(timer)
-  }, [activeView, detailPanelOpen, selectedTodoId, taskOrderView])
+  }, [activeView, assigneeFilterSettled, detailPanelOpen, selectedTodoId, taskOrderView])
 
   const lensTodoIds = useMemo(() => new Set(lensTodos.filter((todo) => showArchived || todo.status !== 'archived').map((todo) => todo.id)), [lensTodos, showArchived])
   const positionInOrder = (id: string): TaskPosition | null => taskOrder && taskOrder.view === activeView
@@ -1362,11 +1385,16 @@ export function App(): React.JSX.Element {
   }, [loadNotifications, showToast])
 
   // デスクトップ版の OS 通知をクリックしたときも、通知一覧で選んだときと同じ画面を開く
-  const notificationActionsRef = useRef({ openNotifications, handleSelectNotification })
-  notificationActionsRef.current = { openNotifications, handleSelectNotification }
-  useReminderToast(currentUser?.id ?? null, isRunning, (notification) => showToast(`${notification.body}を知らせる時刻になりました`, 'info', {
-    label: '開く', run: () => void notificationActionsRef.current.handleSelectNotification(notification)
-  }))
+  const notificationActionsRef = useRef({ openNotifications, handleSelectNotification, handleMarkNotificationRead })
+  notificationActionsRef.current = { openNotifications, handleSelectNotification, handleMarkNotificationRead }
+  // 開くか閉じると既読になり、残りがあれば次の1件に替わる
+  useReminderToast(currentUser?.id ?? null, isRunning, (notification, others) => {
+    if (!notification) { setToasts((prev) => prev.some((toast) => toast.key === REMINDER_TOAST_KEY) ? prev.filter((toast) => toast.key !== REMINDER_TOAST_KEY) : prev); return }
+    showToast(`${notification.body}を知らせる時刻になりました${others > 0 ? `（ほか${others}件）` : ''}`, 'info', {
+      label: '開く', run: () => void notificationActionsRef.current.handleSelectNotification(notification),
+      key: REMINDER_TOAST_KEY, stay: true, onClose: () => void notificationActionsRef.current.handleMarkNotificationRead(notification)
+    })
+  })
   useEffect(() => {
     if (!currentUser) return undefined
     return window.api.onOpenNotification((notificationId) => {
@@ -1507,7 +1535,7 @@ export function App(): React.JSX.Element {
       .then((updated) => setAllSubTasks((previous) => previous.map((subTask) => subTask.id === updated.id ? updated : subTask)))
       .catch((error) => {
         setAllSubTasks((previous) => previous.map((subTask) => subTask.id === item.id ? item : subTask))
-        showToast(error instanceof Error ? error.message : '項目を更新できませんでした', 'error')
+        if (!isStepsCancelled(error)) showToast(error instanceof Error ? error.message : '項目を更新できませんでした', 'error')
       })
       .finally(() => setPendingListItemIds((previous) => {
         const next = new Set(previous)
@@ -1566,8 +1594,9 @@ export function App(): React.JSX.Element {
     const shown = navigationStateRef.current
     if (shown.selectedTodoId === id && (shown.activeView === 'detail' || shown.detailPanelOpen)
       && !(await confirmLeaveDetail('アーカイブしますか？', 'アーカイブする', false))) return
+    let stopped = ''
     try {
-      await window.api.todoArchive(id)
+      stopped = timerStopNotice(await window.api.todoArchive(id))
       await loadTodos()
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'アーカイブできませんでした', 'error')
@@ -1598,7 +1627,7 @@ export function App(): React.JSX.Element {
       showToast(`「${archived.title}」をアーカイブしました`)
       return
     }
-    showToast(archived ? `「${archived.title}」をアーカイブしました` : 'アーカイブしました', 'success', {
+    showToast((archived ? `「${archived.title}」をアーカイブしました` : 'アーカイブしました') + stopped, 'success', {
       label: '元に戻す',
       run: () => {
         void window.api.todoUnarchive(id, previousStatus === 'archived' ? 'active' : previousStatus)
@@ -1611,9 +1640,11 @@ export function App(): React.JSX.Element {
 
   const handleUnarchive = useCallback(async (id: string) => {
     try {
+      // 状態を渡さなければ、アーカイブする前の状態（完了・保留中など）に戻る
       await window.api.todoUnarchive(id)
       await loadTodos()
-      showToast('復元しました')
+      const title = todosRef.current.find((todo) => todo.id === id)?.title
+      showToast(`${title ? `「${title}」を` : ''}元の状態に戻しました`)
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'アーカイブから戻せませんでした', 'error')
     }
@@ -1634,48 +1665,67 @@ export function App(): React.JSX.Element {
     showToast('削除しました')
   }, [loadTodos, selectedTodoId, showToast])
 
-  const handleToggleDone = useCallback(async (todo: Todo) => {
-    const newStatus: Todo['status'] = todo.status === 'done'
-      ? (todo.progress > 0 ? 'active' : 'not_started')
-      : 'done'
-    // 繰り返しタスクの次回分はDB層が完了時に自動生成する
-    let saved: Todo
-    try {
-      saved = await withStopNote(todo.id, await withSteps(todo.id, null, { status: newStatus }), (patch) => window.api.todoUpdate(todo.id, patch))
-    } catch (error) {
-      // 進捗ログと同じく、知らせからそのまま送り直せるようにする
-      showToast(error instanceof Error ? error.message : '状態を変えられませんでした', 'error', { label: '再試行', run: () => { void handleToggleDoneRef.current(todo) } })
-      return
-    }
-
-    // 一覧の丸は小さく押し間違えやすいので、完了にしたときは元に戻せるようにする
-    const recurrenceMessage = newStatus === 'done' ? recurrenceDoneMessage(saved) : recurrenceReopenMessage(todo)
-    if (newStatus === 'done') {
-      const previousStatus = todo.status
-      // サブタスクが残ったまま完了にしたときは、知らせに件数を書き添える（止めはしない。元に戻すで戻せる）
-      let openSubTaskNote = ''
-      if (!todo.list_mode) {
-        try {
-          const openCount = (await window.api.subtaskGetByTodo(todo.id)).filter((subTask) => subTask.progress < 100).length
-          if (openCount > 0) openSubTaskNote = `（未完了のサブタスクが${openCount}件あります）`
-        } catch { /* 数えられなくても完了の知らせは出す */ }
-      }
-      showToast(`「${todo.title}」を完了にしました${timerStopNotice(saved)}${openSubTaskNote}${recurrenceMessage ? `。${recurrenceMessage}` : ''}`, 'success', {
-        label: '元に戻す',
-        key: `status:${todo.id}`,
-        run: () => {
-          void window.api.todoUpdate(todo.id, { status: previousStatus }).then(
-            () => { void loadTodos(); void notifyReopenedRecurrence(todo, saved.recurrence_created_id, showToast, loadTodos) },
-            (error: unknown) => showToast(error instanceof Error ? error.message : '元に戻せませんでした', 'error')
-          )
-        }
-      })
-    } else if (recurrenceMessage) {
-      showToast(`完了を取り消しました。${recurrenceMessage}`)
-    }
-
-    await loadTodos()
+  /** 状態の変更を戻す。あとからほかの人が変えた状態は消さず、保存で動いた日程も一緒に戻す */
+  const undoStatus = useCallback((todo: Todo, saved: Todo, done: () => unknown): void => {
+    undoTodoUpdate(saved, guardedUndo(restoredStatus(todo), saved), (data) => window.api.todoUpdate(todo.id, data)).then(
+      () => { void loadTodos(); void done() },
+      (error: unknown) => showToast(conflictMessage(error, '元に戻せませんでした'), 'error')
+    )
   }, [loadTodos, showToast])
+
+  // 送っているあいだに続けて押したときは受けない（押した時点の古い状態で、もう一度送ってしまう）
+  const togglingDoneRef = useRef(new Set<string>())
+  const handleToggleDone = useCallback(async (todo: Todo) => {
+    if (togglingDoneRef.current.has(todo.id)) return
+    togglingDoneRef.current.add(todo.id)
+    try {
+      const newStatus: Todo['status'] = todo.status === 'done'
+        ? (todo.progress > 0 ? 'active' : 'not_started')
+        : 'done'
+      // 繰り返しタスクの次回分はDB層が完了時に自動生成する
+      let saved: Todo
+      try {
+        saved = await withStopNote(todo.id, await withSteps(todo.id, null, { status: newStatus }), (patch) => window.api.todoUpdate(todo.id, patch))
+      } catch (error) {
+        if (isStepsCancelled(error)) return
+        // 進捗ログと同じく、知らせからそのまま送り直せるようにする
+        showToast(error instanceof Error ? error.message : '状態を変えられませんでした', 'error', { label: '再試行', run: () => { void handleToggleDoneRef.current(todo) } })
+        return
+      }
+
+      // 一覧の丸は小さく押し間違えやすいので、完了にしたときは元に戻せるようにする
+      const recurrenceMessage = newStatus === 'done' ? recurrenceDoneMessage(saved) : recurrenceReopenMessage(todo)
+      const key = `status:${todo.id}`
+      if (newStatus === 'done') {
+        // サブタスクが残ったまま完了にしたときは、知らせに件数を書き添える（止めはしない。元に戻すで戻せる）
+        let openSubTaskNote = ''
+        if (!todo.list_mode) {
+          try {
+            const openCount = (await window.api.subtaskGetByTodo(todo.id)).filter((subTask) => subTask.progress < 100).length
+            if (openCount > 0) openSubTaskNote = `（未完了のサブタスクが${openCount}件あります）`
+          } catch { /* 数えられなくても完了の知らせは出す */ }
+        }
+        showToast(`「${todo.title}」を完了にしました${timerStopNotice(saved)}${openSubTaskNote}${scheduleMovedNote(saved)}${recurrenceMessage ? `。${recurrenceMessage}` : ''}`, 'success', {
+          label: '元に戻す',
+          key,
+          run: () => undoStatus(todo, saved, () => notifyReopenedRecurrence(todo, saved.recurrence_created_id, showToast, loadTodos))
+        })
+      } else if (saved.schedule_moved_count) {
+        // 先行に合わせて日程が動いたときは、完了に戻すと元の日程にも戻る
+        showToast(`「${todo.title}」の完了を取り消しました${scheduleMovedNote(saved)}${recurrenceMessage ? `。${recurrenceMessage}` : ''}`, 'success', {
+          label: '元に戻す',
+          key,
+          run: () => undoStatus(todo, saved, () => showToast(`「${todo.title}」を完了に戻しました`))
+        })
+      } else if (recurrenceMessage) {
+        showToast(`完了を取り消しました。${recurrenceMessage}`)
+      }
+
+      await loadTodos()
+    } finally {
+      togglingDoneRef.current.delete(todo.id)
+    }
+  }, [loadTodos, showToast, undoStatus])
   const handleToggleDoneRef = useRef(handleToggleDone)
   handleToggleDoneRef.current = handleToggleDone
 
@@ -1687,25 +1737,19 @@ export function App(): React.JSX.Element {
     try {
       saved = await withStopNote(todo.id, await withSteps(todo.id, null, { status }), (patch) => window.api.todoUpdate(todo.id, patch))
     } catch (error) {
-      showToast(error instanceof Error ? error.message : '状態を変えられませんでした', 'error')
+      if (!isStepsCancelled(error)) showToast(error instanceof Error ? error.message : '状態を変えられませんでした', 'error')
       return
     }
     // 列を移したことを知らせ、その場で戻せるようにする（キーボードで移したときの読み上げにもなる）
     const recurrenceMessage = status === 'done' ? recurrenceDoneMessage(saved) : null
-    const previousStatus = todo.status
-    showToast(`「${todo.title}」を${KANBAN_STATUS_LABELS[status]}にしました${timerStopNotice(saved)}${recurrenceMessage ? `。${recurrenceMessage}` : ''}`, 'success', {
+    showToast(`「${todo.title}」を${KANBAN_STATUS_LABELS[status]}にしました${timerStopNotice(saved)}${scheduleMovedNote(saved)}${recurrenceMessage ? `。${recurrenceMessage}` : ''}`, 'success', {
       label: '元に戻す',
       // 同じカードを続けて動かしたときは、前の「元に戻す」を置き換える（古い方を押すと逆の操作になる）
       key: `status:${todo.id}`,
-      run: () => {
-        void window.api.todoUpdate(todo.id, { status: previousStatus, ...restoredCompletion(todo) }).then(
-          () => { void loadTodos(); void tellUndone(todo, saved, `「${todo.title}」を${KANBAN_STATUS_LABELS[previousStatus]}に戻しました`, showToast, loadTodos) },
-          (error: unknown) => showToast(error instanceof Error ? error.message : '元に戻せませんでした', 'error')
-        )
-      }
+      run: () => undoStatus(todo, saved, () => tellUndone(todo, saved, `「${todo.title}」を${KANBAN_STATUS_LABELS[todo.status]}に戻しました`, showToast, loadTodos))
     })
     await loadTodos()
-  }, [loadTodos, showToast])
+  }, [loadTodos, showToast, undoStatus])
 
   const handleKanbanCreate = async (title: string, status: Todo['status']): Promise<void> => {
     const created = await window.api.todoCreate({
@@ -1724,27 +1768,44 @@ export function App(): React.JSX.Element {
     }
   }
 
+  // 保存は済んでいるので、読み直しの失敗では「追加できなかった」とは出さない（もう一度送ると2つできる）
+  const reloadCategories = useCallback(async () => {
+    try { await loadCategories() }
+    catch { showToast('カテゴリは保存しましたが、一覧を更新できませんでした。再読み込みしてください', 'error') }
+  }, [loadCategories, showToast])
+
+  // 追加と名前の変更の失敗は、カテゴリ一覧の入力欄の下に出す
   const handleCategoryAdd = useCallback(async (name: string, color: string, isPrivate: boolean) => {
     await window.api.categoryCreate(name, color, isPrivate)
-    await loadCategories()
-  }, [loadCategories])
+    await reloadCategories()
+  }, [reloadCategories])
 
   const handleCategoryUpdate = useCallback(async (id: string, name: string, color: string, description: string, isPrivate: boolean) => {
     await window.api.categoryUpdate(id, name, color, description, isPrivate)
-    await loadCategories()
-  }, [loadCategories])
+    await reloadCategories()
+  }, [reloadCategories])
 
   const handleCategoryDelete = useCallback(async (id: string) => {
-    await window.api.categoryDelete(id)
-    await loadCategories()
+    try {
+      await window.api.categoryDelete(id)
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'カテゴリを削除できませんでした', 'error')
+      return
+    }
+    await reloadCategories()
     setCategoryFilter((previous) => previous.includes(id) ? previous.filter((value) => value !== id) : previous)
     await loadTodos()
-  }, [loadCategories, loadTodos])
+  }, [loadTodos, reloadCategories, showToast])
 
   const handleCategoryReorder = useCallback(async (orderedIds: string[]) => {
-    await window.api.categoryReorder(orderedIds)
-    await loadCategories()
-  }, [loadCategories])
+    try {
+      await window.api.categoryReorder(orderedIds)
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'カテゴリを並べ替えられませんでした', 'error')
+      return
+    }
+    await reloadCategories()
+  }, [reloadCategories, showToast])
 
   const handleExportFile = useCallback(async () => {
     const result = await window.api.markdownExport('file')
@@ -1851,10 +1912,10 @@ export function App(): React.JSX.Element {
   }, [planDate, refreshSelectedPlan])
 
   // 繰り越しの元。前日ではなく、直前に予定のあった日（月曜なら金曜。休みの日を挟んでも拾えるように）
-  const loadPreviousPlan = useCallback((date: string) => findPreviousPlannedDay(date, async (dateKey) => {
+  const loadPreviousPlan = useCallback((date: string, isRest: (dateKey: string) => boolean) => findPreviousPlans(date, async (dateKey) => {
     const items = await window.api.dailyPlanGetByDate(dateKey)
     return scopeLens === 'personal' ? items : items.filter((item) => !hiddenPrivateTodoIds.has(item.todo_id))
-  }), [hiddenPrivateTodoIds, scopeLens])
+  }, isRest), [hiddenPrivateTodoIds, scopeLens])
 
   const [planUndo] = useState(planUndoHistory)
   /** 前回の残り（一覧に出しているもの）を、時刻と見積もりもそのままで入れる */
@@ -2025,7 +2086,7 @@ export function App(): React.JSX.Element {
     { view: 'overview', keywords: 'overview ダッシュボード' }
   ]
   // いちばん新しい「元に戻す」などの操作つきの知らせ（キーボードで知らせまで行かなくても、Ctrl+K から押せるように）
-  const latestActionToast = [...toasts].reverse().find((toast) => toast.actionLabel && toast.onAction)
+  const latestActionToast = [...toasts].reverse().find((toast) => toast.actionLabel && toast.onAction && !toast.stay)
   // タスクの操作は、開いている詳細のタスク、なければ Ctrl+K を押したときにフォーカスがあった行・カードのタスクに対して、先頭に出す
   // （↓を1、2回押せば完了や計測に届く）。すぐ Enter を押しても何も変わらないよう、いちばん上は「進捗ログを書く」にする。
   // 詳細は閉じた後も最後のタスクを覚えているが、見えていないタスクには効かせない（定例モードの裏にある詳細も同じ）
@@ -2122,7 +2183,7 @@ export function App(): React.JSX.Element {
       { key: 'month', label: 'ガントを月表示にする', keywords: 'month 月 つき ひょうじ', request: { timeScale: 'month' } },
       { key: 'year', label: 'ガントを年表示にする', keywords: 'year 年 ねん ひょうじ', request: { timeScale: 'year' } },
       { key: 'category', label: 'ガントをカテゴリ別にする', keywords: 'category カテゴリ べつ', request: { groupMode: 'category' } },
-      { key: 'assignee', label: 'ガントを担当者別にする', keywords: 'assignee 担当 たんとう べつ', request: { groupMode: 'assignee' } }
+      ...(multiUser ? [{ key: 'assignee', label: 'ガントを担当者別にする', keywords: 'assignee 担当 たんとう べつ', request: { groupMode: 'assignee' as const } }] : [])
     ] satisfies Array<{ key: string; label: string; keywords: string; request: GanttViewRequest }>).map((item) => ({
       key: `gantt:${item.key}`, group: '操作' as const, label: item.label, keywords: `ガント がんと gantt ${item.keywords}`,
       run: async () => {
@@ -2168,6 +2229,7 @@ export function App(): React.JSX.Element {
   const detailProps: React.ComponentProps<typeof TodoDetail> = {
     textScale: fontScaleFactor,
     todo: selectedTodo,
+    goneTitle: goneTodo?.title ?? null,
     allTodos: lensTodos,
     categories,
     users,
@@ -2425,6 +2487,9 @@ export function App(): React.JSX.Element {
               onChangeStatus={handleKanbanMove}
               onCreateInColumn={handleKanbanCreate}
               checklistSummaries={checklistSummaries}
+              dataLoading={!initialDataLoaded}
+              onShowAll={assigneeFilter !== null ? () => setAssigneeFilter(null) : undefined}
+              onAddTodo={() => openQuickAdd()}
             />
           ) : activeView === 'plan' && selectedPlanError ? (
             <>

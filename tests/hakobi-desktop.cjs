@@ -146,6 +146,16 @@ function makeHarness(code, options = {}) {
       if (bounds.width !== undefined || bounds.height !== undefined) this.setSize(bounds.width ?? this.size[0], bounds.height ?? this.size[1])
     }
     setAlwaysOnTop(value) { this.onTop = value }
+    // 最大化しているあいだは、getBounds が画面いっぱい、getNormalBounds が元の大きさを返す
+    maximize() {
+      this.maximized = true; this.normal = this.getBounds()
+      const { workArea } = harness
+      this.position = [workArea.x, workArea.y]; this.size = [workArea.width, workArea.height]
+      this.show(); this.emit('resize'); this.emit('maximize')
+    }
+    isMaximized() { return !!this.maximized }
+    isFullScreen() { return false }
+    getNormalBounds() { return this.maximized ? this.normal : this.getBounds() }
   }
   class MockTray extends EventEmitter {
     constructor() { super(); harness.trays.push(this) }
@@ -325,6 +335,91 @@ async function testTimerSizing(code, profile) {
   await smallDisplay.invoke('hakobi:resize-timer', smallWindows.timer, true)
   assertFits()
   console.log('PASS timer geometry: compact shrink, native minima, manual resizing, independent saved sizes, restart, invalid IPC/config and small display bounds')
+}
+
+async function testMainWindowBounds(code, profile) {
+  const SAVE_MS = 400
+  const defaults = { width: 1200, height: 800, minWidth: 800, minHeight: 600 }
+  const saved = (mainWindow) => ({ mode: 'server', profile, preferences: { showTimer: false }, mainWindow })
+  async function open(options) {
+    const harness = makeHarness(code, options)
+    harness.controller.start()
+    await flush()
+    return { harness, window: harness.live() }
+  }
+  const boundsOf = (window) => plain(window.getBounds())
+  const first = await open({ saved: saved(undefined) })
+  assert.deepEqual(boundsOf(first.window), { x: 320, y: 110, width: 1280, height: 860 }, 'without a saved place the window opens in the middle')
+  first.harness.fireTimeout(SAVE_MS)
+  assert.equal(first.harness.readSaved().mainWindow, undefined, 'opening alone saves nothing')
+  first.window.setBounds({ x: 100, y: 40, width: 1500, height: 900 })
+  first.window.emit('move')
+  first.harness.fireTimeout(SAVE_MS)
+  const placed = { x: 100, y: 40, width: 1500, height: 900 }
+  assert.deepEqual(first.harness.readSaved().mainWindow, { ...placed, maximized: false })
+  // 最大化・最小化・トレイに隠したあいだの大きさは、元の大きさとして覚えない
+  first.window.maximize()
+  first.harness.fireTimeout(SAVE_MS)
+  assert.deepEqual(first.harness.readSaved().mainWindow, { ...placed, maximized: true })
+  first.window.minimized = true
+  first.window.position = [-32000, -32000]; first.window.size = [160, 28]
+  first.window.emit('move'); first.window.emit('resize')
+  first.harness.fireTimeout(SAVE_MS)
+  first.window.close()
+  assert.deepEqual(first.harness.readSaved().mainWindow, { ...placed, maximized: true })
+  first.harness.controller.dispose()
+
+  const again = await open({ userData: first.harness.userData })
+  assert.equal(again.window.isMaximized(), true, 'restart opens maximized again')
+  assert.deepEqual(plain(again.window.getNormalBounds()), placed, 'and remembers the size to go back to')
+  assert.equal(again.window.isVisible(), true)
+  // 個人用の画面も同じ値から始める
+  const local = makeHarness(code, { userData: first.harness.userData })
+  const place = local.controller.mainWindowPlacement(defaults)
+  assert.deepEqual(plain(place), { ...placed, minWidth: 800, minHeight: 600 })
+  const personal = new local.electron.BrowserWindow(place)
+  const show = local.controller.rememberMainWindow(personal, place)
+  assert.equal(personal.isVisible(), false)
+  show()
+  assert.equal(personal.isMaximized() && personal.isVisible(), true)
+  personal.maximized = false
+  personal.setBounds({ x: 10, y: 20, width: 1000, height: 700 })
+  personal.close()
+  assert.deepEqual(local.readSaved().mainWindow, { x: 10, y: 20, width: 1000, height: 700, maximized: false }, 'closing saves the last place without waiting')
+  assert.equal(local.readSaved().profile.id, profile.id)
+
+  // トレイで待っているあいだは出さず、開いたときに最大化する
+  const waiting = makeHarness(code, { saved: saved({ ...placed, maximized: true }) })
+  waiting.controller.start(true)
+  await flush()
+  assert.equal(waiting.live().isVisible(), false)
+  waiting.controller.reveal()
+  assert.equal(waiting.live().isMaximized(), true)
+
+  // 外した画面・小さくなった画面では、見える所に収める。端数の丸めだけの違いは覚え直さない
+  const laptop = { x: 0, y: 0, width: 1280, height: 672 }
+  const moved = await open({ workArea: laptop, saved: saved({ x: 2500, y: -900, width: 1900, height: 1040, maximized: false }) })
+  const fitted = boundsOf(moved.window)
+  assert.ok(fitted.x >= -8 && fitted.y >= 0 && fitted.x + fitted.width <= 1288 && fitted.y + fitted.height <= 680, JSON.stringify(fitted))
+  moved.window.emit('move')
+  moved.window.close()
+  assert.equal(moved.harness.readSaved().mainWindow.x, 2500, 'the place on the unplugged display stays until the user moves the window')
+  const tiny = await open({ workArea: { x: 0, y: 0, width: 780, height: 400 }, saved: saved(undefined) })
+  assert.deepEqual(boundsOf(tiny.window), { x: 0, y: 0, width: 780, height: 400 })
+  const snapped = await open({ saved: saved({ x: -7, y: 0, width: 974, height: 1087, maximized: false }) })
+  assert.deepEqual(boundsOf(snapped.window), { x: -7, y: 0, width: 974, height: 1087 }, 'a window snapped to half of the screen keeps its invisible frame')
+  // 拡大率の違う画面で、作った直後の大きさがずれても合わせ直す
+  const scaled = makeHarness(code, { saved: saved({ ...placed, maximized: false }) })
+  const target = scaled.controller.mainWindowPlacement(defaults)
+  const drifting = new scaled.electron.BrowserWindow({ ...target, width: 1000, height: 600 })
+  scaled.controller.rememberMainWindow(drifting, target)
+  assert.deepEqual(boundsOf(drifting), placed)
+  for (const broken of ['x', [], { x: 1 }, { x: null, y: 0, width: 900, height: 700 }, { x: 0, y: 0, width: -5, height: 700 }, { x: 1e300, y: 0, width: 900, height: 700 }]) {
+    const { harness, window } = await open({ saved: saved(broken) })
+    assert.deepEqual(boundsOf(window), { x: 320, y: 110, width: 1280, height: 860 }, 'invalid values are ignored')
+    assert.equal(harness.readSaved().profile.id, profile.id)
+  }
+  console.log('PASS main window: size, position and maximized state survive restarts, shared with personal mode, kept on screen')
 }
 
 const labels = (tray) => tray.menu.map((item) => item.label)
@@ -1022,6 +1117,7 @@ async function main() {
   assert.equal(personal.requests.length, 0)
 
   await testTimerSizing(code, profile)
+  await testMainWindowBounds(code, profile)
   await testNativeIntegration(code, profile)
   await testAway(code, profile)
   await testQuickWrites(code, profile)

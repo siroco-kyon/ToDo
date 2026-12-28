@@ -156,17 +156,32 @@ for (const file of ['../src/renderer/index.html', '../web/index.html']) {
   assert.ok(require('node:fs').readFileSync(path.join(__dirname, file), 'utf8').includes(`--font-family: ${FONT_FAMILY_DEFAULT};`), file)
 }
 
-// 計画の繰り越しは、直前に予定のあった日から。月曜なら金曜、14日より前は見ない
-const { findPreviousPlannedDay } = load('planCarryOver')
+// 右下に出す「あとで知らせる」: その日のまだ読んでいない分だけを、新しい順に
+const { pendingReminders } = load('reminder')
+const notice = (id, data) => ({ id, type: 'reminder', popup: true, read_at: null, created_at: '2026-12-24T01:00:00.000Z', ...data })
+assert.deepEqual(Array.from(pendingReminders([
+  notice('early'), notice('late', { created_at: '2026-12-24T02:00:00.000Z' }), notice('read', { read_at: '2026-12-24T03:00:00.000Z' }),
+  notice('list-only', { popup: false }), notice('yesterday', { created_at: '2026-12-23T14:59:00.000Z' }), notice('mention', { type: 'mention' })
+], '2026-12-23T15:00:00.000Z'), (item) => item.id), ['late', 'early'])
+
+// 計画の繰り越しは、直前に予定のあった日から。月曜なら金曜、14日より前は見ない。
+// その日が休みなら、その前の、予定のある稼働日の分まで一緒に集める
+const { findPreviousPlans, isRestDay, carryOverNote } = load('planCarryOver')
+const offDays = new Map([['2026-12-30', '年末年始休業'], ['2026-12-31', '年末年始休業'], ['2027-01-01', '元日']])
 const previousDayOf = async (from, planned) => {
   const asked = []
-  const found = await findPreviousPlannedDay(from, async (key) => { asked.push(key); return planned.includes(key) ? [key] : [] })
-  return { day: found && found.dateKey, asked: asked.length }
+  const found = await findPreviousPlans(from, async (key) => { asked.push(key); return planned.includes(key) ? [key] : [] }, (key) => isRestDay(key, offDays))
+  return { days: Array.from(found), asked: asked.length }
 }
 void (async () => {
-  assert.deepEqual(await previousDayOf('2026-12-21', ['2026-12-18', '2026-12-17']), { day: '2026-12-18', asked: 3 })
-  assert.deepEqual(await previousDayOf('2026-12-22', ['2026-12-21', '2026-12-18']), { day: '2026-12-21', asked: 1 })
-  assert.deepEqual(await previousDayOf('2027-01-08', ['2026-12-25']), { day: '2026-12-25', asked: 14 })
-  assert.deepEqual(await previousDayOf('2027-01-09', ['2026-12-25']), { day: null, asked: 14 })
+  assert.deepEqual(await previousDayOf('2026-12-21', ['2026-12-18', '2026-12-17']), { days: ['2026-12-18'], asked: 3 })
+  assert.deepEqual(await previousDayOf('2026-12-22', ['2026-12-21', '2026-12-18']), { days: ['2026-12-21'], asked: 1 })
+  assert.deepEqual(await previousDayOf('2027-01-08', ['2026-12-25']), { days: ['2026-12-25'], asked: 14 })
+  assert.deepEqual(await previousDayOf('2027-01-09', ['2026-12-25']), { days: [], asked: 14 })
+  assert.deepEqual(await previousDayOf('2026-12-21', ['2026-12-19', '2026-12-18', '2026-12-17']), { days: ['2026-12-19', '2026-12-18'], asked: 3 }, '金曜に「→」で土曜へ移しても、金曜の残りが出る')
+  assert.deepEqual(await previousDayOf('2027-01-04', ['2026-12-30', '2026-12-29', '2026-12-28']), { days: ['2026-12-30', '2026-12-29'], asked: 6 }, '休業日へ移したとき')
+  assert.deepEqual(await previousDayOf('2027-01-12', ['2027-01-10']), { days: ['2027-01-10'], asked: 14 }, '14日より前は見ない')
+  assert.deepEqual([[], ['2026-12-18'], ['2026-12-19', '2026-12-18', '2026-12-18'], ['2027-01-02', '2026-12-29', '2026-12-30']].map(carryOverNote),
+    ['', '12/18（金）の予定から', '12/18（金）・12/19（土）の予定から', '12/29（火）〜2027/1/2（土）の予定から'])
   console.log('Plan suggestions, meeting changes, recent tasks, font default and carry-over checks passed')
 })().catch((error) => { console.error(error); process.exit(1) })

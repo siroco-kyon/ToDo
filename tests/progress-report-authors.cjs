@@ -10,12 +10,12 @@ try {
   const output = path.join(dir, 'report.cjs')
   buildSync({
     stdin: {
-      contents: fs.readFileSync(sourcePath, 'utf8') + '\nexport { filterNotesByAuthors };',
+      contents: fs.readFileSync(sourcePath, 'utf8') + '\nexport { filterNotesByAuthors, digestToMarkdown };',
       resolveDir: path.dirname(sourcePath), loader: 'tsx', sourcefile: sourcePath
     },
     outfile: output, bundle: true, platform: 'node', format: 'cjs', packages: 'external'
   })
-  const { filterNotesByAuthors } = require(output)
+  const { filterNotesByAuthors, digestToMarkdown, TaskReportCard } = require(output)
 
   const comment = (id, userId, replies = []) => ({ id, user_id: userId, body: id, replies })
   const notes = [
@@ -41,6 +41,25 @@ try {
 
   assert.equal(filterNotesByAuthors(notes, new Set()), notes, 'デスクトップ版（対象IDなし）は絞らない')
   assert.equal(notes[0].comments.length, 2, '元のデータを変更しない')
+
+  // 個人用では書いた人の名前を出さない。チーム用で投稿者が分からないときは「不明」のまま
+  const at = '2026-12-28T00:00:00.000Z'
+  const row = {
+    todo: { id: 't1', title: '設計', progress: 40, priority: 3, due_date: null, memo: '', category_id: null, assignee_name: null },
+    subTasks: [],
+    notes: [{ id: 'n1', created_at: at, author_name: null, body: '進めた', comments: [{ id: 'c1', author_name: null, body: '補足', replies: [] }] }]
+  }
+  const digest = { from: '2026-12-28', to: '2026-12-28', users: [] }
+  const { createElement } = require('react')
+  const { renderToStaticMarkup } = require('react-dom/server')
+  const outputs = (team) => [digestToMarkdown(digest, [row], team), renderToStaticMarkup(createElement(TaskReportCard, { row, team }))]
+  for (const text of outputs(false)) {
+    assert.doesNotMatch(text, /不明/)
+    assert.match(text, /進めた/)
+    assert.match(text, /補足/)
+  }
+  assert.match(outputs(false)[0], /^- [^ ]+ [^ ]+: 進めた\n {2}- ↳ 補足$/m)
+  for (const text of outputs(true)) assert.match(text, /不明/)
   console.log('Progress report author filter checks passed')
 } finally {
   fs.rmSync(dir, { recursive: true, force: true })

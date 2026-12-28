@@ -32,13 +32,13 @@ export function TaskReportWindow({ userId, todos }: { userId: string | null; tod
     try {
       const latest = await window.api.todoGetAll()
       const allowed = new Set(latest.filter((todo) => !todo.is_personal && !todo.legacy_excluded).map((todo) => todo.id))
-      await copyMarkdownToClipboard(perTaskReportToMarkdown(rows.filter((row) => allowed.has(row.todo.id))))
+      await copyMarkdownToClipboard(perTaskReportToMarkdown(rows.filter((row) => allowed.has(row.todo.id)), userId !== null))
       setCopied(true)
       setTimeout(() => setCopied(false), 2000)
     } catch {
       // クリップボード権限がない環境（一部のブラウザプレビュー等）では静かに失敗させる
     }
-  }, [rows])
+  }, [rows, userId])
 
   if (!snapshot) {
     return (
@@ -92,7 +92,7 @@ export function TaskReportWindow({ userId, todos }: { userId: string | null; tod
                   <span style={{ fontSize: 'var(--font-control)', color: 'var(--slate-400)', fontWeight: 700 }}>{group.category_name}</span>
                 </div>
                 {group.rows.map((row) => (
-                  <TaskReportCard key={row.todo.id} row={row} />
+                  <TaskReportCard key={row.todo.id} row={row} team={userId !== null} />
                 ))}
               </div>
             ))}

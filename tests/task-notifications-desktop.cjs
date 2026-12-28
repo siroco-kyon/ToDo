@@ -32,7 +32,7 @@ async function main() {
   const dir = fs.mkdtempSync(path.join(root, 'node_modules', '.task-notifications-test-'))
   try {
     await build({
-      stdin: { contents: "export * from './db'; export { showDueReminders } from './notifications'; export { getReminder, setReminder } from '../../server/src/shared/reminders'", resolveDir: path.join(root, 'src/main'), loader: 'ts' },
+      stdin: { contents: "export * from './db'; export { showDueReminders, startDueNotifications } from './notifications'; export { getReminder, setReminder } from '../../server/src/shared/reminders'", resolveDir: path.join(root, 'src/main'), loader: 'ts' },
       outfile: path.join(dir, 'main.cjs'), platform: 'node', format: 'cjs', bundle: true, packages: 'external',
       plugins: [{ name: 'fixture', setup(builder) {
         builder.onResolve({ filter: /^(electron|\.\/config)$/ }, (args) => ({ path: args.path, namespace: 'fixture' }))
@@ -72,6 +72,28 @@ async function main() {
         app.setReminder(app.getDb(), b, null, hour)
         app.deleteTodo(b)
         assert.equal(app.getReminder(app.getDb(), b, null), null)
+
+        // 期限の通知。押すと、出したタスクを渡す（1件ならそのタスク、2件以上なら今日の予定を開く）。2回始めても確認は1つ
+        const now = new Date()
+        const today = [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')].join('-')
+        const hourly = []
+        const original = globalThis.setInterval
+        globalThis.setInterval = (run, ms) => { hourly.push({ run, ms }); return original(() => {}, 1 << 30).unref() }
+        try {
+          shown.length = 0
+          const due = app.createTodo({ title: '今日まで', due_date: today }).id
+          const pressed = []
+          app.startDueNotifications((ids) => pressed.push(ids))
+          app.startDueNotifications(() => assert.fail('2つ目は動かない'))
+          assert.deepEqual(hourly.map((item) => item.ms), [3600000])
+          assert.equal(shown.length, 1)
+          shown[0].click()
+          const second = app.createTodo({ title: 'これも今日まで', due_date: today }).id
+          hourly[0].run()
+          assert.equal(shown.length, 2)
+          shown[1].click()
+          assert.deepEqual(pressed.map((ids) => [...ids].sort()), [[due], [due, second].sort()])
+        } finally { globalThis.setInterval = original }
         console.log('task-notifications-desktop: ok')
       } finally { app.getDb().close() }
     `)

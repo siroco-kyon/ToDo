@@ -17,6 +17,8 @@ export function FlowPanel({
   useLayoutEffect(() => {
     const node = dialog.current!
     node.showModal()
+    // showModal は先頭の「閉じる」へフォーカスを移す（autoFocus は効かない）。書く欄のある小窓は data-first-focus の欄から始める
+    node.querySelector<HTMLElement>('[data-first-focus]')?.focus({ preventScroll: true })
     return () => node.close()
   }, [])
   return createPortal(

@@ -11,6 +11,10 @@ export interface ToastMessage {
   also?: { label: string; run: () => void }
   /** 同じ key の知らせは新しいもので置き換える */
   key?: string
+  /** 時間では消さず、押すか閉じるまで残す */
+  stay?: boolean
+  /** × か Esc で閉じたとき */
+  onClose?: () => void
 }
 
 /** 知らせが重なると困る、操作中の部品（本文全体や小窓そのものにフォーカスがあるだけなら、下に出したままにする） */
@@ -23,7 +27,7 @@ interface Props {
 
 export function Toast({ toasts, onRemove }: Props): React.JSX.Element {
   // 知らせは右下に出す。右に詳細などのパネルが開いているときは、そのパネルの左に出す（変えた結果を確かめたい所を隠さないように）。
-  // 操作中の部品（フォーカスのある進捗バーなど）が知らせの位置にあって隠れるときは、上に出す
+  // 操作中の部品（フォーカスのある進捗バーなど）や小窓の下のボタンが知らせの位置にあって隠れるときは、上に出す
   const [placeTop, setPlaceTop] = useState(false)
   const [rightOffset, setRightOffset] = useState(20)
   useEffect(() => {
@@ -47,8 +51,21 @@ export function Toast({ toasts, onRemove }: Props): React.JSX.Element {
       }
       // 開いているメニュー・候補の一覧も隠さない（進捗ログの「⋯」のメニューなど）
       const popupCovered = Array.from(document.querySelectorAll('[role="menu"], [role="listbox"]')).some((element) => !element.closest('[data-toast]') && covers(element))
+      // 小窓の下のボタン（「追加」など）も隠さない。画面いっぱいの小窓（定例モード）は、下がボタンの並びではないので見ない
+      const dialog = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"][aria-modal="true"]')).filter((element) => element.checkVisibility()).at(-1)
+      const dialogRect = dialog?.getBoundingClientRect()
+      const footerCovered = dialog != null && dialogRect!.width < window.innerWidth
+        && Array.from(dialog.querySelectorAll('button')).some((button) => {
+          const { bottom } = button.getBoundingClientRect()
+          return bottom > dialogRect!.bottom - 80 && bottom <= dialogRect!.bottom && covers(button)
+        })
+      // 上に出すと小窓の「閉じる」などを隠すときは、下のままにする
+      const topBlocked = footerCovered && Array.from(dialog!.querySelectorAll('button')).some((button) => {
+        const rect = button.getBoundingClientRect()
+        return rect.width > 0 && rect.top < 72 + toasts.length * 64 && rect.bottom > 72 && rect.right > toastLeft && rect.left < toastRight
+      })
       const activeCovered = active instanceof HTMLElement && active.matches(CONTROLS) && !active.closest('[data-toast]') && covers(active)
-      setPlaceTop(popupCovered || activeCovered)
+      setPlaceTop(popupCovered || (footerCovered && !topBlocked) || activeCovered)
     }
     update()
     // メニューが開いた・閉じたことは DOM の変化で拾う（知らせが出ているあいだだけ見る）。
@@ -98,15 +115,16 @@ function ToastItem({ toast, onRemove }: { toast: ToastMessage; onRemove: (id: nu
       else document.getElementById('hakobi-main')?.focus({ preventScroll: true })
     }, 0)
   }
+  const close = (): void => { toast.onClose?.(); removeAndReturn() }
   const actionButton = (label: string, run: () => void): React.JSX.Element => (
     <button onClick={() => { run(); removeAndReturn() }} style={{ marginLeft: toast.also ? 0 : 12, flexShrink: 0, whiteSpace: 'nowrap', border: '1px solid currentColor', borderRadius: 6, background: 'transparent', color: 'inherit', cursor: 'pointer', padding: '3px 7px' }}>{label}</button>
   )
   useEffect(() => {
-    if (held) return
+    if (held || toast.stay) return
     // 操作ボタン付きは押す時間が要るので長めに出す
     const timer = setTimeout(() => onRemove(toast.id), toast.type === 'error' ? 12000 : toast.actionLabel ? 12000 : 5000)
     return () => clearTimeout(timer)
-  }, [held, toast.id, toast.actionLabel, toast.type, onRemove])
+  }, [held, toast.id, toast.actionLabel, toast.stay, toast.type, onRemove])
 
   return (
     <div
@@ -124,7 +142,7 @@ function ToastItem({ toast, onRemove }: { toast: ToastMessage; onRemove: (id: nu
         if (event.key !== 'Escape') return
         event.preventDefault()
         event.stopPropagation()
-        removeAndReturn()
+        close()
       }}
       style={{
       padding: quiet ? '4px 8px 4px 12px' : '10px 16px',
@@ -147,7 +165,7 @@ function ToastItem({ toast, onRemove }: { toast: ToastMessage; onRemove: (id: nu
         )}
       </span>
       {!toast.also && toast.actionLabel && toast.onAction && actionButton(toast.actionLabel, toast.onAction)}
-      <button onClick={removeAndReturn} aria-label="この知らせを閉じる" style={{ marginLeft: 8, flexShrink: 0, minWidth: '1.75rem', minHeight: '1.75rem', border: 0, borderRadius: 6, background: 'transparent', color: 'inherit', cursor: 'pointer', fontSize: 'var(--font-title)' }}>×</button>
+      <button onClick={close} aria-label="この知らせを閉じる" style={{ marginLeft: 8, flexShrink: 0, minWidth: '1.75rem', minHeight: '1.75rem', border: 0, borderRadius: 6, background: 'transparent', color: 'inherit', cursor: 'pointer', fontSize: 'var(--font-title)' }}>×</button>
     </div>
   )
 }

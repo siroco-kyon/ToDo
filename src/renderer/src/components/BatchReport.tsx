@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useUnloadGuard } from '../hooks/useUnloadGuard'
-import { readStoredDrafts, useStoredDrafts } from '../hooks/useStoredDrafts'
+import { isDraftStored, readStoredDrafts, useStoredDrafts } from '../hooks/useStoredDrafts'
 import { changesSince, factLines, latestOwnNote, nextActionOf, ownWorkSince, progressFact, replaceFactLine, sendReports, withFactLines, type ChangesSince, type OwnWork, type SendState } from '../lib/batchReport'
 import { diffDaysFromToday, formatShortDate, isoToDateKey, parseDateOnly, toDateKey } from '../lib/dueDate'
 import { restAfterSent } from '../lib/draftText'
@@ -109,11 +109,12 @@ export function BatchReport({ rows, startAt, userId, mentionUsers, periodFrom, p
       return next
     })
   }
-  useUnloadGuard(() => Object.values(drafts).some((text) => text.trim() !== ''))
   const [states, setStates] = useState<Record<string, SendState>>({})
   const [previous, setPrevious] = useState<Record<string, PreviousInfo | 'error'>>({})
   const [completedFrom, setCompletedFrom] = useState<Record<string, { undo: UpdateTodoInput; saved: Todo }>>({})
   const [sending, setSending] = useState(false)
+  // 端末に残せた書きかけは引き止めない。送っている途中は、届いたか分からなくなるので引き止める
+  useUnloadGuard(() => sending || Object.entries(drafts).some(([id, text]) => text.trim() !== '' && !isDraftStored(draftKey(userId, id), text)))
   const rootRef = useRef<HTMLDivElement>(null)
 
   // 開いたときの順に留める。進捗を変えたり投稿したりして区分が変わっても、行を動かしたり消したりしない

@@ -71,19 +71,26 @@ function readBasis(source: Dates, recurrence: TodoRecurrence, rule?: string): St
 
 // 休日補正前の日付と、短い月で丸める前の日を別に持つ。実際に保存した値と違えば、
 // その欄は手で変更されたので新しい基準にする。毎日は休日明けに同じ日を繰り返さない。
-export function nextRecurrenceDates(source: Dates, recurrence: TodoRecurrence, adjust: (day: string) => string) {
-  const saved = readBasis(source, recurrence)
-  function advance(value: string | null, previous?: Basis | null): Basis | null {
+// 長い休みで後ろへずれた前回と同じ日にならないよう、タスク本体（parent）の期限（なければ開始日）が
+// 前回の実際の日付より後になるまで周期を進める。開始日とサブタスクも、本体と同じ周期の数だけ進める。
+export function nextRecurrenceDates(source: Dates, recurrence: TodoRecurrence, adjust: (day: string) => string, parent: Dates = source) {
+  function advance(value: string | null, previous: Basis | null | undefined, cycles: number): Basis | null {
     if (!value) return null
     const current = value.slice(0, 10)
     const keep = previous && previous.actual === current && recurrence !== 'daily'
       && /^\d{4}-\d{2}-\d{2}$/.test(previous.scheduled) && Number.isInteger(previous.day) && previous.day >= 1 && previous.day <= 31
     const day = keep ? previous.day : Number(current.slice(8))
-    const scheduled = nextRecurrenceDateKey(keep ? previous.scheduled : current, recurrence, day)
+    let scheduled = keep ? previous.scheduled : current
+    for (let cycle = 0; cycle < cycles; cycle += 1) scheduled = nextRecurrenceDateKey(scheduled, recurrence, day)
     return { scheduled, actual: adjust(scheduled), day }
   }
-  const start = advance(source.start_date, saved?.start)
-  const due = advance(source.due_date, saved?.due)
+  const parentBasis = readBasis(parent, recurrence)
+  const anchor = parent.due_date ?? parent.start_date
+  let cycles = 1
+  while (anchor && advance(anchor, parent.due_date ? parentBasis?.due : parentBasis?.start, cycles)!.actual <= anchor.slice(0, 10)) cycles += 1
+  const saved = readBasis(source, recurrence)
+  const start = advance(source.start_date, saved?.start, cycles)
+  const due = advance(source.due_date, saved?.due, cycles)
   return {
     start_date: start?.actual ?? null, due_date: due?.actual ?? null,
     recurrence_basis: JSON.stringify({ recurrence, start, due } satisfies StoredBasis)

@@ -147,7 +147,7 @@ const api = {
   todoCreate: (data: CreateTodoInput): Promise<Todo> => invoke('todo:create', data),
   todoUpdate: (id: string, data: UpdateTodoInput): Promise<Todo> =>
     invoke('todo:update', id, data),
-  todoArchive: (id: string): Promise<void> => invoke('todo:archive', id),
+  todoArchive: (id: string): Promise<Pick<Todo, 'stopped_timer_seconds'>> => invoke('todo:archive', id),
   todoUnarchive: (id: string, status?: 'not_started' | 'active' | 'on_hold' | 'done'): Promise<void> => invoke('todo:unarchive', id, status),
   todoDelete: (id: string): Promise<void> => invoke('todo:delete', id),
   todoReorder: (orderedIds: string[]): Promise<void> => invoke('todo:reorder', orderedIds),
@@ -362,6 +362,12 @@ const api = {
     const handler = (_event: Electron.IpcRendererEvent, todoId: string): void => cb(todoId)
     ipcRenderer.on('navigation:openTodo', handler)
     return () => ipcRenderer.removeListener('navigation:openTodo', handler)
+  },
+  /** 「今日」の予定を開く（個人用の、期限の通知を押したとき） */
+  onNavigatePlan: (cb: () => void): (() => void) => {
+    const handler = (): void => cb()
+    ipcRenderer.on('navigation:openPlan', handler)
+    return () => ipcRenderer.removeListener('navigation:openPlan', handler)
   },
   /** 'meeting' は定例の記録（チーム用だけ）、'calendar' は休業日・行事 */
   onDataChanged: (cb: (scope: 'category' | 'todo' | 'subtask' | 'plan' | 'progress' | 'user' | 'meeting' | 'calendar') => void): (() => void) => {

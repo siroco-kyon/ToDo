@@ -6,6 +6,15 @@ export const LOCAL_MEETING = 'local'
 /** これより前に始めたもの（前の定例の残り）は使わない */
 const KEEP_MS = 12 * 60 * 60 * 1000
 
+/** 決まったことをタスクにする欄の書きかけ */
+export interface DecisionDraft {
+  title: string
+  due: string | null
+  /** 選び直したときだけ入る（入れなければ、ページごとの初めの値） */
+  assigneeId?: string | null
+  categoryId?: string | null
+}
+
 export type MeetingPage = 'start' | 'person' | 'end'
 
 export interface MeetingProgress {
@@ -28,12 +37,14 @@ export interface MeetingProgress {
   notes: Record<string, string>
   /** 個人用だけ。その場で作ったタスク */
   createdTasks: Record<string, Array<{ id: string; title: string }>>
+  /** 決まったことの書きかけ（まとまりごと）。詳細を見に行っても消えないように、ページと一緒に残す */
+  decisions: Record<string, DecisionDraft>
 }
 
 export function createMeetingProgress(meetingId: string | null, now = Date.now()): MeetingProgress {
   return {
     meetingId, page: 'start', memberId: null, shownAt: now, spentSeconds: {}, targetMinutes: 3,
-    startedAt: now, pausedAt: null, pausedMs: 0, notes: {}, createdTasks: {}
+    startedAt: now, pausedAt: null, pausedMs: 0, notes: {}, createdTasks: {}, decisions: {}
   }
 }
 
@@ -51,14 +62,14 @@ export function goToPage(progress: MeetingProgress, page: MeetingPage, memberId 
 
 /** 見ているあいだに始まった定例に入る。見ていたページはそのままにして、時間はここから計る */
 export function joinMeeting(progress: MeetingProgress, meetingId: string, now = Date.now()): MeetingProgress {
-  const { page, memberId, targetMinutes } = progress
-  return { ...createMeetingProgress(meetingId, now), page, memberId, targetMinutes }
+  const { page, memberId, targetMinutes, decisions } = progress
+  return { ...createMeetingProgress(meetingId, now), page, memberId, targetMinutes, decisions }
 }
 
 /** 入っていた定例がなくなった（残さずに終わった・記録が削除された）。1人のページを見ていれば、書きかけの返信が消えないように、そのまま「見るだけ」に戻す */
 export function leaveMeeting(progress: MeetingProgress, now = Date.now()): MeetingProgress {
-  const { page, memberId, targetMinutes } = progress
-  return { ...createMeetingProgress(null, now), targetMinutes, ...(page === 'person' ? { page, memberId } : {}) }
+  const { page, memberId, targetMinutes, decisions } = progress
+  return { ...createMeetingProgress(null, now), targetMinutes, decisions, ...(page === 'person' ? { page, memberId } : {}) }
 }
 
 export function pauseMeeting(progress: MeetingProgress, now = Date.now()): MeetingProgress {
@@ -104,8 +115,10 @@ function progressKey(key: string): string {
 
 export function readMeetingProgress(key: string, now = Date.now()): MeetingProgress | null {
   try {
-    const progress = JSON.parse(window.localStorage.getItem(progressKey(key)) ?? 'null') as MeetingProgress | null
-    if (!progress || !['start', 'person', 'end'].includes(progress.page) || !(now - progress.startedAt < KEEP_MS)) return null
+    const stored = JSON.parse(window.localStorage.getItem(progressKey(key)) ?? 'null') as MeetingProgress | null
+    if (!stored || !['start', 'person', 'end'].includes(stored.page) || !(now - stored.startedAt < KEEP_MS)) return null
+    // 前の版が残したものには decisions がない
+    const progress: MeetingProgress = { ...stored, decisions: stored.decisions ?? {} }
     // 開いたまま離れた（閉じた時刻がない）ときは、読んだ時刻から止まっていたことにする
     return progress.pausedAt == null ? { ...progress, pausedAt: now } : progress
   } catch {

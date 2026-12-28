@@ -1211,7 +1211,7 @@ const tweetMarkStyle: React.CSSProperties = {
 }
 
 const categoryPillStyle: React.CSSProperties = {
-  flexShrink: 0, maxWidth: '40%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+  flexShrink: 0, maxWidth: '12rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
   padding: '1px 6px',
   borderRadius: 999,
   background: 'var(--slate-900)',

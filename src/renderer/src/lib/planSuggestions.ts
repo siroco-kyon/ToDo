@@ -3,12 +3,15 @@ import { formatShortDate, shiftDateKey, toDateKey } from './dueDate'
 
 interface Candidate {
   todo: Todo
-  /** 計測中・今日から・進行中の一言。どれでもなければ空 */
+  /** 計測中・今日から・進行中・開始日を過ぎたの一言。どれでもなければ空 */
   state?: string
   reason: string
   priority: number
   predecessor?: Todo
 }
+
+/** 下の reasons の「期限が近い」の位置 */
+const NEAR_DUE = 2
 
 export function planSuggestions(
   unplanned: Todo[], visible: Todo[], edges: TodoDependency[], date: string, today: string, runningTodoId: string | null = null
@@ -70,12 +73,15 @@ export function planSuggestions(
       !todo.list_mode && todo.status === 'active' && (!due || due > date) && '進行中'
     ]
     const group = states.findIndex(Boolean)
-    if (group < 0 && found < 0) continue
+    // 開始日を過ぎた未着手。進行中と期限の近いもののあと、ほかの理由のものより前に出す
+    const late = group < 0 && !todo.list_mode && todo.status === 'not_started' && (todo.start_date?.slice(0, 10) ?? date) < date && (!due || due > date)
+    if (group < 0 && found < 0 && !late) continue
+    const reasonOrder = late && (found < 0 || found > NEAR_DUE) ? NEAR_DUE + 0.5 : found
     ready.push({
       todo,
-      state: group < 0 ? undefined : String(states[group]),
+      state: late ? '開始日を過ぎた' : group < 0 ? undefined : String(states[group]),
       reason: found < 0 ? '' : String(reasons[found]),
-      priority: group < 0 ? states.length + found : group
+      priority: group < 0 ? states.length + reasonOrder : group
     })
   }
   return { ready: ready.sort((a, b) => a.priority - b.priority), waiting }

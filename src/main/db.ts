@@ -21,10 +21,10 @@ import HolidayJp from '@holiday-jp/holiday_jp'
 import { getDataDir } from './config'
 import { assertDateInputs, normalizeDateKey } from '../../server/src/shared/date-key'
 import { assertExpectedValues, assertListDestination } from '../../server/src/shared/todo-update-guard'
-import { moveChildren, saveSchedule } from '../../server/src/shared/save-schedule'
+import { dueFromChildren, moveChildren, needsCascade, saveSchedule } from '../../server/src/shared/save-schedule'
 import { rememberSchedule } from '../../server/src/shared/gantt-undo'
 import { editedSchedule } from '../../server/src/shared/schedule-restore'
-import { restoredCompletedAt, stopNoteOf } from '../../server/src/shared/completion'
+import { restoredCompletedAt, statusBeforeArchive, stopNoteOf } from '../../server/src/shared/completion'
 import type { ScheduleImpact } from '../../server/src/shared/schedule-impact'
 import { CHANGES_BY_RANGE_SQL, migrateChangeHistory } from '../../server/src/shared/change-history'
 import { isCheckStale, isItemRecurrence, normalizeRecurrenceDay, periodStartOf, periodsOverlapping, toLocalDateKey, type ItemRecurrence } from '../../server/src/shared/recurring-period'
@@ -659,7 +659,7 @@ function applyTodoUpdate(id: string, data: UpdateTodoInput, updatedAt: string): 
     values.push(data.status)
     if (data.status === 'on_hold') {
       fields.push("on_hold_since = CASE WHEN status = 'on_hold' THEN on_hold_since ELSE COALESCE(on_hold_since, ?) END")
-      values.push(updatedAt)
+      values.push(restoredCompletedAt(data.restore_on_hold_since, updatedAt) ?? updatedAt)
     } else if (data.status !== 'archived') {
       fields.push('on_hold_since = NULL')
     }
@@ -714,15 +714,16 @@ function getMaxSubTaskDueDate(todoId: string): string | null {
   return normalizeDateKey(row.max_due_date)
 }
 
-function keepTodoDueDateAfterSubTasks(id: string, data: UpdateTodoInput, listMode: boolean): UpdateTodoInput {
+function keepTodoDueDateAfterSubTasks(id: string, data: UpdateTodoInput, listMode: boolean, startDate: string | null): UpdateTodoInput {
   if (data.due_date === undefined || listMode) return data
   const maxSubTaskDueDate = getMaxSubTaskDueDate(id)
   const requestedDueDate = normalizeDateKey(data.due_date)
   if (!maxSubTaskDueDate || (requestedDueDate && requestedDueDate >= maxSubTaskDueDate)) return data
-  return { ...data, due_date: maxSubTaskDueDate }
+  const start = data.start_date !== undefined ? data.start_date : startDate
+  return { ...data, due_date: requestedDueDate ? maxSubTaskDueDate : dueFromChildren(maxSubTaskDueDate, start) }
 }
 
-function resolveDependencyCascade(todoId: string, updatedAt: string, editOperationId?: string, drag?: UpdateTodoInput): ScheduleImpact {
+function resolveDependencyCascade(todoId: string, updatedAt: string, editOperationId?: string, drag?: UpdateTodoInput, saved?: Todo): ScheduleImpact {
   const operationId = editOperationId ?? crypto.randomUUID()
   const start_date = normalizeDateKey(drag?.start_date)
   const due_date = normalizeDateKey(drag?.due_date)
@@ -734,7 +735,7 @@ function resolveDependencyCascade(todoId: string, updatedAt: string, editOperati
     // 通常の編集では起点の履歴を updateTodo で記録する。
     if (editOperationId && before.id === todoId) return
     recordTodoChanges(before, getTodoById(before.id), updatedAt, operationId, drag && before.id === todoId ? 'direct' : 'dependency')
-  }, operationId, updatedAt, undefined, drag?.gantt_schedule && { ...drag.gantt_schedule, start_date, due_date })
+  }, operationId, updatedAt, undefined, drag?.gantt_schedule && { ...drag.gantt_schedule, start_date, due_date }, saved)
 }
 
 /** 「元に戻す」で、控えておいた日付を後続・サブタスクまでそのまま書く（連鎖は計算し直さない） */
@@ -888,6 +889,7 @@ export function updateTodo(id: string, data: UpdateTodoInput, subTaskOperationId
   const now = new Date().toISOString()
   let stoppedSeconds: number | undefined
   let scheduleUndoId: string | undefined
+  let scheduleMovedCount: number | undefined
   const before = getTodoById(id)
   const createdId = db.transaction(() => {
     if (!before) throw new Error('タスクが見つかりません。再読み込みしてください')
@@ -903,7 +905,7 @@ export function updateTodo(id: string, data: UpdateTodoInput, subTaskOperationId
     const listMode = data.list_mode !== undefined ? Boolean(data.list_mode) : Boolean(before.list_mode)
     // ToDoリストにするときは、繰り返し（次回分の作成）を外す。期限はそのまま（なしにするかは画面で選ぶ）
     const listModeData: UpdateTodoInput = data.list_mode && !before.list_mode ? { ...data, recurrence: null, recurrence_rule: null } : data
-    const constrainedData = keepTodoDueDateAfterSubTasks(id, listModeData, listMode)
+    const constrainedData = keepTodoDueDateAfterSubTasks(id, listModeData, listMode, before.start_date)
     applyTodoUpdate(id, constrainedData, now)
     if (constrainedData.status === 'on_hold' && getRunningState()?.todo_id === id) {
       stopTimer(stopNoteOf(data) || 'タスクを保留しました')
@@ -912,10 +914,15 @@ export function updateTodo(id: string, data: UpdateTodoInput, subTaskOperationId
       db.prepare('UPDATE SubTasks SET recurrence = NULL, recurrence_workdays = 0, recurrence_day = NULL WHERE todo_id = ?').run(id)
     }
     const operationId = subTaskOperationId ?? crypto.randomUUID()
-    const cascade = resolveDependencyCascade(id, now, operationId)
+    const cascade: ScheduleImpact = needsCascade(before, getTodoById(id))
+      ? resolveDependencyCascade(id, now, operationId, undefined, before)
+      : { tasks: [], children: [] }
     const updated = getTodoById(id)
-    if (!subTaskOperationId && (data.start_date !== undefined || data.due_date !== undefined)) {
-      scheduleUndoId = rememberSchedule(db, 'local', editedSchedule(before, updated, cascade))
+    if (!subTaskOperationId) {
+      const moved = editedSchedule(before, updated, cascade)
+      scheduleUndoId = rememberSchedule(db, 'local', moved)
+      // 日付を送っていないのに動いたとき（完了の取り消しなど）だけ、件数を知らせる
+      if (data.start_date === undefined && data.due_date === undefined) scheduleMovedCount = moved.tasks.length
     }
     recordTodoChanges(before, updated, now, operationId, subTaskOperationId ? 'subtask' : 'direct')
     if (before.status !== 'done' && updated.status === 'done') {
@@ -930,6 +937,7 @@ export function updateTodo(id: string, data: UpdateTodoInput, subTaskOperationId
   if (createdId) result.recurrence_created_id = createdId
   if (stoppedSeconds !== undefined) result.stopped_timer_seconds = stoppedSeconds
   if (scheduleUndoId) result.gantt_undo_id = scheduleUndoId
+  if (scheduleMovedCount) result.schedule_moved_count = scheduleMovedCount
   const next = before.status !== 'done' && result.status === 'done' ? nextReady(readySuccessors(db, id)) : undefined
   if (next) result.next_ready = next
   return result
@@ -944,23 +952,30 @@ function syncTodoDueDateWithSubTasks(todoId: string, operationId: string = crypt
   if (todo.list_mode) return null
   const normalizedTodoDueDate = normalizeDateKey(todo.due_date)
   if (normalizedTodoDueDate && normalizedTodoDueDate >= maxSubTaskDueDate) return null
+  const dueDate = normalizedTodoDueDate ? maxSubTaskDueDate : dueFromChildren(maxSubTaskDueDate, todo.start_date)
 
-  updateTodo(todoId, { due_date: maxSubTaskDueDate }, operationId)
-  return maxSubTaskDueDate
+  updateTodo(todoId, { due_date: dueDate }, operationId)
+  return dueDate
 }
 
-export function archiveTodo(id: string): void {
+export function archiveTodo(id: string): Pick<Todo, 'stopped_timer_seconds'> {
+  const result: Pick<Todo, 'stopped_timer_seconds'> = {}
   const now = new Date().toISOString()
   const before = getTodoById(id)
   db.transaction(() => {
     db.prepare(`UPDATE Todos SET status = 'archived', archived_at = ?, updated_at = ? WHERE id = ?`).run(now, now, id)
     recordTodoChanges(before, getTodoById(id), now)
+    // 完了にしたときと同じく、計測を止めて作業ログに残す
+    if (getRunningState()?.todo_id === id) result.stopped_timer_seconds = stopTimer().duration_seconds
   })()
+  return result
 }
 
-export function unarchiveTodo(id: string, restoreStatus: 'not_started' | 'active' | 'on_hold' | 'done' = 'active'): void {
+/** 状態を渡さなければ、アーカイブする前の状態に戻す */
+export function unarchiveTodo(id: string, status?: 'not_started' | 'active' | 'on_hold' | 'done'): void {
   const now = new Date().toISOString()
   const before = getTodoById(id)
+  const restoreStatus = status ?? statusBeforeArchive(db, before)
   db.transaction(() => {
     db.prepare(`UPDATE Todos SET status = ?, archived_at = NULL, completed_at = CASE WHEN ? = 'done' THEN completed_at ELSE NULL END, on_hold_since = CASE WHEN ? = 'on_hold' THEN COALESCE(on_hold_since, ?) ELSE NULL END, updated_at = ? WHERE id = ?`).run(restoreStatus, restoreStatus, restoreStatus, now, now, id)
     recordTodoChanges(before, getTodoById(id), now)
@@ -2654,6 +2669,8 @@ export interface Todo {
   /** 日程を変えたときだけ。ganttChange の undo に渡すと、後続・サブタスクまで変える前の日付に戻る */
   gantt_undo_id?: string
   stopped_timer_seconds?: number
+  /** 日付を送っていない保存（完了の取り消しなど）で、依存関係に合わせて日程が動いたタスクの数。gantt_undo_id で戻せる */
+  schedule_moved_count?: number
   /** この更新で終えて、次に始められるようになったタスク（チーム用では自分の担当だけ） */
   next_ready?: NextReady
   id: string
@@ -2838,6 +2855,10 @@ export interface UpdateTodoInput {
   stop_note?: string
   /** 「元に戻す」で完了に戻すとき、前に完了した日時 */
   restore_completed_at?: string
+  /** 日程を先に控え（gantt_undo_id）で戻してから保存する。片方だけ戻ることがないように、まとめて行う */
+  undo_schedule?: string
+  /** 保留に戻すとき、前に保留にした日時も戻す（再確認日を失わない） */
+  restore_on_hold_since?: string
   title?: string
   description?: string
   memo?: string
@@ -2864,6 +2885,8 @@ export interface WorkLog {
   id: string
   edit_version: string | null
   user_id?: string
+  /** 計測した人の名前。タスクの記録を読んだときだけ付く（サーバー版） */
+  user_name?: string | null
   todo_id: string
   start_time: string
   end_time: string

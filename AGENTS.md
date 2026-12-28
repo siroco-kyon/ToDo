@@ -37,7 +37,7 @@ Web 版の型チェックは `npx tsc --noEmit -p web/tsconfig.json`。ルート
 - 現在はガントチャート中心のアプリ
 - `カレンダー` と `概要` はメイン導線から外している
 - 依存関係は Finish to Start を採用
-- 詳細で待機日数を変えた・依存関係を外したときは、後続が何件動いたかを「元に戻す」付きで知らせる（`DependencyList`）。依存関係で後続が自動で動いたことは、まだ変更履歴に残らない
+- 詳細で依存関係を足した・待機日数を変えた・外したときは、後続が何件動いたかを「元に戻す」付きで知らせる（`DependencyList`）。依存関係で後続が自動で動いたことは、まだ変更履歴に残らない
 - 依存関係はガント画面とタスク詳細画面の両方から編集できる
 - データの動作モードは 2 つ。個人用（Electron・ローカル DB）と、チーム用（社内 LAN・サーバー DB）。チーム用はブラウザと HAKOBI デスクトップ版の両方から利用できる
 - チーム接続の機能: 担当者割り当て、チームダッシュボード（今/期限）、管理者によるアカウント発行、リアルタイム同期。ブラウザとデスクトップ版で共通
@@ -62,6 +62,8 @@ src/main/index.ts          Electron 起動とウィンドウ管理
 src/main/db.ts             SQLite アクセスと依存関係の連鎖処理
 src/main/ipc.ts            IPC ハンドラ
 src/main/config.ts         データ保存先
+src/main/local-data.ts     個人用のデータを開く（開けない・見つからないときの案内）
+src/main/main-window-bounds.ts メイン画面の大きさ・位置・最大化を覚える（個人用・チーム接続で共通）
 src/main/shortcuts.ts      グローバルショートカット
 src/main/desktop-controller.ts チーム接続のウィンドウ・タイマー・トレイ・OS 通知・タスクバー
 src/main/desktop-config.ts 接続先・デスクトップ設定

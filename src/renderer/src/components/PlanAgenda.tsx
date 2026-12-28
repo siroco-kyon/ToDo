@@ -1,9 +1,10 @@
 import React, { useLayoutEffect, useRef, useState } from 'react'
 import type { DailyPlanItem, SubTask, Todo } from '../types'
 import { plainButtonStyle } from '../lib/buttonStyles'
-import { diffDays, dueLabel, formatShortDate, getDueDateColor, isoToDateKey, parseDateOnly, shiftDateKey } from '../lib/dueDate'
+import { diffDays, dueLabel, formatShortDate, getDueDateColor, isoToDateKey, shiftDateKey } from '../lib/dueDate'
 import type { ReviewUserId } from '../lib/holdReview'
 import { isDialogOpen } from '../lib/openDialog'
+import { carryOverNote } from '../lib/planCarryOver'
 import { isFinished, isMyTodo, isPlannable, type AgendaTask, type PlanAgenda as Agenda } from '../lib/planAgenda'
 import type { TodayListGroup } from '../lib/todoList'
 import { formatMinutes } from '../lib/workHours'
@@ -60,8 +61,6 @@ interface Props extends AgendaSource {
   agenda: Agenda
   /** 予定の行ごとの、実際の作業時間（秒）。計測していない予定は入っていない */
   actual: ReadonlyMap<string, number>
-  /** 前回の残りがあった日 */
-  previousDate: string | null
   /** 読み込めなかったもの（読み込めないと、残りや候補がないように見えるので知らせる） */
   failures: LoadFailure[]
   answers: WaitingAnswer[]
@@ -187,7 +186,7 @@ export function PlanAgenda(props: Props): React.JSX.Element {
       ))}
       {!past && <>
         {agenda.leftovers.length > 0 && (
-          <Section title="前回の残り" count={agenda.leftovers.length} note={props.previousDate && `${formatShortDate(props.previousDate)}（${weekday(props.previousDate)}）の予定から`}
+          <Section title="前回の残り" count={agenda.leftovers.length} note={carryOverNote(agenda.leftovers.map(({ item }) => item.plan_date))}
             action={<button type="button" data-action="carry" onClick={props.onCarryOver} title="時刻と見積もりもそのままで入れます" style={smallButtonStyle}>まとめて繰り越す</button>}>
             {agenda.leftovers.map(({ todo, item }) => taskRow(todo, { estimate: item.estimated_minutes }))}
           </Section>
@@ -393,8 +392,6 @@ function Due({ due, date, soonOnly = false }: { due: string | null; date: string
   if (!due || (soonOnly && due.slice(0, 10) > shiftDateKey(date, 1))) return null
   return <span style={{ ...metaStyle, flexShrink: 0, color: getDueDateColor(due) || 'var(--slate-400)' }}>{dueLabel(due, date)}</span>
 }
-
-const weekday = (dateKey: string): string => '日月火水木金土'[parseDateOnly(dateKey).getDay()]
 
 function dayText(dateKey: string, today: string): string {
   const days = diffDays(dateKey, today)

@@ -122,8 +122,10 @@ export function GettingStartedModal({ multiUser, tabs, moved, onOpenReport, onCl
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <span style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>この案内は、右上のメニューの「使い方」からいつでも開けます</span>
-          <button onClick={() => { onOpenReport(); onClose() }} style={{ ...plainButtonStyle, marginLeft: 'auto' }}>報告タブを開く</button>
-          <button onClick={onClose} style={mainButtonStyle()}>{changed ? '閉じる' : 'はじめる'}</button>
+          <span style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
+            <button onClick={() => { onOpenReport(); onClose() }} style={plainButtonStyle}>報告タブを開く</button>
+            <button onClick={onClose} style={mainButtonStyle()}>{changed ? '閉じる' : 'はじめる'}</button>
+          </span>
         </div>
       </div>
     </div>

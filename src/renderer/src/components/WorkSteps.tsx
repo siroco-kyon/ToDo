@@ -117,8 +117,11 @@ function StepPanel({ todo, sub, childrenList, store, close }: Display & { close:
   const today = toDateKey(new Date())
   const [remove, setRemove] = useState('')
   const completed = items.filter((s) => s.done).length
+  // 続けて足したときだけ、足した行を見せる（開いたときは先頭から見せる）
+  const shownCount = useRef(items.length)
   useEffect(() => {
-    if (document.activeElement === addRef.current) revealAboveAddBar(lastRef.current, barRef.current)
+    if (items.length > shownCount.current && document.activeElement === addRef.current) revealAboveAddBar(lastRef.current, barRef.current)
+    shownCount.current = items.length
   }, [items.length])
   const [confirmClose, setConfirmClose] = useState(false)
   const dirty = Boolean(draft.trim() || name.trim()) || (editing !== null && editing.title !== items.find((s) => s.id === editing.id)?.title)
@@ -209,7 +212,7 @@ function StepPanel({ todo, sub, childrenList, store, close }: Display & { close:
       {confirmClose && (
         <FlowPanel title="書きかけの変更を破棄しますか？" close={() => setConfirmClose(false)}>
           <div className="flow-row">
-            <button type="button" autoFocus onClick={() => setConfirmClose(false)}>編集を続ける</button>
+            <button type="button" data-first-focus="" onClick={() => setConfirmClose(false)}>編集を続ける</button>
             <button type="button" onClick={close}>破棄する</button>
           </div>
         </FlowPanel>
@@ -350,7 +353,7 @@ function StepPanel({ todo, sub, childrenList, store, close }: Display & { close:
           <div className="flow-row">
             <textarea
               ref={addRef}
-              autoFocus={!items.length}
+              data-first-focus=""
               aria-label="チェック項目を追加"
               rows={Math.min(5, draft.split('\n').length)}
               placeholder="＋ チェック項目を追加"

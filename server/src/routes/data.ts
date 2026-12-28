@@ -1,5 +1,5 @@
 import { movePlanTimes } from '../shared/plan-time'
-import { changeGantt, moveGanttChild } from '../shared/gantt-undo'
+import { changeGantt, moveGanttChild, type GanttChange } from '../shared/gantt-undo'
 import { steps, editSteps } from '../shared/steps'
 import { searchRecords } from '../shared/record-search'
 import { createTweet, deleteTweet, getTweet, toggleTweetReaction, tweetTimeline, updateTweet } from '../shared/tweets'
@@ -92,6 +92,8 @@ import {
   listNotifications,
   countUnreadNotifications,
   createNotification,
+  withdrawAssignment,
+  restoreAssignment,
   markNotificationRead,
   markAllNotificationsRead,
   getNotificationLevels,
@@ -103,6 +105,7 @@ import {
 } from '../db/notifications'
 import { getReminder, setReminder } from '../shared/reminders'
 import { takeTouchedUsers } from '../db/task-events'
+import { databaseErrorMessage } from '../db-error'
 import type { ProgressNote, ProgressNoteComment, Todo } from '../db/types'
 
 export const dataRouter = Router()
@@ -148,16 +151,23 @@ function visibleRows<T extends { todo_id: string }>(viewer: NonNullable<Request[
 }
 
 /** Run a handler, broadcast a change scope on success, and map thrown errors to 400. */
-function run<T>(res: Response, fn: () => T, scope?: DataScope | DataScope[]): void {
+function run<T>(res: Response, fn: () => T, scope?: DataScope | DataScope[] | ((result: T) => DataScope | DataScope[])): void {
   try {
     const result = fn()
     if (scope) {
-      const scopes = Array.isArray(scope) ? scope : [scope]
+      const changed = typeof scope === 'function' ? scope(result) : scope
+      const scopes = Array.isArray(changed) ? changed : [changed]
       scopes.forEach(broadcastDataChanged)
     }
     notifyUnreadChanged(takeTouchedUsers())
     res.json(result === undefined ? { ok: true } : result)
   } catch (e) {
+    const databaseError = databaseErrorMessage(e)
+    if (databaseError) {
+      console.error('[server] データベースのエラー', e)
+      res.status(400).json({ error: databaseError })
+      return
+    }
     res.status(e instanceof TodoAccessError ? e.status : 400).json({ error: e instanceof Error ? e.message : 'エラーが発生しました' })
   }
 }
@@ -181,11 +191,10 @@ function notifyUnreadChanged(userIds: Iterable<string>): void {
   }
 }
 
-/** 一括の担当変更を戻したとき、外れた人の、まだ読んでいない「担当に追加されました」を消す */
+/** 担当を変えたとき・一括の担当変更を戻したとき、外れた人の、まだ読んでいない「担当に追加されました」を消す */
 function retractAssignments(actorUserId: string, before: Set<string>, after: Todo): void {
   const current = assignedUserIds(after)
-  const remove = getDb().prepare("DELETE FROM Notifications WHERE read_at IS NULL AND type = 'task_assigned' AND user_id = ? AND todo_id = ? AND actor_user_id = ?")
-  notifyUnreadChanged([...before].filter((userId) => !current.has(userId) && remove.run(userId, after.id, actorUserId).changes > 0))
+  notifyUnreadChanged([...before].filter((userId) => !current.has(userId) && withdrawAssignment(actorUserId, after.id, userId)))
 }
 
 function notifyNewAssignments(actorUserId: string, before: Set<string>, after: Todo): void {
@@ -193,6 +202,12 @@ function notifyNewAssignments(actorUserId: string, before: Set<string>, after: T
   for (const userId of assignedUserIds(after)) {
     if (before.has(userId) || userId === actorUserId) continue
     try {
+      // 担当を選び間違えて戻しただけの人には、知らせ直さない
+      const restored = restoreAssignment(actorUserId, after.id, userId)
+      if (restored !== null) {
+        if (restored) changed.add(userId)
+        continue
+      }
       const notification = createNotification({
         userId,
         type: 'task_assigned',
@@ -284,10 +299,19 @@ function refreshNoticeReaders<T>(where: string, params: string[], change: () => 
   return result
 }
 
+const RESPONDER_TITLE = '回答を依頼されました'
+
+/** 回答者を替えたら、前の人の、まだ読んでいない依頼を消す */
+function retractResponder(noteId: string, responder: string | null): void {
+  const gone = getDb().prepare("DELETE FROM Notifications WHERE read_at IS NULL AND type = 'mention' AND title = ? AND progress_note_id = ? AND user_id IS NOT ? RETURNING user_id")
+    .all(RESPONDER_TITLE, noteId, responder) as Array<{ user_id: string }>
+  notifyUnreadChanged(gone.map((row) => row.user_id))
+}
+
 function notifyResponder(actorUserId: string, note: ProgressNote, responder: string): void {
   if (responder === actorUserId) return
   const notification = createNotification({ userId: responder, type: 'mention', actorUserId, todoId: note.todo_id,
-    progressNoteId: note.id, title: '回答を依頼されました', body: `「${note.todo_title}」の相談を確認してください` })
+    progressNoteId: note.id, title: RESPONDER_TITLE, body: `「${note.todo_title}」の相談を確認してください` })
   if (notification) notifyUnreadChanged([responder])
 }
 
@@ -364,34 +388,48 @@ dataRouter.post('/todos', (req, res) =>
 dataRouter.put('/todos/:id', (req, res) =>
   run(res, () => {
     const before = assignedUserIds(getTodoById(req.params.id))
-    const updated = updateTodo(req.params.id, req.body, req.user!.id)
+    const { undo_schedule, ...data } = req.body
+    const save = (): Todo => updateTodo(req.params.id, data, req.user!.id)
+    const updated = undo_schedule
+      ? getDb().transaction(() => { applyGanttChange(req.user!, { kind: 'undo', id: String(undo_schedule) }); return save() })()
+      : save()
+    retractAssignments(req.user!.id, before, updated)
     notifyNewAssignments(req.user!.id, before, updated)
     return updated
-  }, req.body?.stepDecision || req.body?.gantt_schedule || req.body?.list_mode !== undefined ? ['todo', 'subtask'] : 'todo'))
+    // 日程が動くと後続の子も動き、繰り返しの次回分は子を引き継ぐ
+  }, (updated) => req.body.undo_schedule || updated.gantt_undo_id || updated.recurrence_created_id || req.body.stepDecision || req.body.list_mode !== undefined ? ['todo', 'subtask'] : 'todo'))
 dataRouter.post('/todos/reorder', (req, res) => run(res, () => {
   for (const id of req.body.orderedIds) requireTodoAccess(req.user!, id, true)
   return reorderTodos(req.body.orderedIds)
 }, 'todo'))
-dataRouter.post('/todos/:id/archive', (req, res) => run(res, () => archiveTodo(req.params.id, req.user!.id), 'todo'))
+dataRouter.post('/todos/:id/archive', (req, res) => run(res, () => {
+  const actor = req.user!.id
+  const todo = getTodoById(req.params.id)
+  const result = archiveTodo(req.params.id, actor)
+  // 作った本人が片付けたら（まとめて追加の「元に戻す」など）、本人が出した、まだ読んでいない担当の知らせも消す
+  if (todo?.created_by === actor) notifyUnreadChanged([...assignedUserIds(todo)].filter((userId) => userId !== actor && withdrawAssignment(actor, todo.id, userId, actor)))
+  return result
+}, 'todo'))
 dataRouter.post('/todos/:id/unarchive', (req, res) => run(res, () => {
-  const restoreStatus = ['not_started', 'active', 'on_hold', 'done'].includes(req.body?.status) ? req.body.status : 'active'
-  return unarchiveTodo(req.params.id, req.user!.id, restoreStatus)
+  const restoreStatus = ['not_started', 'active', 'on_hold', 'done'].includes(req.body?.status) ? req.body.status : undefined
+  unarchiveTodo(req.params.id, req.user!.id, restoreStatus)
+  // 片付けたときに消した担当の知らせも戻す
+  notifyUnreadChanged([...assignedUserIds(getTodoById(req.params.id))].filter((userId) => restoreAssignment(null, req.params.id, userId)))
 }, 'todo'))
 dataRouter.delete('/todos/:id', (req, res) => run(res, () => deleteTodo(req.params.id), 'todo'))
 
 // ─── Dependencies ─────────────────────────────────────────────
-dataRouter.post('/gantt/change', (req, res) => run(res, () => {
-  const actor = req.user!
-  return changeGantt(getDb(), actor.id, req.body, {
+dataRouter.post('/gantt/change', (req, res) => run(res, () => applyGanttChange(req.user!, req.body), ['todo', 'subtask']))
+function applyGanttChange(actor: NonNullable<Request['user']>, action: GanttChange): string | null {
+  return changeGantt(getDb(), actor.id, action, {
     access: id => requireTodoAccess(actor, id, true),
     create: (from, to, lag) => createTodoDependency(from, to, lag, actor.id),
     lag: (id, lag) => updateTodoDependency(id, lag, actor.id),
     remove: id => deleteTodoDependency(id, actor.id),
-    task: (id, dates) => updateTodo(id, dates, actor.id),
     child: (id, dates) => updateSubTask(id, dates, actor.id),
     restore: impact => restoreSchedule(impact, actor.id)
   })
-}, ['todo', 'subtask']))
+}
 dataRouter.get('/dependencies', (req, res) => run(res, () => {
   const hidden = hiddenTodoIds(req.user!)
   return getAllTodoDependencies().filter((edge) => !hidden.has(edge.predecessor_todo_id) && !hidden.has(edge.successor_todo_id))
@@ -401,10 +439,10 @@ dataRouter.post('/dependencies', (req, res) =>
     requireTodoAccess(req.user!, req.body.predecessorTodoId, true)
     requireTodoAccess(req.user!, req.body.successorTodoId, true)
     return createTodoDependency(req.body.predecessorTodoId, req.body.successorTodoId, req.body.lagDays ?? 0, req.user!.id)
-  }, 'todo'))
+  }, ['todo', 'subtask']))
 dataRouter.put('/dependencies/:id', (req, res) =>
-  run(res, () => updateTodoDependency(req.params.id, req.body.lagDays, req.user!.id), 'todo'))
-dataRouter.delete('/dependencies/:id', (req, res) => run(res, () => deleteTodoDependency(req.params.id, req.user!.id), 'todo'))
+  run(res, () => updateTodoDependency(req.params.id, req.body.lagDays, req.user!.id), ['todo', 'subtask']))
+dataRouter.delete('/dependencies/:id', (req, res) => run(res, () => deleteTodoDependency(req.params.id, req.user!.id), ['todo', 'subtask']))
 
 // ─── SubTasks ─────────────────────────────────────────────────
 dataRouter.post('/batch-todos',(req,res)=>run(res,()=>{
@@ -416,7 +454,9 @@ dataRouter.post('/batch-todos',(req,res)=>run(res,()=>{
   })
   for(const [id,before] of assigned){
     const after=getTodoById(id)
-    if(req.body.undo)retractAssignments(actor.id,before,after)
+    retractAssignments(actor.id,before,after)
+    // 取り消しで担当に戻った人には、消した知らせがあれば戻すだけで、新しくは知らせない
+    if(req.body.undo)notifyUnreadChanged([...assignedUserIds(after)].filter(id=>!before.has(id)&&restoreAssignment(actor.id,after.id,id)))
     else notifyNewAssignments(actor.id,before,after)
   }
   return result
@@ -610,6 +650,7 @@ dataRouter.put('/progress-notes/:id/responder',(req,res)=>run(res,()=>{
     getDb().prepare('INSERT INTO DiscussionState(note,responder) VALUES(?,?) ON CONFLICT(note) DO UPDATE SET responder=excluded.responder').run(req.params.id,responder)
     return setProgressNoteNeedsDiscussion(req.params.id,true,actor)
   })()
+  retractResponder(note.id, responder)
   if(responder && (before.responder!==responder||!before.needs_discussion)) notifyResponder(actor,note,responder)
   return note
 },'progress'))
@@ -650,7 +691,10 @@ dataRouter.put('/progress-notes/:id', (req, res) =>
     const added = mentionNotices(updated.body, '', '', note.body).length > 0
     // @ の相手を間違えて直したときは、回答者も直した相手に替える（手で選んだ回答者は、本文の @ と違うので変わらない）
     const corrected = updated.responder && onlyMentioned(note) === updated.responder && !mentionedIds(updated.body, listUsers()).has(updated.responder)
-    return added && assignMentionedResponder(corrected ? { ...updated, responder: null } : updated) ? getProgressNote(updated.id, req.user!.id) : updated
+    const responder = added && assignMentionedResponder(corrected ? { ...updated, responder: null } : updated)
+    if (!responder) return updated
+    retractResponder(updated.id, responder)
+    return getProgressNote(updated.id, req.user!.id)
   }, 'progress'))
 dataRouter.delete('/progress-notes/:id', (req, res) =>
   run(res, () => {

@@ -33,7 +33,7 @@ usersRouter.post('/me/password', requireAuth, (req, res) => {
 
   const record = getUserById(req.user!.id)
   if (!record || !verifyPassword(currentPassword, record.password_hash)) {
-    res.status(400).json({ error: '現在のパスワードが正しくありません' })
+    res.status(400).json({ error: '今のパスワードが正しくありません' })
     return
   }
 

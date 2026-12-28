@@ -24,6 +24,11 @@ interface Props {
   onSelectTodo: (id: string) => void
   onChangeStatus: (todo: Todo, status: TodoStatus) => void | Promise<void>
   onCreateInColumn: (title: string, status: TodoStatus) => void | Promise<void>
+  /** 読み込み中は「タスクはありません」を出さない */
+  dataLoading?: boolean
+  /** 担当の絞り込みを外す。効いていないときは渡さない */
+  onShowAll?: () => void
+  onAddTodo?: () => void
   /** ToDoリスト（中の項目をチェックして使うタスク）の項目の進み具合 */
   checklistSummaries?: Map<string, ChecklistSummary>
 }
@@ -34,6 +39,11 @@ const COLUMNS: { status: TodoStatus; label: string; accent: string }[] = [
   { status: 'on_hold', label: '保留中', accent: 'var(--purple-400)' },
   { status: 'done', label: '完了', accent: 'var(--green-500)' }
 ]
+
+const emptyActionStyle: React.CSSProperties = {
+  padding: '6px 10px', borderRadius: 6, border: '1px solid var(--slate-700)', background: 'transparent',
+  color: 'var(--slate-300)', cursor: 'pointer', fontSize: 'var(--font-control)'
+}
 
 /** 日付のみの文字列（YYYY-MM-DD）をローカル日付の0時としてパースする */
 function parseDateOnly(dateKey: string): Date {
@@ -216,7 +226,7 @@ function KanbanCard({
 }
 
 export function KanbanView({
-  todos, runningTodoId, singleAssignee, focusTodoId = null, filters, onSelectTodo, onChangeStatus, onCreateInColumn, checklistSummaries
+  todos, runningTodoId, singleAssignee, focusTodoId = null, filters, onSelectTodo, onChangeStatus, onCreateInColumn, dataLoading = false, onShowAll, onAddTodo, checklistSummaries
 }: Props): React.JSX.Element {
   const [draggedId, setDraggedId] = useState<string | null>(null)
   const [dragOverStatus, setDragOverStatus] = useState<TodoStatus | null>(null)
@@ -305,6 +315,14 @@ export function KanbanView({
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column', boxSizing: 'border-box' }}>
       <ViewHeader name="カンバン">{filters.assignee}<FilterPopover parts={filters} /></ViewHeader>
+      {!dataLoading && COLUMNS.every((column) => byStatus[column.status].length === 0) && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', padding: '12px 12px 0', fontSize: 'var(--font-control)', color: 'var(--slate-300)' }}>
+          <span>{onShowAll || filters.labels.length > 0 ? 'この条件で出せるタスクはありません。' : 'まだタスクがありません。'}</span>
+          {filters.labels.length > 0 && <button type="button" onClick={filters.clear} style={emptyActionStyle}>絞り込みを外す</button>}
+          {onShowAll && <button type="button" onClick={onShowAll} style={emptyActionStyle}>全員のタスクを出す</button>}
+          {onAddTodo && <button type="button" onClick={onAddTodo} style={emptyActionStyle}>＋ タスクを追加</button>}
+        </div>
+      )}
     <div style={{ flex: 1, minHeight: 0, display: 'flex', gap: 10, padding: 12, overflowX: 'auto', boxSizing: 'border-box' }}>
       {COLUMNS.map((col) => {
         const items = byStatus[col.status]
@@ -329,7 +347,7 @@ export function KanbanView({
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 12px', borderBottom: '1px solid var(--slate-800)' }}>
               <span style={{ width: 9, height: 9, borderRadius: '50%', background: col.accent, flexShrink: 0 }} />
-              <h2 style={{ margin: 0, fontSize: 'var(--font-note)', fontWeight: 700, color: 'var(--slate-200)' }}>{col.label}</h2>
+              <h2 style={{ margin: 0, fontSize: 'var(--font-note)', fontWeight: 700, color: 'var(--slate-200)', whiteSpace: 'nowrap' }}>{col.label}</h2>
               <span style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', background: 'var(--slate-900)', border: '1px solid var(--slate-800)', borderRadius: 99, padding: '1px 7px' }}>
                 {items.length}
               </span>
