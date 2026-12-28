@@ -119,6 +119,7 @@ export function changesMarkdown(title: string, summary: MeetingChangeSummary, ho
   const sections: Array<[string, string[]]> = [
     ...(homework ? [['前回の宿題', homework.map((task) => `- ${task.completed_at ? '済み' : 'まだ'}: ${meetingTaskText(task)}`)] as [string, string[]]] : []),
     ['決めたいこと', summary.discussions.flatMap(line)],
+    ['遅れているもの', summary.late.flatMap(line)],
     ['予定の変更', summary.moved.flatMap(line)],
     ['完了', summary.done.flatMap(line)]
   ]

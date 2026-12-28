@@ -80,6 +80,29 @@ module.exports = function checkWorkLogs(api) {
     api.change({ kind: 'edit', expected: neighbor, start: time(14, 45), end: time(16, 30) })
     assert.throws(() => undo(deleted), /隣の作業/)
     assert.equal(log(), undefined)
+
+    // 記録を別のタスクへ移す。時刻はそのままで、合計は変わらず、元に戻せる
+    const mine = (id) => api.getWorkLogsByTodo(id).filter((row) => !row.user_id || row.user_id === 'u1')
+    const source = mine(other.id)[0]
+    const move = (todoId, expected = mine(other.id)[0]) => api.change({ kind: 'edit', expected, start: time(14, 45), end: time(16, 30), todoId })
+    const minutes = Math.round(api.summary().reduce((sum, row) => sum + row.duration_seconds, 0) / 60)
+    assert.throws(() => move('missing'), /移す先のタスク/)
+    const archived = api.createTodo({ title: 'しまったタスク' })
+    api.updateTodo(archived.id, { status: 'archived' })
+    assert.throws(() => move(archived.id), /移す先のタスク/)
+    const movedLog = move(first.id)
+    assert.equal(mine(other.id).length, 0)
+    assert.deepEqual([log().id, log().start_time, log().duration_seconds], [source.id, source.start_time, source.duration_seconds])
+    totals(minutes)
+    assert.throws(() => move(first.id, source), /別の画面/)
+    undo(movedLog)
+    assert.equal(log(), undefined)
+    assert.equal(mine(other.id)[0].id, source.id)
+    // 前から時刻が重なっている記録も、タスクだけなら移せて、戻せる
+    db.prepare(`INSERT INTO WorkLogs (id, todo_id, ${source.user_id ? 'user_id, ' : ''}start_time, end_time, duration_seconds, created_at)
+      VALUES ('overlap', ?, ${source.user_id ? "'u1', " : ''}?, ?, 600, ?)`).run(first.id, time(15, 0), time(15, 10), time(15, 10))
+    undo(move(first.id))
+    assert.throws(() => api.change({ kind: 'edit', expected: mine(other.id)[0], start: time(14, 50), end: time(16, 30) }), /重なります/)
     console.log('作業ログの修正・削除・取り消し、集計、完了時の停止を確認')
   } finally {
     global.Date = RealDate

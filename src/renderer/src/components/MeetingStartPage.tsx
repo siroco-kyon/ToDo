@@ -26,7 +26,7 @@ const VISIBLE_ROWS = 8
 
 /** 定例の最初の画面。前回の宿題と、前回から変わったことを1画面で見せる */
 export function MeetingStartPage({ summary, failed, onRetry, homework, hiddenCount, onShowHidden, openedColumns, onOpenColumn, onCopy, onOpenTodo }: Props): React.JSX.Element {
-  const columns = homework ? 4 : 3
+  const columns = homework ? 5 : 4
   const column = (title: string): { title: string; open: boolean; onOpen: () => void } => ({ title, open: openedColumns.includes(title), onOpen: () => onOpenColumn(title) })
   const change = (row: MeetingChange): React.JSX.Element => (
     <li key={row.key} style={meetingRowStyle}>
@@ -58,6 +58,7 @@ export function MeetingStartPage({ summary, failed, onRetry, homework, hiddenCou
           </Column>
         )}
         <Column {...column('決めたいこと')} loading={!summary} rows={summary?.discussions.map(change) ?? []} empty="「要相談」が付いた報告はありません" />
+        <Column {...column('遅れているもの')} loading={!summary} rows={summary?.late.map(change) ?? []} empty="期限の超過も、進捗の遅れもありません" />
         <Column {...column('予定の変更')} loading={!summary} rows={summary?.moved.map(change) ?? []} empty="期限と開始日の変更はありません" />
         <Column {...column('完了')} loading={!summary} rows={summary?.done.map(change) ?? []} empty="完了したタスクはありません" />
       </div>

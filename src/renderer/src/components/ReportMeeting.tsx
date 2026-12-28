@@ -8,7 +8,7 @@ import { filledButtonStyle, plainButtonStyle } from '../lib/buttonStyles'
 import { copyTextToClipboard } from '../lib/clipboard'
 import { confirmAction } from '../lib/confirm'
 import { formatShortDate, parseDateOnly, toDateKey } from '../lib/dueDate'
-import { countHiddenChanges, meetingChanges, readLocalCheckpoint, writeLocalCheckpoint } from '../lib/meetingChanges'
+import { countHiddenChanges, meetingChanges, readLocalCheckpoint, writeLocalCheckpoint, type LateOf } from '../lib/meetingChanges'
 import { changesMarkdown, formatClock, formatMeetingDay, meetingMinutesMarkdown, memberName, memberRank, recordMembers, recordMinutes, type Minutes } from '../lib/meetingMinutes'
 import { MeetingNoteStore, meetingDraftStorage } from '../lib/meetingNotes'
 import { LOCAL_MEETING, createMeetingProgress, goToPage, joinMeeting, leaveMeeting, pauseMeeting, resumeMeeting, spentSecondsOf, type MeetingProgress } from '../lib/meetingProgress'
@@ -49,6 +49,8 @@ interface Props {
   renderBody: (groupKey: string) => React.ReactNode
   /** 報告と一覧の絞り込みに当てはまるタスクか（「前回から」に使う） */
   isShown: (todo: Todo) => boolean
+  /** 最初の画面の「遅れているもの」の判定 */
+  lateOf: LateOf
   /** 報告の担当・件数で絞っているときの、その名前 */
   narrowedBy: string | null
   view: MeetingView
@@ -78,7 +80,7 @@ export function ReportMeeting(props: Props): React.JSX.Element | null {
 }
 
 /** 「前回から」のページ */
-function useStartPage({ users, isShown, narrowedBy, view, onViewChange, listFilters, onOpenTodo, onShowToast }: Props, { since, through, active, title, homework }: {
+function useStartPage({ users, isShown, lateOf, narrowedBy, view, onViewChange, listFilters, onOpenTodo, onShowToast }: Props, { since, through, active, title, homework }: {
   since: number
   /** まだ始まっていないときは null（読んだ時刻まで） */
   through: number | null
@@ -92,10 +94,10 @@ function useStartPage({ users, isShown, narrowedBy, view, onViewChange, listFilt
     if (!snapshot) return { summary: null, hiddenCount: 0 }
     const nameOf = (userId: string): string | null => users.find((user) => user.id === userId)?.display_name ?? null
     return {
-      summary: meetingChanges(snapshot, showHidden ? () => true : isShown, nameOf),
-      hiddenCount: showHidden ? 0 : countHiddenChanges(snapshot, isShown)
+      summary: meetingChanges(snapshot, showHidden ? () => true : isShown, nameOf, lateOf),
+      hiddenCount: showHidden ? 0 : countHiddenChanges(snapshot, isShown, lateOf)
     }
-  }, [isShown, showHidden, snapshot, users])
+  }, [isShown, lateOf, showHidden, snapshot, users])
   const page = (
     <>
       {(narrowedBy || listFilters) && (

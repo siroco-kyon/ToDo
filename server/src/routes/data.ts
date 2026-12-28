@@ -245,6 +245,22 @@ function notifyProgress(actorUserId: string, note: ProgressNote, written: string
   notifyUnreadChanged(notified)
 }
 
+/** 「要相談」の本文で @ した相手が1人だけなら、その人を回答者にする（すでに決まっていれば変えない）。決めた相手を返す */
+function assignMentionedResponder(note: ProgressNote): string | null {
+  if (!note.needs_discussion || note.responder || excludedFromTeamReport(note.todo_id)) return null
+  const others = [...mentionedIds(note.body, listUsers())].filter((id) => id !== note.user_id)
+  if (others.length !== 1) return null
+  getDb().prepare('INSERT INTO DiscussionState(note,responder) VALUES(?,?) ON CONFLICT(note) DO UPDATE SET responder=excluded.responder').run(note.id, others[0])
+  return others[0]
+}
+
+function notifyResponder(actorUserId: string, note: ProgressNote, responder: string): void {
+  if (responder === actorUserId) return
+  const notification = createNotification({ userId: responder, type: 'mention', actorUserId, todoId: note.todo_id,
+    progressNoteId: note.id, title: '回答を依頼されました', body: `「${note.todo_title}」の相談を確認してください` })
+  if (notification) notifyUnreadChanged([responder])
+}
+
 function findCommentInTree(comments: ProgressNoteComment[], commentId: string): ProgressNoteComment | undefined {
   for (const comment of comments) {
     if (comment.id === commentId) return comment
@@ -552,25 +568,32 @@ dataRouter.put('/progress-notes/:id/responder',(req,res)=>run(res,()=>{
     getDb().prepare('INSERT INTO DiscussionState(note,responder) VALUES(?,?) ON CONFLICT(note) DO UPDATE SET responder=excluded.responder').run(req.params.id,responder)
     return setProgressNoteNeedsDiscussion(req.params.id,true,actor)
   })()
-  if(responder && responder!==actor && (before.responder!==responder||!before.needs_discussion)){
-    const notification=createNotification({userId:responder,type:'mention',actorUserId:actor,todoId:note.todo_id,
-      progressNoteId:note.id,title:'回答を依頼されました',body:'「'+note.todo_title+'」の相談を確認してください'})
-    if(notification)notifyUnreadChanged([responder])
-  }
+  if(responder && (before.responder!==responder||!before.needs_discussion)) notifyResponder(actor,note,responder)
   return note
 },'progress'))
 dataRouter.put('/progress-notes/:id/discussion', (req, res) =>
-  run(res, () => setProgressNoteNeedsDiscussion(req.params.id, Boolean(req.body.value), req.user!.id), 'progress'))
+  run(res, () => getDb().transaction(() => {
+    const actor = req.user!.id
+    const note = setProgressNoteNeedsDiscussion(req.params.id, Boolean(req.body.value), actor)
+    const responder = assignMentionedResponder(note)
+    if (!responder) return note
+    notifyResponder(actor, note, responder)
+    return getProgressNote(note.id, actor)
+  })(), 'progress'))
 // タスク詳細の変更履歴（新しい順）
 dataRouter.get('/todos/:id/changes', (req, res) =>
   run(res, () => getTodoChangeHistory(req.params.id, { limit: Number(req.query.limit ?? 20), offset: Number(req.query.offset ?? 0) })))
 dataRouter.get('/todo-changes', (req, res) =>
   run(res, () => visibleRows(req.user!, getTodoChangesByRange(String(req.query.from ?? ''), String(req.query.to ?? '')))))
 dataRouter.post('/todos/:todoId/progress-notes', (req, res) =>
-  run(res, () => getDb().transaction(() => createProgressNote(
-    req.params.todoId, req.user!.id, req.body.body, req.body,
-    (created) => notifyProgress(req.user!.id, created, created.body)
-  ))(), 'progress'))
+  run(res, () => getDb().transaction(() => {
+    const note = createProgressNote(req.params.todoId, req.user!.id, req.body.body, req.body, (created) => {
+      // 回答者への知らせは、メンションの通知1件で足りる
+      assignMentionedResponder(created)
+      notifyProgress(req.user!.id, created, created.body)
+    })
+    return getProgressNote(note.id, req.user!.id)
+  })(), 'progress'))
 dataRouter.put('/progress-notes/:id', (req, res) =>
   run(res, () => {
     const note = getProgressNote(req.params.id, req.user!.id)
@@ -580,7 +603,7 @@ dataRouter.put('/progress-notes/:id', (req, res) =>
     }
     const updated = updateProgressNote(req.params.id, req.body.body, req.user!.id)
     notifyAddedMentions(req.user!.id, updated, note.body, updated.body)
-    return updated
+    return assignMentionedResponder(updated) ? getProgressNote(updated.id, req.user!.id) : updated
   }, 'progress'))
 dataRouter.delete('/progress-notes/:id', (req, res) =>
   run(res, () => {

@@ -1714,8 +1714,8 @@ export function App(): React.JSX.Element {
     const { failures, pending } = ganttAdd.queue.snapshot()
     return pending || failures.length > 0 || Boolean(ganttAdd.draft.title.trim())
   })
-  const startManualOrder = useCallback(() => {
-    if (sortField === 'sort_order') return
+  const startManualOrder = useCallback((ganttSwitched: boolean) => {
+    if (sortField === 'sort_order' && !ganttSwitched) return
     setSortField('sort_order')
     showToast(currentUser ? '並びを「手動」に切り替えました。並べ替えた順番はチームで共有されます。' : '並びを「手動」に切り替えました。', 'info')
   }, [currentUser, showToast, sortField])
@@ -2444,7 +2444,7 @@ export function App(): React.JSX.Element {
               onCarryOver={handleCarryOverPlan}
             />
           ) : activeView === 'log' ? (
-            <WorkLogSummary showToast={showToast} viewSwitch={viewSwitch} hiddenTodoIds={hiddenPrivateTodoIds} />
+            <WorkLogSummary showToast={showToast} viewSwitch={viewSwitch} hiddenTodoIds={hiddenPrivateTodoIds} tasks={sortedLensTodos} />
           ) : activeView === 'progress' ? (
             <ProgressTimeline
               // 投稿先の選択肢。タイムライン自体はタスク一覧の絞り込みと関係ないので、絞り込み前のタスクから選べるようにする

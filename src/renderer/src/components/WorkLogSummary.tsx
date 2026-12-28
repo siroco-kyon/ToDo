@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react'
-import type { WorkLogSummaryRow } from '../types'
+import type { Todo, WorkLogSummaryRow } from '../types'
 import { useTodayKey } from '../hooks/useTodayKey'
 import { dataInk } from '../lib/theme'
 import { WorkLogEditor, type ShowLogToast } from './WorkLogEditor'
@@ -11,6 +11,8 @@ interface Props {
   /** タブの中の画面の切り替え（上の段のいちばん左に出す） */
   viewSwitch?: React.ReactNode
   hiddenTodoIds?: Set<string>
+  /** 記録を移す先の候補 */
+  tasks: Todo[]
 }
 
 interface TaskGroup {
@@ -75,7 +77,7 @@ function groupByTask(rows: WorkLogSummaryRow[]): TaskGroup[] {
   return [...map.values()].sort((a, b) => b.total_seconds - a.total_seconds)
 }
 
-export function WorkLogSummary({ showToast, viewSwitch, hiddenTodoIds = NO_HIDDEN_TODOS }: Props): React.JSX.Element {
+export function WorkLogSummary({ showToast, viewSwitch, hiddenTodoIds = NO_HIDDEN_TODOS, tasks }: Props): React.JSX.Element {
   const [editing, setEditing] = useState<WorkLogSummaryRow | null>(null)
   const [days, setDays] = useState(7)
   const today = useTodayKey()
@@ -115,7 +117,7 @@ export function WorkLogSummary({ showToast, viewSwitch, hiddenTodoIds = NO_HIDDE
 
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-      {editing && <WorkLogEditor log={editing} title={editing.title} close={() => setEditing(null)} showToast={showToast} />}
+      {editing && <WorkLogEditor log={editing} title={editing.title} tasks={tasks} close={() => setEditing(null)} showToast={showToast} />}
       <ViewHeader name="作業時間">
         {viewSwitch}
         <span role="group" aria-label="集計期間" className="hakobi-head-segment">

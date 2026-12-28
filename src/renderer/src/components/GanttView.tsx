@@ -31,6 +31,7 @@ import { personInitial, personMarkStyle } from './PersonMark'
 import { moveBetweenRows } from './AssigneeFilterPicker'
 import { FilterPopover, type TaskFilterParts } from './TaskFilterBar'
 import { ViewHeader } from './ViewHeader'
+import { GANTT_ORDERS, compareGanttRows, keepGanttOrderKeys, readGanttOrder, type GanttOrder, type GanttOrderKey } from '../lib/ganttOrder'
 import { GANTT_VIEW_EVENT, type GanttViewRequest } from '../lib/appEvents'
 import { formatShortDate } from '../lib/dueDate'
 import { BEHIND_THRESHOLD_OPTIONS, DEFAULT_BEHIND_THRESHOLD_DAYS, GANTT_VIEW_SETTINGS_STORAGE_KEY, behindDaysLabel, calculateSchedule, isBehindSchedule, isScheduleTracked, type ScheduleOptions } from '../lib/scheduleHealth'
@@ -45,7 +46,8 @@ interface Props {
   onSelectTodo: (id: string) => void
   onUpdateTodo: (id: string, data: UpdateTodoInput) => Promise<void>
   addSession?: ReturnType<typeof createGanttAddSession>
-  onStartReorder?: () => void
+  /** 並べ替えを始める。switched は、ガントの並びもこのとき「一覧と同じ」に変えたか */
+  onStartReorder?: (switched: boolean) => void
   onReorderTodos?: (orderedIds: string[]) => Promise<void>
   onOpenSeparateWindow?: () => void
   /** タスク追加画面を開く。見出しの「＋」から開くときは、そのカテゴリ・担当を初期値にする */
@@ -410,6 +412,7 @@ interface PersistedGanttViewSettings {
   zoom: ZoomMode
   timeScale: TimeScale
   groupMode: GroupMode
+  order: GanttOrder
   behindThresholdDays: number
   workingDaysOnly: boolean
   states: GanttState[]
@@ -532,6 +535,7 @@ function defaultGanttViewSettings(): PersistedGanttViewSettings {
     zoom: 'detail',
     timeScale: 'day',
     groupMode: 'category',
+    order: readGanttOrder(undefined, window.localStorage.getItem('task-list-sort')),
     behindThresholdDays: DEFAULT_BEHIND_THRESHOLD_DAYS,
     workingDaysOnly: false,
     states: [...OPEN_STATES],
@@ -566,6 +570,7 @@ function loadGanttViewSettings(): PersistedGanttViewSettings {
         ? parsed.timeScale
         : defaults.timeScale,
       groupMode: parsed.groupMode === 'assignee' ? 'assignee' : defaults.groupMode,
+      order: parsed.order ? readGanttOrder(parsed.order, null) : defaults.order,
       behindThresholdDays: typeof parsed.behindThresholdDays === 'number' && BEHIND_THRESHOLD_OPTIONS.includes(parsed.behindThresholdDays)
         ? parsed.behindThresholdDays
         : defaults.behindThresholdDays,
@@ -1116,6 +1121,13 @@ function GanttViewContent({
   const addOpener = useRef<HTMLButtonElement | null>(null)
   const [lastAdded, setLastAdded] = useState<string | null>(null)
   const [groupMode, setGroupMode] = useState<GroupMode>(initialSettings.groupMode)
+  const [order, setOrder] = useState<GanttOrder>(initialSettings.order)
+  // 並べ方のボタンを押すたびに控えを作り直し、今の日付で並べ直す
+  const [orderKeys, setOrderKeys] = useState(() => new Map<string, GanttOrderKey>())
+  const chooseOrder = (next: GanttOrder): void => {
+    setOrder(next)
+    setOrderKeys(new Map())
+  }
   // 表示の切り替えでは絞り込み・日付・ユーザーが調整した列幅に触れない。
   const layout = { timeScale, zoom, groupMode, showSubtasks, showScheduleSignals, visibleLeftColumns }
   const [previousLayout, setPreviousLayout] = useState<typeof layout | null>(null)
@@ -1365,6 +1377,7 @@ function GanttViewContent({
       zoom,
       timeScale,
       groupMode,
+      order,
       behindThresholdDays,
       workingDaysOnly,
       states,
@@ -1385,6 +1398,7 @@ function GanttViewContent({
   }, [
     behindThresholdDays,
     groupMode,
+    order,
     manualEnd,
     manualPreset,
     manualStart,
@@ -1932,10 +1946,27 @@ function GanttViewContent({
     }).filter((group): group is ChartGroup => Boolean(group))
   }, [addingSubTaskTodoId, groups, showSubtasks, states])
 
+  // 日付が変わったら（窓を開いたままでも）、控えを作り直す
+  const orderDayRef = useRef(todayKey)
+  useEffect(() => {
+    if (orderDayRef.current === todayKey) return
+    orderDayRef.current = todayKey
+    setOrderKeys(new Map())
+  }, [todayKey])
+  const compareByOrder = useMemo(() => {
+    if (order === 'list') return () => 0
+    keepGanttOrderKeys(orderKeys, filteredGroups.map(({ todo, todoBar, anchorDate }) => ({
+      id: todo.id, start: todoBar?.startDate ?? anchorDate, due: todo.due_date?.slice(0, 10) ?? null, priority: todo.priority
+    })))
+    return (a: ChartGroup, b: ChartGroup): number => compareGanttRows(order, orderKeys.get(a.todo.id)!, orderKeys.get(b.todo.id)!)
+  }, [filteredGroups, order, orderKeys])
+
   const scheduledGroups = useMemo(() => (
     filteredGroups
       .filter((group) => group.todoBar || group.datedSubTasks.length > 0)
       .sort((a, b) => {
+        const chosen = compareByOrder(a, b)
+        if (chosen !== 0) return chosen
         const aOrder = todoOrderById.get(a.todo.id) ?? 0
         const bOrder = todoOrderById.get(b.todo.id) ?? 0
         if (aOrder !== bOrder) return aOrder - bOrder
@@ -1945,18 +1976,20 @@ function GanttViewContent({
         if (b.todo.priority !== a.todo.priority) return b.todo.priority - a.todo.priority
         return a.todo.title.localeCompare(b.todo.title, 'ja')
       })
-  ), [filteredGroups, todoOrderById])
+  ), [compareByOrder, filteredGroups, todoOrderById])
 
   const unscheduledGroups = useMemo(() => (
     filteredGroups
       .filter((group) => !group.todoBar && group.datedSubTasks.length === 0)
       .sort((a, b) => {
+        const chosen = compareByOrder(a, b)
+        if (chosen !== 0) return chosen
         const aOrder = todoOrderById.get(a.todo.id) ?? 0
         const bOrder = todoOrderById.get(b.todo.id) ?? 0
         if (aOrder !== bOrder) return aOrder - bOrder
         return b.todo.priority - a.todo.priority || a.todo.title.localeCompare(b.todo.title, 'ja')
       })
-  ), [filteredGroups, todoOrderById])
+  ), [compareByOrder, filteredGroups, todoOrderById])
 
   const autoStart = scheduledGroups.reduce((earliest, group) =>
     group.anchorDate && group.anchorDate < earliest ? group.anchorDate : earliest,
@@ -3392,6 +3425,16 @@ function GanttViewContent({
       </div>
 
       <div style={settingsSectionStyle}>
+        <span style={controlLabelStyle}>並び順</span>
+        <span role="group" aria-label="並び順" className="hakobi-head-segment" style={{ alignSelf: 'flex-start' }}>
+          {GANTT_ORDERS.map(({ key, label, title }) => (
+            <button key={key} type="button" title={title} disabled={isReorderMode} onClick={() => chooseOrder(key)} aria-pressed={order === key}>{label}</button>
+          ))}
+        </span>
+        <small style={{ color: GANTT_MUTED }}>日程を直しても行は動きません。もう一度押すと並べ直します。</small>
+      </div>
+
+      <div style={settingsSectionStyle}>
         <span style={controlLabelStyle}>表示の切り替え</span>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
           <button style={chipStyle(false)} onClick={() => switchLayout(false)}>自分の作業</button>
@@ -3743,7 +3786,7 @@ function GanttViewContent({
                       <button type="button" data-pick="" disabled={!chartGroups.length || !scheduleLoaded || isReorderMode} title="出ているタスクから選んで、日程や担当をまとめて変えます" onClick={() => { close(); setBatch(true) }}><span>一括変更</span></button>
                     </div>
                     <div className="hakobi-pick-row">
-                      <button type="button" data-pick="" disabled={reorderPending || isReorderMode || !canStartReorderMode} title={canStartReorderMode ? 'タスクの行をドラッグして並べ替えます' : '並べ替えられるタスクが2件以上あるときに使えます'} onClick={() => { close(); onStartReorder?.(); setIsReorderMode(true) }}><span>並べ替え</span></button>
+                      <button type="button" data-pick="" disabled={reorderPending || isReorderMode || !canStartReorderMode} title={canStartReorderMode ? 'タスクの行をドラッグして並べ替えます' : '並べ替えられるタスクが2件以上あるときに使えます'} onClick={() => { close(); chooseOrder('list'); onStartReorder?.(order !== 'list'); setIsReorderMode(true) }}><span>並べ替え</span></button>
                     </div>
                     {!standalone && onOpenSeparateWindow && (
                       <div className="hakobi-pick-row">
