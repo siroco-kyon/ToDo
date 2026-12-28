@@ -25,6 +25,8 @@ import { keepFocusInPlace } from './lib/focusKeeper'
 import type { ProgressTimelineFocusTarget } from './components/ProgressTimeline'
 import { createGanttAddSession, GanttView } from './components/GanttView'
 import { NotificationPanel } from './components/NotificationPanel'
+import { ReminderDialog } from './components/ReminderDialog'
+import { useReminderToast } from './hooks/useReminderToast'
 import { ViewBoundary } from './components/ViewBoundary'
 import { loadPaneLayouts, paneScreenFor, PANE_LAYOUTS_STORAGE_KEY, type PaneLayout, type PaneLayouts, type PaneVisibility } from './lib/paneVisibility'
 import { AssigneeFilterPicker } from './components/AssigneeFilterPicker'
@@ -260,6 +262,8 @@ export function App(): React.JSX.Element {
   /** 通知の小窓。settings は受け取り方の設定から開く */
   const [showNotifications, setShowNotifications] = useState<false | 'list' | 'settings'>(false)
   const [notifications, setNotifications] = useState<UserNotification[]>([])
+  /** Ctrl+K から「あとで知らせる」を開いたタスク */
+  const [reminderTodo, setReminderTodo] = useState<Todo | null>(null)
   const [notificationUnreadCount, setNotificationUnreadCount] = useState(0)
   const [progressTimelineFocus, setProgressTimelineFocus] = useState<ProgressTimelineFocusTarget | null>(null)
   // カテゴリの絞り込み。空ならすべて、空文字は「カテゴリなし」
@@ -1326,6 +1330,9 @@ export function App(): React.JSX.Element {
   // デスクトップ版の OS 通知をクリックしたときも、通知一覧で選んだときと同じ画面を開く
   const notificationActionsRef = useRef({ openNotifications, handleSelectNotification })
   notificationActionsRef.current = { openNotifications, handleSelectNotification }
+  useReminderToast(currentUser?.id ?? null, isRunning, (notification) => showToast(`${notification.body}を知らせる時刻になりました`, 'info', {
+    label: '開く', run: () => void notificationActionsRef.current.handleSelectNotification(notification)
+  }))
   useEffect(() => {
     if (!currentUser) return undefined
     return window.api.onOpenNotification((notificationId) => {
@@ -2064,6 +2071,10 @@ export function App(): React.JSX.Element {
       keywords: '期限 延期 延ばす due',
       run: () => changeDueDate(paletteTask, shiftDateKey(paletteTask.due_date!, 1))
     }] : []),
+    ...(paletteTask.status !== 'done' ? [{
+      key: 'task-remind', group: taskCommandGroup, label: `「${paletteTask.title}」をあとで知らせる…`, keywords: '通知 リマインド 時刻 アラーム remind',
+      run: () => window.setTimeout(() => setReminderTodo(paletteTask), 30)
+    }] : []),
     {
       key: 'task-focus', group: taskCommandGroup, label: `「${paletteTask.title}」の詳細へ移る`, keywords: '詳細 移動 フォーカス',
       run: () => {
@@ -2641,6 +2652,7 @@ export function App(): React.JSX.Element {
         </ViewBoundary>
       )}
 
+      {reminderTodo && <ReminderDialog todo={reminderTodo} onClose={() => setReminderTodo(null)} onShowToast={showToast} />}
       {showNotifications && currentUser && (
         <NotificationPanel
           notifications={notifications}

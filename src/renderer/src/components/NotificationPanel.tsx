@@ -186,7 +186,7 @@ function NotificationRow({ notification, reading, onSelect, onMarkRead }: {
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: 'var(--slate-300)' }}>
             <LineIcon name={icon} size="0.875rem" />{label}
           </span>
-          <span>{notification.actor_name ?? 'システム'}</span>
+          <span>{notification.actor_name ?? (notification.type === 'reminder' ? '自分' : 'システム')}</span>
           <span style={{ marginLeft: 'auto' }}>{formatDateTime(notification.created_at)}</span>
         </div>
       </button>

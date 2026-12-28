@@ -63,7 +63,7 @@ export function AssigneeFilterPicker({ value: selected, users, currentUserId, on
               <PersonMark name={user.display_name} color={user.color} />
             ))}
             {!peopleOnly && row(NO_ASSIGNEE, '未割り当て', <PersonMark name={null} color={null} />)}
-            {!peopleOnly && !single && currentUserId && row(requestedBy(currentUserId), '自分が頼んだ', <LineIcon name="up" />)}
+            {!peopleOnly && !single && currentUserId && row(requestedBy(currentUserId), '自分が頼んだ', <LineIcon name="person" />)}
           </div>
           {footer}
         </>

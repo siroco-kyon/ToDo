@@ -22,6 +22,7 @@ const KINDS: Array<{ type: NotificationType; label: string; title?: string }> = 
   { type: 'task_ready', label: '始められるようになった', title: '自分が主担当のタスクの、先行のタスクが全部終わったとき' },
   { type: 'request_done', label: '頼んだタスクが終わった', title: '自分が追加して、ほかの人が主担当のタスク' },
   { type: 'task_due', label: '期限が近い・過ぎた' },
+  { type: 'reminder', label: '「あとで知らせる」の時刻' },
   { type: 'report_reminder', label: '報告のリマインド' },
   { type: 'tweet', label: '新しいつぶやき' }
 ]
