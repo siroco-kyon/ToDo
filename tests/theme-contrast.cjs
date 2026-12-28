@@ -21,7 +21,7 @@ const contrast = (a, b) => {
   return (hi + 0.05) / (lo + 0.05)
 }
 
-const surfaces = ['slate-900', 'gray-900', 'c-0b1220', 'c-0d1525', 'surface-overlay']
+const surfaces = ['slate-900', 'gray-900', 'c-0b1220', 'c-0d1525', 'surface-overlay', 'gantt-heading']
 const texts = ['slate-100', 'slate-200', 'slate-300', 'slate-400', 'text-subtle', 'blue-300', 'blue-400', 'red-300', 'red-400', 'amber-200', 'green-400', 'indigo-200']
 const pairs = [
   ...surfaces.flatMap((surface) => texts.map((text) => [text, surface, 4.5])),

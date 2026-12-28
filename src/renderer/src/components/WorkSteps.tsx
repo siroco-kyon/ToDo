@@ -74,7 +74,7 @@ export function StepButton(props: Display): React.JSX.Element | null {
     <>
       <button
         type="button"
-        className={'flow-chip steps' + (!items.length && compact && !todo.list_mode ? ' flow-step-empty' : '')}
+        className={'flow-chip steps' + (!items.length && compact ? ' flow-step-empty' : '')}
         title={label}
         aria-label={label}
         onClick={(e) => {

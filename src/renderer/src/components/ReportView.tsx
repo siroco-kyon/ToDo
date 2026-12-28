@@ -1943,7 +1943,7 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
         </details>
       )}
       {!meetingOpen && leftMeetingNotes}
-      <div style={{ padding: '12px 20px 40px', display: 'flex', flexDirection: 'column', gap: 14, maxWidth: 1400, margin: '0 auto' }}>
+      <div style={{ padding: '12px 16px 40px', display: 'flex', flexDirection: 'column', gap: 14 }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           {preset === 'thisWeek' && rangeDays(range) <= 2 && (
             <div role="note" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 'var(--font-control)', color: 'var(--amber-200)' }}>

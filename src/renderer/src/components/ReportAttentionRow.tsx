@@ -39,7 +39,7 @@ export function ReportAttentionRow({ todoId, view, open, narrow, onToggle, onSel
         onClick={(event) => { if (!(event.target as HTMLElement).closest('button')) onToggle() }}
         style={{
           display: 'grid', alignItems: 'center', columnGap: 12, minHeight: 40, padding: '4px 10px 4px 4px', cursor: 'pointer',
-          gridTemplateColumns: `26px minmax(0, 1.5fr) ${view.assignee ? '7.5rem ' : ''}7.5rem 9.5rem${narrow ? '' : ' minmax(0, 1.6fr)'}`
+          gridTemplateColumns: `26px ${narrow ? 'minmax(0, 1fr)' : 'minmax(0, min(34rem, 32%))'} ${view.assignee ? '7.5rem ' : ''}7.5rem 9.5rem${narrow ? '' : ' minmax(0, 1fr)'}`
         }}
       >
         <button type="button" onClick={onToggle} aria-expanded={open} aria-label={`${view.title}の報告を${open ? '閉じる' : '開く'}`} style={toggleStyle}>

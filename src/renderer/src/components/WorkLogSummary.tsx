@@ -149,6 +149,7 @@ export function WorkLogSummary({ showToast, viewSwitch, hiddenTodoIds = NO_HIDDE
           </div>
         )}
 
+        <div style={{ maxWidth: 960 }}>
         {groups.map((group) => {
           const expanded = expandedIds.has(group.todo_id)
 
@@ -258,6 +259,7 @@ export function WorkLogSummary({ showToast, viewSwitch, hiddenTodoIds = NO_HIDDE
             </div>
           )
         })}
+        </div>
       </div>
     </div>
   )

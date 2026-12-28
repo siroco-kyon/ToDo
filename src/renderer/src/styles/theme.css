@@ -286,6 +286,8 @@ input[type="date"]:user-invalid:focus-visible { outline-color: var(--red-500) !i
   --surface-overlay-hover: #2f3138;
   --backdrop: rgba(0, 0, 0, 0.55);
   --shadow-overlay: 0 16px 40px rgba(0, 0, 0, 0.5);
+  /* ガントの表の、まとまりの見出し（作業の行は gantt-neumorphic.css） */
+  --gantt-heading: #1f2026;
 }
 
 :root[data-theme="light"] {
@@ -476,6 +478,7 @@ input[type="date"]:user-invalid:focus-visible { outline-color: var(--red-500) !i
   --surface-overlay-hover: #eceef0;
   --backdrop: rgba(15, 23, 42, 0.38);
   --shadow-overlay: 0 12px 32px rgba(15, 23, 42, 0.18), 0 2px 6px rgba(15, 23, 42, 0.08);
+  --gantt-heading: #f3f5f6;
 }
 
 /* 押下中の濃淡は動きを減らす設定でも残す。表のセル・ドラッグ用つまみは移動させない。 */
@@ -575,4 +578,9 @@ dialog::backdrop { background: var(--backdrop); }
   .hakobi-meeting-columns { grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); grid-template-rows: none; }
   .hakobi-meeting-columns > :nth-last-child(n) { grid-area: auto; }
 }
+/* ToDoリストの項目。「☑＋」と「✎」は、行にマウスを乗せるか、行の中にフォーカスがあるときだけ見せる（場所は取ったまま。「☑ 1/4」は flow-step-empty が付かないので常に出る） */
+@media (hover: hover) {
+  .hakobi-checklist-row:not(:hover, :focus-within) .hakobi-checklist-edit { opacity: 0; }
+}
+.hakobi-checklist-row:focus-within .flow-step-empty { opacity: 1; }
 .hakobi-meeting-title:hover { text-decoration: underline; text-underline-offset: 3px; }

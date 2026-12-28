@@ -141,7 +141,7 @@ export function TeamDashboard({ viewSwitch, onSelectTodo, onSelectMember, onSele
         {viewSwitch}
         {hasLoaded && <span className="hakobi-head-text">件数は今の状態、作業時間は今日、報告なしは直近7日の分です</span>}
       </ViewHeader>
-    <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '16px 24px 24px', display: 'flex', flexDirection: 'column', gap: 22 }}>
+    <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '16px 16px 24px', display: 'flex', flexDirection: 'column', gap: 22 }}>
       {loadError && <div role="alert" style={{ padding: 16, border: '1px solid var(--red-500)', borderRadius: 10, color: 'var(--slate-200)' }}>
         <p>メンバーの状況を読み込めませんでした。{loadError}</p>
         <p style={{ marginTop: 6, fontSize: 'var(--font-control)' }}>{hasLoaded ? '前回取得した内容を表示しています。' : '件数はまだ取得できていません。'}{loadError.includes('社内LAN') ? '' : ' 社内LANへの接続を確認して、もう一度お試しください。'}</p>
