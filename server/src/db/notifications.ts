@@ -13,13 +13,16 @@ export interface CreateNotificationInput {
   progressCommentId?: string | null
   /** つぶやき、またはつぶやきへの返信 */
   tweetId?: string | null
+  /** 終わったタスク（先行・頼んだタスク）。完了を取り消したら、まだ読んでいない知らせを消す */
+  causeTodoId?: string | null
   title: string
   body: string
 }
 
 /** 選んでいない人の受け取り方。リアクションは数が多いので一覧だけ、新しいつぶやきは選んだ人だけに知らせる */
 const DEFAULT_LEVELS: Record<NotificationType, NotificationLevel> = {
-  task_assigned: 'popup', mention: 'popup', progress_reply: 'popup', progress_reaction: 'list', task_due: 'popup', report_reminder: 'popup', tweet: 'off'
+  task_assigned: 'popup', mention: 'popup', progress_reply: 'popup', progress_reaction: 'list', task_due: 'popup', report_reminder: 'popup', tweet: 'off',
+  task_ready: 'list', request_done: 'list', reminder: 'popup'
 }
 
 export function getNotificationLevels(userId: string): Record<NotificationType, NotificationLevel> {
@@ -263,8 +266,8 @@ export function createNotification(input: CreateNotificationInput, only?: Notifi
     .prepare(
       `INSERT INTO Notifications (
         id, user_id, type, actor_user_id, todo_id, progress_note_id,
-        progress_comment_id, tweet_id, title, body, created_at, read_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`
+        progress_comment_id, tweet_id, cause_todo_id, title, body, created_at, read_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`
     )
     .run(
       id,
@@ -275,6 +278,7 @@ export function createNotification(input: CreateNotificationInput, only?: Notifi
       input.progressNoteId ?? null,
       input.progressCommentId ?? null,
       input.tweetId ?? null,
+      input.causeTodoId ?? null,
       input.title,
       input.body,
       now

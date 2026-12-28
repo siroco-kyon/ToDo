@@ -3,6 +3,8 @@ import { runBatch, type BatchRequest, type BatchPreview, type BatchUndo } from '
 import { copyUncheckedSteps, applyStepDecision } from '../shared/steps'
 import { createSubTask,updateSubTask,deleteSubTask } from './subtasks'
 import { assertAssignableUser } from './users'
+import { nextReady, type ReadySuccessor } from '../shared/ready-successors'
+import { notifyTaskState } from './task-events'
 import crypto from 'crypto'
 import { assertCanMakePersonal, isPersonalTodo } from './todo-access'
 import { getRunningState, stopTimer } from './timer'
@@ -366,14 +368,24 @@ function spawnNextRecurrence(source: Todo): string | undefined {
   return next.id
 }
 
+/** 保存は済んでいるので、知らせを作れなくても止めない */
+function tellTaskState(before: Todo, after: Todo, userId: string | null): ReadySuccessor[] {
+  try {
+    return notifyTaskState(before, after, userId)
+  } catch (error) {
+    console.error('Failed to notify task state', error)
+    return []
+  }
+}
+
 export function updateTodo(id: string, data: UpdateTodoInput, changedByUserId: string | null = null, subTaskOperationId?: string): Todo {
   assertAssignableUser(data.assignee_id)
   assertDateInputs(data)
   const db = getDb()
   const now = new Date().toISOString()
   let stoppedSeconds: number | undefined
+  const before = getTodoById(id)
   const createdId = db.transaction(() => {
-    const before = getTodoById(id)
     if (!before) throw new Error('タスクが見つかりません。再読み込みしてください')
     assertExpectedValues(before, data)
     if(data.stepDecision && (data.status==='done' || data.progress===100)) applyStepDecision(db,changedByUserId ?? '',id,null,data.stepDecision,{create:createSubTask,update:(key,patch)=>updateSubTask(key,patch,changedByUserId),remove:deleteSubTask})
@@ -425,6 +437,8 @@ export function updateTodo(id: string, data: UpdateTodoInput, changedByUserId: s
   const result = getTodoById(id)
   if (createdId) result.recurrence_created_id = createdId
   if (stoppedSeconds !== undefined) result.stopped_timer_seconds = stoppedSeconds
+  const next = nextReady(tellTaskState(before, result, changedByUserId).filter((task) => changedByUserId && task.assignee_id === changedByUserId))
+  if (next && result.status === 'done') result.next_ready = next
   return result
 }
 
@@ -451,6 +465,7 @@ export function archiveTodo(id: string, changedByUserId: string | null = null): 
     db.prepare("UPDATE Todos SET status = 'archived', archived_at = ?, updated_at = ? WHERE id = ?").run(now, now, id)
     recordTodoChanges(before, getTodoById(id), changedByUserId, now)
   })()
+  tellTaskState(before, getTodoById(id), changedByUserId)
 }
 
 export function unarchiveTodo(id: string, changedByUserId: string | null = null, restoreStatus: 'not_started' | 'active' | 'on_hold' | 'done' = 'active'): void {
@@ -461,6 +476,7 @@ export function unarchiveTodo(id: string, changedByUserId: string | null = null,
     db.prepare("UPDATE Todos SET status = ?, archived_at = NULL, completed_at = CASE WHEN ? = 'done' THEN completed_at ELSE NULL END, on_hold_since = CASE WHEN ? = 'on_hold' THEN COALESCE(on_hold_since, ?) ELSE NULL END, updated_at = ? WHERE id = ?").run(restoreStatus, restoreStatus, restoreStatus, now, now, id)
     recordTodoChanges(before, getTodoById(id), changedByUserId, now)
   })()
+  tellTaskState(before, getTodoById(id), changedByUserId)
 }
 
 export function deleteTodo(id: string): void {

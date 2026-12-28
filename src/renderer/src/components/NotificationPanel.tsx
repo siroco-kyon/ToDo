@@ -13,7 +13,10 @@ const kinds: Record<UserNotification['type'], [LineIconName, string]> = {
   task_due: ['clock', '期限'],
   mention: ['at', 'メンション'],
   report_reminder: ['bell', '定例'],
-  tweet: ['comment', 'つぶやき']
+  tweet: ['comment', 'つぶやき'],
+  task_ready: ['play', '次のタスク'],
+  request_done: ['check', '頼んだタスク'],
+  reminder: ['bell', 'あとで知らせる']
 }
 
 /** 自分に宛てたものではない知らせ（更新通知をオンにしたタスクの投稿と、新しいつぶやき） */
@@ -168,10 +171,11 @@ function NotificationRow({ notification, reading, onSelect, onMarkRead }: {
   // タスク名を繰り返さず、期限の日付やリアクションの中身は残す。
   const prefix = `「${notification.todo_title}」`
   const detail = notification.todo_title && notification.body.startsWith(prefix)
-    ? notification.body.slice(prefix.length).replace(/^の/, '')
+    ? notification.body.slice(prefix.length).replace(/^[のが]/, '')
+    : notification.type === 'task_ready' ? notification.body.replace(`${prefix}を`, '').replace(`${prefix}は`, '')
     : notification.body
   // 書かれた文があれば、それだけで用件が分かる
-  const showDetail = !notification.excerpt && (!notification.todo_title || notification.type === 'task_due' || notification.type === 'progress_reaction')
+  const showDetail = !notification.excerpt && (!notification.todo_title || ['task_due', 'progress_reaction', 'task_ready', 'request_done'].includes(notification.type))
   return (
     <div style={itemStyle}>
       <button onClick={() => onSelect(notification)} style={itemButtonStyle} title={notification.excerpt ?? notification.body}>

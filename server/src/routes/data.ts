@@ -98,6 +98,7 @@ import {
   REPORT_MEETING_WEEKDAY_SETTING,
   type CreateNotificationInput
 } from '../db/notifications'
+import { takeTouchedUsers } from '../db/task-events'
 import type { ProgressNote, ProgressNoteComment, Todo } from '../db/types'
 
 export const dataRouter = Router()
@@ -150,6 +151,7 @@ function run<T>(res: Response, fn: () => T, scope?: DataScope | DataScope[]): vo
       const scopes = Array.isArray(scope) ? scope : [scope]
       scopes.forEach(broadcastDataChanged)
     }
+    notifyUnreadChanged(takeTouchedUsers())
     res.json(result === undefined ? { ok: true } : result)
   } catch (e) {
     res.status(e instanceof TodoAccessError ? e.status : 400).json({ error: e instanceof Error ? e.message : 'エラーが発生しました' })
