@@ -17,10 +17,10 @@ import { ProgressSlider } from './ProgressSlider'
 export interface BatchReportRow {
   todo: Todo
   subTasks: SubTask[]
-  /** この期間にまだ報告がない */
+  /** 自分が主担当で、この期間にまだ報告がない */
   pending: boolean
-  /** この期間に報告がある */
-  reported: boolean
+  /** 報告済み、または自分は副担当で任意に書ける */
+  extra: boolean
   /** 「2日超過」「約3日遅れ」など。あるときは「予定どおり」を出さない */
   lateReasons: string[]
   dueText: string
@@ -56,7 +56,7 @@ const discussionKey = (userId: string): string => 'batch-discussion:' + userId
 /** 未報告が0件でも、報告済みの行や完了後の書きかけに戻れるようにする */
 export function canReopenBatch(rows: BatchReportRow[], userId: string): boolean {
   const discussion = readStoredDrafts(discussionKey(userId))
-  return rows.some(({ todo, reported }) => reported || discussion[todo.id] || (todo.status === 'done' && readDraft(userId, todo.id)))
+  return rows.some(({ todo, extra }) => extra || discussion[todo.id] || (todo.status === 'done' && readDraft(userId, todo.id)))
 }
 
 /** 自分の担当で、まだ報告していないタスクを1枚に並べ、書いた分だけをまとめて投稿する */
@@ -94,18 +94,18 @@ export function BatchReport({ rows, startAt, userId, mentionUsers, periodText, o
   // 開いたときの順に留める。進捗を変えたり投稿したりして区分が変わっても、行を動かしたり消したりしない
   const order = useRef(new Map<string, 'pending' | 'extra'>()).current
   const byId = useMemo(() => new Map(rows.map((row) => [row.todo.id, row])), [rows])
-  for (const { todo, pending, reported } of rows) {
+  for (const { todo, pending, extra } of rows) {
     const id = todo.id
     if (order.has(id)) continue
     if (pending || discussion[id] || (todo.status === 'done' && readDraft(userId, id))) order.set(id, 'pending')
-    else if (reported && showReported) order.set(id, 'extra')
+    else if (extra && showReported) order.set(id, 'extra')
   }
-  const reported = rows.filter((row) => row.reported && order.get(row.todo.id) !== 'pending')
+  const extra = rows.filter((row) => row.extra && order.get(row.todo.id) !== 'pending')
   const shown = [...order].flatMap(([id, source]) => {
     const row = byId.get(id)
     if (!row) return []
     // 自分で「報告済みも出す」を外したときだけ、追加で出した未編集の行を隠す
-    if (source === 'extra' && !showReported && row.reported && !discussion[id] && !drafts[id]) return []
+    if (source === 'extra' && !showReported && row.extra && !discussion[id] && !drafts[id]) return []
     return [row]
   })
   const shownKey = shown.map((row) => row.todo.id).join('|')
@@ -248,9 +248,9 @@ export function BatchReport({ rows, startAt, userId, mentionUsers, periodText, o
         <button type="button" onClick={onClose} disabled={sending} style={plainButtonStyle}>← 報告に戻る</button>
         <h1 tabIndex={-1} style={{ fontSize: 'var(--font-heading)', color: 'var(--slate-50)', fontWeight: 800, margin: 0, outline: 'none' }}>まとめて報告</h1>
         <span style={{ fontSize: 'var(--font-control)', color: 'var(--slate-400)' }}>{periodText}</span>
-        {(reported.length > 0 || showReported) && <label style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 'var(--font-control)', color: 'var(--slate-300)', cursor: 'pointer' }}>
+        {(extra.length > 0 || showReported) && <label title="主担当の報告済みタスクと、副担当のタスクも表示します" style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 'var(--font-control)', color: 'var(--slate-300)', cursor: 'pointer' }}>
           <input type="checkbox" checked={showReported} disabled={sending} onChange={(event) => setShowReported(event.target.checked)} />
-          報告済みも出す（{reported.length}件）
+          報告済みも出す{extra.some((row) => row.isCoAssignee) ? '（副担当を含む）' : `（${extra.length}件）`}
         </label>}
       </div>
       <p style={{ margin: 0, fontSize: 'var(--font-control)', color: 'var(--text-subtle)' }}>
@@ -259,7 +259,7 @@ export function BatchReport({ rows, startAt, userId, mentionUsers, periodText, o
 
       {shown.length === 0 && (
         <div style={{ padding: '28px 16px', textAlign: 'center', color: 'var(--slate-300)', fontSize: 'var(--font-control)', borderTop: '1px solid var(--slate-800)' }}>
-          まだ報告していないタスクはありません。
+          自分が主担当の未報告はありません。
         </div>
       )}
 

@@ -987,6 +987,37 @@ async function runElectron() {
     await js('Array.from(document.querySelectorAll("[role=dialog][aria-label=設定] section")).find(s=>s.querySelector("h3")?.textContent==="起動したときに開く画面").querySelectorAll("button")[1].click();void 0')
     await main.loadURL(fixture.origin+'/')
     await until('new URLSearchParams(location.search).get("view")==="plan"&&Boolean(document.querySelector("section[aria-label=今日の予定]"))','The chosen screen opens first')
+    // 主担当・副担当を入れ替え、同じ人のメンバー表と報告の件数を実際のサーバーに対して比較する。
+    const teamCounts = await js(`(async()=>{
+      const a = window.api, me = await a.authGetCurrentUser()
+      const second = await a.userCreate({ username:'report-owner', display_name:'報告担当', role:'member', password:crypto.randomUUID() })
+      const add = (title, who, helper) => a.todoCreate({title, status:'active', assignee_id:who.id, co_assignee_ids:[helper.id]})
+      await add('主担当だけ数える',second,me)
+      await add('副担当側では数えない',me,second)
+      const posted = await add('副担当が報告済み',second,me)
+      await a.progressNoteCreate(posted.id,'報告しました')
+      localStorage.setItem('report.periodPreset','lastWeek')
+      localStorage.setItem('report.groupMode','attention')
+      return (await a.teamGetDashboard()).workloads
+    })()`)
+    const unreported = teamCounts.find(member => member.display_name === '報告担当').unreported_tasks
+    assert.equal(unreported, 1)
+    await main.loadURL(fixture.origin+'/?view=team')
+    const memberCount = 'document.querySelector(\'button[aria-label="報告担当さんの報告なしのタスク'+unreported+'件を報告タブで見る"]\')'
+    await until('Boolean('+memberCount+')', 'Member count includes only primary assignments')
+    await js(memberCount + '.click();void 0')
+    await until('Boolean(document.querySelector("article[aria-label=主担当だけ数える]"))', 'Member count opens the primary task')
+    assert.equal(await js('document.querySelectorAll("[data-report-scroll] article").length'), unreported)
+    assert.equal(await js('Boolean(document.querySelector(\'[aria-label^="報告期間: 直近7日"]\'))'), true)
+    assert.equal(await js('localStorage.getItem("report.periodPreset")'), 'lastWeek')
+    assert.equal(await js('document.querySelector(\'[aria-label=件数で絞り込み] button[aria-pressed=true]\').innerText.replace(/[^0-9]/g,"")'), String(unreported))
+    await js('document.querySelector("[data-batch-open]").click();void 0')
+    await until('Boolean(document.querySelector("[data-batch-row]"))', 'Batch primary tasks loaded')
+    const primaryBatchText = 'document.querySelector("[aria-label=まとめて報告]").innerText'
+    assert.equal(await js(primaryBatchText+'.includes("主担当だけ数える")'), false)
+    assert.equal(await js(primaryBatchText+'.includes("副担当側では数えない")'), true)
+    await js(extras+'.querySelector("input").click();void 0')
+    await until(primaryBatchText+'.includes("主担当だけ数える")', 'Optional co-assignee task appears')
     console.log('HAKOBI UX checks passed: visible save, Ctrl+Enter, yearly preserved, record error/retry/order, column add failure/retention/single request/retry/focus, radio arrows, narrow plan menu, collapsible unscheduled, inline title error, keyboard plan placement, list roving tab, large-font list width and tab hint, recurring undo cleanup, empty title reason, overlapping block titles, gantt fill/scale event/settings escape, gantt row arrows, app confirm dialog')
     main.destroy(); app.exit(0)
   } catch(error) {
