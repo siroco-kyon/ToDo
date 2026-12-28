@@ -49,10 +49,10 @@ export function readTaskOrder(todoId: string, pressed: HTMLElement | null): Task
   return { region, ids: orderAround(ids, opener ? openers.indexOf(opener) : ids.indexOf(todoId)) }
 }
 
-/** 右のパネルで開いているタスクが、本文のどれか分かるようにする CSS。文字の読みやすさを落とさないよう、地の色は薄くして左の線で示す */
+/** 右のパネルで開いているタスクが、本文のどれか分かるようにする CSS。文字の読みやすさを落とさないよう、地の色は薄くして左の線で示す（カンバンのカードは自分の枠で示す） */
 export function openTaskMark(todoId: string): string {
   const target = `#hakobi-main [data-open-task="${CSS.escape(todoId)}"]`
-  return `${target}{background-color:var(--open-task-background)!important;box-shadow:0 0 0 3px var(--open-task-background),-3px 0 0 3px var(--open-task-line);border-radius:4px}@media (forced-colors:active){${target}{outline:2px solid Highlight}}`
+  return `${target}:not([data-open-card]){background-color:var(--open-task-background)!important;box-shadow:0 0 0 3px var(--open-task-background),-3px 0 0 3px var(--open-task-line);border-radius:4px}@media (forced-colors:active){${target}{outline:2px solid Highlight}}`
 }
 
 /** element を送って動かせる親（内側から） */

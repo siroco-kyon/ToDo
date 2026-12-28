@@ -112,7 +112,7 @@ export function TodoListsView({ viewSwitch, todos, childrenList, itemsByTodo, us
   }
 
   return (
-    <div style={{ height: '100%', display: 'flex', flexDirection: 'column', background: 'var(--slate-900)' }}>
+    <div style={{ height: '100%', display: 'flex', flexDirection: 'column', background: 'var(--slate-900)', ['--checklist-surface' as string]: 'var(--c-0b1220)', ['--checklist-line' as string]: 'var(--slate-800)' }}>
       <ViewHeader
         name="ToDoリスト"
         end={(

@@ -106,6 +106,7 @@ function KanbanCard({
     <div
       ref={cardRef}
       data-open-task={todo.id}
+      data-open-card=""
       draggable
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
@@ -127,7 +128,7 @@ function KanbanCard({
         }
       }}
       style={{
-        background: 'var(--gray-900)',
+        background: isOpen ? 'var(--open-task-background)' : 'var(--gray-900)',
         // 集計外のカードは薄くせず（文字が読みにくくなる）、枠を点線にして区別する
         border: `1px ${isPrivate ? 'dashed' : 'solid'} ${isOpen ? 'var(--open-task-line)' : isRunning ? 'var(--green-900)' : isPrivate ? 'var(--slate-600)' : 'var(--slate-800)'}`,
         ...(isRunning && { borderLeft: '3px solid var(--green-400)' }),
