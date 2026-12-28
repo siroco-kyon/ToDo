@@ -1,7 +1,7 @@
 import { LineIcon } from './LineIcon'
 import { useUnloadGuard } from '../hooks/useUnloadGuard'
 import { Responder } from './GanttFocus'
-import { withSteps } from '../lib/stepCompletion'
+import { isStepsCancelled, withSteps } from '../lib/stepCompletion'
 import { StepButton, useSteps } from './WorkSteps'
 import { LinkedText, TextLinks } from './LinkedText'
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
@@ -708,7 +708,7 @@ export function TodoDetail({
         : `進捗を${progress}%にしました${base.progress !== previous.progress ? `（${base.progress}%から）` : ''}`, 'success', undo)
     } catch (error) {
       lastSavedProgressRef.current = null
-      onShowToast(error instanceof Error ? error.message : '進捗を更新できませんでした', 'error')
+      if (!isStepsCancelled(error)) onShowToast(error instanceof Error ? error.message : '進捗を更新できませんでした', 'error')
     }
   }
 
@@ -732,7 +732,7 @@ export function TodoDetail({
           () => nextStatus === 'done' && recurrenceKindLabel(source.recurrence)
             ? void notifyReopenedRecurrence(source, saved.recurrence_created_id, onShowToast, () => undefined)
             : onShowToast('元に戻しました'),
-          (error: unknown) => onShowToast(error instanceof Error ? error.message : '元に戻せませんでした', 'error')
+          (error: unknown) => { if (!isStepsCancelled(error)) onShowToast(error instanceof Error ? error.message : '元に戻せませんでした', 'error') }
         )
       }
     }
@@ -749,7 +749,7 @@ export function TodoDetail({
         onShowToast(reopenMessage ? `完了を取り消しました。${reopenMessage}` : '完了を取り消しました', 'success', undo)
       }
     } catch (error) {
-      onShowToast(error instanceof Error ? error.message : '状態を変更できませんでした', 'error')
+      if (!isStepsCancelled(error)) onShowToast(error instanceof Error ? error.message : '状態を変更できませんでした', 'error')
     }
   }
 
@@ -986,6 +986,8 @@ export function TodoDetail({
         )
       } : undefined)
     } catch (error) {
+      // 途中まで保存していたら、残りがあることは知らせる
+      if (isStepsCancelled(error) && !savedTask && !savedChildren) return
       const failure = error instanceof Error ? error.message : 'タスクを保存できませんでした'
       if (writesComplete) {
         if (mountedRef.current) { setEditing(false); onShowToast(`変更は保存しましたが、表示を更新できませんでした: ${failure}`, 'error') }
@@ -1732,7 +1734,7 @@ export function TodoDetail({
                           else progressBeforeDoneRef.current.delete(subTask.id)
                           void withSteps(todo.id,subTask.id, { done: nextDone, ...(restoreProgress !== undefined ? { progress: restoreProgress } : {}), expected_values: { done: Boolean(subTask.done) } }).then(data=>window.api.subtaskUpdate(subTask.id,data))
                             .then((updated) => setSubTasks((previous) => previous.map((item) => item.id === updated.id ? updated : item)))
-                            .catch((error) => onShowToast(error instanceof Error ? error.message : 'サブタスクを更新できませんでした', 'error'))
+                            .catch((error) => { if (!isStepsCancelled(error)) onShowToast(error instanceof Error ? error.message : 'サブタスクを更新できませんでした', 'error') })
                         }}
                         onSave={async (data) => {
                           const updated = await window.api.subtaskUpdate(subTask.id, await withSteps(todo.id,subTask.id,data))
@@ -2533,6 +2535,7 @@ function ReadonlySubTaskItem({ subTask, users, steps, onToggle, onSave, onDelete
       if (Object.keys(patch).length) await onSave(patch)
       setEditing(false)
     } catch (error) {
+      if (isStepsCancelled(error)) return
       const message = error instanceof Error ? error.message : 'サブタスクを更新できませんでした'
       setSaveError(message)
       onShowToast(message, 'error')
@@ -2550,7 +2553,7 @@ function ReadonlySubTaskItem({ subTask, users, steps, onToggle, onSave, onDelete
     try {
       await onSave({ progress: nextProgress, expected_values: { progress: subTask.progress ?? 0 } })
     } catch (error) {
-      onShowToast(error instanceof Error ? error.message : 'サブタスクの進捗を更新できませんでした', 'error')
+      if (!isStepsCancelled(error)) onShowToast(error instanceof Error ? error.message : 'サブタスクの進捗を更新できませんでした', 'error')
     } finally {
       savingRef.current = false
       setSaving(false)
@@ -2716,7 +2719,7 @@ function QuickProperties({ todo, categories, users, onUpdate, onShowToast }: {
       } : undefined)
       return true
     } catch (error) {
-      onShowToast(error instanceof Error ? error.message : '変更できませんでした', 'error')
+      if (!isStepsCancelled(error)) onShowToast(error instanceof Error ? error.message : '変更できませんでした', 'error')
       return false
     } finally {
       setSaving(false)

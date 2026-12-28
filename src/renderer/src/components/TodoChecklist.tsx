@@ -1,7 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from 'react'
 import { DuePicker, StartPicker } from './DatePresets'
 import { StepButton, type useSteps } from './WorkSteps'
-import { withSteps } from '../lib/stepCompletion'
+import { isStepsCancelled, withSteps } from '../lib/stepCompletion'
 import type { CreateSubTaskInput, PublicUser, SubTask, Todo, UpdateSubTaskInput } from '../types'
 import { getDueDateColor, toDateKey } from '../lib/dueDate'
 import { collapseOnBlur, revealAboveAddBar } from '../lib/addBar'
@@ -149,7 +149,7 @@ export function TodoChecklist({ addQueue, stepStore, viewer, todo, items, users,
       replaceItem(await window.api.subtaskUpdate(item.id, await withSteps(todo.id, item.id, data)))
       return true
     } catch (error) {
-      onShowToast(error instanceof Error ? error.message : failure, 'error')
+      if (!isStepsCancelled(error)) onShowToast(error instanceof Error ? error.message : failure, 'error')
       return false
     } finally {
       setPendingIds((previous) => {
