@@ -1435,7 +1435,7 @@ export function TodoDetail({
                     onChange={(event) => setEditData((previous) => ({ ...previous, recurrence_skip_holidays: event.target.checked ? 1 : 0 }))}
                     style={{ accentColor: 'var(--indigo-500)' }}
                   />
-                  日本の祝日をスキップする
+                  祝日・会社の休業日をスキップする
                 </label>
               )}
               <div><label style={labelStyle}>状態</label><select aria-label="状態" value={editData.status ?? 'active'} onChange={(event) => setEditData((previous) => ({ ...previous, status: event.target.value as Todo['status'] }))} style={inputStyle}><option value="not_started">未着手</option><option value="active">進行中</option><option value="on_hold">保留中</option><option value="done">完了</option><option value="archived">アーカイブ</option></select></div>

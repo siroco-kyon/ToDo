@@ -4,7 +4,7 @@ import {
   RULE_INTERVALS, RULE_WEEKDAYS, RULE_WEEKS, activeRecurrenceRule, formatRecurrenceRule, parseRecurrenceRule, ruleRecurrence,
   type RecurrenceRule
 } from '../../../../server/src/shared/recurrence-rule'
-import { usePublicHolidays } from '../hooks/usePublicHolidays'
+import { useRecurrenceOffDays } from '../hooks/useOffDays'
 import { toDateKey } from '../lib/dueDate'
 import {
   TODO_RECURRENCE_OPTIONS, defaultRecurrenceRule, formatRecurrenceDates, needsHolidays, suggestedRuleDue, upcomingRecurrenceDates
@@ -41,7 +41,7 @@ export function RecurrencePicker({ id, todo, onChange, onDueChange, selectStyle 
   }
   const rule = activeRecurrenceRule(source)
   const waitsHolidays = needsHolidays(source)
-  const holidays = usePublicHolidays(waitsHolidays)
+  const holidays = useRecurrenceOffDays(waitsHolidays)
 
   const applyRule = (next: RecurrenceRule): void => onChange({ recurrence: ruleRecurrence(next), recurrence_rule: formatRecurrenceRule(next) })
   const choose = (value: string): void => {

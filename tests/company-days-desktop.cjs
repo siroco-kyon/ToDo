@@ -31,6 +31,14 @@ export * from '../../server/src/shared/company-days'`,
       db.saveCompanyDay(db.getDb(), { kind: 'event', name: '全停電', start_date: '2027-01-06' })
       assert.match(db.batchTodos(shift).changes[0].after, /^2027-01-06/, '休業日だけを飛ばし、行事は飛ばさない')
       assert.equal(db.getAllTodos().find((item) => item.id === todo.id).start_date, '2026-12-29', '登録しても日程は動かない')
+      const nextDue = (data) => {
+        const made = db.createTodo({ title: '繰り返し', status: 'active', ...data })
+        db.updateTodo(made.id, { status: 'done' })
+        return db.getAllTodos().find((item) => item.recurrence_source_id === made.id).due_date.slice(0, 10)
+      }
+      assert.equal(nextDue({ due_date: '2026-11-30', recurrence: 'monthly', recurrence_rule: 'last-workday' }), '2026-12-29', '最終営業日は休業日を除く')
+      assert.equal(nextDue({ due_date: '2026-12-24', recurrence: 'weekly', recurrence_skip_holidays: 1 }), '2027-01-06', '祝日のスキップは休業日も飛ばす')
+      assert.equal(nextDue({ due_date: '2026-12-24', recurrence: 'weekly' }), '2026-12-31', 'スキップしない繰り返しは変わらない')
       db.getDb().close()
       db.initDb()
       assert.deepEqual(db.listCompanyDays(db.getDb()).map((item) => item.name), ['冬季休業', '全停電'], '開き直しても残る')

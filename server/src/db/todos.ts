@@ -1,4 +1,4 @@
-import { recurrenceDates, recurringCopyExists } from '../shared/recurrence-copy'
+import { recurrenceDates, recurrenceOffDays, recurringCopyExists } from '../shared/recurrence-copy'
 import { runBatch, type BatchRequest, type BatchPreview, type BatchUndo } from '../shared/batch'
 import { copyUncheckedSteps, applyStepDecision } from '../shared/steps'
 import { createSubTask,updateSubTask,deleteSubTask } from './subtasks'
@@ -310,7 +310,7 @@ export function reorderTodos(orderedIds: string[]): void {
 function spawnNextRecurrence(source: Todo): string | undefined {
   const recurrence = source.recurrence
   if (!isTodoRecurrence(recurrence)) return
-  const calculate = recurrenceDates(source, recurrence)
+  const calculate = recurrenceDates(source, recurrence, recurrenceOffDays(getDb()))
   const dates = calculate(source)
   if (recurringCopyExists(getDb(), true, source, recurrence, dates)) return
 

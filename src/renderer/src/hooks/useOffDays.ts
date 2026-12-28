@@ -70,6 +70,12 @@ export function useOffDays(needed = true): OffDays {
   return useSyncExternalStore(needed ? subscribeOffDays : idle, () => needed ? offDays : NO_OFF_DAYS)
 }
 
+/** 繰り返しの予告に使う休みの日。祝日と休業日の両方を読み終わるまでは null（途中の日付を見せない） */
+export function useRecurrenceOffDays(needed: boolean): ReadonlyMap<string, string> | null {
+  const { names } = useOffDays(needed)
+  return needed && holidays !== NO_HOLIDAYS && companyDays !== NO_DAYS ? names : null
+}
+
 /** 登録してある休業日と行事（始まりの早い順）。読めるまでは NO_DAYS */
 export function useCompanyDays(): readonly CompanyDay[] {
   return useSyncExternalStore(subscribeCompanyDays, () => companyDays)

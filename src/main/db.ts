@@ -2,7 +2,7 @@ import { installWorkLogVersion, changeWorkLog, type WorkLogChange } from '../../
 import { checkCategoryName } from '../../server/src/shared/category-name'
 import { normalizeTimeKey, shiftTimeKey } from '../../server/src/shared/plan-time'
 import { insertProgressNote, type ProgressPostOptions } from '../../server/src/shared/progress-create'
-import { recurrenceDates, recurringCopyExists } from '../../server/src/shared/recurrence-copy'
+import { recurrenceDates, recurrenceOffDays, recurringCopyExists } from '../../server/src/shared/recurrence-copy'
 import { runBatch, type BatchRequest, type BatchPreview, type BatchUndo } from '../../server/src/shared/batch'
 import { resetRecurringSteps, applyStepDecision, copyUncheckedSteps, installSteps } from '../../server/src/shared/steps'
 import { installTweets } from '../../server/src/shared/tweets'
@@ -812,7 +812,7 @@ export function reorderTodos(orderedIds: string[]): void {
 function spawnNextRecurrence(source: Todo): string | undefined {
   const recurrence = source.recurrence
   if (!isTodoRecurrence(recurrence)) return
-  const calculate = recurrenceDates(source, recurrence)
+  const calculate = recurrenceDates(source, recurrence, recurrenceOffDays(db))
   const dates = calculate(source)
   if (recurringCopyExists(db, false, source, recurrence, dates)) return
 
