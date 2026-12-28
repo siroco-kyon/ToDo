@@ -1,9 +1,11 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react'
 import type { Todo, WorkLogSummaryRow } from '../types'
+import { useElapsedSeconds } from '../hooks/useElapsedSeconds'
 import { useTodayKey } from '../hooks/useTodayKey'
+import { shiftDateKey, toDateKey } from '../lib/dueDate'
 import { dataInk } from '../lib/theme'
 import { WorkLogEditor, type ShowLogToast } from './WorkLogEditor'
-import { workLogRange } from '../lib/workLog'
+import { workLogRange, workTime } from '../lib/workLog'
 import { ViewHeader } from './ViewHeader'
 
 interface Props {
@@ -13,6 +15,10 @@ interface Props {
   hiddenTodoIds?: Set<string>
   /** 記録を移す先の候補 */
   tasks: Todo[]
+  /** 計測中のタスク。止める前の分も合計に入れる */
+  runningTodo: Todo | null
+  timerStartTime: string | null
+  onSelectTodo: (id: string) => void
 }
 
 interface TaskGroup {
@@ -22,6 +28,8 @@ interface TaskGroup {
   category_color: string | null
   total_seconds: number
   entries: WorkLogSummaryRow[]
+  /** 計測中なら、始めた時刻 */
+  runningSince: string | null
 }
 
 const DAY_OPTIONS = [
@@ -34,6 +42,20 @@ const DAY_OPTIONS = [
 
 const WEEK_DAYS = ['日', '月', '火', '水', '木', '金', '土']
 const NO_HIDDEN_TODOS = new Set<string>()
+/** 選んだ期間（この端末に覚える） */
+const DAYS_KEY = 'hakobi-work-log-days'
+
+function readDays(): number {
+  try {
+    const saved = Number(window.localStorage.getItem(DAYS_KEY))
+    return DAY_OPTIONS.some((option) => option.value === saved) ? saved : 1
+  } catch { return 1 }
+}
+
+/** 計測中の分を足した時間。毎秒描き直すのはこの部品だけ */
+function LiveDuration({ seconds, since }: { seconds: number; since: string | null }): React.JSX.Element {
+  return <>{formatDuration(seconds + useElapsedSeconds(since))}</>
+}
 
 function formatDate(isoStr: string): string {
   const d = new Date(isoStr)
@@ -57,8 +79,13 @@ function formatDuration(seconds: number): string {
   return `${m}分`
 }
 
-function groupByTask(rows: WorkLogSummaryRow[]): TaskGroup[] {
+/** 計測中のタスクを先頭に、ほかは時間の長い順 */
+function groupByTask(rows: WorkLogSummaryRow[], running: { todo: Todo; since: string } | null): TaskGroup[] {
   const map = new Map<string, TaskGroup>()
+  if (running) map.set(running.todo.id, {
+    todo_id: running.todo.id, title: running.todo.title, category_name: running.todo.category_name ?? null,
+    category_color: running.todo.category_color ?? null, total_seconds: 0, entries: [], runningSince: running.since
+  })
   for (const row of rows) {
     if (!map.has(row.todo_id)) {
       map.set(row.todo_id, {
@@ -67,24 +94,32 @@ function groupByTask(rows: WorkLogSummaryRow[]): TaskGroup[] {
         category_name: row.category_name,
         category_color: row.category_color,
         total_seconds: 0,
-        entries: []
+        entries: [],
+        runningSince: null
       })
     }
     const g = map.get(row.todo_id)!
     g.total_seconds += row.duration_seconds
     g.entries.push(row)
   }
-  return [...map.values()].sort((a, b) => b.total_seconds - a.total_seconds)
+  return [...map.values()].sort((a, b) => Number(Boolean(b.runningSince)) - Number(Boolean(a.runningSince)) || b.total_seconds - a.total_seconds)
 }
 
-export function WorkLogSummary({ showToast, viewSwitch, hiddenTodoIds = NO_HIDDEN_TODOS, tasks }: Props): React.JSX.Element {
+export function WorkLogSummary({ showToast, viewSwitch, hiddenTodoIds = NO_HIDDEN_TODOS, tasks, runningTodo, timerStartTime, onSelectTodo }: Props): React.JSX.Element {
   const [editing, setEditing] = useState<WorkLogSummaryRow | null>(null)
-  const [days, setDays] = useState(7)
+  const [days, setDays] = useState(readDays)
+  const chooseDays = (value: number): void => {
+    setDays(value)
+    try { window.localStorage.setItem(DAYS_KEY, String(value)) } catch { /* 覚えられなくてもよい */ }
+  }
   const today = useTodayKey()
   const [result, setResult] = useState<{ days: number; rows: WorkLogSummaryRow[] } | null>(null)
   // 同じ期間の更新では一覧を外さず、公開範囲だけは新しい設定ですぐに絞り直す
+  const running = runningTodo && timerStartTime && !hiddenTodoIds.has(runningTodo.id) ? { todo: runningTodo, since: timerStartTime } : null
+  // 記録は始めた日に入るので、期間より前に始めた計測は数えない（止めたとたんに合計から消えないように）
+  const runningInRange = running && toDateKey(new Date(running.since)) >= shiftDateKey(today, 1 - days) ? running : null
   const groups = React.useMemo(() => groupByTask(result?.days === days
-    ? result.rows.filter((row) => !hiddenTodoIds.has(row.todo_id)) : []), [result, days, hiddenTodoIds])
+    ? result.rows.filter((row) => !hiddenTodoIds.has(row.todo_id)) : [], runningInRange), [result, days, hiddenTodoIds, runningInRange?.todo, runningInRange?.since])
   const [error, setError] = useState<string | null>(null)
   const loading = !error && result?.days !== days
   const requestRef = useRef(0)
@@ -122,11 +157,11 @@ export function WorkLogSummary({ showToast, viewSwitch, hiddenTodoIds = NO_HIDDE
         {viewSwitch}
         <span role="group" aria-label="集計期間" className="hakobi-head-segment">
           {DAY_OPTIONS.map((option) => (
-            <button key={option.value} type="button" onClick={() => setDays(option.value)} aria-pressed={days === option.value} title={option.value === 1 ? '今日の作業時間を集計します' : `今日を含む${option.label}間を集計します`}>{option.label}</button>
+            <button key={option.value} type="button" onClick={() => chooseDays(option.value)} aria-pressed={days === option.value} title={option.value === 1 ? '今日の作業時間を集計します' : `今日を含む${option.label}間を集計します`}>{option.label}</button>
           ))}
         </span>
-        {!loading && !error && totalSeconds > 0 && (
-          <span className="hakobi-head-text">合計 <b>{formatDuration(totalSeconds)}</b>・{groups.length}タスク</span>
+        {!loading && !error && (totalSeconds > 0 || runningInRange) && (
+          <span className="hakobi-head-text">合計 <b><LiveDuration seconds={totalSeconds} since={runningInRange?.since ?? null} /></b>・{groups.length}タスク</span>
         )}
       </ViewHeader>
 
@@ -140,6 +175,10 @@ export function WorkLogSummary({ showToast, viewSwitch, hiddenTodoIds = NO_HIDDE
           <div style={{ color: 'var(--text-subtle)', textAlign: 'center', padding: 24, fontSize: 'var(--font-control)' }}>
             読み込み中…
           </div>
+        )}
+
+        {!loading && !error && running && !runningInRange && (
+          <p style={{ margin: '0 6px 8px', color: 'var(--slate-400)', fontSize: 'var(--font-note)' }}>計測中の「{running.todo.title}」は、始めた{formatDate(running.since)}の記録に入ります。</p>
         )}
 
         {!loading && !error && groups.length === 0 && (
@@ -167,23 +206,20 @@ export function WorkLogSummary({ showToast, viewSwitch, hiddenTodoIds = NO_HIDDE
                 borderBottom: '1px solid var(--gray-800)'
               }}
             >
-              {/* タスクヘッダー */}
-              <button
-                onClick={() => toggleExpand(group.todo_id)}
-                aria-expanded={expanded}
-                style={{
-                  width: '100%', padding: '8px 6px', background: 'none', border: 'none',
-                  cursor: 'pointer', textAlign: 'left', display: 'flex',
-                  alignItems: 'center', gap: 10
-                }}
+              {/* タスクヘッダー。名前を押すと詳細、ほかの所を押すと記録の一覧を開く */}
+              <div
+                onClick={(event) => { if (!(event.target as Element).closest('button')) toggleExpand(group.todo_id) }}
+                style={{ padding: '8px 6px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
               >
-                <span style={{ color: 'var(--text-subtle)', fontSize: 'var(--font-note)', flexShrink: 0 }}>
+                <button type="button" onClick={() => toggleExpand(group.todo_id)} aria-expanded={expanded} aria-label={`「${group.title}」の記録`} title={expanded ? '記録を閉じる' : '記録を開く'}
+                  style={{ width: 28, height: 28, padding: 0, border: 'none', background: 'none', cursor: 'pointer', color: 'var(--text-subtle)', fontSize: 'var(--font-note)', flexShrink: 0 }}>
                   {expanded ? '▼' : '▶'}
-                </span>
+                </button>
                 <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontSize: 'var(--font-control)', color: 'var(--slate-200)', fontWeight: 'bold', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  <button type="button" data-open-task={group.todo_id} onClick={() => onSelectTodo(group.todo_id)} title={`「${group.title}」の詳細を開く`}
+                    style={{ display: 'block', maxWidth: '100%', padding: 0, border: 'none', background: 'none', cursor: 'pointer', textAlign: 'left', fontSize: 'var(--font-control)', color: 'var(--slate-200)', fontWeight: 'bold', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {group.title}
-                  </div>
+                  </button>
                   {group.category_name && (
                     <span style={{
                       fontSize: 'var(--font-caption)', padding: '1px 6px', borderRadius: 99, marginTop: 3, display: 'inline-block',
@@ -197,17 +233,24 @@ export function WorkLogSummary({ showToast, viewSwitch, hiddenTodoIds = NO_HIDDE
                 {/* 合計時間バー */}
                 <div style={{ textAlign: 'right', flexShrink: 0 }}>
                   <div style={{ fontSize: 'var(--font-title)', color: 'var(--green-400)', fontWeight: 'bold' }}>
-                    {formatDuration(group.total_seconds)}
+                    <LiveDuration seconds={group.total_seconds} since={group.runningSince} />
                   </div>
-                  <div style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>
-                    {group.entries.length}件
+                  <div style={{ fontSize: 'var(--font-caption)', color: group.runningSince ? 'var(--green-400)' : 'var(--text-subtle)' }}>
+                    {[group.runningSince && '● 計測中', group.entries.length > 0 && `${group.entries.length}件`].filter(Boolean).join('・')}
                   </div>
                 </div>
-              </button>
+              </div>
 
               {/* 展開: 日付ごとのエントリ */}
               {expanded && (
                 <div style={{ paddingLeft: 14 }}>
+                  {group.runningSince && (
+                    <div style={{ padding: '8px 20px 6px', display: 'flex', gap: 8, fontSize: 'var(--font-note)', color: 'var(--green-400)' }}>
+                      <span style={{ color: 'var(--slate-400)', fontFamily: 'monospace' }}>{workTime(group.runningSince)}–</span>
+                      <LiveDuration seconds={0} since={group.runningSince} />
+                      <span>計測中</span>
+                    </div>
+                  )}
                   {[...byDate.entries()].map(([dateLabel, entries]) => {
                     const dayTotal = entries.reduce((s, e) => s + e.duration_seconds, 0)
                     return (

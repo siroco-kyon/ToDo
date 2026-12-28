@@ -6,7 +6,9 @@ import { taskEditorStorageKey, readTodoTemplates, startTemplate } from '../lib/t
 import { canAppend, listTarget, mailDescription, makeMailDraft, pinnedListKey, splitTitles, validMailLink, type MailDraft } from '../lib/quickAdd'
 import { confirmAction } from '../lib/confirm'
 import { AssigneePicker } from './AssigneePicker'
+import { CategorySelect } from './CategorySelect'
 import { DateInput } from './DateInput'
+import { mainButtonStyle } from '../lib/buttonStyles'
 import { formatShortDate, toDateKey } from '../lib/dueDate'
 import { TODO_RECURRENCE_OPTIONS, todoRecurrenceLabel } from '../lib/recurrence'
 
@@ -29,6 +31,8 @@ interface Props {
   onAdd: (data: CreateTodoInput) => Promise<Todo>
   /** 追加がすべて終わったときに、作ったタスクを渡す */
   onAdded?: (created: Todo[]) => void
+  /** 「追加して計測」で作ったタスクの計測を始める */
+  onStartTimer: (todoId: string) => Promise<void>
   onClose: () => void
   onShowToast: (message: string, type?: 'success' | 'error') => void
 }
@@ -96,6 +100,7 @@ export function QuickAddModal({
   onListAdded,
   onAdd,
   onAdded,
+  onStartTimer,
   onClose,
   onShowToast
 }: Props): React.JSX.Element {
@@ -196,6 +201,8 @@ export function QuickAddModal({
   const titles = mail ? [mail.title.trim()].filter(Boolean) : splitTitles(title)
   const blocked = isDateRangeInvalid || submitting || linkInvalid || (appending && !destination)
   const canSubmit = titles.length > 0 && !blocked
+  // 計測できるのは1件だけなので、何行か書いたときは出さない
+  const canTime = kind === 'task' && titles.length <= 1 && (Boolean(mail) || (status !== 'done' && status !== 'on_hold'))
   useUnloadGuard(() => Boolean(submitting || taskTitle.trim() || itemTitle.trim() || description.trim() || memo.trim()
     || mail?.title || mail?.text || mail?.link || captureStart || dueDate || mailDue || recurrence))
   const [titleRequiredShown, setTitleRequiredShown] = useState(false)
@@ -312,7 +319,7 @@ export function QuickAddModal({
     if (template.todo.description || template.todo.memo || (template.todo.priority ?? 3) !== 3) setShowDetails(true)
   }
 
-  const submit = async (): Promise<void> => {
+  const submit = async (timed: boolean): Promise<void> => {
     // 名前が空のまま追加しようとしたら、黙って何もしないのではなく、欄の下に理由を出してフォーカスを戻す
     if (titles.length === 0 && !submittingRef.current) {
       setTitleRequiredShown(true)
@@ -357,6 +364,7 @@ export function QuickAddModal({
           due_date: mailDue || null
         })
         onAdded?.([todo])
+        if (timed) void onStartTimer(todo.id)
       } else {
         for (const nextTitle of titles) {
           const todo = await onAdd({
@@ -389,6 +397,7 @@ export function QuickAddModal({
           setRestoredDraft(false)
         }
         onAdded?.(created)
+        if (timed) void onStartTimer(created[0].id)
       }
       if (!mountedRef.current) return
       if (mail) {
@@ -421,9 +430,17 @@ export function QuickAddModal({
     }
   }
 
+  const formRef = useRef<HTMLFormElement>(null)
+  const timedRef = useRef(false)
   const handleSubmit = (event: React.FormEvent): void => {
     event.preventDefault()
-    void submit()
+    void submit(timedRef.current)
+  }
+  /** 追加して、そのまま計測を始める。打ちかけの日付などは、ふつうの追加と同じに確かめる */
+  const submitTimed = (): void => {
+    timedRef.current = canTime
+    formRef.current?.requestSubmit()
+    timedRef.current = false
   }
 
   return (
@@ -465,7 +482,12 @@ export function QuickAddModal({
           {mail ? 'メールや選択文から1件追加' : appending ? 'ToDoリストに追加' : 'タスクを追加'}
         </h2>
 
-        <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <form ref={formRef} onSubmit={handleSubmit} onKeyDown={(event) => {
+          // どの欄からでも Ctrl+Enter で追加して計測する
+          if (event.key !== 'Enter' || !(event.ctrlKey || event.metaKey) || event.nativeEvent.isComposing) return
+          event.preventDefault()
+          if (!event.repeat) submitTimed()
+        }} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <fieldset disabled={submitting} style={{ border: 0, minWidth: 0, margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             <div role="radiogroup" aria-label="種類" onKeyDown={(event) => {
@@ -552,7 +574,7 @@ export function QuickAddModal({
               }}
               onKeyDown={(event) => {
                 // Enter で追加、Shift+Enter で改行。日本語変換の確定の Enter では追加しない
-                if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
+                if (event.key === 'Enter' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
                   event.preventDefault()
                   if (!event.repeat) event.currentTarget.form?.requestSubmit()
                 }
@@ -591,7 +613,7 @@ export function QuickAddModal({
               </div>
             )}
             <div style={{ marginTop: 4, fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>
-              {mail ? 'Enter で1件追加。貼り付けた内容は下書きに残りません。' : 'Enter で追加・Shift+Enter で改行。複数行は1行ずつ追加します。'}
+              {mail ? 'Enter で1件追加。貼り付けた内容は下書きに残りません。' : `Enter で追加・${canTime ? 'Ctrl+Enter で追加して計測・' : ''}Shift+Enter で改行。複数行は1行ずつ追加します。`}
               {titles.length > 1 && (
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
                   <strong style={{ color: 'var(--blue-300)' }}>行ごとに{titles.length}件</strong>
@@ -689,16 +711,7 @@ export function QuickAddModal({
             )}
             <div>
               <label htmlFor="quick-add-category" style={labelStyle}>カテゴリ</label>
-              {categories.length > 0 ? (
-                <select id="quick-add-category" value={categoryId} onChange={(event) => setCategoryId(event.target.value)} style={selectStyle}>
-                  <option value="">カテゴリなし</option>
-                  {categories.map((category) => (
-                    <option key={category.id} value={category.id}>{category.name}</option>
-                  ))}
-                </select>
-              ) : (
-                <div style={{ ...selectStyle, color: 'var(--text-subtle)' }}>カテゴリ未登録</div>
-              )}
+              <CategorySelect id="quick-add-category" categories={categories} emptyLabel="カテゴリなし" value={categoryId} onChange={(id) => setCategoryId(id ?? '')} style={selectStyle} />
             </div>
           </div>
 
@@ -837,6 +850,11 @@ export function QuickAddModal({
             >
               キャンセル
             </button>
+            {canTime && (
+              <button type="button" disabled={blocked} onClick={submitTimed} title="追加して、すぐに作業時間の計測を始めます（Ctrl+Enter）" aria-keyshortcuts="Control+Enter" style={{ ...mainButtonStyle(canSubmit), padding: '8px 14px' }}>
+                追加して計測
+              </button>
+            )}
             <button
               type="submit"
               data-ripple="" aria-busy={submitting}

@@ -5,7 +5,7 @@ import { dataInk } from '../lib/theme'
 import type { TodayListGroup } from '../lib/todoList'
 import { QuickCheckItem } from './TodoChecklist'
 
-// 「予定」の「今日のToDo」。同じリストの項目を周期にかかわらず一緒に並べる。
+// 「予定」の「今日のToDo」。同じリストの項目を周期にかかわらず一緒に並べる。項目は名前を押してもチェックでき、詳細は見出しから開く。
 interface ItemsProps {
   renderSteps?: (todo: Todo, item: SubTask) => React.ReactNode
   groups: TodayListGroup[]
@@ -31,7 +31,6 @@ export function TodayTodoItems({ renderSteps, groups, pendingIds, onToggle, onOp
                 todayKey={todayKey}
                 listTitle={todo.title}
                 onToggle={() => onToggle(item)}
-                onOpen={() => onOpenList(todo.id)}
               />
             ))}
           </div>

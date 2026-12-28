@@ -15,15 +15,15 @@ interface Props {
   onReorder: (orderedIds: string[]) => Promise<void>
 }
 
-const COLORS = ['#6366f1', '#ec4899', '#f59e0b', '#10b981', '#3b82f6', '#ef4444', '#8b5cf6']
+export const CATEGORY_COLORS = ['#6366f1', '#ec4899', '#f59e0b', '#10b981', '#3b82f6', '#ef4444', '#8b5cf6']
 
 export function CategoryList({ categories, selectedIds, onSelect, onAdd, onUpdate, onDelete, onReorder }: Props): React.JSX.Element {
   const [adding, setAdding] = useState(false)
   const [newName, setNewName] = useState('')
-  const [newColor, setNewColor] = useState(COLORS[0])
+  const [newColor, setNewColor] = useState(CATEGORY_COLORS[0])
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editName, setEditName] = useState('')
-  const [editColor, setEditColor] = useState(COLORS[0])
+  const [editColor, setEditColor] = useState(CATEGORY_COLORS[0])
   const [editDesc, setEditDesc] = useState('')
   useUnloadGuard(() => {
     const category = categories.find(item => item.id === editingId)
@@ -58,7 +58,7 @@ export function CategoryList({ categories, selectedIds, onSelect, onAdd, onUpdat
     if (!newName.trim()) return
     await onAdd(newName.trim(), newColor, false)
     setNewName('')
-    setNewColor(COLORS[0])
+    setNewColor(CATEGORY_COLORS[0])
     setAdding(false)
   }
 
@@ -116,7 +116,7 @@ export function CategoryList({ categories, selectedIds, onSelect, onAdd, onUpdat
                   onKeyDown={(e) => e.key === 'Escape' && setEditingId(null)}
                 />
                 <div style={{ display: 'flex', gap: 4, margin: '6px 0' }}>
-                  {COLORS.map((c) => (
+                  {CATEGORY_COLORS.map((c) => (
                     <button
                       key={c}
                       type="button"
@@ -212,7 +212,7 @@ export function CategoryList({ categories, selectedIds, onSelect, onAdd, onUpdat
             onKeyDown={(e) => e.key === 'Escape' && setAdding(false)}
           />
           <div style={{ display: 'flex', gap: 4, margin: '6px 0' }}>
-            {COLORS.map((c) => (
+            {CATEGORY_COLORS.map((c) => (
               <button
                 key={c}
                 type="button"
