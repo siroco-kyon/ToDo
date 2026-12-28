@@ -25,6 +25,7 @@ import {
   startTimer,
   stopTimer,
   getRunningState,
+  editWorkLog,
   getWorkLogsByTodo,
   getAllWorkLogRows,
   getWorkLogsByDate,
@@ -176,6 +177,7 @@ export function registerIpcHandlers(
   ipcMain.handle('timer:getRunning', () => getRunningState() ?? null)
 
   // WorkLogs
+  ipcMain.handle('worklog:change', handleMutation('todo', editWorkLog))
   ipcMain.handle('worklog:getByTodo', (_, todoId: string) => getWorkLogsByTodo(todoId))
   ipcMain.handle('worklog:getAll', () => getAllWorkLogRows())
   ipcMain.handle('worklog:getByDate', (_, dateStr: string) => getWorkLogsByDate(dateStr))

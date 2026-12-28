@@ -34,6 +34,12 @@ try {
         reopen: () => { db.getDb().close(); db.initDb() }
       })
       console.log('Desktop on-hold checks passed')
+      require(${JSON.stringify(path.join(__dirname, 'worklog-edits.cjs'))})({
+        ...db, change: db.editWorkLog, complete: db.updateTodo,
+        summary: () => db.getWorkLogsSummary(1),
+        overview: () => db.getOverviewData(),
+        digest: (day) => db.getProgressDigest({ from: day, to: day })
+      })
     } finally { db.getDb().close() }
   `)
   // Electron用のbetter-sqlite3を、実際のElectron ABIで検証する。

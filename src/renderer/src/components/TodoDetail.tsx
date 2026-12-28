@@ -17,6 +17,8 @@ import { diffDaysFromToday, formatShortDate, getDueDateColor, toDateKey } from '
 import { announceProgressDraftChanges, subscribeProgressDraftChanges } from '../lib/legacyProgressDrafts'
 import { restAfterSent } from '../lib/draftText'
 import { isProgressDraftSending, lockProgressDrafts } from '../lib/progressDraftLock'
+import { WorkLogEditor } from './WorkLogEditor'
+import { timerStopNotice, workLogRange } from '../lib/workLog'
 import { SaveTemplateDialog } from './SaveTemplateDialog'
 import { mergeText } from '../lib/mergeText'
 import { buildEditPatch } from '../lib/editChanges'
@@ -248,6 +250,7 @@ export function TodoDetail({
   onShowTaskList
 }: Props): React.JSX.Element {
   const [logs, setLogs] = useState<WorkLog[]>([])
+  const [editingLog, setEditingLog] = useState<WorkLog | null>(null)
   const [subTasks, setSubTasks] = useState<SubTask[]>([])
   const [dependencies, setDependencies] = useState<TodoDependency[]>([])
   const [progressNotes, setProgressNotes] = useState<ProgressNote[]>([])
@@ -542,6 +545,7 @@ export function TodoDetail({
       return
     }
 
+    setEditingLog(null)
     void loadWorkLogs(todoId)
     setSectionLoadError(null)
     void loadSubTasks(todoId)
@@ -681,8 +685,8 @@ export function TodoDetail({
           )
         }
       }
-      onShowToast(progress >= 100 && previous.status !== 'done'
-        ? '進捗が100%になったので完了にしました'
+      onShowToast(updated.status === 'done' && previous.status !== 'done'
+        ? '進捗が100%になったので完了にしました' + timerStopNotice(updated)
         : `進捗を${progress}%にしました${base.progress !== previous.progress ? `（${base.progress}%から）` : ''}`, 'success', undo)
     } catch (error) {
       lastSavedProgressRef.current = null
@@ -721,7 +725,7 @@ export function TodoDetail({
         // サブタスクが残ったまま完了にしたときは件数を書き添える（一覧で完了にしたときと同じ）
         const openSubTaskCount = todo.list_mode ? 0 : subTasks.filter((subTask) => subTask.progress < 100).length
         const doneMessage = openSubTaskCount > 0 ? `完了にしました（未完了のサブタスクが${openSubTaskCount}件あります）` : '完了にしました'
-        onShowToast(recurrenceMessage ? `${doneMessage}。${recurrenceMessage}` : doneMessage, 'success', undo)
+        onShowToast(doneMessage + timerStopNotice(saved) + (recurrenceMessage ? `。${recurrenceMessage}` : ''), 'success', undo)
       } else {
         const reopenMessage = recurrenceReopenMessage(todo)
         onShowToast(reopenMessage ? `完了を取り消しました。${reopenMessage}` : '完了を取り消しました', 'success', undo)
@@ -923,14 +927,13 @@ export function TodoDetail({
     savingRef.current = true
     setSaving(true)
     setSaveError('')
-    let savedTask = false
+    let savedTask: Todo | undefined
     let savedChildren = 0
     let writesComplete = false
     const updatedSubTasks: SubTask[] = []
     try {
       if (Object.keys(taskPatch).length) {
-        await onUpdate(todo.id, taskPatch)
-        savedTask = true
+        savedTask = await onUpdate(todo.id, taskPatch)
         if (taskPatch.description !== undefined) {
           description.setDraft(taskPatch.description)
           description.commit(taskPatch.description)
@@ -953,7 +956,17 @@ export function TodoDetail({
       if (!mountedRef.current) return
       setEditing(false)
       const extendedTo = updatedSubTasks.map((item) => item.parent_due_date_extended_to).filter(Boolean).sort().at(-1)
-      onShowToast(extendedTo ? `タスクを更新し、親期限を${extendedTo}まで延長しました` : 'タスクを更新しました')
+      const completed = savedTask?.status === 'done' && todo.status !== 'done' && (taskPatch.status === 'done' || taskPatch.progress === 100)
+      const message = completed ? '完了にしました' : 'タスクを更新しました'
+      const extension = extendedTo ? '。親期限を' + extendedTo + 'まで延長しました' : ''
+      onShowToast(message + (savedTask ? timerStopNotice(savedTask) : '') + extension, 'success', completed && savedTask ? {
+        label: '元に戻す', key: 'status:' + todo.id,
+        run: () => void onUpdate(todo.id, { status: todo.status, progress: todo.progress,
+          expected_values: { status: 'done', progress: savedTask?.progress } }).then(
+          () => onShowToast('完了を取り消しました'),
+          (e: unknown) => onShowToast(e instanceof Error ? e.message : '元に戻せませんでした', 'error')
+        )
+      } : undefined)
     } catch (error) {
       const failure = error instanceof Error ? error.message : 'タスクを保存できませんでした'
       if (writesComplete) {
@@ -1828,14 +1841,16 @@ export function TodoDetail({
     <>
           <section>
             <h3 style={sectionTitleStyle}>作業ログ</h3>
+            {editingLog?.todo_id === todo.id && <WorkLogEditor log={editingLog} title={todo.title} close={() => setEditingLog(null)} showToast={onShowToast} />}
             {logs.length === 0 ? (
               <div style={{ color: 'var(--slate-400)', fontSize: 'var(--font-control)' }}>ログはまだありません</div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                 {logs.map((log) => (
                   <div key={log.id} style={{ background: 'var(--slate-800)', borderRadius: 6, padding: '8px 12px', fontSize: 'var(--font-note)', color: 'var(--slate-400)' }}>
-                    <span style={{ color: 'var(--slate-200)' }}>{formatTime(new Date(log.start_time))} - {formatTime(new Date(log.end_time))}</span>
+                    <span style={{ color: 'var(--slate-200)' }}>{workLogRange(log, true)}</span>
                     <span style={{ marginLeft: 8, color: 'var(--green-400)' }}>{Math.round(log.duration_seconds / 60)}分</span>
+                    {(log.user_id ?? null) === (currentUser?.id ?? null) && <button type="button" className="flow-chip" style={{ marginLeft: 8 }} onClick={() => setEditingLog(log)}>直す</button>}
                     {log.note && <span style={{ marginLeft: 8 }}>メモ: {log.note}</span>}
                   </div>
                 ))}
@@ -2637,10 +2652,10 @@ function QuickProperties({ todo, categories, users, onUpdate, onShowToast }: {
   const save = async (data: UpdateTodoInput, message: string, undo?: UpdateTodoInput): Promise<boolean> => {
     setSaving(true)
     try {
-      await onUpdate(todo.id, data)
+      const saved = await onUpdate(todo.id, data)
       // 日程などは、知らせから元に戻せるようにする（依存関係の後続も元の日程で計算し直される）。
       // 戻したら、後続が動いた知らせを「元に戻しました」で置き換える（古い知らせが残って、戻ったか分からなくならないように）
-      onShowToast(message, 'success', undo ? {
+      onShowToast(message + timerStopNotice(saved), 'success', undo ? {
         label: '元に戻す',
         run: () => {
           void onUpdate(todo.id, undo).then(
@@ -2920,10 +2935,6 @@ function clampProgress(value: number): number {
 function clampLag(value: number): number {
   if (!Number.isFinite(value)) return 0
   return Math.min(60, Math.max(0, Math.round(value)))
-}
-
-function formatTime(date: Date): string {
-  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
 }
 
 // 記録済みの時間＋計測中の時間（分）。計測中は毎秒描き直すが、詳細の全体は描き直さない
