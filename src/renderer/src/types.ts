@@ -321,6 +321,8 @@ export interface WorkLog {
   id: string
   edit_version: string | null
   user_id?: string
+  /** 計測した人の名前（チームのときだけ） */
+  user_name?: string | null
   todo_id: string
   start_time: string
   end_time: string

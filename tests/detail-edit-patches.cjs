@@ -13,4 +13,69 @@ assert.deepEqual(patch(original, { ...original, due_date: '2026-10-20' }), { due
 const child = { id: 'child', title: '子', description: '説明', progress: 10, done: false }
 assert.deepEqual(patch(child, { ...child, progress: 40 }), { progress: 40, expected_values: { progress: 10 } })
 assert.deepEqual(patch(child, { ...child, done: true, progress: 100 }), { done: true, progress: 100, expected_values: { done: false, progress: 10 } })
-console.log('Detail edit patch checks passed: changed fields, original expectations, no-op, null and co-assignee normalization')
+
+const load = (name) => {
+  const loaded = { exports: {} }
+  const text = buildSync({ entryPoints: [path.resolve(__dirname, '../src/renderer/src/lib', name)], bundle: true, platform: 'node', format: 'cjs', write: false }).outputFiles[0].text
+  new Function('module', 'exports', 'require', text)(loaded, loaded.exports, require)
+  return loaded.exports
+}
+// 依存関係を足すときの待機日数は、いまの間隔（足しただけでは後続を動かさない）
+const { suggestedDependencyLag: lag } = load('dependencyLag.ts')
+const dates = (start_date, due_date) => ({ start_date, due_date })
+assert.equal(lag(dates('2027-01-04', '2027-01-06'), dates('2027-01-12', '2027-01-14')), 5)
+assert.equal(lag(dates('2026-12-28', '2026-12-31'), dates(null, '2027-01-01')), 0)
+assert.equal(lag(dates('2027-01-04', '2027-01-06'), dates('2027-01-05', '2027-01-14')), 0)
+assert.equal(lag(dates('2027-01-04', null), dates('2027-06-01', null)), 60)
+assert.equal(lag(dates(null, null), dates('2027-06-01', null)), 0)
+assert.equal(lag(undefined, dates('2027-06-01', null)), 0)
+
+// 日程を保存したあとの知らせは、保存された値で書く
+const { savedScheduleNotice: notice, changedScheduleText } = load('scheduleNotice.ts')
+const year = new Date().getFullYear()
+const base = { start_date: `${year}-03-01`, due_date: `${year}-03-20`, recurrence: null, recurrence_rule: null }
+const sent = (values) => ({ ...values, expected_values: Object.fromEntries(Object.keys(values).map((key) => [key, base[key]])) })
+assert.deepEqual(notice(sent({ due_date: `${year}-03-10` }), base, { ...base, due_date: `${year}-03-10`, gantt_undo_id: 'u' }, null),
+  { message: '期限を3/10にしました', undo: { due_date: `${year}-03-20`, expected_values: { due_date: `${year}-03-10` } } })
+assert.deepEqual(notice(sent({ due_date: `${year}-03-10` }), base, base, `${year}-03-20`), { message: '期限は3/20のままです（サブタスクの期限に合わせました）' })
+assert.deepEqual(notice(sent({ due_date: `${year}-03-10` }), base, { ...base, due_date: `${year}-03-15`, gantt_undo_id: 'u' }, `${year}-03-15`),
+  { message: '期限を3/15にしました（サブタスクの期限に合わせました）', undo: { due_date: `${year}-03-20`, expected_values: { due_date: `${year}-03-15` } } })
+// 先行のタスクに押されて動いたときは、サブタスクのせいとは書かない
+assert.equal(notice(sent({ due_date: `${year}-03-10` }), base, { ...base, start_date: `${year}-03-05`, due_date: `${year}-03-14`, gantt_undo_id: 'u' }, null).message, '期限を3/14にしました（依存関係に合わせました）')
+assert.deepEqual(notice(sent({ start_date: `${year}-02-01` }), base, base, null), { message: '日程は変わりませんでした（依存関係に合わせました）' })
+// 自分が送っていない欄（ほかの人が変えた開始日）は、元に戻す対象にしない
+assert.deepEqual(Object.keys(notice(sent({ due_date: `${year}-03-25` }), base, { ...base, start_date: `${year}-03-03`, due_date: `${year}-03-25`, gantt_undo_id: 'u' }, null).undo), ['due_date', 'expected_values'])
+assert.deepEqual(notice(sent({ recurrence: 'weekly' }), base, { ...base, recurrence: 'weekly' }, null),
+  { message: '繰り返しを「毎週」にしました', undo: { recurrence: null, expected_values: { recurrence: 'weekly' } } })
+assert.equal(changedScheduleText(sent({ due_date: `${year}-03-10` }), base, { ...base, start_date: `${year}-03-02`, due_date: `${year}-03-23` }), '期限 3/23')
+assert.equal(changedScheduleText(sent({ due_date: `${year}-03-10` }), base, base), '')
+
+// 複製はサブ担当・サブタスク・チェック項目を写し、途中で失敗したらできた所までを返す
+const { duplicateTask } = load('duplicateTask.ts')
+const step = (subtask_id, title) => ({ subtask_id, title, done: 1 })
+const users = [{ id: 'a', is_active: 1 }, { id: 'b', is_active: 0 }]
+const source = { id: 'src', title: '元', recurrence: 'weekly', co_assignees: [{ user_id: 'a' }, { user_id: 'b' }] }
+async function duplicate(todo, steps, fail) {
+  const calls = []
+  let saved = []
+  const api = {
+    stepsGet: async () => steps,
+    todoCreate: async (data) => { calls.push(['todo', data.co_assignee_ids, data.recurrence]); return { id: 'new', title: data.title } },
+    subtaskCreate: async (id, data) => { if (fail === data.title) throw new Error('つながりません'); calls.push(['sub', data.title]); return { id: 'copy-' + data.title } },
+    stepsEdit: async ({ sub, expected, action }) => { assert.equal(expected, JSON.stringify(saved)); calls.push(['step', sub, action.titles.length]); saved = [...saved, ...action.titles]; return saved }
+  }
+  const { created, failure } = await duplicateTask(api, todo, [{ id: '1', title: '子1' }, { id: '2', title: '子2' }], users)
+  return { created, failure, calls }
+}
+async function main() {
+  const steps = [step(null, '親の手順'), ...Array.from({ length: 201 }, (_, index) => step('2', '手順' + index))]
+  const all = await duplicate(source, steps)
+  assert.equal(all.failure, null)
+  assert.deepEqual(all.calls, [['todo', ['a'], undefined], ['sub', '子1'], ['sub', '子2'], ['step', null, 1], ['step', 'copy-子2', 200], ['step', 'copy-子2', 1]])
+  assert.deepEqual((await duplicate({ ...source, list_mode: 1 }, [step(null, '残った手順'), step('1', '手順')])).calls.at(-1), ['step', 'copy-子1', 1])
+  const partial = await duplicate(source, steps, '子2')
+  assert.equal(partial.created.id, 'new')
+  assert.equal(partial.failure, 'サブタスクは2件のうち1件、チェック項目は202件のうち0件まで写しました。つながりません')
+  console.log('Detail edit patch checks passed: changed fields, original expectations, no-op, null and co-assignee normalization; dependency lag, saved schedule notices and task duplication')
+}
+main().catch((error) => { console.error(error); process.exitCode = 1 })

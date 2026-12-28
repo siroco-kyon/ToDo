@@ -1115,6 +1115,11 @@ export function App(): React.JSX.Element {
   }), [allSubTasks, categories, todos, users])
 
   const selectedTodo = lensTodos.find((todo) => todo.id === selectedTodoId) ?? null
+  // 開いていたタスクが読み直しで消えたら（ほかの人が削除したなど）、詳細にその理由を出す
+  const lastSelectedRef = useRef<Todo | null>(null)
+  if (selectedTodo) lastSelectedRef.current = selectedTodo
+  const goneTodo = !selectedTodo && lastSelectedRef.current?.id === selectedTodoId && !todos.some((todo) => todo.id === selectedTodoId)
+    ? lastSelectedRef.current : null
 
   // ほかの画面から全画面の詳細に移ったときは、詳細にその画面へ戻るボタンを出す。タブで画面を変えたら消す
   const [detailReturnView, setDetailReturnView] = useState<CenterView | null>(null)
@@ -2168,6 +2173,7 @@ export function App(): React.JSX.Element {
   const detailProps: React.ComponentProps<typeof TodoDetail> = {
     textScale: fontScaleFactor,
     todo: selectedTodo,
+    goneTitle: goneTodo?.title ?? null,
     allTodos: lensTodos,
     categories,
     users,
