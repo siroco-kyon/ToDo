@@ -50,7 +50,7 @@ for (const raw of ['{', '{}', partial]) {
 const { startTemplate } = sandbox.module.exports
 const source = {
   name: '月末', todo: {
-    title: 'まとめ', memo: '手順', recurrence: 'monthly', recurrence_copy_subtasks: 1,
+    title: 'まとめ', memo: '手順', recurrence: 'monthly', recurrence_rule: 'last-workday', recurrence_copy_subtasks: 1,
     co_assignee_ids: ['a'], status: 'done', progress: 100, start_date: '2025-12-30', due_date: '2026-01-02'
   },
   subTasks: [{ title: '連絡', start_date: '2025-12-31', due_date: '2026-01-01', progress: 80 }, { title: '記録' }]

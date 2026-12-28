@@ -117,6 +117,8 @@ export interface Todo {
   sort_order: number
   /** 繰り返し（完了にすると次回分を作る）。null は繰り返さない */
   recurrence: TodoRecurrence | null
+  /** 繰り返しの細かい決まり（2週ごと・第2水曜など）。recurrence は毎週か毎月のまま。形は server/src/shared/recurrence-rule.ts */
+  recurrence_rule?: string | null
   /** 1 のとき、繰り返しの次回分にサブタスクとチェックリストを未完了で複製する */
   recurrence_copy_subtasks: number
   /** 1 のとき、繰り返しの次回分が土日に当たる場合は平日にずらす */
@@ -159,6 +161,7 @@ export interface CreateTodoInput {
   start_date?: string | null
   due_date?: string | null
   recurrence?: TodoRecurrence | null
+  recurrence_rule?: string | null
   recurrence_copy_subtasks?: number
   recurrence_skip_weekends?: number
   recurrence_skip_holidays?: number
@@ -182,6 +185,7 @@ export interface UpdateTodoInput {
   start_date?: string | null
   due_date?: string | null
   recurrence?: TodoRecurrence | null
+  recurrence_rule?: string | null
   recurrence_copy_subtasks?: number
   recurrence_skip_weekends?: number
   recurrence_skip_holidays?: number

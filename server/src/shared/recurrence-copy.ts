@@ -1,22 +1,31 @@
 import type Database from 'better-sqlite3'
 import HolidayJp from '@holiday-jp/holiday_jp'
-import { nextRecurrenceDateKey, nextRecurrenceDates, type TodoRecurrence } from './todo-recurrence'
+import { activeRecurrenceRule, type OffDays } from './recurrence-rule'
+import { nextRecurrenceDateKey, nextRecurrenceDates, nextRuleDates, type TodoRecurrence } from './todo-recurrence'
 
 type Source = {
   id: string; title: string; category_id: string | null
   assignee_id?: string | null; personal_owner_id?: string | null; is_personal?: number
+  start_date: string | null; due_date: string | null; recurrence_basis?: string | null; recurrence_rule?: string | null
   recurrence_skip_weekends: number; recurrence_skip_holidays: number
 }
 
-export function recurrenceDates(source: Source, recurrence: TodoRecurrence) {
-  return (row: Parameters<typeof nextRecurrenceDates>[0]) => nextRecurrenceDates(row, recurrence, candidate => {
+const publicHolidays: OffDays = { has: (dateKey) => HolidayJp.isHoliday(new Date(dateKey + 'T00:00:00')) }
+
+/** offDays は「最終営業日」で土日のほかに除く日。既定は日本の祝日 */
+export function recurrenceDates(source: Source, recurrence: TodoRecurrence, offDays: OffDays = publicHolidays) {
+  const adjust = (candidate: string): string => {
     for (;;) {
       const date = new Date(candidate + 'T00:00:00')
       if (!(source.recurrence_skip_weekends && [0, 6].includes(date.getDay())) &&
           !(source.recurrence_skip_holidays && HolidayJp.isHoliday(date))) return candidate
       candidate = nextRecurrenceDateKey(candidate, 'daily')
     }
-  })
+  }
+  const rule = activeRecurrenceRule({ recurrence, recurrence_rule: source.recurrence_rule })
+  return (row: Parameters<typeof nextRecurrenceDates>[0]) => rule
+    ? nextRuleDates(row, source, recurrence, rule, offDays, adjust)
+    : nextRecurrenceDates(row, recurrence, adjust)
 }
 
 // 新しい行は次回分の名前・日程が変わっても元の ID で見つける。

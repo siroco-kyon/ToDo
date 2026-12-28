@@ -29,6 +29,10 @@ try {
       api.createSubTask(jan.id, { title: '確認項目', due_date: '2026-01-31' })
       const feb = api.updateTodo(jan.id, { status: 'done' }).recurrence_created_id
       api.updateTodo(feb, { title: '2月の確認' })
+      const second = api.createTodo({ title: '第2水曜の更新', due_date: '2027-01-13', recurrence: 'monthly', recurrence_rule: 'nth:2:3' })
+      api.updateTodo(second.id, { status: 'done' })
+      const broken = api.createTodo({ title: '読めない決まり', due_date: '2027-01-13', recurrence: 'monthly' })
+      api.getDb().prepare("UPDATE Todos SET recurrence_rule = 'x' WHERE id = ?").run(broken.id)
     } finally { api.getDb().close() }
   `)
   run(require('electron'), [path.join(dir, 'local.cjs')], { ELECTRON_RUN_AS_NODE: '1' })
@@ -54,7 +58,7 @@ try {
         webDb: conn.getDb(), sourceDbPath: ${JSON.stringify(path.join(dir, 'monthly', 'todo.db'))}, targetUserId: 'test-user'
       })
       const first = importMonthly()
-      assert.deepEqual([first.todos, first.subTasks], [2, 2])
+      assert.deepEqual([first.todos, first.subTasks], [5, 2])
       const again = importMonthly()
       assert.deepEqual([again.todos, again.subTasks], [0, 0])
       const jan = todos.getAllTodos().find(row => row.title === '月末の確認')
@@ -68,6 +72,11 @@ try {
       const march = todos.updateTodo(feb.id, { status: 'done' }, 'test-user').recurrence_created_id
       assert.equal(todos.getTodoById(march).due_date, '2026-03-31')
       assert.deepEqual(subtasks.getSubTasksByTodo(march).map(row => row.due_date), ['2026-03-31'])
+      const secondFeb = todos.getAllTodos().find(row => row.title === '第2水曜の更新' && row.status !== 'done')
+      assert.deepEqual([secondFeb.recurrence, secondFeb.recurrence_rule, secondFeb.due_date], ['monthly', 'nth:2:3', '2027-02-10'])
+      const secondMar = todos.updateTodo(secondFeb.id, { status: 'done' }, 'test-user').recurrence_created_id
+      assert.equal(todos.getTodoById(secondMar).due_date, '2027-03-10', '取り込んだあとも同じ決まりで続く')
+      assert.equal(todos.getAllTodos().find(row => row.title === '読めない決まり').recurrence_rule, null)
       console.log('Server task data regressions passed, including desktop recurrence import');
     } finally {conn.getDb().close()}
   `)

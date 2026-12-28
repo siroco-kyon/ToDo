@@ -11,6 +11,7 @@ import { assertDateInputs } from '../shared/date-key'
 import { assertExpectedValues } from '../shared/todo-update-guard'
 import { saveSchedule } from '../shared/save-schedule'
 import { isTodoRecurrence, normalizeTodoRecurrence } from '../shared/todo-recurrence'
+import { activeRecurrenceRule, recurrenceRuleLabel, recurrenceRuleToSave } from '../shared/recurrence-rule'
 import {
   clampDependencyLagDays,
   normalizeDateKey
@@ -85,6 +86,12 @@ function replaceCoAssignees(todoId: string, userIds: string[], now: string): voi
   }
 }
 
+// 細かい決まりは表記のまま残す（決まりを知らない版の履歴でも読めるように）
+function changedRecurrence(todo: Todo): string | null {
+  const rule = activeRecurrenceRule(todo)
+  return rule ? recurrenceRuleLabel(rule) : todo.recurrence
+}
+
 function todoChangeSnapshot(todo: Todo): Record<string, string | null> {
   return {
     title: todo.title,
@@ -97,7 +104,7 @@ function todoChangeSnapshot(todo: Todo): Record<string, string | null> {
     progress: String(todo.progress),
     start_date: todo.start_date,
     due_date: todo.due_date,
-    recurrence: todo.recurrence,
+    recurrence: changedRecurrence(todo),
     recurrence_copy_subtasks: todo.recurrence_copy_subtasks ? '1' : '0',
     list_mode: todo.list_mode ? '1' : '0',
     is_personal: todo.is_personal ? '1' : '0',
@@ -169,6 +176,12 @@ function applyTodoUpdate(id: string, data: UpdateTodoInput, updatedAt: string): 
   if (data.start_date !== undefined) { fields.push('start_date = ?'); values.push(normalizeDateKey(data.start_date)) }
   if (data.due_date !== undefined) { fields.push('due_date = ?'); values.push(normalizeDateKey(data.due_date)) }
   if (data.recurrence !== undefined) { fields.push(unlessListMode('recurrence')); values.push(listModeAfter === 1 ? null : normalizeTodoRecurrence(data.recurrence)) }
+  if (data.recurrence !== undefined || data.recurrence_rule !== undefined) {
+    const current = getTodoById(id)
+    const recurrence = data.recurrence !== undefined ? normalizeTodoRecurrence(data.recurrence) : current.recurrence
+    fields.push(unlessListMode('recurrence_rule'))
+    values.push(listModeAfter === 1 ? null : recurrenceRuleToSave(recurrence, data.recurrence_rule, current.recurrence_rule))
+  }
   if (data.recurrence_copy_subtasks !== undefined) { fields.push('recurrence_copy_subtasks = ?'); values.push(data.recurrence_copy_subtasks ? 1 : 0) }
   if (data.recurrence_skip_weekends !== undefined) { fields.push('recurrence_skip_weekends = ?'); values.push(data.recurrence_skip_weekends ? 1 : 0) }
   if (data.recurrence_skip_holidays !== undefined) { fields.push('recurrence_skip_holidays = ?'); values.push(data.recurrence_skip_holidays ? 1 : 0) }
@@ -252,8 +265,8 @@ function insertTodo(data: CreateTodoInput, createdByUserId: string | null): Todo
   const dueDate = normalizeDateKey(data.due_date)
   const minOrder = (db.prepare('SELECT COALESCE(MIN(sort_order), 0) AS m FROM Todos').get() as { m: number }).m
   db.prepare(
-    `INSERT INTO Todos (recurrence_basis, id, title, description, memo, category_id, assignee_id, created_by, status, priority, progress, start_date, due_date, sort_order, recurrence, recurrence_copy_subtasks, recurrence_skip_weekends, recurrence_skip_holidays, list_mode, created_at, updated_at, completed_at, on_hold_since, personal_owner_id)
-     VALUES ('{}', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO Todos (recurrence_basis, id, title, description, memo, category_id, assignee_id, created_by, status, priority, progress, start_date, due_date, sort_order, recurrence, recurrence_rule, recurrence_copy_subtasks, recurrence_skip_weekends, recurrence_skip_holidays, list_mode, created_at, updated_at, completed_at, on_hold_since, personal_owner_id)
+     VALUES ('{}', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     id,
     data.title,
@@ -269,6 +282,7 @@ function insertTodo(data: CreateTodoInput, createdByUserId: string | null): Todo
     dueDate,
     minOrder - 1,
     listMode ? null : normalizeTodoRecurrence(data.recurrence),
+    listMode ? null : recurrenceRuleToSave(normalizeTodoRecurrence(data.recurrence), data.recurrence_rule),
     data.recurrence_copy_subtasks ? 1 : 0,
     data.recurrence_skip_weekends ? 1 : 0,
     data.recurrence_skip_holidays ? 1 : 0,
@@ -310,6 +324,7 @@ function spawnNextRecurrence(source: Todo): string | undefined {
       start_date: dates.start_date,
       due_date: dates.due_date,
       recurrence,
+      recurrence_rule: activeRecurrenceRule(source) ? source.recurrence_rule : null,
       recurrence_copy_subtasks: source.recurrence_copy_subtasks,
       recurrence_skip_weekends: source.recurrence_skip_weekends,
       recurrence_skip_holidays: source.recurrence_skip_holidays
@@ -397,7 +412,7 @@ export function updateTodo(id: string, data: UpdateTodoInput, changedByUserId: s
     if (data.is_personal !== undefined) db.prepare('UPDATE Todos SET personal_owner_id = ?, legacy_excluded = 0 WHERE id = ?').run(owner ?? null, id)
     const listMode = data.list_mode !== undefined ? Boolean(data.list_mode) : Boolean(before.list_mode)
     // ToDoリストにするときは、繰り返し（次回分の作成）を外す。期限はそのまま（なしにするかは画面で選ぶ）
-    const listModeData: UpdateTodoInput = data.list_mode && !before.list_mode ? { ...data, recurrence: null } : data
+    const listModeData: UpdateTodoInput = data.list_mode && !before.list_mode ? { ...data, recurrence: null, recurrence_rule: null } : data
     const constrainedData = keepTodoDueDateAfterSubTasks(id, listModeData, listMode)
     applyTodoUpdate(id, constrainedData, now)
     if (constrainedData.status === 'on_hold') {

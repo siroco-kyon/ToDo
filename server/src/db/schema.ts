@@ -70,6 +70,7 @@ export function createSchema(db: Database.Database): void {
       recurrence_copy_subtasks INTEGER DEFAULT 0,
       recurrence_skip_weekends INTEGER DEFAULT 0,
       recurrence_skip_holidays INTEGER DEFAULT 0,
+      recurrence_rule TEXT DEFAULT NULL,
       list_mode INTEGER NOT NULL DEFAULT 0,
       personal_owner_id TEXT DEFAULT NULL,
       legacy_excluded INTEGER NOT NULL DEFAULT 0,
@@ -395,6 +396,9 @@ export function runMigrations(db: Database.Database): void {
   }
   if (!todoColumns.some((c) => c.name === 'recurrence_skip_holidays')) {
     db.prepare('ALTER TABLE Todos ADD COLUMN recurrence_skip_holidays INTEGER DEFAULT 0').run()
+  }
+  if (!todoColumns.some((c) => c.name === 'recurrence_rule')) {
+    db.prepare('ALTER TABLE Todos ADD COLUMN recurrence_rule TEXT DEFAULT NULL').run()
   }
   if (!todoColumns.some((c) => c.name === 'on_hold_since')) {
     db.prepare('ALTER TABLE Todos ADD COLUMN on_hold_since TEXT').run()
