@@ -22,7 +22,7 @@ function ConfirmDialog({ request, onDone }: { request: ConfirmRequest; onDone: (
   return (
     <div
       onMouseDown={(event) => { if (event.target === event.currentTarget) answer(false) }}
-      style={{ position: 'fixed', inset: 0, zIndex: 1200, background: 'color-mix(in srgb, var(--slate-950) 55%, transparent)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}
+      style={{ position: 'fixed', inset: 0, zIndex: 1200, background: 'var(--backdrop)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}
     >
       <div
         ref={dialogRef}
@@ -36,7 +36,7 @@ function ConfirmDialog({ request, onDone }: { request: ConfirmRequest; onDone: (
           event.stopPropagation()
           answer(false)
         }}
-        style={{ width: 'min(440px, 100%)', background: 'var(--slate-900)', border: '1px solid var(--slate-700)', borderRadius: 12, boxShadow: '0 24px 60px color-mix(in srgb, var(--slate-950) 60%, transparent)', padding: '18px 20px 16px' }}
+        style={{ width: 'min(440px, 100%)', background: 'var(--surface-overlay)', border: '1px solid var(--slate-700)', borderRadius: 12, boxShadow: 'var(--shadow-overlay)', padding: '18px 20px 16px' }}
       >
         <div id={`confirm-title-${request.id}`} style={{ fontSize: 'var(--font-title)', fontWeight: 700, color: 'var(--slate-100)', lineHeight: 1.5, overflowWrap: 'anywhere' }}>{title}</div>
         {rest.length > 0 && (

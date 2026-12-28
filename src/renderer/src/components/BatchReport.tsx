@@ -267,7 +267,7 @@ export function BatchReport({ rows, startAt, userId, mentionUsers, periodFrom, p
   }
 
   return (
-    <div ref={rootRef} role="region" aria-label="まとめて報告" style={{ maxWidth: 1120, width: '100%', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
+    <div ref={rootRef} role="region" aria-label="まとめて報告" style={{ maxWidth: 1120, width: '100%', display: 'flex', flexDirection: 'column', gap: 14 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
         <button type="button" onClick={onClose} disabled={sending} style={plainButtonStyle}>← 報告に戻る</button>
         <h1 tabIndex={-1} style={{ fontSize: 'var(--font-heading)', color: 'var(--slate-50)', fontWeight: 800, margin: 0, outline: 'none' }}>まとめて報告</h1>

@@ -203,6 +203,14 @@ export function checklistBadgeText(summary: ChecklistSummary): string {
   return parts.join('・') || (summary.total > 0 ? 'すべて済み' : '項目なし')
 }
 
+/** ToDoリストの画面の、リストの見出し（例: 「繰り返し 4/4・やること 残り1」） */
+export function checklistHeadingText(summary: ChecklistSummary): string {
+  const parts: string[] = []
+  if (summary.repeatTotal > 0) parts.push(`繰り返し ${summary.repeatDone}/${summary.repeatTotal}`)
+  if (summary.openCount > 0) parts.push(`やること 残り${summary.openCount}`)
+  return parts.join('・') || (summary.total > 0 ? 'すべて済み' : '項目なし')
+}
+
 /** ガントの行に出す、もっと短い表記（例: 「3/5」「残り2」「3/5・残り2」「済み」）。項目がなければ空 */
 export function checklistCountText(summary: ChecklistSummary): string {
   return [

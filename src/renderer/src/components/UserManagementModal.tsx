@@ -203,15 +203,15 @@ export function UserManagementModal({ currentUserId, onClose, onShowToast, onCha
   return (
     <div
       style={{
-        position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.65)',
+        position: 'fixed', inset: 0, background: 'var(--backdrop)',
         display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1100
       }}
       onClick={(e) => e.target === e.currentTarget && !actionPending.current && onClose()}
     >
       <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="ユーザー管理" style={{
-        background: 'var(--slate-800)', borderRadius: 14, padding: 24, width: 'min(40rem, 94vw)',
+        background: 'var(--surface-overlay)', borderRadius: 12, padding: 24, width: 'min(40rem, 94vw)',
         maxHeight: '88vh', overflowY: 'auto',
-        boxShadow: '0 24px 64px rgba(0,0,0,0.6)', border: '1px solid var(--slate-700)',
+        boxShadow: 'var(--shadow-overlay)', border: '1px solid var(--slate-700)',
         display: 'flex', flexDirection: 'column', gap: 24
       }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
@@ -422,7 +422,7 @@ const closeBtnStyle: React.CSSProperties = {
 }
 
 const primaryBtn: React.CSSProperties = {
-  padding: '7px 16px', background: 'var(--indigo-500)', border: 'none',
+  padding: '7px 16px', background: 'var(--blue-600)', border: 'none',
   borderRadius: 7, color: 'var(--on-fill-white)', cursor: 'pointer', fontSize: 'var(--font-control)', fontWeight: 'bold', whiteSpace: 'nowrap'
 }
 
@@ -466,8 +466,8 @@ function DeleteMemberConfirmation({ preview, busy, onCancel, onDelete }: {
   const { user } = preview
   const canDelete = !busy && confirmation === user.username
   return (
-    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.75)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1100 }}>
-      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="delete-member-heading" style={{ background: 'var(--slate-800)', border: '1px solid var(--red-500)', borderRadius: 14, padding: 28, width: 480, maxWidth: '90vw', maxHeight: '88vh', overflowY: 'auto', color: 'var(--slate-200)', lineHeight: 1.6 }}>
+    <div style={{ position: 'fixed', inset: 0, background: 'var(--backdrop)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1100 }}>
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="delete-member-heading" style={{ background: 'var(--surface-overlay)', border: '1px solid var(--red-500)', borderRadius: 12, boxShadow: 'var(--shadow-overlay)', padding: 28, width: 480, maxWidth: '90vw', maxHeight: '88vh', overflowY: 'auto', color: 'var(--slate-200)', lineHeight: 1.6 }}>
         <h2 id="delete-member-heading" style={{ margin: '0 0 14px' }}>メンバーの削除を確認</h2>
         <div style={{ fontSize: 'var(--font-heading)', fontWeight: 700, overflowWrap: 'anywhere' }}>{user.display_name}</div>
         <div style={{ color: 'var(--slate-300)', fontSize: 'var(--font-title)', marginTop: 6, overflowWrap: 'anywhere' }}>ログインID: {user.username}</div>

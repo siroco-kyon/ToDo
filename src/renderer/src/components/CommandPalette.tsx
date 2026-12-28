@@ -149,9 +149,9 @@ export function CommandPalette({ commands, commandsFor, todos, subTasks, recentT
   return (
     <div
       onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}
-      style={{ position: 'fixed', inset: 0, zIndex: 1000, background: 'color-mix(in srgb, var(--slate-950) 60%, transparent)', display: 'flex', justifyContent: 'center', alignItems: 'flex-start', paddingTop: '12vh' }}
+      style={{ position: 'fixed', inset: 0, zIndex: 1000, background: 'var(--backdrop)', display: 'flex', justifyContent: 'center', alignItems: 'flex-start', paddingTop: '12vh' }}
     >
-      <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="移動・操作" style={{ width: 'min(640px, calc(100vw - 32px))', background: 'var(--slate-900)', border: '1px solid var(--slate-700)', borderRadius: 12, boxShadow: '0 24px 60px color-mix(in srgb, var(--slate-950) 70%, transparent)', overflow: 'hidden' }}>
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="移動・操作" style={{ width: 'min(640px, calc(100vw - 32px))', background: 'var(--surface-overlay)', border: '1px solid var(--slate-700)', borderRadius: 12, boxShadow: 'var(--shadow-overlay)', overflow: 'hidden' }}>
         <input
           ref={inputRef}
           value={query}
@@ -163,7 +163,7 @@ export function CommandPalette({ commands, commandsFor, todos, subTasks, recentT
           aria-activedescendant={items[activeIndex] ? `hakobi-palette-item-${activeIndex}` : undefined}
           aria-label="タスク・画面・操作を探す"
           placeholder="タスク・画面・操作を探す（空白で区切ると、すべてを含むもの）"
-          style={{ width: '100%', padding: '14px 16px', background: 'transparent', border: 'none', borderBottom: '1px solid var(--slate-800)', color: 'var(--slate-200)', fontSize: 'var(--font-title)', outline: 'none', boxSizing: 'border-box' }}
+          style={{ width: '100%', padding: '14px 16px', background: 'transparent', border: 'none', borderBottom: '1px solid var(--slate-700)', color: 'var(--slate-200)', fontSize: 'var(--font-title)', outline: 'none', boxSizing: 'border-box' }}
         />
         <div ref={listRef} id="hakobi-command-palette-list" role="listbox" aria-label="候補" style={{ maxHeight: '52vh', overflowY: 'auto', padding: 6 }}>
           {items.length === 0 && <div style={{ padding: '12px 10px', color: 'var(--slate-400)', fontSize: 'var(--font-control)' }}>当てはまるものはありません</div>}
@@ -181,7 +181,7 @@ export function CommandPalette({ commands, commandsFor, todos, subTasks, recentT
                   aria-selected={active}
                   onMouseEnter={() => setActiveIndex(index)}
                   onMouseDown={(event) => { event.preventDefault(); choose(item) }}
-                  style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: 4, padding: '8px 10px', borderRadius: 8, cursor: 'pointer', background: active ? 'var(--slate-800)' : 'transparent' }}
+                  style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: 4, padding: '8px 10px', borderRadius: 8, cursor: 'pointer', background: active ? 'var(--surface-overlay-hover)' : 'transparent' }}
                 >
                   <span style={{ color: 'var(--slate-200)', fontSize: 'var(--font-control)', overflowWrap: 'anywhere', minWidth: 0 }}>{item.group === 'タスク' ? <MarkedText parts={markTerms(item.label, terms)} /> : item.label}</span>
                   {item.hit && <span style={{ color: 'var(--slate-300)', fontSize: 'var(--font-caption)', overflowWrap: 'anywhere' }}>{item.hit.label}：<MarkedText parts={item.hit.parts} /></span>}
@@ -191,7 +191,7 @@ export function CommandPalette({ commands, commandsFor, todos, subTasks, recentT
             )
           })}
         </div>
-        <div style={{ padding: '8px 14px', borderTop: '1px solid var(--slate-800)', color: 'var(--slate-400)', fontSize: 'var(--font-caption)' }}>
+        <div style={{ padding: '8px 14px', borderTop: '1px solid var(--slate-700)', color: 'var(--slate-400)', fontSize: 'var(--font-caption)' }}>
           ↑↓ で選ぶ・Enter で開く・Esc で閉じる{items[0]?.key.startsWith('task-due:') ? '　「期限 1/8」のように、日付も続けて打てます' : ''}
         </div>
       </div>

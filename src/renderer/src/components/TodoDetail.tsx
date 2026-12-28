@@ -6,7 +6,7 @@ import { StepButton, useSteps } from './WorkSteps'
 import { LinkedText, TextLinks } from './LinkedText'
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { Category, CreateSubTaskInput, DailyPlanItem, ProgressNote, PublicUser, SubTask, Todo, TodoDependency, TodoHistoryEntry, UpdateSubTaskInput, UpdateTodoInput, WorkLog } from '../types'
-import { RunningTimerDisplay, TimerDisplay } from './TimerDisplay'
+import { RunningTimerDisplay } from './TimerDisplay'
 import { useAutosaveText, type AutosaveText } from '../hooks/useAutosaveText'
 import { keepTyping, useComposerFocus } from '../hooks/useComposerFocus'
 import { DraftGuardContext, useDraftGuard } from '../hooks/useDraftGuard'
@@ -19,7 +19,7 @@ import { restAfterSent } from '../lib/draftText'
 import { isProgressDraftSending, lockProgressDrafts } from '../lib/progressDraftLock'
 import { CategorySelect } from './CategorySelect'
 import { WorkLogEditor } from './WorkLogEditor'
-import { timerStopNotice, workLogRange } from '../lib/workLog'
+import { timerStopNotice, workDuration, workLogRange } from '../lib/workLog'
 import { SaveTemplateDialog } from './SaveTemplateDialog'
 import { mergeText } from '../lib/mergeText'
 import { buildEditPatch } from '../lib/editChanges'
@@ -38,15 +38,17 @@ import { FailedAdds } from './FailedAdds'
 import { collapseOnBlur, goToAddBar, revealAboveAddBar } from '../lib/addBar'
 import { copyTextToClipboard } from '../lib/clipboard'
 import { taskLinkFor } from '../lib/urlState'
-import { dataInk, textOnFill } from '../lib/theme'
+import { dataInk } from '../lib/theme'
 import { changeFieldLabel } from '../lib/changeFields'
 import { FOCUS_TASK_DETAIL_EVENT, consumeTaskDetailFocus } from '../lib/appEvents'
 import { dependencyCandidates } from '../lib/dependencyCandidates'
 import { DependencyPicker } from './DependencyPicker'
+import { GrowingTextarea } from './GrowingTextarea'
 import { TODO_RECURRENCE_OPTIONS, nextRecurrenceDue, recurrenceDoneMessage, recurrenceKindLabel, recurrenceReopenMessage, todoRecurrenceLabel } from '../lib/recurrence'
 import { notifyReopenedRecurrence } from '../lib/recurrenceUndo'
 import { confirmAction } from '../lib/confirm'
 import { mainButtonStyle, plainButtonStyle } from '../lib/buttonStyles'
+import './todo-detail.css'
 
 interface Props {
   todo: Todo | null
@@ -74,6 +76,10 @@ interface Props {
   onUnarchive?: (id: string) => Promise<void>
   /** ほかの画面（チーム・報告など）から開いたとき、その画面へ戻るボタン */
   returnTo?: { label: string; onReturn: () => void } | null
+  /** 依存関係の相手を、いまの場所（右のパネルか全画面）のまま開く */
+  onOpenLinked: (id: string) => void
+  /** 依存関係からたどって来たとき、元のタスクへ戻るボタン */
+  linkedFrom?: { title: string; onReturn: () => void } | null
   /** タスクを選んでいないときに「タスク一覧を開く」を出す（一覧を閉じているときだけ渡す） */
   onShowTaskList?: () => void
 }
@@ -92,7 +98,7 @@ interface EditableSubTask {
 const inputStyle: React.CSSProperties = {
   width: '100%',
   padding: '8px 10px',
-  background: 'var(--slate-900)',
+  background: 'var(--detail-field)',
   border: '1px solid var(--slate-700)',
   borderRadius: 6,
   color: 'var(--slate-200)',
@@ -126,20 +132,6 @@ const subTaskIconButtonStyle: React.CSSProperties = {
   borderRadius: 6
 }
 
-/** 進捗の欄から、下の方にある入力欄へ移るボタン */
-const jumpButtonStyle: React.CSSProperties = {
-  padding: '4px 10px',
-  borderRadius: 999,
-  border: '1px solid var(--indigo-700)',
-  background: 'transparent',
-  color: 'var(--indigo-300)',
-  cursor: 'pointer',
-  fontSize: 'var(--font-caption)',
-  fontWeight: 700,
-  whiteSpace: 'nowrap',
-  flexShrink: 0
-}
-
 /** サブタスクの名前・担当・日付。文字のまま押せて、その値を直す欄を開く */
 const subTaskTextButtonStyle: React.CSSProperties = {
   background: 'none',
@@ -166,23 +158,12 @@ const TWO_COLUMN_MIN_WIDTH = 880
 /** 上のボタンがすべて1段に並ぶ幅（100% の文字のとき） */
 const NARROW_HEADER_WIDTH = 600
 
-// 欄の見出し（h3。読み上げで欄ごとに飛べるように見出しにし、見た目は小さい灰色の文字のまま）
-const sectionTitleStyle: React.CSSProperties = {
-  margin: 0,
-  fontWeight: 400,
-  fontSize: 'var(--font-control)',
-  color: 'var(--slate-400)',
-  marginBottom: 8,
-  textTransform: 'uppercase',
-  letterSpacing: '0.05em'
-}
-
 // 欄の見出し。何を書く欄かを短く添え、詳しい説明は ⓘ（マウスを乗せる・キーボードで選ぶ）で出す。
 // 以前は欄の上に毎回長い説明文を出していたが、慣れた人には縦の場所を取るだけだった
-function SectionHeading({ title, summary, detail, action }: { action?: React.ReactNode; title: React.ReactNode; summary?: string; detail?: string }): React.JSX.Element {
+function SectionHeading({ id, title, summary, detail, action }: { id?: string; action?: React.ReactNode; title: React.ReactNode; summary?: string; detail?: string }): React.JSX.Element {
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
-      <h3 style={{ ...sectionTitleStyle, marginBottom: 0 }}>{title}</h3>
+      <h3 id={id} tabIndex={id ? -1 : undefined} className="hakobi-detail-title">{title}</h3>
       {summary && <span style={{ fontSize: 'var(--font-control)', color: 'var(--slate-400)' }}>{summary}</span>}
       {detail && <InfoTip text={detail} />}
       {action && <div style={{ marginLeft: 'auto' }}>{action}</div>}
@@ -213,7 +194,7 @@ function InfoTip({ text }: { text: string }): React.JSX.Element {
         id={tipId}
         role="tooltip"
         hidden={!open}
-        style={{ position: 'absolute', top: 'calc(100% + 6px)', left: -8, zIndex: 20, width: 280, padding: '8px 10px', borderRadius: 8, border: '1px solid var(--slate-700)', background: 'var(--slate-900)', color: 'var(--slate-200)', fontSize: 'var(--font-control)', lineHeight: 1.6, boxShadow: '0 10px 24px color-mix(in srgb, var(--slate-950) 50%, transparent)', textTransform: 'none', letterSpacing: 0 }}
+        style={{ position: 'absolute', top: 'calc(100% + 6px)', left: -8, zIndex: 20, width: 280, padding: '8px 10px', borderRadius: 8, border: '1px solid var(--slate-700)', background: 'var(--surface-overlay)', color: 'var(--slate-200)', fontSize: 'var(--font-control)', lineHeight: 1.6, boxShadow: 'var(--shadow-overlay)', textTransform: 'none', letterSpacing: 0 }}
       >
         {text}
       </span>
@@ -248,6 +229,8 @@ export function TodoDetail({
   onDelete,
   onUnarchive,
   returnTo = null,
+  onOpenLinked,
+  linkedFrom = null,
   onShowTaskList
 }: Props): React.JSX.Element {
   const [logs, setLogs] = useState<WorkLog[]>([])
@@ -387,6 +370,12 @@ export function TodoDetail({
     if (!input) return
     input.scrollIntoView({ block: 'center', behavior: 'smooth' })
     input.focus({ preventScroll: true })
+  }
+  const progressLogHeadingId = useId()
+  const showAllProgressLogs = (): void => {
+    const heading = document.getElementById(progressLogHeadingId)
+    heading?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+    heading?.focus({ preventScroll: true })
   }
   // Ctrl+K でタスクを開いたときは題名へ（続けて Tab で詳細の中を進める）、「進捗ログを書く」では入力欄へフォーカスを移す
   const titleHeadingRef = useRef<HTMLHeadingElement>(null)
@@ -1181,6 +1170,7 @@ export function TodoDetail({
   const isInTodayPlan = todayPlanItems.some((item) => item.todo_id === todo.id)
   const loggedSeconds = logs.reduce((sum, log) => sum + log.duration_seconds, 0)
   const isDone = todo.status === 'done'
+  const latestNote = progressNotes[0]
   const isArchived = todo.status === 'archived'
   const listMode = isListTodo(todo)
   // 編集中は「使い方」の選択に合わせて、期限・繰り返し・進捗の欄を出し分ける
@@ -1289,6 +1279,7 @@ export function TodoDetail({
     <>
           {/* ToDoリストは中の項目を毎日使うので、いちばん上に出す */}
           {listMode && (
+            <div className="hakobi-detail-checklist">
             <TodoChecklist
               addQueue={addQueue}
               stepStore={stepStore}
@@ -1302,6 +1293,7 @@ export function TodoDetail({
               onDelete={(id) => void handleDeleteSubTask(id)}
               onShowToast={onShowToast}
             />
+            </div>
           )}
     </>
   )
@@ -1321,30 +1313,23 @@ export function TodoDetail({
 
   const timerSection = (
     <>
-          {/* 狭いパネルでは停止メモと停止を下の段へ折り返す（右端で切れないように） */}
-          <div style={{ background: 'var(--slate-800)', borderRadius: 10, padding: '12px 16px', display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-            <div>
-              <div style={{ fontSize: 'var(--font-control)', color: 'var(--text-subtle)', marginBottom: 4 }}>計測時間</div>
-              {isRunning ? <RunningTimerDisplay startTime={timerStartTime} /> : <TimerDisplay elapsedSeconds={0} isRunning={false} />}
-              <div style={{ fontSize: 'var(--font-control)', color: 'var(--text-subtle)', marginTop: 2 }}>合計 <TotalMinutes loggedSeconds={loggedSeconds} startTime={isRunning ? timerStartTime : null} />分</div>
-            </div>
-            <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end', minWidth: 0 }}>
-              {isRunning ? (
-                <form onSubmit={stopTimer} style={{ display: 'contents' }}>
-                  <input
-                    disabled={timerStopping} value={stopNote} onChange={(event) => setStopNote(event.target.value)}
-                    placeholder="停止メモ" aria-label="停止メモ" aria-keyshortcuts="Enter" title="Enterで計測を停止"
-                    style={{ ...inputStyle, width: 160, maxWidth: '100%', flex: '1 1 120px', fontSize: 'var(--font-control)', padding: '6px 8px' }}
-                  />
-                  <button type="submit" disabled={timerStopping} style={buttonStyle('var(--red-600)')}>{timerStopping ? '停止中…' : '停止'}</button>
-                </form>
-              ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6 }}>
-                  <button disabled={todo.status === 'on_hold'} aria-describedby={todo.status === 'on_hold' ? `timer-blocked-${todo.id}` : undefined} onClick={() => void onStartTimer(todo.id)} title="このタスクの作業時間を計り始めます（終わったら「停止」）" style={mainButtonStyle(todo.status !== 'on_hold')}>計測開始</button>
-                  {todo.status === 'on_hold' && <span id={`timer-blocked-${todo.id}`} style={{ fontSize: 'var(--font-control)', color: 'var(--text-subtle)', maxWidth: '20rem' }}>保留中です。上の「進行中に戻す」から再開すると計測できます。</span>}
-                </div>
-              )}
-            </div>
+          <div className="hakobi-detail-card" style={{ display: 'flex', alignItems: 'center', gap: '8px 12px', flexWrap: 'wrap' }}>
+            <h3 className="hakobi-detail-title">計測時間</h3>
+            {isRunning && <RunningTimerDisplay startTime={timerStartTime} />}
+            <span style={{ fontSize: 'var(--font-note)', color: 'var(--text-subtle)' }}>合計 <TotalDuration loggedSeconds={loggedSeconds} startTime={isRunning ? timerStartTime : null} /></span>
+            {isRunning ? (
+              <form onSubmit={stopTimer} style={{ width: '100%', display: 'flex', gap: 8, alignItems: 'center' }}>
+                <input
+                  disabled={timerStopping} value={stopNote} onChange={(event) => setStopNote(event.target.value)}
+                  placeholder="停止メモ" aria-label="停止メモ" aria-keyshortcuts="Enter" title="Enterで計測を停止"
+                  style={{ ...inputStyle, minWidth: 0, flex: 1, padding: '4px 8px' }}
+                />
+                <button type="submit" disabled={timerStopping} className="hakobi-detail-button is-stop">{timerStopping ? '停止中…' : '停止'}</button>
+              </form>
+            ) : (
+              <button disabled={todo.status === 'on_hold'} aria-describedby={todo.status === 'on_hold' ? `timer-blocked-${todo.id}` : undefined} onClick={() => void onStartTimer(todo.id)} title="このタスクの作業時間を計り始めます（終わったら「停止」）" className="hakobi-detail-button" style={{ marginLeft: 'auto' }}>計測開始</button>
+            )}
+            {!isRunning && todo.status === 'on_hold' && <span id={`timer-blocked-${todo.id}`} style={{ width: '100%', fontSize: 'var(--font-note)', color: 'var(--text-subtle)' }}>保留中です。上の「進行中に戻す」から再開すると計測できます。</span>}
           </div>
     </>
   )
@@ -1352,7 +1337,7 @@ export function TodoDetail({
   const editSection = (
     <>
           {editing && (
-            <fieldset disabled={saving} style={{ border: 0, margin: 0, minWidth: 0, background: 'var(--slate-800)', borderRadius: 10, padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <fieldset disabled={saving} className="hakobi-detail-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               <div>
                 <label style={labelStyle}>種類</label>
                 <select
@@ -1386,7 +1371,7 @@ export function TodoDetail({
                 }} />
                 {currentUser ? '自分だけ（自分と管理者に表示。報告・集計の対象外）' : '自分だけ（報告・集計の対象外）'}
               </label>
-              <div><label style={labelStyle}>説明</label><textarea aria-label="説明" value={editData.description ?? ''} onChange={(event) => setEditData((previous) => ({ ...previous, description: event.target.value }))} rows={4} style={{ ...inputStyle, resize: 'vertical' }} />
+              <div><label style={labelStyle}>説明</label><GrowingTextarea aria-label="説明" value={editData.description ?? ''} onChange={(event) => setEditData((previous) => ({ ...previous, description: event.target.value }))} style={inputStyle} />
                 {editTheirs !== null && (
                   <TextConflict base={editBaseRef.current.description ?? ''} mine={editData.description ?? ''} theirs={editTheirs}
                     choose={(value) => {
@@ -1468,7 +1453,7 @@ export function TodoDetail({
                             display: 'inline-flex', alignItems: 'center', gap: 6,
                             padding: '4px 10px', borderRadius: 99, cursor: 'pointer',
                             border: `1px solid ${selected ? user.color : 'var(--slate-700)'}`,
-                            background: selected ? `color-mix(in srgb, ${user.color} 14.9%, transparent)` : 'var(--slate-900)',
+                            background: selected ? `color-mix(in srgb, ${user.color} 14.9%, transparent)` : 'var(--detail-field)',
                             color: selected ? 'var(--slate-200)' : 'var(--text-subtle)', fontSize: 'var(--font-control)'
                           }}
                         >
@@ -1481,7 +1466,7 @@ export function TodoDetail({
                 </div>
               )}
               {!editingListMode && <div><label style={labelStyle}>進捗 {editData.progress ?? 0}%</label><input type="range" aria-label="進捗率" min={0} max={100} step={5} value={editData.progress ?? 0} onChange={(event) => setEditData((previous) => ({ ...previous, progress: Number(event.target.value) }))} style={{ width: '100%', accentColor: 'var(--indigo-500)' }} /></div>}
-              <button onClick={() => void handleSave()} disabled={saving} style={{ ...buttonStyle('var(--indigo-500)'), alignSelf: 'flex-end' }}>{saving ? '保存中…' : '保存'}</button>
+              <button onClick={() => void handleSave()} disabled={saving} className="hakobi-detail-button is-main" style={{ alignSelf: 'flex-end' }}>{saving ? '保存中…' : '保存'}</button>
             </fieldset>
           )}
     </>
@@ -1490,16 +1475,17 @@ export function TodoDetail({
   const progressSection = (
     <>
           {!editing && !listMode && (
-            <div style={{ background: 'var(--slate-800)', borderRadius: 10, padding: '12px 16px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '4px 8px', marginBottom: 2 }}>
-                <span style={{ fontSize: 'var(--font-control)', color: 'var(--slate-400)' }}>
-                  進捗 {todo.status !== 'done' && <InfoTip text="100%で完了になります" />}
+            <div className="hakobi-detail-card">
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '4px 8px', marginBottom: 4 }}>
+                <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <h3 className="hakobi-detail-title">進捗</h3>
+                  {todo.status !== 'done' && <InfoTip text="100%で完了になります" />}
                 </span>
                 {!isArchived && (
                   // 下の方にある入力欄へ、ここから移れるようにする
-                  <span style={{ display: 'flex', gap: 6 }}>
-                    <button type="button" onClick={focusProgressLogInput} title="下の進捗ログの入力欄へ移ります（Ctrl+Enter で投稿）" style={jumpButtonStyle}>✎ 進捗ログを書く</button>
-                    <button type="button" onClick={() => goToAddBar(subTaskInputRef.current)} title="サブタスクを追加する欄へ移ります" style={jumpButtonStyle}>＋ サブタスク</button>
+                  <span className="hakobi-detail-actions">
+                    <button type="button" onClick={focusProgressLogInput} title="下の進捗ログの入力欄へ移ります（Ctrl+Enter で投稿）" className="hakobi-detail-button">✎ 進捗ログを書く</button>
+                    <button type="button" onClick={() => goToAddBar(subTaskInputRef.current)} title="サブタスクを追加する欄へ移ります" className="hakobi-detail-button">＋ サブタスク</button>
                   </span>
                 )}
               </div>
@@ -1519,7 +1505,7 @@ export function TodoDetail({
               {subTaskProgress !== null && (
                 <div style={{ marginTop: 8, fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>
                   サブタスク: {doneCount}/{subTasks.length} 完了
-                  <div style={{ height: 4, background: 'var(--slate-900)', borderRadius: 99, marginTop: 4 }}>
+                  <div style={{ height: 4, background: 'var(--slate-800)', borderRadius: 99, marginTop: 4 }}>
                     <div style={{ height: '100%', width: `${subTaskProgress}%`, background: 'var(--indigo-500)', borderRadius: 99 }} />
                   </div>
                 </div>
@@ -1535,7 +1521,7 @@ export function TodoDetail({
             <section>
               <SectionHeading title="説明" detail={`あまり変わらない内容を書きます。入力が止まると自動保存します（${description.draft.length}文字）。`} />
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <textarea
+                <GrowingTextarea
                   value={description.draft}
                   onChange={(event) => description.setDraft(event.target.value)}
                   onBlur={() => { if (!description.failed) void description.save() }}
@@ -1547,8 +1533,7 @@ export function TodoDetail({
                   }}
                   aria-label="説明"
                   placeholder="目的・やること"
-                  rows={description.draft ? 4 : 2}
-                  style={{ ...inputStyle, lineHeight: 1.6, resize: 'vertical', minHeight: description.draft ? 100 : 56 }}
+                  style={inputStyle}
                 />
                 <TextLinks text={description.draft} />
                 <AutosaveStatus field={description} />
@@ -1564,19 +1549,33 @@ export function TodoDetail({
             <section>
               <SectionHeading title="メモ" detail={`上書きのため履歴は残りません。日付つきで残したい内容は進捗ログに書きます。入力が止まると自動保存します（${memo.draft.length}文字）。`} />
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <textarea
+                <GrowingTextarea
                   value={memo.draft}
                   onChange={(event) => memo.setDraft(event.target.value)}
                   onBlur={() => { if (!memo.failed) void memo.save() }}
                   onKeyDown={(event) => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); void memo.save() } }}
                   aria-label="メモ"
                   placeholder="今の状況・次にやること"
-                  rows={memo.draft ? 5 : 2}
-                  style={{ ...inputStyle, lineHeight: 1.6, resize: 'vertical', minHeight: memo.draft ? 120 : 56 }}
+                  style={inputStyle}
                 />
                 <TextLinks text={memo.draft} />
                 <AutosaveStatus field={memo} />
               </div>
+            </section>
+          )}
+    </>
+  )
+
+  // 狭いパネルでは進捗ログの欄が下の方になるので、最新の1件だけを上に出す
+  const latestNoteSection = (
+    <>
+          {!editing && latestNote && (
+            <section aria-label="最新の進捗ログ" className="hakobi-detail-card">
+              <SectionHeading title="最新の進捗ログ" action={
+                <button type="button" onClick={showAllProgressLogs} title="下の進捗ログの欄へ移ります" className="hakobi-detail-button">すべて見る{progressNotes.length > 1 && `（${progressNotes.length}）`}</button>
+              } />
+              <div style={{ marginBottom: 2, fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>{latestNote.author_name && `${latestNote.author_name}　`}{formatHistoryTime(latestNote.created_at)}</div>
+              <div className="hakobi-detail-clamp"><LinkedText text={latestNote.body} /></div>
             </section>
           )}
     </>
@@ -1588,11 +1587,12 @@ export function TodoDetail({
           {!editing && (
             <section>
               <SectionHeading
+                id={progressLogHeadingId}
                 title={<>進捗ログ {progressNotes.length > 0 && `(${progressNotes.length})`}</>}
                 summary="日付つきで積み上がる報告"
                 detail={`報告タブ・進捗タブに表示され、返信やリアクションが付きます。${users.length > 0 ? '「@名前」で呼ぶと相手に通知が届きます。' : ''}Ctrl+Enter でも投稿できます。`}
               />
-              <div ref={noteComposer.boxRef} style={{ background: 'var(--slate-800)', borderRadius: 10, padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div ref={noteComposer.boxRef} className="hakobi-detail-card" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <MentionTextarea
                   ref={noteComposer.inputRef}
                   value={noteDraft}
@@ -1615,6 +1615,7 @@ export function TodoDetail({
                   <div style={{ marginRight: 'auto' }}>
                     <ProgressNoteHelpers
                       draft={noteDraft}
+                      buttonClassName="hakobi-detail-button"
                       disabled={noteSaving || noteSentElsewhere}
                       inputRef={noteComposer.inputRef}
                       onInsert={changeNoteDraft}
@@ -1626,33 +1627,33 @@ export function TodoDetail({
                     onClick={() => void handleAddProgressNote()}
                     data-ripple="" aria-busy={noteSaving}
                     disabled={!canPostNote}
-                    style={buttonStyle(canPostNote ? 'var(--indigo-500)' : 'var(--slate-800)', canPostNote ? 'var(--on-fill-white)' : 'var(--slate-500)')}
+                    className="hakobi-detail-button is-main"
                   >
                     {noteSaving ? '投稿中...' : '投稿'}
                   </button>
                 </div>
-                {progressNotes.length > 0 && (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                    {progressNotes.map((note) => (
-                      <div key={note.id}>
-                      <ProgressNoteThread
-                        note={note}
-                        onToggleReaction={(noteId, emoji) => void runNoteAction(`reaction:${noteId}:${emoji}`, () => window.api.progressNoteReactionToggle(noteId, emoji), 'リアクションを更新できませんでした')}
-                        onToggleCommentReaction={(commentId, emoji) => void runNoteAction(`reaction:${commentId}:${emoji}`, () => window.api.progressNoteCommentReactionToggle(commentId, emoji), 'リアクションを更新できませんでした')}
-                        userId={currentUser?.id ?? null}
-                        mentionUsers={mentionUsers}
-                        onReply={handleReplyProgressNote}
-                        onToggleDiscussion={(noteId, value) => void runNoteAction(`discussion:${noteId}`, () => window.api.progressNoteSetNeedsDiscussion(noteId, value), '要相談を切り替えられませんでした', value ? '要相談にしました' : '要相談を外しました')}
-                        canModify={canModifyNote(note)}
-                        onUpdate={handleUpdateProgressNote}
-                        onDelete={(noteId) => void handleDeleteProgressNote(noteId)}
-                      />
-                      {!todo.is_personal&&!todo.legacy_excluded&&<Responder note={note} users={users}/>}
-                      </div>
-                    ))}
-                  </div>
-                )}
               </div>
+              {progressNotes.length > 0 && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}>
+                  {progressNotes.map((note) => (
+                    <div key={note.id}>
+                    <ProgressNoteThread
+                      note={note}
+                      onToggleReaction={(noteId, emoji) => void runNoteAction(`reaction:${noteId}:${emoji}`, () => window.api.progressNoteReactionToggle(noteId, emoji), 'リアクションを更新できませんでした')}
+                      onToggleCommentReaction={(commentId, emoji) => void runNoteAction(`reaction:${commentId}:${emoji}`, () => window.api.progressNoteCommentReactionToggle(commentId, emoji), 'リアクションを更新できませんでした')}
+                      userId={currentUser?.id ?? null}
+                      mentionUsers={mentionUsers}
+                      onReply={handleReplyProgressNote}
+                      onToggleDiscussion={(noteId, value) => void runNoteAction(`discussion:${noteId}`, () => window.api.progressNoteSetNeedsDiscussion(noteId, value), '要相談を切り替えられませんでした', value ? '要相談にしました' : '要相談を外しました')}
+                      canModify={canModifyNote(note)}
+                      onUpdate={handleUpdateProgressNote}
+                      onDelete={(noteId) => void handleDeleteProgressNote(noteId)}
+                    />
+                    {!todo.is_personal&&!todo.legacy_excluded&&<Responder note={note} users={users}/>}
+                    </div>
+                  ))}
+                </div>
+              )}
             </section>
           )}
     </>
@@ -1676,7 +1677,7 @@ export function TodoDetail({
                 if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setSubTaskDropTarget(null)
               }}
               onDrop={handleSubTaskListDrop}
-              style={{ display: 'flex', flexDirection: 'column', gap: 6 }}
+              style={{ display: 'flex', flexDirection: 'column' }}
             >
               {editing
                 ? editableSubTasks.map((subTask) => renderSubTaskRow(subTask, (
@@ -1752,7 +1753,7 @@ export function TodoDetail({
                   rows={subTaskBarOpen && newSubTask.title.includes('\n') ? Math.min(6, newSubTask.title.split('\n').length + 1) : 1}
                   style={{ ...inputStyle, fontSize: 'var(--font-note)', padding: '7px 9px', minWidth: 0, flex: 1 }}
                 />
-                {subTaskBarOpen && <button type="submit" disabled={!newSubTask.title.trim()} style={buttonStyle(newSubTask.title.trim() ? 'var(--blue-600)' : 'var(--slate-800)', newSubTask.title.trim() ? 'var(--on-fill-white)' : 'var(--slate-500)')}>追加</button>}
+                {subTaskBarOpen && <button type="submit" disabled={!newSubTask.title.trim()} className="hakobi-detail-button is-main" style={{ alignSelf: 'stretch' }}>追加</button>}
               </div>
               {subTaskBarOpen && (
               <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>
@@ -1812,7 +1813,7 @@ export function TodoDetail({
               action={
                 <button type="button" aria-expanded={addingDependency} aria-label={addingDependency ? '依存関係の追加欄を閉じる' : '依存関係を追加'}
                   title={addingDependency ? '追加欄を閉じる' : '依存関係を追加'} onClick={() => setAddingDependency(!addingDependency)}
-                  style={{ ...plainButtonStyle, padding: 5 }}>
+                  className="hakobi-detail-button" style={{ padding: 5 }}>
                   <LineIcon name={addingDependency ? 'close' : 'plus'} />
                 </button>
               }
@@ -1827,11 +1828,11 @@ export function TodoDetail({
                   <DependencyPicker label="依存させるタスク" tasks={candidates} value={dependencyDraft.relatedTodoId}
                     onChange={(relatedTodoId) => setDependencyDraft((previous) => ({ ...previous, relatedTodoId }))} />
                   <input type="number" min={0} max={60} value={dependencyDraft.lagDays} onChange={(event) => setDependencyDraft((previous) => ({ ...previous, lagDays: event.target.value }))} placeholder="待機日数" aria-label="待機日数" title="先行タスクの完了から、何日空けて始めるか" style={{ ...inputStyle, flex: '0 0 88px', width: 88 }} />
-                  <button disabled={!canLink} onClick={() => void handleCreateDependency()} style={mainButtonStyle(canLink)}>追加</button>
+                  <button disabled={!canLink} onClick={() => void handleCreateDependency()} className="hakobi-detail-button is-main">追加</button>
                 </div>
               )}
-              <DependencyList title="先行タスク" items={predecessorDependencies} getTodoId={(item) => item.predecessor_todo_id} getTitle={(item) => allTodos.find((candidate) => candidate.id === item.predecessor_todo_id)?.title ?? '不明なタスク'} reload={() => todoId ? loadDependencies(todoId) : Promise.resolve()} onShowToast={onShowToast} />
-              <DependencyList title="後続タスク" items={successorDependencies} getTodoId={(item) => item.successor_todo_id} getTitle={(item) => allTodos.find((candidate) => candidate.id === item.successor_todo_id)?.title ?? '不明なタスク'} reload={() => todoId ? loadDependencies(todoId) : Promise.resolve()} onShowToast={onShowToast} />
+              <DependencyList title="先行タスク" items={predecessorDependencies} getTodoId={(item) => item.predecessor_todo_id} getTitle={(item) => allTodos.find((candidate) => candidate.id === item.predecessor_todo_id)?.title ?? '不明なタスク'} reload={() => todoId ? loadDependencies(todoId) : Promise.resolve()} onOpen={onOpenLinked} onShowToast={onShowToast} />
+              <DependencyList title="後続タスク" items={successorDependencies} getTodoId={(item) => item.successor_todo_id} getTitle={(item) => allTodos.find((candidate) => candidate.id === item.successor_todo_id)?.title ?? '不明なタスク'} reload={() => todoId ? loadDependencies(todoId) : Promise.resolve()} onOpen={onOpenLinked} onShowToast={onShowToast} />
             </div>
           </section>
           )}
@@ -1841,18 +1842,18 @@ export function TodoDetail({
   const workLogSection = (
     <>
           <section>
-            <h3 style={sectionTitleStyle}>作業ログ</h3>
+            <SectionHeading title="作業ログ" />
             {editingLog?.todo_id === todo.id && <WorkLogEditor log={editingLog} title={todo.title} tasks={allTodos} close={() => setEditingLog(null)} showToast={onShowToast} />}
             {logs.length === 0 ? (
               <div style={{ color: 'var(--slate-400)', fontSize: 'var(--font-control)' }}>ログはまだありません</div>
             ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <div style={{ display: 'flex', flexDirection: 'column' }}>
                 {logs.map((log) => (
-                  <div key={log.id} style={{ background: 'var(--slate-800)', borderRadius: 6, padding: '8px 12px', fontSize: 'var(--font-note)', color: 'var(--slate-400)' }}>
+                  <div key={log.id} className="hakobi-detail-row" style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '2px 8px', minHeight: 28, fontSize: 'var(--font-note)', color: 'var(--slate-400)' }}>
                     <span style={{ color: 'var(--slate-200)' }}>{workLogRange(log, true)}</span>
-                    <span style={{ marginLeft: 8, color: 'var(--green-400)' }}>{Math.round(log.duration_seconds / 60)}分</span>
-                    {(log.user_id ?? null) === (currentUser?.id ?? null) && <button type="button" className="flow-chip" style={{ marginLeft: 8 }} onClick={() => setEditingLog(log)}>直す</button>}
-                    {log.note && <span style={{ marginLeft: 8 }}>メモ: {log.note}</span>}
+                    <span style={{ color: 'var(--green-400)' }}>{workDuration(log.duration_seconds)}</span>
+                    {(log.user_id ?? null) === (currentUser?.id ?? null) && <button type="button" className="hakobi-detail-button" style={{ marginLeft: 'auto' }} onClick={() => setEditingLog(log)}>直す</button>}
+                    {log.note && <span style={{ width: '100%', overflowWrap: 'anywhere' }}>メモ: {log.note}</span>}
                   </div>
                 ))}
               </div>
@@ -1883,7 +1884,7 @@ export function TodoDetail({
         event.preventDefault()
         void cancelEditing()
       }
-    }} style={{ height: '100%', overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+    }} className="hakobi-detail" style={{ height: '100%', overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
       <div
         style={{
           position: 'sticky',
@@ -1898,14 +1899,19 @@ export function TodoDetail({
         }}
       >
         <div style={{ width: '100%', minWidth: 0 }}>
-          {returnTo && !editing && (
-            <button
-              type="button"
-              onClick={returnTo.onReturn}
-              style={{ marginBottom: 4, padding: '2px 0', border: 'none', background: 'transparent', color: 'var(--blue-300)', cursor: 'pointer', fontSize: 'var(--font-control)', fontWeight: 700 }}
-            >
-              ← {returnTo.label}へ戻る
-            </button>
+          {(returnTo || linkedFrom) && !editing && (
+            <div style={{ display: 'flex', gap: 16, marginBottom: 4 }}>
+              {linkedFrom && (
+                <button type="button" onClick={linkedFrom.onReturn} title={`「${linkedFrom.title}」へ戻ります`} className="hakobi-detail-link hakobi-detail-back">
+                  ← 元のタスク「{linkedFrom.title}」
+                </button>
+              )}
+              {returnTo && (
+                <button type="button" onClick={returnTo.onReturn} className="hakobi-detail-link hakobi-detail-back" style={{ flexShrink: 0 }}>
+                  ← {returnTo.label}へ戻る
+                </button>
+              )}
+            </div>
           )}
           {editing ? (
             <>
@@ -2002,21 +2008,23 @@ export function TodoDetail({
       {saveError && <div role="alert" style={{ padding: 10, color: 'var(--red-200)', border: '1px solid var(--red-500)', borderRadius: 8 }}>{saveError}</div>}
       {todo.status === 'archived' && (
         // アーカイブしたタスクは、何ができる状態かを先に書き、戻す操作をここに置く（知らせの「元に戻す」を逃しても戻せるように）
-        <div role="note" style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '10px 12px', borderRadius: 8, border: '1px solid var(--slate-600)', background: 'var(--slate-800)', color: 'var(--slate-200)', fontSize: 'var(--font-control)' }}>
+        <div role="note" style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '10px 12px', borderRadius: 8, border: '1px solid var(--slate-600)', background: 'var(--detail-surface)', color: 'var(--slate-200)', fontSize: 'var(--font-control)' }}>
           <span style={{ flex: '1 1 240px' }}>📦 このタスクはアーカイブしています。一覧やガントには出ません。戻すと、元の状態で一覧に戻ります。</span>
-          {onUnarchive && <button onClick={() => void onUnarchive(todo.id)} style={buttonStyle('var(--blue-700)')}>アーカイブから戻す</button>}
+          {onUnarchive && <button onClick={() => void onUnarchive(todo.id)} className="hakobi-detail-button is-main">アーカイブから戻す</button>}
         </div>
       )}
-      {sectionLoadError && <div role="alert" style={{ padding: 10, borderRadius: 8, border: '1px solid var(--red-500)', background: 'var(--red-950)', color: 'var(--red-200)', fontSize: 'var(--font-control)' }}>{sectionLoadError}<button onClick={() => { setSectionLoadError(null); void Promise.all([loadWorkLogs(todo.id), loadSubTasks(todo.id), loadDependencies(todo.id), loadProgressNotes(todo.id)]) }} style={{ marginLeft: 10, padding: '4px 8px', borderRadius: 6, border: '1px solid var(--red-500)', background: 'var(--red-900)', color: 'var(--white)' }}>再試行</button></div>}
+      {sectionLoadError && <div role="alert" style={{ padding: 10, borderRadius: 8, border: '1px solid var(--red-500)', background: 'var(--red-950)', color: 'var(--red-200)', fontSize: 'var(--font-control)' }}>{sectionLoadError}<button onClick={() => { setSectionLoadError(null); void Promise.all([loadWorkLogs(todo.id), loadSubTasks(todo.id), loadDependencies(todo.id), loadProgressNotes(todo.id)]) }} className="hakobi-detail-button is-danger" style={{ marginLeft: 10 }}>再試行</button></div>}
       <div data-detail-columns={twoColumns ? '2' : undefined} style={twoColumns ? { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(18.75rem, 22.5rem)', gap: 20, alignItems: 'start' } : { display: 'contents' }}>
         <div style={twoColumns ? detailColumnStyle : { display: 'contents' }}>
           {!twoColumns && quickPropsSection}
           {checklistSection}
-          {!twoColumns && timerSection}
+          {!twoColumns && listMode && timerSection}
           {editSection}
-          {!twoColumns && progressSection}
           {descriptionSection}
           {memoSection}
+          {!twoColumns && !listMode && latestNoteSection}
+          {!twoColumns && progressSection}
+          {!twoColumns && !listMode && timerSection}
           {subTaskSection}
           {progressLogSection}
         </div>
@@ -2063,9 +2071,9 @@ function TextConflict({ base, mine, theirs, choose }: {
         相手の内容　{theirs || '（空欄）'}
       </div>
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-        <button type="button" style={buttonStyle('var(--blue-600)')} onClick={() => choose(mergeText(base, theirs, mine))}>両方を残す</button>
-        <button type="button" style={buttonStyle('var(--slate-700)')} onClick={() => choose(theirs)}>相手の内容</button>
-        <button type="button" style={buttonStyle('var(--slate-700)')} onClick={() => choose(mine)}>自分の内容</button>
+        <button type="button" className="hakobi-detail-button is-main" onClick={() => choose(mergeText(base, theirs, mine))}>両方を残す</button>
+        <button type="button" className="hakobi-detail-button" onClick={() => choose(theirs)}>相手の内容</button>
+        <button type="button" className="hakobi-detail-button" onClick={() => choose(mine)}>自分の内容</button>
       </div>
     </div>
   )
@@ -2080,7 +2088,7 @@ function AutosaveStatus({ field }: { field: AutosaveText }): React.JSX.Element |
     <div role="status" style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--font-control)', color: failed ? 'var(--red-300)' : 'var(--blue-300)' }}>
       {saving ? '保存中…' : '保存できませんでした'}
       {failed && !saving && (
-        <button type="button" onClick={() => void field.save()} style={{ padding: '2px 8px', borderRadius: 6, border: '1px solid var(--red-500)', background: 'var(--red-950)', color: 'var(--red-200)', cursor: 'pointer', fontSize: 'var(--font-control)' }}>再試行</button>
+        <button type="button" onClick={() => void field.save()} className="hakobi-detail-button is-danger">再試行</button>
       )}
     </div>
   )
@@ -2158,30 +2166,30 @@ function TodoHistory({ todoId, refreshKey,notes,logs }: { todoId: string; refres
       if(note.resolved_at)events.push({id:note.id+'-resolved',at:note.resolved_at,author:null,text:'相談を解決　'+note.body})
       replies(note.comments)
     }
-    for(const log of logs)events.push({id:log.id,at:log.end_time,author:null,text:'作業 '+Math.round(log.duration_seconds/60)+'分　'+(log.note||'')})
+    for(const log of logs)events.push({id:log.id,at:log.end_time,author:null,text:'作業 '+workDuration(log.duration_seconds)+'　'+(log.note||'')})
     events.sort((a,b)=>Date.parse(b.at)-Date.parse(a.at))
   }
   return (
     <section>
-      <button className="flow-chip" aria-pressed={combined} onClick={()=>setCombined(v=>!v)}>経過（進捗ログ・返信・作業ログを含む）</button>
-      <SectionHeading title="変更履歴" summary="いつ・誰が変えたか" />
+      <SectionHeading title="変更履歴" summary="いつ・誰が変えたか"
+        action={<button type="button" className="hakobi-detail-button" aria-pressed={combined} title="進捗ログ・返信・作業ログも、時刻の順に一緒に並べます" onClick={()=>setCombined(v=>!v)}>経過も表示</button>} />
       {error ? (
         <div role="alert" style={{ fontSize: 'var(--font-control)', color: 'var(--red-300)' }}>
           {error}
-          <button type="button" onClick={() => void load(0)} style={{ marginLeft: 8, padding: '2px 8px', borderRadius: 6, border: '1px solid var(--red-500)', background: 'var(--red-950)', color: 'var(--red-200)', cursor: 'pointer', fontSize: 'var(--font-control)' }}>再試行</button>
+          <button type="button" onClick={() => void load(0)} className="hakobi-detail-button is-danger" style={{ marginLeft: 8 }}>再試行</button>
         </div>
       ) : events.length === 0 ? (
         <div style={{ color: 'var(--slate-400)', fontSize: 'var(--font-control)' }}>{loading ? '読み込み中…' : '変更はまだありません'}</div>
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+        <div style={{ display: 'flex', flexDirection: 'column' }}>
           {events.map((entry) => (
-            <div key={entry.id} style={{ background: 'var(--slate-800)', borderRadius: 6, padding: '6px 10px', fontSize: 'var(--font-control)', color: 'var(--slate-200)', lineHeight: 1.5 }}>
+            <div key={entry.id} className="hakobi-detail-row" style={{ fontSize: 'var(--font-note)', color: 'var(--slate-200)', lineHeight: 1.5 }}>
               <span style={{ color: 'var(--slate-400)', marginRight: 8, whiteSpace: 'nowrap' }}>{formatHistoryTime(entry.at)}{entry.author ? `　${entry.author}` : ''}</span>
               <span style={{ overflowWrap: 'anywhere' }}>{entry.text}</span>
             </div>
           ))}
           {hasMore && (
-            <button type="button" disabled={loading} onClick={() => void load(entries.length)} style={{ alignSelf: 'flex-start', marginTop: 2, padding: '4px 10px', borderRadius: 6, border: '1px solid var(--slate-700)', background: 'transparent', color: 'var(--slate-300)', cursor: loading ? 'default' : 'pointer', fontSize: 'var(--font-control)' }}>
+            <button type="button" disabled={loading} onClick={() => void load(entries.length)} className="hakobi-detail-button" style={{ alignSelf: 'flex-start', marginTop: 8 }}>
               {loading ? '読み込み中…' : 'もっと見る'}
             </button>
           )}
@@ -2191,7 +2199,7 @@ function TodoHistory({ todoId, refreshKey,notes,logs }: { todoId: string; refres
   )
 }
 
-function DependencyList({ title, items, getTodoId, getTitle, reload, onShowToast }: { title: string; items: TodoDependency[]; getTodoId: (item: TodoDependency) => string; getTitle: (item: TodoDependency) => string; reload: () => Promise<void>; onShowToast: Props['onShowToast'] }): React.JSX.Element | null {
+function DependencyList({ title, items, getTodoId, getTitle, reload, onOpen, onShowToast }: { title: string; items: TodoDependency[]; getTodoId: (item: TodoDependency) => string; getTitle: (item: TodoDependency) => string; reload: () => Promise<void>; onOpen: (id: string) => void; onShowToast: Props['onShowToast'] }): React.JSX.Element | null {
   if (!items.length) return null
   // 待機日数を変える・依存関係を外すと、後続のタスクの日程が自動で動く。何件動いたかを知らせ、元に戻せるようにする
   // （期限の変更と同じ。黙って動くと、ほかの人のタスクの日程が変わったことに気付けない）
@@ -2241,17 +2249,17 @@ function DependencyList({ title, items, getTodoId, getTitle, reload, onShowToast
   }
   return (
     <div>
-      <div style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)', marginBottom: 6 }}>{title}</div>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+      <div style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>{title}</div>
+      <div style={{ display: 'flex', flexDirection: 'column' }}>
         {items.map((item) => (
-          <div key={item.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px', borderRadius: 8, background: 'var(--slate-900)', flexWrap: 'wrap' }}>
-            <button onClick={() => void window.api.windowOpenTodo(getTodoId(item))} style={{ background: 'none', border: 'none', padding: 0, color: 'var(--slate-200)', cursor: 'pointer', fontSize: 'var(--font-note)', fontWeight: 700 }}>{getTitle(item)}</button>
+          <div key={item.id} className="hakobi-detail-row" style={{ display: 'flex', alignItems: 'center', gap: '4px 8px', flexWrap: 'wrap' }}>
+            <button onClick={() => onOpen(getTodoId(item))} title="このタスクの詳細をここに開きます" className="hakobi-detail-link">{getTitle(item)}</button>
             <span style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>待機 {item.lag_days}日</span>
-            <div style={{ marginLeft: 'auto', display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            <div className="hakobi-detail-actions" style={{ marginLeft: 'auto' }}>
               {/* 期限の「+1日」と見分けられるよう「待機」と書く */}
-              <button onClick={() => void changeLag(item, clampLag(item.lag_days - 1))} aria-label={`「${getTitle(item)}」との待機を1日減らす`} title="待機日数を1日減らします（後続の日程も動きます）" style={buttonStyle('var(--slate-700)')}>待機 -1日</button>
-              <button onClick={() => void changeLag(item, clampLag(item.lag_days + 1))} aria-label={`「${getTitle(item)}」との待機を1日増やす`} title="待機日数を1日増やします（後続の日程も動きます）" style={buttonStyle('var(--slate-700)')}>待機 +1日</button>
-              <button onClick={() => void removeDependency(item)} aria-label={`「${getTitle(item)}」との依存関係を外す`} style={buttonStyle('var(--red-900)')}>外す</button>
+              <button onClick={() => void changeLag(item, clampLag(item.lag_days - 1))} aria-label={`「${getTitle(item)}」との待機を1日減らす`} title="待機日数を1日減らします（後続の日程も動きます）" className="hakobi-detail-button">待機 -1日</button>
+              <button onClick={() => void changeLag(item, clampLag(item.lag_days + 1))} aria-label={`「${getTitle(item)}」との待機を1日増やす`} title="待機日数を1日増やします（後続の日程も動きます）" className="hakobi-detail-button">待機 +1日</button>
+              <button onClick={() => void removeDependency(item)} aria-label={`「${getTitle(item)}」との依存関係を外す`} className="hakobi-detail-button is-danger">外す</button>
             </div>
           </div>
         ))}
@@ -2313,13 +2321,13 @@ function SubTaskDragHandle({ title, disabled, onDragStart, onDragEnd, onMove }: 
   )
 }
 
-// 落とす位置を示す線。行のすき間（6px）の真ん中に引く
+// 落とす位置を示す線。行の境目の線に重ねる
 function subTaskDropLineStyle(position: DropPosition): React.CSSProperties {
   return {
     position: 'absolute',
     left: 0,
     right: 0,
-    [position === 'before' ? 'top' : 'bottom']: -4,
+    [position === 'before' ? 'top' : 'bottom']: -1,
     height: 2,
     borderRadius: 2,
     background: 'var(--sky-400)',
@@ -2351,8 +2359,8 @@ function EditableSubTaskItem({ subTask, users, onChange, onDelete }: { subTask: 
   const progress = clampProgress(subTask.done ? 100 : subTask.progress)
 
   return (
-    <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, padding: '8px 10px', borderRadius: 8, background: 'var(--slate-800)' }}>
-      <button onClick={() => onChange({ done: !subTask.done, progress: subTask.done ? Math.min(progress, 99) : 100 })} style={{ width: 16, height: 16, borderRadius: 3, marginTop: 8, border: `2px solid ${subTask.done ? 'var(--green-400)' : 'var(--slate-600)'}`, background: subTask.done ? 'var(--green-400)' : 'transparent', cursor: 'pointer' }} />
+    <div className="hakobi-detail-row" style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+      <SubTaskCheck done={subTask.done} title={subTask.title} onClick={() => onChange({ done: !subTask.done, progress: subTask.done ? Math.min(progress, 99) : 100 })} />
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 6 }}>
         <input value={subTask.title} onChange={(event) => onChange({ title: event.target.value })} placeholder="サブタスク名" style={{ ...inputStyle, fontSize: 'var(--font-note)', padding: '6px 8px' }} />
         <textarea value={subTask.description} onChange={(event) => onChange({ description: event.target.value })} placeholder="メモ..." rows={2} style={{ ...inputStyle, fontSize: 'var(--font-control)', padding: '6px 8px', resize: 'vertical', minHeight: 56 }} />
@@ -2379,6 +2387,19 @@ function EditableSubTaskItem({ subTask, users, onChange, onDelete }: { subTask: 
       </div>
       <button onClick={onDelete} aria-label={`${subTask.title || 'サブタスク'}を削除`} style={{ background: 'none', border: 'none', color: 'var(--slate-400)', cursor: 'pointer' }}>削除</button>
     </div>
+  )
+}
+
+function SubTaskCheck({ done, title, onClick }: { done: boolean; title: string; onClick: () => void }): React.JSX.Element {
+  return (
+    <button
+      type="button" onClick={onClick} className="hakobi-detail-check" data-done={done || undefined}
+      title={done ? '未完了に戻す' : '完了にする'} aria-label={done ? `${title}を未完了に戻す` : `${title}を完了にする`}
+    >
+      <span aria-hidden="true">
+        {done && <svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M2.6 6.2 5 8.6l4.4-5" /></svg>}
+      </span>
+    </button>
   )
 }
 
@@ -2506,7 +2527,7 @@ function ReadonlySubTaskItem({ subTask, users, steps, onToggle, onSave, onDelete
 
   if (editing) {
     return (
-      <fieldset ref={editorRef} disabled={saving} onKeyDown={handleEditorKeyDown} style={{ margin: 0, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 6, padding: '8px 10px', borderRadius: 8, background: 'var(--slate-800)', border: '1px solid var(--indigo-500)' }}>
+      <fieldset ref={editorRef} disabled={saving} onKeyDown={handleEditorKeyDown} className="hakobi-detail-card" style={{ display: 'flex', flexDirection: 'column', gap: 6, margin: '6px 0', padding: '8px 10px', borderColor: 'var(--indigo-500)' }}>
         {saveError && <div role="alert" style={{ color: 'var(--red-200)', fontSize: 'var(--font-control)' }}>{saveError}</div>}
         <input
           data-field="title"
@@ -2535,8 +2556,8 @@ function ReadonlySubTaskItem({ subTask, users, steps, onToggle, onSave, onDelete
           />
         </label>
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
-          <button onClick={() => setEditing(false)} style={buttonStyle('var(--slate-700)')}>キャンセル</button>
-          <button onClick={() => void handleSave()} disabled={saving} style={buttonStyle('var(--indigo-500)')}>{saving ? '保存中...' : '保存'}</button>
+          <button onClick={() => setEditing(false)} className="hakobi-detail-button">キャンセル</button>
+          <button onClick={() => void handleSave()} disabled={saving} className="hakobi-detail-button is-main">{saving ? '保存中...' : '保存'}</button>
         </div>
       </fieldset>
     )
@@ -2545,17 +2566,9 @@ function ReadonlySubTaskItem({ subTask, users, steps, onToggle, onSave, onDelete
   const done = Boolean(subTask.done)
   const dates = [subTask.start_date ? formatShortDate(subTask.start_date) : '', subTask.due_date ? `期限 ${formatShortDate(subTask.due_date)}` : ''].filter(Boolean).join(' → ')
   return (
-    <div style={{ padding: '4px 8px', borderRadius: 6, background: 'var(--slate-800)' }}>
+    <div className="hakobi-detail-row">
       <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
-        {/* 見た目の四角は 16px のまま、押せる範囲を 26px に広げる */}
-        <button
-          onClick={onToggle}
-          title={done ? '未完了に戻す' : '完了にする'}
-          aria-label={done ? `${subTask.title}を未完了に戻す` : `${subTask.title}を完了にする`}
-          style={{ width: 26, height: 26, margin: '0 -5px', flexShrink: 0, border: 'none', background: 'transparent', cursor: 'pointer', padding: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-        >
-          <span aria-hidden="true" style={{ width: 16, height: 16, borderRadius: 3, boxSizing: 'border-box', border: `2px solid ${done ? 'var(--green-400)' : 'var(--slate-600)'}`, background: done ? 'var(--green-400)' : 'transparent' }} />
-        </button>
+        <SubTaskCheck done={done} title={subTask.title} onClick={onToggle} />
         <button ref={titleRef} type="button" onClick={() => startEditing()} title="押すと編集できます" style={{ ...subTaskTextButtonStyle, flex: 1, minWidth: 0, padding: '3px 0', fontSize: 'var(--font-control)', lineHeight: 1.5, color: done ? 'var(--slate-500)' : 'var(--slate-200)', textDecoration: done ? 'line-through' : 'none', overflowWrap: 'anywhere' }}>{subTask.title}</button>
         {steps}
         <button onClick={() => startEditing()} title="編集" aria-label={`${subTask.title}を編集`} style={subTaskIconButtonStyle}>✎</button>
@@ -2645,7 +2658,7 @@ function QuickProperties({ todo, categories, users, onUpdate, onShowToast }: {
   useDraftGuard(editingSchedule && Boolean(schedulePatch.expected_values))
   const isArchived = todo.status === 'archived'
   const scheduleErrorId = useId()
-  const { inputRef: startInputRef, buttonRef: scheduleButtonRef } = useEditorFocus(editingSchedule)
+  const { inputRef: dueInputRef, buttonRef: scheduleButtonRef } = useEditorFocus(editingSchedule)
   const statusTone = STATUS_OPTIONS.find((option) => option.value === todo.status)?.color ?? 'var(--slate-400)'
   const dueColor = todo.status === 'done' ? '' : getDueDateColor(todo.due_date)
   const recurrenceLabel = listMode ? null : todoRecurrenceLabel(todo)
@@ -2722,10 +2735,9 @@ function QuickProperties({ todo, categories, users, onUpdate, onShowToast }: {
 
   const fieldLabelStyle: React.CSSProperties = { fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', marginBottom: 3 }
   const compactSelectStyle: React.CSSProperties = { ...inputStyle, padding: '5px 8px', fontSize: 'var(--font-control)' }
-  const dueShortcutStyle: React.CSSProperties = { padding: '4px 10px', borderRadius: 999, border: '1px solid var(--slate-600)', background: 'transparent', color: 'var(--slate-300)', cursor: 'pointer', fontSize: 'var(--font-caption)', fontWeight: 600, minHeight: 26 }
 
   return (
-    <div style={{ background: 'var(--c-162033)', border: '1px solid var(--slate-800)', borderRadius: 10, padding: '10px 12px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 8rem), 1fr))', gap: '10px 12px' }}>
+    <div className="hakobi-detail-card" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 8rem), 1fr))', gap: '10px 12px' }}>
       <div>
         <div style={fieldLabelStyle}>状態</div>
         {isArchived ? (
@@ -2810,13 +2822,14 @@ function QuickProperties({ todo, categories, users, onUpdate, onShowToast }: {
           >
             <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
               開始
-              <DateInput draft ref={startInputRef} value={startDraft} onDateChange={setStartDraft} aria-label="開始日" style={{ ...compactSelectStyle, width: 'auto' }} />
+              <DateInput draft value={startDraft} onDateChange={setStartDraft} aria-label="開始日" style={{ ...compactSelectStyle, width: 'auto' }} />
             </label>
             <span>→</span>
             <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
               期限
               <DateInput
                 draft
+                ref={dueInputRef}
                 dueFrom={startDraft}
                 value={dueDraft}
                 onDateChange={setDueDraft}
@@ -2827,7 +2840,7 @@ function QuickProperties({ todo, categories, users, onUpdate, onShowToast }: {
               />
             </label>
             {listMode && dueDraft && (
-              <button type="button" onClick={() => setDueDraft('')} title="期限を外して、期限なしのリストにします" style={{ ...buttonStyle('var(--slate-700)'), padding: '3px 10px', fontSize: 'var(--font-caption)' }}>期限なし</button>
+              <button type="button" onClick={() => setDueDraft('')} title="期限を外して、期限なしのリストにします" className="hakobi-detail-button">期限なし</button>
             )}
             <span role="group" aria-label="期限を延ばす" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexWrap: 'wrap', width: '100%' }}>
               <span aria-hidden="true" style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>期限を</span>
@@ -2838,12 +2851,12 @@ function QuickProperties({ todo, categories, users, onUpdate, onShowToast }: {
                   onMouseDown={keepTyping}
                   onClick={() => shiftDueDraft(option.days)}
                   title={`期限を${option.days}日後ろにします（${dueDraft ? '今の期限' : '今日'}から）`}
-                  style={dueShortcutStyle}
+                  className="hakobi-detail-button"
                 >
                   {option.label}
                 </button>
               ))}
-              <button type="button" onMouseDown={keepTyping} onClick={nextFridayDraft} title="期限を来週の金曜にします" style={dueShortcutStyle}>来週金曜</button>
+              <button type="button" onMouseDown={keepTyping} onClick={nextFridayDraft} title="期限を来週の金曜にします" className="hakobi-detail-button">来週金曜</button>
             </span>
             {!listMode && (
               <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
@@ -2859,8 +2872,8 @@ function QuickProperties({ todo, categories, users, onUpdate, onShowToast }: {
                 開始日が期限より後になっています。期限か開始日を直してください
               </span>
             )}
-            <button type="button" onClick={() => setEditingSchedule(false)} style={buttonStyle('var(--slate-700)')}>取消</button>
-            <button type="submit" disabled={saving || scheduleInvalid} style={buttonStyle(scheduleInvalid ? 'var(--slate-800)' : 'var(--blue-600)', scheduleInvalid ? 'var(--text-subtle)' : undefined)}>{saving ? '保存中…' : '保存'}</button>
+            <button type="button" onClick={() => setEditingSchedule(false)} className="hakobi-detail-button">取消</button>
+            <button type="submit" disabled={saving || scheduleInvalid} className="hakobi-detail-button is-main">{saving ? '保存中…' : '保存'}</button>
             <span style={{ width: '100%', fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>依存関係のある後続タスクも自動で再計算されます</span>
           </form>
         ) : (
@@ -2876,7 +2889,7 @@ function QuickProperties({ todo, categories, users, onUpdate, onShowToast }: {
               </>
             )}
             {!isArchived && (
-              <button ref={scheduleButtonRef} onClick={openScheduleEditor} aria-label="日程を変更" style={{ ...buttonStyle('var(--slate-700)'), padding: '3px 10px', fontSize: 'var(--font-caption)' }}>変更</button>
+              <button ref={scheduleButtonRef} onClick={openScheduleEditor} aria-label="日程を変更" className="hakobi-detail-button">変更</button>
             )}
             {recurrenceLabel && (
               <span title="完了にすると次回分を自動で作ります。変えるときは「編集」から" style={{ fontSize: 'var(--font-caption)', color: 'var(--indigo-300)', border: '1px solid var(--indigo-700)', borderRadius: 99, padding: '1px 8px', whiteSpace: 'nowrap' }}>
@@ -2914,10 +2927,6 @@ function Badge({ children, color }: { children: React.ReactNode; color: string }
   return <div style={{ display: 'inline-flex', alignItems: 'center', padding: '4px 10px', borderRadius: 999, background: 'var(--slate-900)', color, fontSize: 'var(--font-caption)', fontWeight: 600 }}>{children}</div>
 }
 
-function buttonStyle(background: string, color = textOnFill(background)): React.CSSProperties {
-  return { padding: '6px 12px', background, border: 'none', borderRadius: 6, color, cursor: 'pointer', fontSize: 'var(--font-control)', fontWeight: 'bold', whiteSpace: 'nowrap' }
-}
-
 function progressColor(progress: number): string {
   if (progress >= 100) return 'var(--green-400)'
   if (progress >= 70) return 'var(--indigo-500)'
@@ -2935,8 +2944,8 @@ function clampLag(value: number): number {
   return Math.min(60, Math.max(0, Math.round(value)))
 }
 
-// 記録済みの時間＋計測中の時間（分）。計測中は毎秒描き直すが、詳細の全体は描き直さない
-function TotalMinutes({ loggedSeconds, startTime }: { loggedSeconds: number; startTime: string | null }): React.JSX.Element {
+// 記録済みの時間＋計測中の時間。計測中は毎秒描き直すが、詳細の全体は描き直さない
+function TotalDuration({ loggedSeconds, startTime }: { loggedSeconds: number; startTime: string | null }): React.JSX.Element {
   const runningSeconds = useElapsedSeconds(startTime)
-  return <>{Math.round((loggedSeconds + runningSeconds) / 60)}</>
+  return <>{workDuration(loggedSeconds + runningSeconds)}</>
 }

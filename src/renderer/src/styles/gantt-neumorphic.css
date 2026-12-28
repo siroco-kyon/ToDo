@@ -57,6 +57,13 @@
   background: var(--c-636b8a);
 }
 
+/* 表の作業の行。ライトでは白い行と灰色の見出しに分ける。行の部品が使う面と線の色を、行の中だけ差し替える */
+:root[data-theme="light"] .tarbo-gantt :is(.tarbo-gantt-row, [data-gantt-add]) {
+  --slate-900: #ffffff;
+  --c-3b4258: #e6e8ea;
+  --c-23283a: #e6e8ea;
+}
+
 /* マウスを乗せた行を、左の一覧からバーまで横一列で薄く光らせる（長い行を目で追いやすくする） */
 .tarbo-gantt .tarbo-gantt-row {
   position: relative;
@@ -68,8 +75,8 @@
   content: '';
   position: absolute;
   inset: 0;
-  background: color-mix(in srgb, var(--sky-400) 12%, transparent);
-  box-shadow: inset 3px 0 0 color-mix(in srgb, var(--sky-400) 85%, transparent), inset 0 0 0 1px color-mix(in srgb, var(--sky-400) 28%, transparent);
+  background: color-mix(in srgb, var(--blue-400) 10%, transparent);
+  box-shadow: inset 3px 0 0 color-mix(in srgb, var(--blue-400) 85%, transparent), inset 0 0 0 1px color-mix(in srgb, var(--blue-400) 28%, transparent);
   pointer-events: none;
   z-index: 5;
 }
@@ -195,7 +202,7 @@
   pointer-events: auto;
 }
 .tarbo-gantt .tarbo-gantt-offscreen:hover {
-  border-color: var(--sky-400);
+  border-color: var(--blue-400);
   color: var(--slate-100);
 }
 

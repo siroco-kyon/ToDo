@@ -231,8 +231,8 @@ const pickerMenuStyle: React.CSSProperties = {
   padding: 4,
   borderRadius: 10,
   border: '1px solid var(--slate-700)',
-  background: 'var(--slate-900)',
-  boxShadow: '0 8px 24px rgba(0, 0, 0, 0.38)'
+  background: 'var(--surface-overlay)',
+  boxShadow: 'var(--shadow-overlay)'
 }
 
 function pickerItemStyle(active: boolean): React.CSSProperties {
@@ -263,9 +263,9 @@ const tooltipStyle: React.CSSProperties = {
   padding: '7px 9px',
   borderRadius: 7,
   border: '1px solid var(--slate-700)',
-  background: 'var(--slate-900)',
+  background: 'var(--surface-overlay)',
   color: 'var(--slate-200)',
-  boxShadow: '0 8px 24px rgba(0, 0, 0, 0.38)',
+  boxShadow: 'var(--shadow-overlay)',
   fontSize: 'var(--font-caption)',
   lineHeight: 1.5,
   whiteSpace: 'normal'

@@ -448,7 +448,7 @@ export function QuickAddModal({
       style={{
         position: 'fixed',
         inset: 0,
-        background: 'rgba(0,0,0,0.6)',
+        background: 'var(--backdrop)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
@@ -466,7 +466,7 @@ export function QuickAddModal({
         aria-modal="true"
         aria-labelledby="quick-add-title"
         style={{
-          background: 'var(--slate-800)',
+          background: 'var(--surface-overlay)',
           borderRadius: 12,
           padding: 20,
           width: '36rem',
@@ -474,7 +474,7 @@ export function QuickAddModal({
           maxHeight: '100%',
           overflowY: 'auto',
           boxSizing: 'border-box',
-          boxShadow: '0 20px 60px rgba(0,0,0,0.5)',
+          boxShadow: 'var(--shadow-overlay)',
           border: '1px solid var(--slate-700)'
         }}
       >
@@ -828,7 +828,7 @@ export function QuickAddModal({
 
           </>}
           {/* 「詳しく設定」を開いて小窓が長くなっても、追加・キャンセルは下に見えたままにする */}
-          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', alignItems: 'center', marginTop: 2, flexWrap: 'wrap', position: 'sticky', bottom: -20, margin: '2px -20px -20px', padding: '10px 20px 16px', background: 'var(--slate-800)', borderTop: '1px solid var(--slate-700)', borderRadius: '0 0 12px 12px', zIndex: 1 }}>
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', alignItems: 'center', marginTop: 2, flexWrap: 'wrap', position: 'sticky', bottom: -20, margin: '2px -20px -20px', padding: '10px 20px 16px', background: 'var(--surface-overlay)', borderTop: '1px solid var(--slate-700)', borderRadius: '0 0 12px 12px', zIndex: 1 }}>
             <label style={{ marginRight: 'auto', display: 'flex', alignItems: 'center', gap: 6, color: 'var(--slate-400)', fontSize: 'var(--font-caption)', cursor: 'pointer' }}>
               <input type="checkbox" checked={keepOpen} onChange={(event) => {
                 setKeepOpen(event.target.checked)

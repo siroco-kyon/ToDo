@@ -23,7 +23,7 @@ export function useHoldReviewRevision(): number {
 
 const control: React.CSSProperties = {
   padding: '5px 8px', borderRadius: 7, border: '1px solid var(--slate-700)',
-  background: 'var(--slate-900)', color: 'var(--slate-200)', cursor: 'pointer', fontSize: 'var(--font-control)'
+  background: 'var(--hold-field, var(--slate-900))', color: 'var(--slate-200)', cursor: 'pointer', fontSize: 'var(--font-control)'
 }
 
 export function HoldReviewDate({ todo, currentUserId, onSaved }: {

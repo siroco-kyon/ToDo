@@ -132,11 +132,11 @@ function ToastItem({ toast, onRemove }: { toast: ToastMessage; onRemove: (id: nu
       // 長い文は折り返す（横に長く伸びて、画面の中ほどのメニューやボタンを覆わないように）
       maxWidth: 'min(28rem, calc(100vw - 40px))',
       boxSizing: 'border-box',
-      background: neutral ? 'var(--slate-800)' : toast.type === 'success' ? 'var(--green-800)' : 'var(--red-900)',
+      background: neutral ? 'var(--surface-overlay)' : toast.type === 'success' ? 'var(--green-800)' : 'var(--red-900)',
       border: `1px solid ${neutral ? 'var(--slate-600)' : toast.type === 'success' ? 'var(--green-400)' : 'var(--red-500)'}`,
       // 案内（info）は灰色の地なので、文字もテーマに合わせる（ライトでは濃い文字）
       borderRadius: 8, color: neutral ? 'var(--slate-100)' : 'var(--white)', fontSize: 'var(--font-control)',
-      boxShadow: '0 4px 12px rgba(0,0,0,0.4)',
+      boxShadow: 'var(--shadow-overlay)',
       pointerEvents: 'auto', userSelect: 'none'
     }}>
       <span style={{ flex: '1 1 auto', minWidth: 0 }}>{toast.type === 'success' ? <span aria-hidden="true" style={{ color: quiet ? 'var(--green-400)' : undefined }}>✓ </span> : toast.type === 'info' ? 'ⓘ ' : '✗ '}{toast.message}

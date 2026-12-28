@@ -1055,7 +1055,7 @@ async function runElectron() {
     assert.equal(await js(primaryBatchText+'.includes("副担当側では数えない")'), true)
     await js(extras+'.querySelector("input").click();void 0')
     await until(primaryBatchText+'.includes("主担当だけ数える")', 'Optional co-assignee task appears')
-    // リストの管理欄から直接チェックでき、「予定」にも同じ状態が見える
+    // リストから直接チェックでき、「予定」にも同じ状態が見える
     await js(`(async()=>{
       const api=window.api, user=await api.authGetCurrentUser()
       const list=await api.todoCreate({title:'UXリスト管理',list_mode:1,status:'active',assignee_id:user.id})
@@ -1063,12 +1063,17 @@ async function runElectron() {
     })()`)
     await main.loadURL(fixture.origin+'/?view=todo')
     const dayCheck = 'document.querySelector("input[type=checkbox][aria-label^=UX日次確認]")'
-    await until(dayCheck+'?.offsetWidth>0','管理欄を開かずに項目が見える')
-    assert.equal(await js(dayCheck+'.closest("details").open'),true)
+    await until(dayCheck+'?.offsetWidth>0','開かずに項目が見える')
+    // 全体の折りたたみはなく、「✎」は行の中にフォーカスがあるときだけ見える
+    assert.equal(await js(dayCheck+'.closest("details")'),null)
+    const editOpacity = 'getComputedStyle('+dayCheck+'.closest(".hakobi-checklist-row").querySelector(".hakobi-checklist-edit")).opacity'
+    assert.equal(await js('matchMedia("(hover: hover)").matches?'+editOpacity+':"0"'),'0')
+    await js(dayCheck+'.focus()')
+    assert.equal(await js(editOpacity),'1')
     assert.equal(await js('document.querySelectorAll("input[type=checkbox][aria-label^=UX日次確認]").length'),1)
     assert.equal(await js('document.body.innerText.includes("今日やること")'),false)
     await js(dayCheck+'.click()')
-    await until(dayCheck+'?.checked&&!'+dayCheck+'.disabled','管理欄からチェック')
+    await until(dayCheck+'?.checked&&!'+dayCheck+'.disabled','一覧からチェック')
     await main.loadURL(fixture.origin+'/?view=plan')
     await until('document.body.innerText.includes("今日のToDo")&&'+dayCheck+'?.checked','今日のToDoにも反映')
     console.log('HAKOBI UX checks passed: visible save, Ctrl+Enter, yearly preserved, record error/retry/order, column add failure/retention/single request/retry/focus, radio arrows, narrow plan menu, collapsible unscheduled, inline title error, keyboard plan placement, list roving tab, large-font list width and tab hint, recurring undo cleanup, empty title reason, overlapping block titles, gantt fill/scale event/settings escape, gantt row arrows, app confirm dialog')

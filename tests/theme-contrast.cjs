@@ -21,7 +21,7 @@ const contrast = (a, b) => {
   return (hi + 0.05) / (lo + 0.05)
 }
 
-const surfaces = ['slate-900', 'gray-900', 'c-0b1220', 'c-0d1525']
+const surfaces = ['slate-900', 'gray-900', 'c-0b1220', 'c-0d1525', 'surface-overlay', 'gantt-heading']
 const texts = ['slate-100', 'slate-200', 'slate-300', 'slate-400', 'text-subtle', 'blue-300', 'blue-400', 'red-300', 'red-400', 'amber-200', 'green-400', 'indigo-200']
 const pairs = [
   ...surfaces.flatMap((surface) => texts.map((text) => [text, surface, 4.5])),
@@ -30,6 +30,8 @@ const pairs = [
   // 塗りの上の文字
   ...['blue-600', 'blue-700', 'red-600', 'indigo-600', 'indigo-700', 'emerald-700', 'green-700'].map((fill) => ['on-fill-white', fill, 4.5]),
   ['on-fill-blue-50', 'blue-600', 4.5],
+  // メニュー・Ctrl+K で選んでいる行
+  ...['slate-100', 'slate-200', 'slate-300', 'slate-400', 'red-300', 'blue-300'].map((text) => [text, 'surface-overlay-hover', 4.5]),
   ['blue-200', 'blue-950', 4.5],
   ['blue-100', 'blue-950', 4.5],
   // 通知から開いた投稿の面
@@ -49,6 +51,22 @@ for (const [theme, tokens] of [['dark', dark], ['light', light]]) {
 for (const [theme, tokens] of [['dark', dark], ['light', light]]) {
   const ratio = contrast(tokens['gray-900'], tokens['slate-900'])
   if (ratio < 1.08) failures.push(`${theme}: カードと地の差 = ${ratio.toFixed(2)}（1.08 以上が必要）`)
+}
+// 押せる所の色は1つ（以前の名前の --indigo-* も --blue-* と同じ値）
+for (const [theme, tokens] of [['dark', dark], ['light', light]]) {
+  for (const step of [100, 200, 300, 400, 500, 600, 700, 900, 950]) {
+    if (tokens[`indigo-${step}`] !== tokens[`blue-${step}`]) failures.push(`${theme}: indigo-${step} が blue-${step} と違う`)
+  }
+}
+const component = (file) => fs.readFileSync(path.join(__dirname, '../src/renderer/src/components', file), 'utf8').replace(/\r\n/g, '\n')
+// 塗りの上の文字に --white を使うと、ライトで黒くなる
+assert.match(component('flow.css'), /\.primary\),[^}]*color: var\(--on-fill-white\)/, '小窓の決定ボタンの文字')
+assert.match(component('ProgressTimeline.tsx'), /color: inkOnData\(color\)/, '進捗タブの丸の頭文字')
+assert.match(component('KanbanView.tsx'), /color: 'var\(--slate-400\)'[^}]*\}\}>\{prog\}%/, 'カンバンの%')
+// 白い文字を載せるボタンに 500 の塗りを使わない（ダークで 4.5:1 に届かない）
+for (const file of fs.readdirSync(path.join(__dirname, '../src/renderer/src/components')).filter((name) => name.endsWith('.tsx'))) {
+  const found = component(file).match(/(?:[bB]tn|[bB]tnStyle|buttonStyle)\('var\(--(?:indigo|blue)-500\)'|background: 'var\(--(?:indigo|blue)-500\)', border: 'none'/)
+  if (found) failures.push(`${file}: ${found[0]} は blue-600 にする`)
 }
 // 担当者の丸の頭文字: 選べる色のどれでも、地の色に合わせて選んだ文字が読める
 const { transformSync } = require('esbuild')
