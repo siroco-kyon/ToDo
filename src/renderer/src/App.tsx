@@ -1073,7 +1073,7 @@ export function App(): React.JSX.Element {
   const sortedLensTodos = useMemo(() => lensTodos.slice().sort(compareTodos), [compareTodos, lensTodos])
   // ToDoリスト（中の項目をチェックして使うタスク）の項目の進み具合。一覧・カンバンのバッジに使う
   const checklistSummaries = useMemo(() => buildChecklistSummaries(todos, allSubTasks), [allSubTasks, todos])
-  // ToDoリストの項目（リストごと・並び順どおり）と、自分の「今日やること」。上のタブと切り替えに出す件数も、ここから数える
+  // ToDoリストの項目（リストごと・並び順どおり）と、予定の「今日のToDo」。上のタブと切り替えに出す件数も、ここから数える
   const listItemsByTodo = useMemo(
     () => groupListItems(new Set(todos.filter((todo) => todo.list_mode).map((todo) => todo.id)), allSubTasks),
     [allSubTasks, todos]
@@ -2001,7 +2001,7 @@ export function App(): React.JSX.Element {
   const paletteViews: { view: CenterView; keywords: string }[] = [
     { view: 'gantt', keywords: 'gantt チャート 日程' },
     { view: 'kanban', keywords: 'kanban ボード' },
-    { view: 'plan', keywords: 'plan 計画 時間割 今日やること' },
+    { view: 'plan', keywords: 'plan 計画 時間割 今日のToDo 今日やること' },
     { view: 'todo', keywords: 'todo チェックリスト 今日' },
     { view: 'log', keywords: 'log 記録 作業ログ 今日' },
     { view: 'progress', keywords: 'progress タイムライン 進捗ログ つぶやき' },
@@ -2485,8 +2485,6 @@ export function App(): React.JSX.Element {
               itemsByTodo={listItemsByTodo}
               users={users}
               currentUser={currentUser}
-              pendingIds={pendingListItemIds}
-              onToggleItem={handleToggleListItem}
               onItemsChange={handleListItemsChange}
               onSelectTodo={openTodoDetail}
               onCreateList={handleCreateList}

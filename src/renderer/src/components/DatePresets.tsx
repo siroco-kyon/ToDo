@@ -7,7 +7,7 @@ import { DateInput } from './DateInput'
 // マウスで押してもフォーカスは名前の欄に残る。続けて Enter を押すと、近道が外れずに追加できる
 
 /** 期限の入力。今日・明日・今週中（来週中）はボタン一つで */
-export function DuePicker({ value, onChange, label }: { value: string; onChange: (value: string) => void; label: string }): React.JSX.Element {
+export function DuePicker({ value, start, onChange, label }: { value: string; start: string | null; onChange: (value: string) => void; label: string }): React.JSX.Element {
   return (
     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
       期限
@@ -24,15 +24,15 @@ export function DuePicker({ value, onChange, label }: { value: string; onChange:
           {preset.label}
         </button>
       ))}
-      <DateInput draft value={value} onDateChange={onChange} aria-label={label} style={dateInputStyle} />
+      <DateInput draft dueFrom={start} value={value} onDateChange={onChange} aria-label={label} style={dateInputStyle} />
     </span>
   )
 }
 
-/** 開始日の入力。入れると、その日から「今日やること」に出る */
+/** 開始日の入力。入れると、その日から「予定」の「今日のToDo」に出る */
 export function StartPicker({ value, onChange, label }: { value: string; onChange: (value: string) => void; label: string }): React.JSX.Element {
   return (
-    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }} title="この日から「今日やること」に出ます">
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }} title="この日から「予定」の「今日のToDo」に出ます">
       開始日
       {duePresets().slice(0, 2).map((preset) => (
         <button

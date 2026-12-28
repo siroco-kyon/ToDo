@@ -47,15 +47,15 @@ export function viewTabs(multiUser: boolean, classic = false): ViewTab[] {
       ...(multiUser ? [{ key: 'team', label: 'チーム', description: TEAM_DESCRIPTION, views: ['team'] } satisfies ViewTab] : []),
       PROGRESS,
       { key: 'report', label: '報告', description: REPORT_DESCRIPTION, views: ['report'] },
-      { key: 'plan', label: '計画', description: '今日やることを確かめて、時間割に並べます', views: ['plan'] },
-      { key: 'todo', label: 'ToDo', description: 'ToDoリストの今日やることと項目をまとめて表示します。その場でチェックできます', views: ['todo'] },
+      { key: 'plan', label: '計画', description: '「今日のToDo」と予定を確かめて、時間割に並べます', views: ['plan'] },
+      { key: 'todo', label: 'ToDo', description: 'リストごとに項目を追加・チェックできます。今日の分は「予定」の「今日のToDo」にも出ます', views: ['todo'] },
       { key: 'log', label: '記録', description: 'タイマーで計測した作業時間を表示します', views: ['log'] }
     ]
   }
   return [
     GANTT,
     KANBAN,
-    { key: 'today', label: '今日', description: '今日やることを確かめて、時間割に並べます。ToDoリストと、計った作業時間もここです', views: ['plan', 'todo', 'log'] },
+    { key: 'today', label: '今日', description: '「今日のToDo」と予定を確かめて、時間割に並べます。ToDoリストと、計った作業時間もここです', views: ['plan', 'todo', 'log'] },
     PROGRESS,
     {
       key: 'report',

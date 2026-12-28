@@ -30,11 +30,14 @@ interface Props extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'type'
   draft?: boolean
   /** すぐに反映する欄のうち、空にできるもの */
   clearable?: boolean
+  /** 期限欄だけで指定する。開始日がなければ null または空文字。 */
+  dueFrom?: string | null
 }
 
 /** 日付の欄（すべての画面で共通）。打っている途中の値は欄の中だけに持ち、日付が決まったときにだけ知らせる */
 export const DateInput = React.forwardRef<HTMLInputElement, Props>(function DateInput(props, ref) {
-  const { value, onDateChange, draft = false, clearable = draft, onKeyDown, onKeyUp, onPointerDown, onPaste, ...rest } = props
+  const { value, onDateChange, dueFrom, draft = false, clearable = draft, onKeyDown, onKeyUp, onPointerDown, onPaste, ...rest } = props
+  const parseTyped = (input: string): string | null => readTypedDate(input, value, dueFrom === undefined ? undefined : { start: dueFrom })
   const element = useRef<HTMLInputElement>(null)
   useImperativeHandle(ref, () => element.current!, [])
   const latest = useRef(props)
@@ -105,7 +108,15 @@ export const DateInput = React.forwardRef<HTMLInputElement, Props>(function Date
       onPaste={(event) => {
         onPaste?.(event)
         if (event.defaultPrevented) return
-        const next = readTypedDate(event.clipboardData.getData('text/plain').trim(), value)
+        const pasted = event.clipboardData.getData('text/plain').trim()
+        const next = parseTyped(pasted)
+        if (dueFrom !== undefined && next === null && pasted) {
+          event.preventDefault()
+          forgetKeys()
+          event.currentTarget.setCustomValidity('「' + pasted.slice(0, 16) + '」を確認してください。正しい日付を入力してください。')
+          event.currentTarget.reportValidity()
+          return
+        }
         if (next !== null) {
           event.preventDefault()
           forgetKeys()
@@ -126,10 +137,10 @@ export const DateInput = React.forwardRef<HTMLInputElement, Props>(function Date
         // 打った文字だけで日付が決まるときは、こちらで読む
         if (/^[\d/.-]$/.test(event.key) && !event.ctrlKey && !event.altKey && !event.metaKey) {
           const { text: before, at } = keys.current
-          const retyping = event.timeStamp - at > RETYPE_PAUSE_MS && readTypedDate(before, value) !== null
+          const retyping = event.timeStamp - at > RETYPE_PAUSE_MS && parseTyped(before) !== null
           const typed = ((retyping ? '' : before) + event.key).slice(0, 16)
           keys.current = { text: typed, at: event.timeStamp }
-          const next = readTypedDate(typed, value)
+          const next = parseTyped(typed)
           // Chromium は 2027/2/29 を 2/9 などに補正する。明示した日付は補正後の表示で保存しない
           const unfinished = next === null && (typed.length > 4 || /\D/.test(typed))
           input.setCustomValidity(unfinished ? '「' + typed + '」を確認してください。2000年から2099年までの正しい日付を入力してください。' : '')
