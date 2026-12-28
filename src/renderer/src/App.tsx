@@ -678,6 +678,9 @@ export function App(): React.JSX.Element {
     return () => unsubscribe()
   }, [currentUser, loadNotifications, showNotifications])
 
+  // 追加の小窓は、開いたときの表示の設定のまま使う（似たタスクを見に行って設定を変えても、書きかけを作り直さない）
+  const quickAddLens = useRef(scopeLens)
+  if (!showQuickAdd) quickAddLens.current = scopeLens
   useEffect(() => {
     window.localStorage.setItem('app-scope-lens', scopeLens)
   }, [scopeLens])
@@ -1894,16 +1897,6 @@ export function App(): React.JSX.Element {
     })
   }, [planDate, planUndo, refreshSelectedPlan, showToast])
 
-  const standaloneSortOptions: { key: SortField; label: string }[] = [
-    { key: 'sort_order', label: '手動' },
-    { key: 'created_at', label: '作成日' },
-    { key: 'updated_at', label: '更新日' },
-    { key: 'priority', label: '優先度' },
-    { key: 'progress', label: '進捗' },
-    { key: 'due_date', label: '期限' },
-    { key: 'title', label: 'タイトル' }
-  ]
-
   // 担当・カテゴリ・検索の絞り込みは、タスク一覧・ガント・カンバンで1つ。各画面の上の段に同じ部品を出す。
   // 絞り込みが変わったときだけ作り直す（毎回作るとガントなどが描き直される）
   const clearCategoryAndSearch = useCallback((): void => {
@@ -1946,34 +1939,6 @@ export function App(): React.JSX.Element {
   if (isStandaloneGanttWindow) {
     return (
       <div style={{ height: '100vh', overflow: 'hidden', background: 'var(--slate-900)', display: 'flex', flexDirection: 'column' }}>
-        <div style={{ flexShrink: 0, padding: '10px 12px', borderBottom: '1px solid var(--slate-800)', background: 'var(--c-0b1220)', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-          <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-            {standaloneSortOptions.map(({ key, label }) => {
-              const active = sortField === key
-              return (
-                <button
-                  key={key}
-                  onClick={() => {
-                    if (key === 'sort_order') {
-                      setSortField('sort_order')
-                      return
-                    }
-                    if (active) setSortDir((prev) => prev === 'asc' ? 'desc' : 'asc')
-                    else {
-                      setSortField(key)
-                      setSortDir(defaultSortDir(key))
-                    }
-                  }}
-                  title={sortDirTitle(key, active ? sortDir : defaultSortDir(key), active)}
-                  aria-pressed={active}
-                  style={{ padding: '6px 9px', borderRadius: 999, border: `1px solid ${active ? 'var(--blue-500)' : 'var(--slate-700)'}`, background: active ? 'var(--blue-950)' : 'var(--gray-900)', color: active ? 'var(--blue-100)' : 'var(--slate-400)', cursor: 'pointer', fontSize: 'var(--font-caption)', fontWeight: 700 }}
-                >
-                  {label}{active && key !== 'sort_order' ? (sortDir === 'asc' ? ' ↑' : ' ↓') : ''}
-                </button>
-              )
-            })}
-          </div>
-        </div>
         <div style={{ flex: 1, minHeight: 0 }}>
           <GanttView
             key={currentUser?.id ?? 'local'}
@@ -2611,13 +2576,13 @@ export function App(): React.JSX.Element {
 
       {showQuickAdd && initialDataLoaded && (
         <QuickAddModal
-          key={`${currentUser?.id ?? 'local'}:${scopeLens}`}
+          key={`${currentUser?.id ?? 'local'}:${quickAddLens.current}`}
           userId={currentUser?.id ?? null}
           lists={quickAddLists}
           todos={lensTodos}
           away={quickAddAway}
           onOpenSimilar={openSimilarTask}
-          teamView={scopeLens === 'team'}
+          teamView={quickAddLens.current === 'team'}
           initialEntry={quickAddDefaults?.entry}
           usePinnedList={quickAddDefaults === null}
           onListItemAdded={(item) => handleListItemsChange(item.todo_id, (rows) =>

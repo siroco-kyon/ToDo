@@ -144,6 +144,14 @@ test('checklists, dependency-aware batches, response assignments and access boun
       1
     )
     const assign = { kind: 'assign', ids: batch.ids, value: member.id }
+    const assigned = await post('/batch-todos', { ...assign, expected: (await post('/batch-todos', assign)).signature })
+    assert.equal(getDb().prepare('SELECT COUNT(*) FROM Todos WHERE assignee_id=?').pluck().get(member.id), 2)
+    // 戻したら、読まれていない「担当に追加されました」も消える
+    const assignNotices = () => getDb().prepare("SELECT COUNT(*) FROM Notifications WHERE type='task_assigned' AND user_id=? AND todo_id IN (?,?)").pluck().get(member.id, a.id, b.id)
+    const noticed = Number(assignNotices())
+    assert.ok(noticed > 0)
+    await post('/batch-todos', { undo: assigned.undo_id })
+    assert.equal(Number(assignNotices()), 0)
     await post('/batch-todos', { ...assign, expected: (await post('/batch-todos', assign)).signature })
     assert.equal(getDb().prepare('SELECT COUNT(*) FROM Todos WHERE assignee_id=?').pluck().get(member.id), 2)
     // 一括変更は元に戻せる。あとから変わった分は残して、件数を返す
@@ -205,6 +213,14 @@ test('checklists, dependency-aware batches, response assignments and access boun
     assert.equal(later.responder, null, '要相談でなければ決めない')
     assert.equal((await post('/progress-notes/' + later.id + '/discussion', { value: true }, 'PUT')).responder, member.id)
     assert.deepEqual(notices(later.id).sort(), ['回答を依頼されました', '進捗でメンションされました'])
+    // 「指定なし」にしたあとは、誤字を直しても、相談済みを取り消しても、勝手に戻さない。@ を足したときだけ決める
+    const rewrite = (id: string, body: string) => post('/progress-notes/' + id, { body }, 'PUT')
+    assert.equal((await rewrite(asked.id, '@member どちらにしますか？')).responder, null)
+    for (const value of [false, true]) await post('/progress-notes/' + asked.id + '/discussion', { value }, 'PUT')
+    assert.equal((await rewrite(asked.id, '@member どちらにしますか')).responder, null)
+    assert.equal(notices(asked.id).length, 1)
+    const plain = await ask('どちらにしますか')
+    assert.equal((await rewrite(plain.id, '@member どちらにしますか')).responder, member.id)
   } finally {
     await new Promise<void>((resolve, reject) => listener.close((err) => (err ? reject(err) : resolve())))
     getDb().close()

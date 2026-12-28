@@ -40,18 +40,23 @@ function copyWithSelection(text: string, html?: string): void {
   ta.style.position = 'fixed'
   ta.style.top = '-1000px'
   ta.style.opacity = '0'
-  document.body.appendChild(ta)
+  // 開いている小窓の外に置くと、フォーカスできず、コピーできていないのに成功が返る
+  const host = focused?.closest('dialog[open]') ?? document.body
+  host.appendChild(ta)
   ta.focus()
   ta.select()
+  // execCommand は、選べていなくても成功を返すことがある。書き込めたかは、イベントが届いたかで見る
+  let copied = false
   const addFormats = (event: ClipboardEvent): void => {
+    copied = true
     if (!html || !event.clipboardData) return
     event.preventDefault()
     event.clipboardData.setData('text/plain', text)
     event.clipboardData.setData('text/html', html)
   }
-  if (html) ta.addEventListener('copy', addFormats)
+  ta.addEventListener('copy', addFormats)
   try {
-    if (!document.execCommand('copy')) throw new Error('コピーできませんでした')
+    if (!document.execCommand('copy') || !copied) throw new Error('コピーできませんでした')
   } finally {
     ta.remove()
     // 押したボタンへフォーカスを戻す（ページの先頭へ落ちると、小窓の Esc や ← → が効かなくなる）

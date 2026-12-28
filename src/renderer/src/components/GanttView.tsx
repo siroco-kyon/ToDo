@@ -236,6 +236,8 @@ const DEPENDENCY_HANDLE_SIZE = 10
 const DEPENDENCY_TARGET_HANDLE_SIZE = 14
 const DEPENDENCY_TARGET_INSET = 2
 const RANGE_PADDING_DAYS = 5
+/** 伸ばした期間を描くマスの上限（日表示で約1年半） */
+const MAX_EXTENDED_UNITS = 550
 const LEFT_COLUMN_GAP = 8
 const LEFT_TABLE_HORIZONTAL_PADDING = 32
 const LEFT_TABLE_CATEGORY_STRIPE_WIDTH = 3
@@ -2345,12 +2347,34 @@ function GanttViewContent({
     } catch { /* 関連する日程が見えないときは、下でこのタスクだけを送る */ }
     if (plan && !plan.tasks.size) { notify('先行またはサブタスクの日程により変更できません。', 'info'); return }
     if (plan && (before.start_date || before.due_date)) return commitSchedule(todo, plan, label, { [field]: original })
-    // 日付を初めて付ける・全部外すときは、動かす前後の日程を比べられないので、このタスクの値だけで戻す
-    const after = plan?.tasks.get(todo.id)?.after ?? next
     await onUpdateTodo(todo.id, { [field]: value, expected_values: { [field]: original } })
-    announceUndoable(scheduleNotice({ title: todo.title, dates: after, followers: plan?.followers, adjusted: plan?.adjusted }, getTodayKey()), {
-      label, toastKey: SCHEDULE_TOAST_KEY, run: () => onUpdateTodo(todo.id, { ...before, expected_values: after })
-    })
+    announceFirstDates(todo, plan, next, label)
+  }
+  // 日付を初めて付ける・全部外すときは、動かす前後の日程を比べられないので、このタスクの値だけで戻す。
+  // 後続やサブタスクも動いたときは、それだけ残ってしまうので「元に戻す」を出さない
+  const announceFirstDates = (todo: Todo, plan: ReturnType<typeof buildPreview>, next: { start_date: string | null; due_date: string | null }, label: string): void => {
+    const after = plan?.tasks.get(todo.id)?.after ?? next
+    const message = scheduleNotice({ title: todo.title, dates: after, followers: plan?.followers, children: plan?.children.size, adjusted: plan?.adjusted }, getTodayKey())
+    if (plan && (plan.followers || plan.children.size)) {
+      setLastUndoEntry(null)
+      notify(message)
+      return
+    }
+    const before = { start_date: todo.start_date?.slice(0, 10) ?? null, due_date: todo.due_date?.slice(0, 10) ?? null }
+    announceUndoable(message, { label, toastKey: SCHEDULE_TOAST_KEY, run: () => onUpdateTodo(todo.id, { ...before, expected_values: after }) })
+  }
+  const placeToday = async (todo: Todo): Promise<void> => {
+    const next = { start_date: todayKey, due_date: todayKey }
+    let plan: ReturnType<typeof buildPreview> = null
+    try {
+      if (scheduleLoaded) plan = buildPreview(visibleTodos, dependencies, subTasks, { targetId: todo.id, mode: 'resizeEnd', previewStartDate: todayKey, previewEndDate: todayKey })
+    } catch { /* 関連する日程が見えないときは、このタスクだけを送る */ }
+    try {
+      await onUpdateTodo(todo.id, { ...next, expected_values: { start_date: todo.start_date, due_date: todo.due_date } })
+      announceFirstDates(todo, plan, next, '今日に配置　' + todo.title)
+    } catch (error) {
+      reportProblem(error instanceof Error ? error.message : '今日に配置できませんでした。')
+    }
   }
 
   const finishBatch = useCallback((result: BatchPreview, kind: BatchRequest['kind']): void => {
@@ -2554,9 +2578,16 @@ function GanttViewContent({
       : container.scrollLeft
     scrollTimelineTo(from + direction * STEP_UNITS[timeScale] * unitWidth)
   }
+  // ◀▶ で何年も伸ばした期間を、細かい単位で全部描くと固まる。長すぎるときは伸ばした分を捨てて今日へ戻す
+  const dropLongExtension = (scale: TimeScale): boolean => {
+    if (!extension || diffUnits(timelineEnd, timelineStart, scale) <= MAX_EXTENDED_UNITS) return false
+    setRangeExtension(null)
+    viewportScrollStateRef.current = null
+    return true
+  }
   const handleJumpToToday = (): void => {
     const container = scrollRef.current
-    if (!container) return
+    if (!container || dropLongExtension(timeScale)) return
     const left = todayStartX - Math.round(Math.max(container.clientWidth - leftTableWidth, 0) / 4)
     // 今日が時間軸の始まりに近いときは、空の日を足してまで 1/4 に寄せない
     scrollTimelineTo(todayIndex >= 0 ? Math.max(0, left) : left)
@@ -2565,6 +2596,7 @@ function GanttViewContent({
     // 年で何年も伸ばした期間を日に持ち込まない。今日を見ているときは今日を残すので、伸ばした分は要らない
     const offset = viewportScrollStateRef.current?.todayOffset
     if (todayInSetRange && offset != null && offset <= visibleTimelineWidth) setRangeExtension(null)
+    else dropLongExtension(scale)
     setTimeScale(scale)
   }
 
@@ -5101,13 +5133,7 @@ function GanttViewContent({
                       </span>
                     )}
                   </div>
-                  <button onClick={() => void onUpdateTodo(group.todo.id, {
-                    start_date: todayKey, due_date: todayKey,
-                    expected_values: { start_date: group.todo.start_date, due_date: group.todo.due_date }
-                  }).then(() => announceUndoable(scheduleNotice({ title: group.todo.title, dates: { start_date: todayKey, due_date: todayKey } }, todayKey), {
-                    label: '今日に配置　' + group.todo.title, toastKey: SCHEDULE_TOAST_KEY,
-                    run: () => onUpdateTodo(group.todo.id, { start_date: null, due_date: null, expected_values: { start_date: todayKey, due_date: todayKey } })
-                  }), error => reportProblem(error instanceof Error ? error.message : '今日に配置できませんでした。'))} style={{ marginTop: 10, padding: '6px 10px', borderRadius: 8, border: '1px solid var(--blue-600)', background: 'var(--blue-950)', color: 'var(--blue-100)', cursor: 'pointer', fontSize: 'var(--font-caption)', fontWeight: 700 }}>今日に配置</button>
+                  <button onClick={() => void placeToday(group.todo)} style={{ marginTop: 10, padding: '6px 10px', borderRadius: 8, border: '1px solid var(--blue-600)', background: 'var(--blue-950)', color: 'var(--blue-100)', cursor: 'pointer', fontSize: 'var(--font-caption)', fontWeight: 700 }}>今日に配置</button>
                 </div>
               ))}
             </div>

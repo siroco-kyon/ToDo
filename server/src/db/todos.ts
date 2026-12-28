@@ -416,7 +416,7 @@ export function updateTodo(id: string, data: UpdateTodoInput, changedByUserId: s
         assertCanMakePersonal(id, owner)
         db.prepare('UPDATE DiscussionState SET responder=NULL WHERE note IN (SELECT id FROM ProgressNotes WHERE todo_id=?)').run(id)
         db.prepare('DELETE FROM TodoSubscriptions WHERE todo_id = ? AND user_id <> ?').run(id, owner)
-        db.prepare('DELETE FROM Notifications WHERE todo_id = ? AND user_id <> ?').run(id, owner)
+        db.prepare('DELETE FROM Notifications WHERE (todo_id = ? OR cause_todo_id = ?) AND user_id <> ?').run(id, id, owner)
       }
       if (data.co_assignee_ids?.length || (data.assignee_id && data.assignee_id !== owner)) throw new Error('自分だけのタスクには他の担当者を付けられません')
       data = { ...data, assignee_id: owner }

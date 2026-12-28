@@ -19,6 +19,7 @@ import { restAfterSent } from '../lib/draftText'
 import { isProgressDraftSending, lockProgressDrafts } from '../lib/progressDraftLock'
 import { CategorySelect } from './CategorySelect'
 import { WorkLogEditor } from './WorkLogEditor'
+import { holdStopNote } from '../lib/stopNoteDraft'
 import { timerStopNotice, workDuration, workLogRange } from '../lib/workLog'
 import { SaveTemplateDialog } from './SaveTemplateDialog'
 import { mergeText } from '../lib/mergeText'
@@ -489,6 +490,10 @@ export function TodoDetail({
     || addQueue.snapshot().failures.length > 0 || description.hasUnsaved() || memo.hasUnsaved() || Boolean(newSubTask.title || newSubTask.description)
     // 停止メモは、計測中だけ欄が出る
     || (runningTodoId === todoId && Boolean(stopNote.trim())))
+  useEffect(() => {
+    if (runningTodoId !== todoId || !todoId || !stopNote.trim()) return
+    return holdStopNote({ todoId, note: stopNote, clear: () => { if (mountedRef.current) setStopNote('') } })
+  }, [runningTodoId, stopNote, todoId])
   useUnloadGuard(() => hasUnsavedEdits() || addQueue.snapshot().pending || Boolean(noteDraft.trim()))
   const hasUnsavedEditsRef = useRef(hasUnsavedEdits)
   hasUnsavedEditsRef.current = hasUnsavedEdits

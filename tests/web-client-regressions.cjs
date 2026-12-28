@@ -19,6 +19,7 @@ function createClient(fallbackSucceeds = true, fakeTimers = false) {
   }
   class HTMLElement {
     focus(options) { events.restoredFocus = options?.preventScroll }
+    closest() { return null }
   }
   const module = { exports: {} }
   const context = vm.createContext({ module, exports: module.exports, require, console, URLSearchParams, URL, Blob, AbortController, WebSocket, location: { protocol: 'http:', host: 'localhost' },
@@ -29,9 +30,9 @@ function createClient(fallbackSucceeds = true, fakeTimers = false) {
     HTMLElement,
     document: {
       activeElement: new HTMLElement(),
-      createElement: () => ({ style: {}, click() { events.file = this.download }, focus() {}, select() {}, remove() { events.removed++ } }),
+      createElement: () => ({ style: {}, click() { events.file = this.download }, focus() {}, select() {}, addEventListener: (type, listener) => { if (type === 'copy') events.copyListener = listener }, remove() { events.removed++ } }),
       body: { appendChild() {} },
-      execCommand: (command) => { assert.equal(command, 'copy'); events.fallbackCalls++; return fallbackSucceeds }
+      execCommand: (command) => { assert.equal(command, 'copy'); events.fallbackCalls++; if (fallbackSucceeds && !events.copyBlocked) events.copyListener?.({}); return fallbackSucceeds }
     },
     fetch: async (url, options) => {
       events.requests.push({ url, options })
