@@ -3555,7 +3555,7 @@ function GanttViewContent({
       <div style={settingsSectionStyle}>
         <label style={controlLabelStyle}>左の表に出す列</label>
         <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-          {OPTIONAL_LEFT_COLUMNS.map((key) => (
+          {OPTIONAL_LEFT_COLUMNS.filter((key) => key !== 'assignee' || users.length > 0 || visibleLeftColumns.includes(key)).map((key) => (
             <label key={key} style={toggleLabelStyle}>
               <input
                 type="checkbox"
@@ -3570,7 +3570,7 @@ function GanttViewContent({
             </label>
           ))}
         </div>
-        <div style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>タスク名はいつも出します。バーには担当の頭文字・進捗・遅れが出ます。</div>
+        <div style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>タスク名はいつも出します。バーには{users.length > 0 && '担当の頭文字・'}進捗・遅れが出ます。</div>
         <label style={toggleLabelStyle}>
           <input type="checkbox" checked={showBarNames} onChange={(event) => setShowBarNames(event.target.checked)} />
           <span>バーにもタスク名を出す</span>

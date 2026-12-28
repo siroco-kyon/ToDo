@@ -11,6 +11,8 @@ import { applyWindowsJumpList, applyWindowsTaskbarBranding } from './windows-bra
 import type { LaunchAction, LaunchRequest } from './windows-branding'
 import { thumbarImage, unreadBadgeImage, unreadTrayImage } from './desktop-glyphs'
 import { MAX_TIMER_SIZE, normalizeTimerSize, timerGeometry } from './timer-sizing'
+import { mainWindowPlacement, rememberMainWindow } from './main-window-bounds'
+import type { MainWindowDefaults, WindowBounds } from './main-window-bounds'
 import { DESKTOP_RECENT_TASK_LIMIT } from '../shared/desktop'
 import type { DesktopAway, DesktopCommand, DesktopContext, DesktopNotification, DesktopPreferences, DesktopState, DesktopTaskShortcut, LauncherState, QuickWriteMode } from '../shared/desktop'
 
@@ -112,6 +114,21 @@ export class DesktopController {
     this.quiet = false
     if (this.retryTimeout) clearTimeout(this.retryTimeout)
     this.retryTimeout = null
+  }
+
+  /** メイン画面を出す場所。前の大きさと位置を、いまある画面に収まるように直して返す */
+  mainWindowPlacement(defaults: MainWindowDefaults): MainWindowDefaults & WindowBounds {
+    const saved = this.config.mainWindow
+    return mainWindowPlacement(saved, (saved ? screen.getDisplayMatching(saved) : screen.getPrimaryDisplay()).workArea, defaults)
+  }
+
+  /** メイン画面の大きさ・位置・最大化を覚える（個人用の画面も使う）。返す関数で画面を出す */
+  rememberMainWindow(window: BrowserWindow, placement: WindowBounds): () => void {
+    return rememberMainWindow(window, placement, this.config.mainWindow, (state) => {
+      this.config.mainWindow = state
+      try { writeDesktopConfig(this.config) }
+      catch (error) { console.error('[HAKOBI] メイン画面の大きさと位置を保存できませんでした', error) }
+    })
   }
 
   reveal(): void {
@@ -314,14 +331,14 @@ export class DesktopController {
     const timerArea = (timerPosition ? screen.getDisplayNearestPoint(timerPosition) : screen.getPrimaryDisplay()).workArea
     const timerLayout = timerGeometry(this.config.preferences.timerCompact,
       this.config.timerSizes?.[this.config.preferences.timerCompact ? 'compact' : 'normal'], timerArea, { position: timerPosition })
-    const sizes: Record<WindowKind, { width: number; height: number; minWidth: number; minHeight: number }> = {
-      main: { width: 1280, height: 860, minWidth: 800, minHeight: 600 },
+    const sizes = {
+      main: this.mainWindowPlacement({ width: 1280, height: 860, minWidth: 800, minHeight: 600 }),
       timer: { width: timerLayout.bounds.width, height: timerLayout.bounds.height,
         minWidth: timerLayout.minSize.width, minHeight: timerLayout.minSize.height },
       progress: { width: 520, height: 560, minWidth: 420, minHeight: 480 },
       gantt: { width: 1440, height: 920, minWidth: 980, minHeight: 640 },
       report: { width: 1000, height: 960, minWidth: 720, minHeight: 560 }
-    }
+    } satisfies Record<WindowKind, MainWindowDefaults>
     const window = new BrowserWindow({ ...sizes[kind], show: false, autoHideMenuBar: true,
       title: `HAKOBI — ${profile.name}`, icon: defaultIcon(), backgroundColor: '#0f172a',
       alwaysOnTop: kind === 'timer' && this.config.preferences.alwaysOnTop,
@@ -340,7 +357,11 @@ export class DesktopController {
       if (process.platform === 'win32') setTimeout(() => this.applyOverlay(window), 1000)
       if (kind === 'main') this.updateThumbar()
     })
-    if (kind === 'main') window.on('focus', () => window.flashFrame(false))
+    let show = (): void => window.show()
+    if (kind === 'main') {
+      window.on('focus', () => window.flashFrame(false))
+      show = this.rememberMainWindow(window, sizes.main)
+    }
     this.windows.set(kind, window)
     this.windowStatus.set(window, 'loading')
     if (kind === 'timer') {
@@ -431,7 +452,7 @@ export class DesktopController {
           window.moveTop()
         }
       }
-      else if (kind !== 'main' || !this.quiet) window.show()
+      else if (kind !== 'main' || !this.quiet) show()
       if (kind === 'main') {
         this.connecting = false
         this.message = ''

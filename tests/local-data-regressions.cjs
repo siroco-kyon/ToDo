@@ -11,7 +11,7 @@ const temporary = fs.mkdtempSync(path.join(modules, '.local-data-regressions-'))
 
 async function main() {
   await build({
-    stdin: { contents: "export * from './db'; export * from './archive'; export * from './config'; export * from './data-migration'; export { registerIpcHandlers } from './ipc'", resolveDir: path.join(root, 'src/main'), loader: 'ts' },
+    stdin: { contents: "export * from './db'; export * from './archive'; export * from './config'; export * from './data-migration'; export { openLocalData } from './local-data'; export { registerIpcHandlers } from './ipc'", resolveDir: path.join(root, 'src/main'), loader: 'ts' },
     outfile: path.join(temporary, 'local.cjs'), platform: 'node', format: 'cjs', bundle: true, packages: 'external',
     plugins: [{ name: 'isolated-electron-api', setup(builder) {
       builder.onResolve({ filter: /^electron$/ }, () => ({ path: 'electron', namespace: 'fixture' }))
@@ -30,11 +30,24 @@ const bootstrap = path.join(profile, 'config.json')
 fs.mkdirSync(profile)
 const handlers = new Map()
 const dialogs = []
+const sent = []
+// 起動時の案内で押すボタンと、選ぶフォルダ
+const presses = []
+const picks = []
 globalThis.__localData = { electron: {
   app: { isPackaged: false, getPath: (name) => name === 'userData' ? profile : path.join(temporary, 'app-data') },
   ipcMain: { handle: (name, handler) => handlers.set(name, handler) },
-  BrowserWindow: { getAllWindows: () => [] },
-  dialog: { showMessageBox: async (_window, options) => { dialogs.push(options); return { response: 0 } } }
+  BrowserWindow: { getAllWindows: () => [{ webContents: { send: (...args) => sent.push(args) } }] },
+  dialog: { showMessageBox: async (_window, options) => { dialogs.push(options); return { response: 0 } },
+    showMessageBoxSync: (options) => {
+      dialogs.push(options)
+      const press = presses.shift()
+      const label = typeof press === 'function' ? press() : press
+      const index = options.buttons.indexOf(label)
+      assert.ok(index >= 0, '予定にない案内が出た: ' + options.message + ' / ' + label)
+      return index
+    },
+    showOpenDialogSync: () => { const pick = picks.shift(); return pick ? [pick] : undefined } }
 } }
 let api = require('./local.cjs')
 function reload() {
@@ -372,6 +385,119 @@ try {
   assert.equal(api.getAllTodos().length, 0)
   globalThis.__localData.electron.app.isPackaged = false
   console.log('PASS legacy selection: existing DB resolution is cached before opening and persisted, so deleting its last task does not restore older data')
+
+  // 計測の開始・停止も、ほかの変更と同じように画面へ知らせる
+  {
+    reset()
+    const { id } = api.createTodo({ title: '計測' })
+    api.registerIpcHandlers({}, () => {}, () => {}, () => {}, () => {})
+    sent.length = 0
+    handlers.get('timer:start')({}, id)
+    assert.deepEqual(sent, [['data:changed', 'todo']])
+    handlers.get('timer:stop')({}, 'メモ')
+    assert.deepEqual(sent, [['data:changed', 'todo'], ['data:changed', 'todo']])
+    assert.equal(api.getWorkLogsByTodo(id).length, 1)
+    console.log('PASS timer: start and stop notify every window')
+  }
+
+  // 保存先を開けない・見つからないときは、空の一覧で始めずに案内を出す
+  {
+    const START = { retry: 'もう一度試す', pick: '別のフォルダを選ぶ', quit: '終了' }
+    const boot = () => { reload(); dialogs.length = 0; return api.openLocalData() }
+    const titles = () => api.getAllTodos().map((todo) => todo.title)
+    const data = reset()
+    api.createTodo({ title: '前からあるタスク' })
+    assert.equal(boot(), true)
+    assert.equal(dialogs.length, 0, '開けるときは何も出さない')
+    api.getDb().close()
+    const db = path.join(data, 'todo.db')
+    const good = fs.readFileSync(db)
+    const config = fs.readFileSync(bootstrap)
+
+    for (const [label, bytes] of [['中身が違う', Buffer.from('これはデータベースではありません'.repeat(200))], ['空', Buffer.alloc(0)]]) {
+      fs.writeFileSync(db, bytes)
+      presses.push(START.retry, START.quit)
+      assert.equal(boot(), false, label)
+      assert.equal(dialogs.length, 2)
+      assert.equal(dialogs[0].message, '保存先 ' + data + ' を開けません')
+      assert.match(dialogs[0].detail, /壊れています/)
+      assert.deepEqual(fs.readFileSync(db), bytes, '壊れたファイルを書き換えない')
+      assert.deepEqual(fs.readFileSync(bootstrap), config)
+    }
+    // 別のフォルダ: データがないフォルダは確かめてから。元のデータと、開けなかったときの設定は変えない
+    const broken = fs.readFileSync(db)
+    const other = path.join(temporary, 'picked-new')
+    fs.mkdirSync(other)
+    presses.push(START.pick, '戻る', START.pick, '新しく始める')
+    picks.push(other, other)
+    assert.equal(boot(), true)
+    assert.deepEqual(titles(), [])
+    assert.equal(api.getDataDir(), other)
+    assert.deepEqual(fs.readFileSync(db), broken)
+    assert.equal(JSON.parse(fs.readFileSync(bootstrap, 'utf8')).dataDir, other)
+    api.getDb().close()
+    fs.writeFileSync(bootstrap, config)
+    const alsoBroken = path.join(temporary, 'picked-broken')
+    fs.mkdirSync(alsoBroken)
+    fs.writeFileSync(path.join(alsoBroken, 'todo.db'), 'x'.repeat(5000))
+    presses.push(START.pick, START.pick, START.quit)
+    picks.push(alsoBroken, null)
+    assert.equal(boot(), false)
+    assert.equal(dialogs[1].message, '保存先 ' + alsoBroken + ' を開けません')
+    assert.deepEqual(fs.readFileSync(bootstrap), config, '開けなかったフォルダは保存先にしない')
+
+    // 直してから「もう一度試す」
+    presses.push(() => { fs.writeFileSync(db, good); return START.retry })
+    assert.equal(boot(), true)
+    assert.deepEqual(titles(), ['前からあるタスク'])
+    api.getDb().close()
+
+    // 保存先のフォルダがなくなった／ファイルだけなくなった
+    const away = data + '-moved'
+    fs.renameSync(data, away)
+    presses.push(START.quit)
+    assert.equal(boot(), false)
+    assert.equal(dialogs[0].message, '前の保存先 ' + data + ' が見つかりません')
+    assert.equal(fs.existsSync(data), false, '空のデータを作らない')
+    fs.mkdirSync(data)
+    presses.push(START.pick)
+    picks.push(away)
+    assert.equal(boot(), true)
+    assert.match(dialogs[0].message, /todo\.db.*見つかりません/)
+    assert.deepEqual(titles(), ['前からあるタスク'])
+    assert.deepEqual(fs.readdirSync(data), [])
+    api.getDb().close()
+
+    // 設定ファイルが壊れた。拾えた保存先を案内し、壊れた設定も控えを残す
+    for (const [text, expected] of [
+      ['{"dataDir": ' + JSON.stringify(away) + ', "skipLegacy', away], ['', null], ['[]', null], ['{"dataDir":5}', null], ['\0\0\0\0', null]
+    ]) {
+      fs.writeFileSync(bootstrap, text)
+      presses.push(START.pick)
+      picks.push(away)
+      assert.equal(boot(), true)
+      assert.equal(dialogs[0].message, '前の保存先が分かりません')
+      if (expected) assert.ok(dialogs[0].detail.includes(expected))
+      assert.deepEqual(titles(), ['前からあるタスク'])
+      assert.equal(fs.readFileSync(bootstrap + '.broken', 'utf8'), text)
+      assert.equal(JSON.parse(fs.readFileSync(bootstrap, 'utf8')).dataDir, away)
+      fs.unlinkSync(bootstrap + '.broken')
+      api.getDb().close()
+    }
+
+    // 旧版のデータが残っていても、開けないデータの上に書き戻さない
+    globalThis.__localData.electron.app.isPackaged = true
+    const unreadable = path.join(temporary, 'legacy-unreadable')
+    fs.mkdirSync(unreadable)
+    fs.writeFileSync(path.join(unreadable, 'todo.db'), 'y'.repeat(5000))
+    selectUnmarked(unreadable)
+    presses.push(START.quit)
+    assert.equal(api.openLocalData(), false)
+    assert.equal(fs.readFileSync(path.join(unreadable, 'todo.db'), 'utf8'), 'y'.repeat(5000))
+    globalThis.__localData.electron.app.isPackaged = false
+    assert.deepEqual([presses, picks], [[], []])
+    console.log('PASS startup: unreadable, missing or unknown data directory asks first and never replaces files')
+  }
   console.log('Local data regression checks passed')
 } finally { if (api.getDb()?.open) api.getDb().close() }
 `)

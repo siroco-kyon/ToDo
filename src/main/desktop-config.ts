@@ -5,6 +5,8 @@ import { createHash } from 'crypto'
 import type { ConnectionProfile, DesktopPreferences } from '../shared/desktop'
 import { normalizeTimerSize } from './timer-sizing'
 import type { TimerSizes } from './timer-sizing'
+import { normalizeMainWindow } from './main-window-bounds'
+import type { MainWindowState } from './main-window-bounds'
 
 export const DEFAULT_PREFERENCES: DesktopPreferences = {
   showTimer: true,
@@ -26,6 +28,8 @@ export interface DesktopConfig {
   preferences: DesktopPreferences
   timerPosition?: { x: number; y: number }
   timerSizes?: TimerSizes
+  /** メイン画面の大きさ・位置・最大化。個人用とチーム用で同じ値を使う */
+  mainWindow?: MainWindowState
 }
 
 /** The group is an origin; credentials, paths and query strings are never stored. */
@@ -88,7 +92,7 @@ export function readDesktopConfig(): DesktopConfig {
       normal: normalizeTimerSize(false, parsed.timerSizes?.normal),
       compact: normalizeTimerSize(true, parsed.timerSizes?.compact)
     }
-    return { mode, profile, preferences, timerPosition, timerSizes }
+    return { mode, profile, preferences, timerPosition, timerSizes, mainWindow: normalizeMainWindow(parsed.mainWindow) }
   } catch { return fallback }
 }
 

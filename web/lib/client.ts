@@ -702,6 +702,7 @@ export const api: Api = {
     if (pendingNavigation) { const todoId = pendingNavigation; pendingNavigation = null; queueMicrotask(() => cb(todoId)) }
     return () => navigateTodoListeners.delete(cb)
   },
+  onNavigatePlan: () => () => {},
   onDataChanged: (cb) => {
     dataChangedListeners.add(cb)
     return () => dataChangedListeners.delete(cb)

@@ -363,6 +363,12 @@ const api = {
     ipcRenderer.on('navigation:openTodo', handler)
     return () => ipcRenderer.removeListener('navigation:openTodo', handler)
   },
+  /** 「今日」の予定を開く（個人用の、期限の通知を押したとき） */
+  onNavigatePlan: (cb: () => void): (() => void) => {
+    const handler = (): void => cb()
+    ipcRenderer.on('navigation:openPlan', handler)
+    return () => ipcRenderer.removeListener('navigation:openPlan', handler)
+  },
   /** 'meeting' は定例の記録（チーム用だけ）、'calendar' は休業日・行事 */
   onDataChanged: (cb: (scope: 'category' | 'todo' | 'subtask' | 'plan' | 'progress' | 'user' | 'meeting' | 'calendar') => void): (() => void) => {
     const handler = (_event: Electron.IpcRendererEvent, scope: 'category' | 'todo' | 'subtask' | 'plan' | 'progress' | 'calendar'): void => cb(scope)

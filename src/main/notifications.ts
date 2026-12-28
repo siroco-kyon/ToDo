@@ -23,7 +23,8 @@ export function showDueReminders(openTodo: (todoId: string) => void): boolean {
   }
 }
 
-export function checkDueNotifications(): void {
+/** 期限の近いタスクを知らせる。押すと、出したタスクの ID を渡す */
+export function checkDueNotifications(open: (todoIds: string[]) => void): void {
   let beforeDays: number
   try {
     const val = getSetting('notifyBeforeDays') ?? '0'
@@ -55,5 +56,19 @@ export function checkDueNotifications(): void {
     .map((t) => `• ${t.title}`)
     .join('\n') + (dueTodos.length > 5 ? `\n他${dueTodos.length - 5}件` : '')
 
-  new Notification({ title: `📋 ${label}のタスク (${dueTodos.length}件)`, body }).show()
+  const notification = new Notification({ title: `📋 ${label}のタスク (${dueTodos.length}件)`, body })
+  shown.add(notification)
+  notification.on('click', () => { shown.delete(notification); open(dueTodos.map((todo) => todo.id)) })
+  notification.on('close', () => shown.delete(notification))
+  notification.show()
+}
+
+let dueCheck: NodeJS.Timeout | null = null
+
+/** 期限の確認を、いまと1時間ごとに行う。初めての設定が終わったときにも始めるので、2回呼んでも1つだけにする */
+export function startDueNotifications(open: (todoIds: string[]) => void): void {
+  if (dueCheck) return
+  const check = (): void => { try { checkDueNotifications(open) } catch { /* ignore */ } }
+  dueCheck = setInterval(check, 60 * 60 * 1000)
+  check()
 }

@@ -255,11 +255,16 @@ export function groupPerTaskReportByCategory(rows: TaskReportRow[]): TaskReportC
   return ordered
 }
 
-function renderCommentThread(comments: ProgressNoteComment[], depth: number): string[] {
+/** 書いた人の名前。個人用（team が false）は自分しか書かないので出さない */
+function authorLabel(name: string | null, team: boolean): string {
+  return team ? name ?? '不明' : ''
+}
+
+function renderCommentThread(comments: ProgressNoteComment[], depth: number, team: boolean): string[] {
   const lines: string[] = []
   for (const comment of comments) {
-    lines.push(`${'  '.repeat(depth)}- ↳ ${comment.author_name ?? '不明'}: ${compactText(comment.body)}`)
-    lines.push(...renderCommentThread(comment.replies, depth + 1))
+    lines.push(`${'  '.repeat(depth)}- ↳ ${team ? `${authorLabel(comment.author_name, team)}: ` : ''}${compactText(comment.body)}`)
+    lines.push(...renderCommentThread(comment.replies, depth + 1, team))
   }
   return lines
 }
@@ -274,7 +279,7 @@ function formatAssignees(todo: Todo): string | null {
 
 /** 集計結果を日報・週報に貼れる Markdown に変換する */
 /** タスク別レポートの行をMarkdownに変換する（別ウィンドウのコピー機能でも使う） */
-export function perTaskReportToMarkdown(rows: TaskReportRow[]): string {
+export function perTaskReportToMarkdown(rows: TaskReportRow[], team: boolean): string {
   const lines: string[] = []
   for (const group of groupPerTaskReportByCategory(rows)) {
     lines.push(`### ${group.category_name ?? '未分類'}`)
@@ -297,8 +302,8 @@ export function perTaskReportToMarkdown(rows: TaskReportRow[]): string {
         lines.push('- 進捗記録なし')
       } else {
         for (const note of row.notes) {
-          lines.push(`- ${formatDateTime(note.created_at)} ${note.author_name ?? '不明'}: ${compactText(note.body)}`)
-          lines.push(...renderCommentThread(note.comments, 1))
+          lines.push(`- ${`${formatDateTime(note.created_at)} ${authorLabel(note.author_name, team)}`.trim()}: ${compactText(note.body)}`)
+          lines.push(...renderCommentThread(note.comments, 1, team))
         }
       }
       lines.push('')
@@ -307,12 +312,12 @@ export function perTaskReportToMarkdown(rows: TaskReportRow[]): string {
   return lines.join('\n')
 }
 
-function digestToMarkdown(digest: ProgressDigest, perTaskReport: TaskReportRow[]): string {
+function digestToMarkdown(digest: ProgressDigest, perTaskReport: TaskReportRow[], team: boolean): string {
   const lines: string[] = [`# 進捗レポート ${digest.from} ～ ${digest.to}`, '']
 
   if (perTaskReport.length > 0) {
     lines.push('## タスク別レポート')
-    lines.push(perTaskReportToMarkdown(perTaskReport))
+    lines.push(perTaskReportToMarkdown(perTaskReport, team))
   }
 
   for (const user of digest.users) {
@@ -517,7 +522,7 @@ export function ProgressReportModal({ users, onClose, onShowToast, selfOnly = fa
     if (reportIncludesPersonal && !(await confirmAction('「自分だけ」のタスクを含むレポートをコピーします。週報などに貼り付ける前に、共有する内容を確認してください。', { confirmLabel: 'コピーする' }))) return
     if (version !== requestVersion.current || !reportReady.current) return
     try {
-      await copyMarkdownToClipboard(digestToMarkdown(digest, displayedTaskReport))
+      await copyMarkdownToClipboard(digestToMarkdown(digest, displayedTaskReport, users.length > 0))
       onShowToast('Markdownをコピーしました')
     } catch {
       onShowToast('クリップボードへのコピーに失敗しました', 'error')
@@ -739,7 +744,7 @@ export function ProgressReportModal({ users, onClose, onShowToast, selfOnly = fa
                       <span style={groupLabel}>{group.category_name}</span>
                     </div>
                     {group.rows.map((row) => (
-                      <TaskReportCard key={row.todo.id} row={row} />
+                      <TaskReportCard key={row.todo.id} row={row} team={users.length > 0} />
                     ))}
                   </div>
                 ))}
@@ -750,7 +755,7 @@ export function ProgressReportModal({ users, onClose, onShowToast, selfOnly = fa
 
         {/* ─── 結果 ─── */}
         <section style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <h3 style={sectionHead}>メンバー別の活動集計</h3>
+          <h3 style={sectionHead}>{users.length > 0 ? 'メンバー別の活動集計' : '活動集計'}</h3>
           {loading && !digest && (
             <div style={{ color: 'var(--text-subtle)', fontSize: 'var(--font-note)' }}>読み込み中…</div>
           )}
@@ -766,7 +771,7 @@ export function ProgressReportModal({ users, onClose, onShowToast, selfOnly = fa
   )
 }
 
-export function TaskReportCard({ row }: { row: TaskReportRow }): React.JSX.Element {
+export function TaskReportCard({ row, team }: { row: TaskReportRow; team: boolean }): React.JSX.Element {
   const { todo, notes, subTasks } = row
   const assignees = formatAssignees(todo)
   const dueColor = getDueDateColor(todo.due_date)
@@ -811,12 +816,12 @@ export function TaskReportCard({ row }: { row: TaskReportRow }): React.JSX.Eleme
             <div key={note.id} style={{ background: 'var(--slate-800)', borderRadius: 8, padding: '7px 9px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', marginBottom: 3 }}>
                 <span>{formatDateTime(note.created_at)}</span>
-                <span style={{ color: 'var(--blue-300)' }}>{note.author_name ?? '不明'}</span>
+                {team && <span style={{ color: 'var(--blue-300)' }}>{authorLabel(note.author_name, team)}</span>}
               </div>
               <div style={{ fontSize: 'var(--font-note)', color: 'var(--slate-300)', whiteSpace: 'pre-wrap' }}><LinkedText text={note.body} /></div>
               {note.comments.length > 0 && (
                 <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  <CommentThread comments={note.comments} depth={0} />
+                  <CommentThread comments={note.comments} depth={0} team={team} />
                 </div>
               )}
             </div>
@@ -827,14 +832,14 @@ export function TaskReportCard({ row }: { row: TaskReportRow }): React.JSX.Eleme
   )
 }
 
-function CommentThread({ comments, depth }: { comments: ProgressNoteComment[]; depth: number }): React.JSX.Element {
+function CommentThread({ comments, depth, team }: { comments: ProgressNoteComment[]; depth: number; team: boolean }): React.JSX.Element {
   return (
     <>
       {comments.map((comment) => (
         <div key={comment.id} style={{ marginLeft: depth * 16, fontSize: 'var(--font-caption)', color: 'var(--slate-300)' }}>
-          <span style={{ color: 'var(--violet-400)' }}>↳ {comment.author_name ?? '不明'}: </span>
+          <span style={{ color: 'var(--violet-400)' }}>↳ {team && `${authorLabel(comment.author_name, team)}: `}</span>
           <LinkedText text={comment.body} />
-          {comment.replies.length > 0 && <CommentThread comments={comment.replies} depth={depth + 1} />}
+          {comment.replies.length > 0 && <CommentThread comments={comment.replies} depth={depth + 1} team={team} />}
         </div>
       ))}
     </>
