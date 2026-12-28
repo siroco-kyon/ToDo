@@ -16,6 +16,7 @@ import { TodoList } from './components/TodoList'
 import { TaskSidePanel } from './components/TaskSidePanel'
 import { TodoDetail } from './components/TodoDetail'
 import { QuickAddModal } from './components/QuickAddModal'
+import { registerNoticeHost } from './lib/notice'
 import { Toast } from './components/Toast'
 import type { ToastMessage } from './components/Toast'
 import { FONT_SCALE_DEFAULT, resolveFontFamily } from './lib/fontSettings'
@@ -367,6 +368,8 @@ export function App(): React.JSX.Element {
       { id, message, type, actionLabel: action?.label && action.run ? action.label : undefined, onAction: action?.label ? action.run : undefined, also: action?.also, key: action?.key }
     ])
   }, [])
+
+  useEffect(() => registerNoticeHost(showToast), [showToast])
 
   const removeToast = useCallback((id: number) => {
     setToasts((prev) => prev.filter((toast) => toast.id !== id))
@@ -1958,7 +1961,7 @@ export function App(): React.JSX.Element {
   }
 
   if (isStandaloneTaskReportWindow) {
-    return <ViewBoundary>{initialDataLoaded && <TaskReportWindow key={currentUser?.id ?? 'local'} userId={currentUser?.id ?? null} todos={todos} />}</ViewBoundary>
+    return <ViewBoundary>{initialDataLoaded && <TaskReportWindow key={currentUser?.id ?? 'local'} userId={currentUser?.id ?? null} todos={todos} />}<Toast toasts={toasts} onRemove={removeToast} /></ViewBoundary>
   }
 
 
