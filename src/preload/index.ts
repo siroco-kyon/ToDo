@@ -4,6 +4,7 @@ import type { GanttChange } from '../../server/src/shared/gantt-undo'
 import type { BatchRequest, BatchPreview, BatchUndo } from '../../server/src/shared/batch'
 import type { Step, StepEdit } from '../../server/src/shared/steps'
 import type { Tweet } from '../../server/src/shared/tweets'
+import type { CompanyDay, CompanyDayInput } from '../../server/src/shared/company-days'
 import type { MeetingNoteResult, MeetingOverview, MeetingRecord, MeetingSummary } from '../../server/src/shared/meetings'
 import { contextBridge, ipcRenderer } from 'electron'
 import type {
@@ -291,6 +292,11 @@ const api = {
   tweetDelete: (id: string): Promise<Tweet | null> => invoke('tweet:delete', id),
   tweetReactionToggle: (id: string, emoji: string): Promise<Tweet> => invoke('tweet:toggleReaction', id, emoji),
 
+  // 会社の休業日と行事（チーム用で登録・変更・削除できるのは管理者だけ）
+  companyDayList: (): Promise<CompanyDay[]> => invoke('companyDay:list'),
+  companyDaySave: (input: CompanyDayInput): Promise<CompanyDay> => invoke('companyDay:save', input),
+  companyDayDelete: (id: string): Promise<void> => invoke('companyDay:delete', id),
+
   // 定例の記録（チーム用だけ。個人用のメモは端末に残す）
   meetingGetOverview: async (): Promise<MeetingOverview | null> => null,
   meetingList: async (): Promise<MeetingSummary[]> => [],
@@ -350,9 +356,9 @@ const api = {
     ipcRenderer.on('navigation:openTodo', handler)
     return () => ipcRenderer.removeListener('navigation:openTodo', handler)
   },
-  /** 'meeting' は定例の記録（チーム用だけ） */
-  onDataChanged: (cb: (scope: 'category' | 'todo' | 'subtask' | 'plan' | 'progress' | 'user' | 'meeting') => void): (() => void) => {
-    const handler = (_event: Electron.IpcRendererEvent, scope: 'category' | 'todo' | 'subtask' | 'plan' | 'progress'): void => cb(scope)
+  /** 'meeting' は定例の記録（チーム用だけ）、'calendar' は休業日・行事 */
+  onDataChanged: (cb: (scope: 'category' | 'todo' | 'subtask' | 'plan' | 'progress' | 'user' | 'meeting' | 'calendar') => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, scope: 'category' | 'todo' | 'subtask' | 'plan' | 'progress' | 'calendar'): void => cb(scope)
     ipcRenderer.on('data:changed', handler)
     return () => ipcRenderer.removeListener('data:changed', handler)
   },

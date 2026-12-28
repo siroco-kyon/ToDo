@@ -3,6 +3,8 @@ import crypto from 'node:crypto'
 import HolidayJp from '@holiday-jp/holiday_jp'
 import { scheduleImpact, type DatedChild, type ScheduleImpact } from './schedule-impact'
 import { moveChildren } from './save-schedule'
+import { listCompanyDays, type CompanyDay } from './company-days'
+import { toLocalDateKey } from './recurring-period'
 
 export type BatchRequest = { ids: string[]; expected?: string; reason?: string } & (
   | { kind: 'shift'; days: number; business: boolean }
@@ -40,7 +42,7 @@ type Task = Dates & {
 }
 type Patch = Partial<Dates> & { category_id?: string | null; assignee_id?: string | null }
 
-function delta(start: string, days: number, business: boolean): number {
+function delta(start: string, days: number, business: boolean, closed: CompanyDay[]): number {
   if (!business) return days
   const date = new Date(start.slice(0, 10) + 'T12:00:00')
   let n = 0
@@ -48,7 +50,8 @@ function delta(start: string, days: number, business: boolean): number {
     n += Math.sign(days)
     date.setDate(date.getDate() + Math.sign(days))
     if (!Number.isFinite(date.getTime())) throw new Error('日付が不正です')
-    if (date.getDay() !== 0 && date.getDay() !== 6 && !HolidayJp.isHoliday(date)) left--
+    const key = toLocalDateKey(date)
+    if (date.getDay() !== 0 && date.getDay() !== 6 && !HolidayJp.isHoliday(date) && !closed.some((day) => day.start_date <= key && key <= day.end_date)) left--
   }
   return n
 }
@@ -183,12 +186,13 @@ export function runBatch<T extends Task>(
     if (req.kind === 'shift') {
       if (!Number.isInteger(req.days) || !req.days || Math.abs(req.days) > 365 || typeof req.business !== 'boolean')
         throw new Error('移動は前後1〜365日で指定してください')
+      const closed = req.business ? listCompanyDays(db).filter((day) => day.kind === 'closed') : []
       const edits = new Map(
         req.ids.map((id) => {
           const task = read(id),
             anchor = task.start_date || task.due_date
           if (!anchor) throw new Error('日付のない「' + task.title + '」を選択から外してください')
-          const n = delta(anchor, req.days, req.business)
+          const n = delta(anchor, req.days, req.business, closed)
           return [id, { start_date: shift(task.start_date, n), due_date: shift(task.due_date, n), move: true }]
         })
       )

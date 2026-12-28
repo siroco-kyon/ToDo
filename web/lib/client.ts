@@ -169,7 +169,7 @@ const del = <T>(path: string): Promise<T> => request<T>('DELETE', path)
 
 // ─── Realtime + local event bus ───────────────────────────────
 
-type DataScope = 'category' | 'todo' | 'subtask' | 'plan' | 'progress' | 'user' | 'meeting'
+type DataScope = 'category' | 'todo' | 'subtask' | 'plan' | 'progress' | 'user' | 'meeting' | 'calendar'
 
 const dataChangedListeners = new Set<(scope: DataScope) => void>()
 const navigateTodoListeners = new Set<(todoId: string) => void>()
@@ -259,6 +259,7 @@ function openSocket(): void {
       emit(dataChangedListeners, 'progress')
       emit(dataChangedListeners, 'category')
       emit(dataChangedListeners, 'user')
+      emit(dataChangedListeners, 'calendar')
       const revision = ++notificationRevision
       void api.notificationUnreadCount().then((count) => {
         if (ws === socket && notificationRevision === revision) emit(notificationListeners, count)
@@ -511,6 +512,10 @@ export const api: Api = {
   tweetUpdate: (id, body) => put(`/tweets/${id}`, { body }),
   tweetDelete: (id) => del(`/tweets/${id}`),
   tweetReactionToggle: (id, emoji) => post(`/tweets/${id}/reactions`, { emoji }),
+
+  companyDayList: () => get('/company-days'),
+  companyDaySave: ({ id, ...input }) => id ? put(`/company-days/${id}`, input) : post('/company-days', input),
+  companyDayDelete: (id) => del(`/company-days/${id}`),
 
   meetingGetOverview: () => get('/meetings/overview'),
   meetingList: () => get('/meetings'),

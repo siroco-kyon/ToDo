@@ -108,6 +108,8 @@ src/renderer/src/lib/todoListReport.ts        報告タブの ToDoリストの�
 server/src/shared/recurring-period.ts         ToDoリストの項目の周期の計算（サーバー版・デスクトップ版で共通）
 server/src/db/meetings.ts                     定例の記録（メモ・決まったタスク・前回の宿題。チーム用だけ）
 server/src/shared/tweets.ts                   つぶやき（タスクに付かない投稿）の保存（サーバー版・デスクトップ版で共通。報告・集計には入れない）
+server/src/shared/company-days.ts             会社の休業日・行事の保存（サーバー版・デスクトップ版で共通）
+src/renderer/src/hooks/useOffDays.ts          祝日・休業日・行事の読み込み（画面全体で1回。計算は lib/companyDays.ts、登録の画面は CompanyDaysSettings.tsx）
 src/renderer/src/lib/desktopRelease.ts        配布中のデスクトップ版の取得・検証とバージョン比較（React 非依存）
 src/renderer/src/components/NotificationSettings.tsx 通知の受け取り方（種類ごとの3段階と、ポップアップを出さないとき。条件の判定は lib/popupRules.ts）
 src/renderer/src/components/UserManagementModal.tsx 管理者用ユーザー管理（サーバー版）

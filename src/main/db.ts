@@ -6,6 +6,7 @@ import { recurrenceDates, recurringCopyExists } from '../../server/src/shared/re
 import { runBatch, type BatchRequest, type BatchPreview, type BatchUndo } from '../../server/src/shared/batch'
 import { resetRecurringSteps, applyStepDecision, copyUncheckedSteps, installSteps } from '../../server/src/shared/steps'
 import { installTweets } from '../../server/src/shared/tweets'
+import { installCompanyDays } from '../../server/src/shared/company-days'
 export interface DesktopDownloadStat {
   version: string
   downloadCount: number
@@ -49,6 +50,7 @@ export function switchDatabase(dir: string, commit?: () => void): void {
     installTodoRecurrenceConstraint(db)
     installSteps(db)
     installTweets(db, { users: false })
+    installCompanyDays(db)
     insertDefaultSettings()
     commit?.()
   } catch (error) {

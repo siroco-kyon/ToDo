@@ -156,7 +156,7 @@ export function BatchPanel({
             </div>
             {kind === 'shift' && (
               <p>
-                開始日（なければ期限）を基準に期間を保ちます。営業日は土日祝を除きます。先行・後続の制約を優先し、日付のあるサブタスクも動かします。
+                開始日（なければ期限）を基準に期間を保ちます。営業日は土日祝と休業日を除きます。先行・後続の制約を優先し、日付のあるサブタスクも動かします。
               </p>
             )}
             <button disabled={!ids.length || ids.length > 200} className="primary" onClick={() => void run()}>
