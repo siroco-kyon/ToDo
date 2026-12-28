@@ -5,8 +5,11 @@ import { mainButtonStyle, plainButtonStyle } from '../lib/buttonStyles'
 import { dueLabel, parseDateOnly, shiftDateKey } from '../lib/dueDate'
 import { dueHoldReviews, holdReviewDate, setHoldReviewDate } from '../lib/holdReview'
 import { isDialogOpen } from '../lib/openDialog'
+import { actualByItem, actualSeconds } from '../lib/planActual'
 import { buildPlanAgenda, isFinished, isPlannable } from '../lib/planAgenda'
 import { type planUndoHistory, rememberOrder, restoreOrder, sortByTime } from '../lib/planOrder'
+import { serverNow } from '../lib/serverClock'
+import { workDuration } from '../lib/workLog'
 import { DEFAULT_WORK_HOURS, WORK_HOURS_SETTING, formatMinutes, parseWorkHours, planLoad, workMinutesLeft } from '../lib/workHours'
 import { Discussions } from './GanttFocus'
 import { useHoldReviewRevision } from './HoldReview'
@@ -32,6 +35,8 @@ interface Props extends AgendaSource {
   onReorder: (orderedIds: string[]) => Promise<void>
   /** 予定を読み直す */
   onRefresh: () => Promise<void>
+  /** 計測を始めた時刻（計測していなければ null） */
+  timerStartTime: string | null
   onDateChange: (date: string) => void
   /** 「自分だけのタスクを隠す」の状態。切り替えたら、直前に予定のあった日を探し直す */
   scopeLens: string
@@ -316,6 +321,7 @@ export function PlanView({
   onShiftFollowing,
   onReorder,
   onRefresh,
+  timerStartTime,
   onDateChange,
   scopeLens,
   onLoadPrevious,
@@ -497,6 +503,16 @@ export function PlanView({
   const timelineBlocks = useMemo(() => buildTimelineBlocks(effectivePlanItems), [effectivePlanItems])
   const columnMap = useMemo(() => packColumns(timelineBlocks), [timelineBlocks])
   const plannedMinutes = planItems.reduce((sum, item) => sum + (item.estimated_minutes ?? 0), 0)
+  // 実際の作業時間。計測を始めた・止めたら読み直す（計測中の分は、1分ごとの描き直しで進む）
+  const { value: workLogs, reload: reloadWorkLogs } = useLoaded(date > today ? null : date, () => window.api.worklogGetByDate(date), 'todo')
+  const timerSeen = useRef(timerStartTime)
+  useEffect(() => {
+    if (timerSeen.current === timerStartTime) return
+    timerSeen.current = timerStartTime
+    reloadWorkLogs()
+  }, [reloadWorkLogs, timerStartTime])
+  const actual = actualByItem(agendaItems, actualSeconds(workLogs ?? [], runningTodoId && timerStartTime ? { todoId: runningTodoId, startTime: timerStartTime } : null, date, serverNow()))
+  const actualTotal = [...actual.values()].reduce((sum, seconds) => sum + seconds, 0)
   const load = planLoad(planItems.map((item) => ({ done: isFinished(item), minutes: item.estimated_minutes })))
   const workHours = useWorkHours()
   const workLeft = workMinutesLeft(workHours, date, new Date())
@@ -1382,7 +1398,7 @@ export function PlanView({
         </span>
         <DateInput aria-label="予定の日付" className="hakobi-head-input" disabled={actionPending} value={date} onDateChange={onDateChange} />
         <span className="hakobi-head-text">（{'日月火水木金土'[parseDateOnly(date).getDay()]}）</span>
-        {!loading && <span className="hakobi-head-text">予定 {planItems.length}件{plannedMinutes > 0 && `・${formatMinutes(plannedMinutes)}`}</span>}
+        {!loading && <span className="hakobi-head-text">予定 {planItems.length}件{plannedMinutes > 0 && `・${formatMinutes(plannedMinutes)}`}{actualTotal > 0 && <span className="hakobi-plan-actual" title="予定に入れたタスクを、この日に計測した時間の合計です">{plannedMinutes > 0 ? ' / ' : '・'}実際 {workDuration(actualTotal)}</span>}</span>}
         {!loading && room !== null && (
           <span
             className="hakobi-head-text"
@@ -1412,6 +1428,7 @@ export function PlanView({
                 today={today}
                 planItems={agendaItems}
                 agenda={agenda}
+                actual={actual}
                 previousDate={previous.value?.dateKey ?? null}
                 failures={failures}
                 answers={answers}

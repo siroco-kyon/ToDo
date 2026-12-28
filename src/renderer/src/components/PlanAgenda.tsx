@@ -7,6 +7,7 @@ import { isDialogOpen } from '../lib/openDialog'
 import { isFinished, isMyTodo, isPlannable, type AgendaTask, type PlanAgenda as Agenda } from '../lib/planAgenda'
 import type { TodayListGroup } from '../lib/todoList'
 import { formatMinutes } from '../lib/workHours'
+import { workDuration } from '../lib/workLog'
 import { LineIcon, type LineIconName } from './LineIcon'
 import { TaskStateIcon } from './TaskStateIcon'
 import { TodayTodoItems } from './TodayTodo'
@@ -57,6 +58,8 @@ interface Props extends AgendaSource {
   /** その日の予定。時刻の早い順で、時刻なしは後ろ */
   planItems: DailyPlanItem[]
   agenda: Agenda
+  /** 予定の行ごとの、実際の作業時間（秒）。計測していない予定は入っていない */
+  actual: ReadonlyMap<string, number>
   /** 前回の残りがあった日 */
   previousDate: string | null
   /** 読み込めなかったもの（読み込めないと、残りや候補がないように見えるので知らせる） */
@@ -149,6 +152,10 @@ export function PlanAgenda(props: Props): React.JSX.Element {
           {(!item.scheduled_start || item.estimated_minutes == null) && <option value="">見積もり</option>}
           {estimates.map((minutes) => <option key={minutes} value={minutes}>{formatMinutes(minutes)}</option>)}
         </select>
+        {/* 計測した予定が1件でもあれば、どの行も場所を取って見積もりの列をそろえる */}
+        {props.actual.size > 0 && <span className="hakobi-row-actual" title={props.actual.has(item.id) ? 'このタスクを、この日に計測した時間の合計' : undefined}>
+          {props.actual.has(item.id) && <>{item.estimated_minutes != null && '/ '}<span>実際 </span>{workDuration(props.actual.get(item.id)!)}</>}
+        </span>}
         {todo ? timer(todo) : <span style={leadStyle} />}
         {isToday && (canMove(item)
           ? <RowIcon icon="arrowRight" action="tomorrow" extra label={`「${item.title}」を明日へ移す`} hint="明日へ移す（時刻は外します）" onClick={() => props.onTomorrow([item])} />

@@ -162,4 +162,16 @@ for (const raw of [null, '', '{', '{"from":"18:00","to":"09:00","breakFrom":"12:
 }
 assert.equal(parseWorkHours('{"from":"08:30","to":"17:30","breakFrom":"12:00","breakTo":"12:45","x":1}').breakTo, '12:45')
 
+// 見積もりの横の「実際」。同じタスクの計測は足し、計測中の分も入れる。日をまたいだ計測は、始めた日にだけ数える
+const { actualSeconds, actualByItem } = load('planActual')
+const logs = [{ todo_id: 'a', duration_seconds: 600 }, { todo_id: 'b', duration_seconds: 0 }, { todo_id: 'a', duration_seconds: 300 }]
+const started = new Date(`${today}T10:00:00`)
+const running = { todoId: 'a', startTime: started.toISOString() }
+const actual = (work, date) => [...actualSeconds(logs, work, date, started.getTime() + 120_500)]
+assert.deepEqual(actual(null, today), [['a', 900]], '計測していないタスクは入れない')
+assert.deepEqual(actual(running, today), [['a', 1020]])
+assert.deepEqual(actual({ ...running, todoId: 'c' }, today), [['a', 900], ['c', 120]])
+assert.deepEqual(actual(running, '2026-12-15'), [['a', 900]])
+assert.deepEqual([...actualByItem([{ id: '1', todo_id: 'a' }, { id: '2', todo_id: 'b' }, { id: '3', todo_id: 'a' }], new Map([['a', 900], ['z', 60]]))], [['1', 900]], '2回予定に入れたタスクは、先の行にだけ出す')
+
 console.log('Plan agenda checks passed.')
