@@ -90,6 +90,28 @@ assert.equal(view.recurrenceDoneMessage(todo('monthly', '2026-02-28', null, { re
 const february = shared.nextRecurrenceDates({ start_date: null, due_date: '2026-01-31' }, 'monthly', day => day)
 assert.equal(view.nextRecurrenceDue(todo('monthly', february.due_date, null, february)).dateKey, '2026-03-31')
 
+// 長い休みで後ろへずれた回の次が、同じ日にならない（休業 12/29〜1/4、土日・祝日・休業日をスキップ）
+{
+  const off = { has: (key) => (key >= '2026-12-29' && key <= '2027-01-04') || key === '2026-12-23' }
+  const adjust = (key) => { while (off.has(key) || [0, 6].includes(new Date(key + 'T00:00:00').getDay())) key = shared.nextRecurrenceDateKey(key, 'daily'); return key }
+  const run = (dates, count, parentDates) => {
+    const rows = []
+    for (let row = dates, parent = parentDates ?? dates; rows.length < count;) {
+      const next = shared.nextRecurrenceDates(row, 'weekly', adjust, parent)
+      parent = parentDates ? shared.nextRecurrenceDates(parent, 'weekly', adjust) : next
+      rows.push([next.start_date, next.due_date])
+      row = next
+    }
+    return rows
+  }
+  assert.deepEqual(run({ start_date: null, due_date: '2026-12-22' }, 3).map((row) => row[1]), ['2027-01-05', '2027-01-12', '2027-01-19'])
+  assert.deepEqual(run({ start_date: '2026-12-22', due_date: null }, 2).map((row) => row[0]), ['2027-01-05', '2027-01-12'], '開始日だけでも')
+  assert.deepEqual(run({ start_date: '2026-12-21', due_date: '2026-12-22' }, 2), [['2026-12-28', '2027-01-05'], ['2027-01-11', '2027-01-12']], '開始日も同じ週に進む')
+  assert.deepEqual(run({ start_date: null, due_date: '2026-12-21' }, 2, { start_date: null, due_date: '2026-12-22' }).map((row) => row[1]), ['2026-12-28', '2027-01-11'], 'サブタスクも本体と同じ週に進む')
+  const loop = { recurrence_skip_weekends: 1, recurrence_skip_holidays: 1 }
+  assert.deepEqual(Array.from(view.upcomingRecurrenceDates(todo('weekly', '2026-12-22', null, loop), off, 3)), ['2027-01-05', '2027-01-12', '2027-01-19'], '画面の予告も同じ')
+}
+
 // ─── 細かい決まり（N週ごと・第○曜日・最終営業日） ───
 const rules = load('server/src/shared/recurrence-rule.ts')
 const holidayData = require('@holiday-jp/holiday_jp').holidays
