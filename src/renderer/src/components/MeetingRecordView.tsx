@@ -4,7 +4,7 @@ import { LinkedText } from './LinkedText'
 import { MeetingTaskRow, meetingDetailStyle, meetingRowStyle } from './MeetingTaskRow'
 
 /** 定例の記録。担当者ごとに、決まったことと今の進み具合・メモを並べる */
-export function MeetingRecordView({ minutes, onOpenTodo }: { minutes: Minutes; onOpenTodo: (id: string) => void }): React.JSX.Element {
+export function MeetingRecordView({ minutes, arrivedKey, onOpenTodo }: { minutes: Minutes; /** 目印を付ける担当者（Ctrl+K の「記録」から開いたとき） */ arrivedKey?: string; onOpenTodo: (id: string) => void }): React.JSX.Element {
   const people = minutes.people.filter((person) => person.tasks.length > 0 || person.note.trim())
   if (people.length === 0) return <div style={{ color: 'var(--slate-400)' }}>メモと決まったことは、まだありません。</div>
   return (
@@ -21,7 +21,7 @@ export function MeetingRecordView({ minutes, onOpenTodo }: { minutes: Minutes; o
               {tasks.map(({ text, task }, index) => task ? <MeetingTaskRow key={task.todo_id} task={task} onOpen={onOpenTodo} /> : <li key={index} style={meetingRowStyle}>{text}</li>)}
             </ul>
           )}
-          {note.trim() && <div style={{ marginTop: 8, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', lineHeight: 1.7, color: 'var(--slate-300)' }}><LinkedText text={note.trim()} /></div>}
+          {note.trim() && <div data-arrived={key === arrivedKey || undefined} style={{ ...(key === arrivedKey && { background: 'var(--blue-950)', borderRadius: 8, padding: '6px 10px' }), marginTop: 8, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', lineHeight: 1.7, color: 'var(--slate-300)' }}><LinkedText text={note.trim()} /></div>}
         </section>
       ))}
     </div>

@@ -16,6 +16,8 @@ import { TodoList } from './components/TodoList'
 import { TaskSidePanel } from './components/TaskSidePanel'
 import { TodoDetail } from './components/TodoDetail'
 import { QuickAddModal } from './components/QuickAddModal'
+import { registerNoticeHost } from './lib/notice'
+import { notifyBulkAdded } from './lib/bulkAdd'
 import { Toast } from './components/Toast'
 import type { ToastMessage } from './components/Toast'
 import { FONT_SCALE_DEFAULT, resolveFontFamily } from './lib/fontSettings'
@@ -23,8 +25,11 @@ import './styles/theme.css'
 import { installButtonFeedback } from './lib/buttonFeedback'
 import { keepFocusInPlace } from './lib/focusKeeper'
 import type { ProgressTimelineFocusTarget } from './components/ProgressTimeline'
+import type { MeetingRecordRequest } from './components/ReportMeeting'
 import { createGanttAddSession, GanttView } from './components/GanttView'
 import { NotificationPanel } from './components/NotificationPanel'
+import { ReminderDialog } from './components/ReminderDialog'
+import { useReminderToast } from './hooks/useReminderToast'
 import { ViewBoundary } from './components/ViewBoundary'
 import { loadPaneLayouts, paneScreenFor, PANE_LAYOUTS_STORAGE_KEY, type PaneLayout, type PaneLayouts, type PaneVisibility } from './lib/paneVisibility'
 import { AssigneeFilterPicker } from './components/AssigneeFilterPicker'
@@ -35,7 +40,7 @@ import { ViewSwitch } from './components/ViewSwitch'
 import type { MovedPlace } from './components/GettingStartedModal'
 import { keepKnownCategories, readCategoryFilter } from './lib/categoryFilter'
 import { GANTT_VIEW_SETTINGS_STORAGE_KEY } from './lib/scheduleHealth'
-import { defaultAssigneeFor, keepKnownAssignees, matchesAssigneeFilter, parseAssigneeFilter, serializeAssigneeFilter, type AssigneeFilterValue } from './lib/assigneeFilter'
+import { defaultAssigneeFor, isRequested, keepKnownAssignees, matchesAssigneeFilter, parseAssigneeFilter, requestedBy, serializeAssigneeFilter, type AssigneeFilterValue } from './lib/assigneeFilter'
 import { buildChecklistSummaries, buildTodayGroups, countRemaining, groupListItems, isActiveList, isMyList } from './lib/todoList'
 import { mergeSubsetOrder } from './lib/reorder'
 import { clearReportReturn, markReportReturn } from './lib/reportReturn'
@@ -51,6 +56,7 @@ import { lazyView } from './lib/lazyView'
 import { dueChoices } from './lib/paletteDue'
 import { hasTerms, searchTerms, todoSearchText } from './lib/textSearch'
 import { GANTT_VIEW_EVENT, requestTaskDetailFocus, type GanttViewRequest, type TaskDetailFocusTarget } from './lib/appEvents'
+import type { RecordTarget } from './lib/recordSearch'
 import { CommandPalette, type PaletteCommand } from './components/CommandPalette'
 import { confirmAction } from './lib/confirm'
 import { findPreviousPlannedDay } from './lib/planCarryOver'
@@ -260,6 +266,8 @@ export function App(): React.JSX.Element {
   /** 通知の小窓。settings は受け取り方の設定から開く */
   const [showNotifications, setShowNotifications] = useState<false | 'list' | 'settings'>(false)
   const [notifications, setNotifications] = useState<UserNotification[]>([])
+  /** Ctrl+K から「あとで知らせる」を開いたタスク */
+  const [reminderTodo, setReminderTodo] = useState<Todo | null>(null)
   const [notificationUnreadCount, setNotificationUnreadCount] = useState(0)
   const [progressTimelineFocus, setProgressTimelineFocus] = useState<ProgressTimelineFocusTarget | null>(null)
   // カテゴリの絞り込み。空ならすべて、空文字は「カテゴリなし」
@@ -285,6 +293,8 @@ export function App(): React.JSX.Element {
     } catch { return [] }
   })
   const [showQuickAdd, setShowQuickAdd] = useState(false)
+  // 似た名前のタスクを右で見ているあいだ、書きかけの追加の小窓を隠しておく
+  const [quickAddAway, setQuickAddAway] = useState(false)
   // 追加画面の初期値（ガントの見出しの「＋」から開いたときなど）。null は左の選択状態から決める
   const [quickAddDefaults, setQuickAddDefaults] = useState<QuickAddDefaults | null>(null)
   const [showSettings, setShowSettings] = useState(false)
@@ -367,6 +377,8 @@ export function App(): React.JSX.Element {
       { id, message, type, actionLabel: action?.label && action.run ? action.label : undefined, onAction: action?.label ? action.run : undefined, also: action?.also, key: action?.key }
     ])
   }, [])
+
+  useEffect(() => registerNoticeHost(showToast), [showToast])
 
   const removeToast = useCallback((id: number) => {
     setToasts((prev) => prev.filter((toast) => toast.id !== id))
@@ -666,6 +678,9 @@ export function App(): React.JSX.Element {
     return () => unsubscribe()
   }, [currentUser, loadNotifications, showNotifications])
 
+  // 追加の小窓は、開いたときの表示の設定のまま使う（似たタスクを見に行って設定を変えても、書きかけを作り直さない）
+  const quickAddLens = useRef(scopeLens)
+  if (!showQuickAdd) quickAddLens.current = scopeLens
   useEffect(() => {
     window.localStorage.setItem('app-scope-lens', scopeLens)
   }, [scopeLens])
@@ -918,7 +933,7 @@ export function App(): React.JSX.Element {
   }, [])
 
   useEffect(() => {
-    const unsubQuickAdd = window.api.onShortcutQuickAdd(() => { setQuickAddDefaults(null); setShowQuickAdd(true) })
+    const unsubQuickAdd = window.api.onShortcutQuickAdd(() => { setQuickAddDefaults(null); setQuickAddAway(false); setShowQuickAdd(true) })
     const unsubExport = window.api.onShortcutExport(() => handleExportClipboard())
     return () => {
       unsubQuickAdd()
@@ -1106,6 +1121,8 @@ export function App(): React.JSX.Element {
   const [reportFocusAssigneeId, setReportFocusAssigneeId] = useState<string | null>(null)
   // 定例の前日の通知から「まとめて報告」を開く合図（押すたびに変わる値）
   const [reportBatchRequest, setReportBatchRequest] = useState<number | null>(null)
+  // Ctrl+K の「記録」から開く、過去の定例のメモ
+  const [meetingRecordRequest, setMeetingRecordRequest] = useState<MeetingRecordRequest | null>(null)
   // チームからほかの人のタスクをガントで見るときは、その人だけに絞る。カテゴリと検索は外す（押した件数と、出る件数をそろえるため）。
   // ガントを離れたら元の絞り込みに戻す
   const borrowFiltersFor = (userId: string): void => {
@@ -1126,11 +1143,12 @@ export function App(): React.JSX.Element {
     if (activeView !== 'gantt' && ganttInitialHealthFilter) setGanttInitialHealthFilter(null)
     if (activeView !== 'report' && reportFocusAssigneeId) setReportFocusAssigneeId(null)
     if (activeView !== 'report' && reportBatchRequest != null) setReportBatchRequest(null)
+    if (activeView !== 'report' && meetingRecordRequest) setMeetingRecordRequest(null)
     // 通知から開いた投稿の場所も、離れたら忘れる（進捗タブに戻るたびに、同じ投稿を開き直さないように）
     if (activeView !== 'progress' && progressTimelineFocus) setProgressTimelineFocus(null)
     // 報告から全画面の詳細を開いたあと、報告へ戻らずにほかの画面へ移ったら、報告は先頭から始める
     if (activeView !== 'detail' && activeView !== 'report') clearReportReturn()
-  }, [activeView, ganttInitialHealthFilter, progressTimelineFocus, reportBatchRequest, reportFocusAssigneeId])
+  }, [activeView, ganttInitialHealthFilter, meetingRecordRequest, progressTimelineFocus, reportBatchRequest, reportFocusAssigneeId])
 
   // 上部のタブで画面を切り替える。表示中のタブをもう一度押しても、ほかの画面には移らない
   // handOver は、開く画面へ一度だけ渡す値を入れる処理。画面と同時に変える（先に入れると、開く前に消える）
@@ -1305,6 +1323,21 @@ export function App(): React.JSX.Element {
     }
   }, [confirmLeaveDetail, loadNotifications, openTodoDetail, showToast])
 
+  /** Ctrl+K の「記録」で選んだものを開く */
+  const openRecord = async (target: RecordTarget): Promise<void> => {
+    if (target.kind === 'task') return openTodoDetail(target.todoId, 'title')
+    if (target.kind === 'meeting') {
+      if (!(await confirmLeaveDetail('「報告」へ移動しますか？'))) return
+      setMeetingRecordRequest({ meetingId: target.meetingId, memberId: target.memberId, nonce: Date.now() })
+      setActiveView('report')
+    } else {
+      if (!(await confirmLeaveDetail('「進捗」へ移動しますか？'))) return
+      setProgressTimelineFocus({ ...target, nonce: Date.now() })
+      setActiveView('progress')
+    }
+    setDetailPanelOpen(false)
+  }
+
   const handleMarkNotificationRead = useCallback(async (notification: UserNotification): Promise<void> => {
     try {
       await window.api.notificationMarkRead(notification.id)
@@ -1326,6 +1359,9 @@ export function App(): React.JSX.Element {
   // デスクトップ版の OS 通知をクリックしたときも、通知一覧で選んだときと同じ画面を開く
   const notificationActionsRef = useRef({ openNotifications, handleSelectNotification })
   notificationActionsRef.current = { openNotifications, handleSelectNotification }
+  useReminderToast(currentUser?.id ?? null, isRunning, (notification) => showToast(`${notification.body}を知らせる時刻になりました`, 'info', {
+    label: '開く', run: () => void notificationActionsRef.current.handleSelectNotification(notification)
+  }))
   useEffect(() => {
     if (!currentUser) return undefined
     return window.api.onOpenNotification((notificationId) => {
@@ -1391,13 +1427,25 @@ export function App(): React.JSX.Element {
     })
   }
 
+  const handleTableAdded = (created: Todo[]): void => {
+    const hidden = created.filter((todo) => (scopeLens === 'team' && Boolean(todo.is_personal)) || !matchesListFilters(todo)).length
+    void loadTodos().catch((error) => showToast(error instanceof Error ? error.message : '追加したタスクを読み込めませんでした', 'error'))
+    notifyBulkAdded(created, hidden, showToast, loadTodos)
+  }
+
   const defaultNewTaskAssigneeId = defaultAssigneeFor(assigneeFilter, currentUser?.id ?? null)
   // 1つのカテゴリに絞っているときは、新しいタスクもそのカテゴリにする
   const defaultNewTaskCategoryId = categoryFilter.length === 1 ? categoryFilter[0] || null : null
   const openQuickAdd = useCallback((defaults?: QuickAddDefaults): void => {
     setQuickAddDefaults(defaults ?? null)
+    setQuickAddAway(false)
     setShowQuickAdd(true)
   }, [])
+  const openSimilarTask = (id: string): void => {
+    flushSync(() => setQuickAddAway(true))
+    void openTodoDetailRef.current(id, 'title')
+    showToast('書きかけのタスクは残っています', 'info', { label: '追加に戻る', key: 'quick-add-away', run: () => setQuickAddAway(false) })
+  }
 
   // 一覧が空のときの「絞り込みを解除」。集計外を隠していてタスクが見えないこともあるので、それも戻す
   const clearListFilters = useCallback((): void => {
@@ -1849,16 +1897,6 @@ export function App(): React.JSX.Element {
     })
   }, [planDate, planUndo, refreshSelectedPlan, showToast])
 
-  const standaloneSortOptions: { key: SortField; label: string }[] = [
-    { key: 'sort_order', label: '手動' },
-    { key: 'created_at', label: '作成日' },
-    { key: 'updated_at', label: '更新日' },
-    { key: 'priority', label: '優先度' },
-    { key: 'progress', label: '進捗' },
-    { key: 'due_date', label: '期限' },
-    { key: 'title', label: 'タイトル' }
-  ]
-
   // 担当・カテゴリ・検索の絞り込みは、タスク一覧・ガント・カンバンで1つ。各画面の上の段に同じ部品を出す。
   // 絞り込みが変わったときだけ作り直す（毎回作るとガントなどが描き直される）
   const clearCategoryAndSearch = useCallback((): void => {
@@ -1874,8 +1912,8 @@ export function App(): React.JSX.Element {
     ],
     clear: clearCategoryAndSearch
   }), [assigneeFilter, categories, categoryFilter, clearCategoryAndSearch, currentUser?.id, multiUser, q, searchQuery, users])
-  // 概要の集計は1人か全員だけなので、2人以上を選んでいるあいだは全員として出す
-  const overviewAssigneeId = assigneeFilter?.length === 1 ? assigneeFilter[0] : null
+  // 概要の集計は1人か全員だけなので、2人以上や「自分が頼んだ」を選んでいるあいだは全員として出す
+  const overviewAssigneeId = assigneeFilter?.length === 1 && !isRequested(assigneeFilter[0]) ? assigneeFilter[0] : null
   // カテゴリと検索は集計に効かないので、概要には出さず、計測中のタスクを選ぶときにも使わない
   const overviewTodos = useMemo(() => {
     const assignee = overviewAssigneeId === null ? null : [overviewAssigneeId]
@@ -1901,34 +1939,6 @@ export function App(): React.JSX.Element {
   if (isStandaloneGanttWindow) {
     return (
       <div style={{ height: '100vh', overflow: 'hidden', background: 'var(--slate-900)', display: 'flex', flexDirection: 'column' }}>
-        <div style={{ flexShrink: 0, padding: '10px 12px', borderBottom: '1px solid var(--slate-800)', background: 'var(--c-0b1220)', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-          <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-            {standaloneSortOptions.map(({ key, label }) => {
-              const active = sortField === key
-              return (
-                <button
-                  key={key}
-                  onClick={() => {
-                    if (key === 'sort_order') {
-                      setSortField('sort_order')
-                      return
-                    }
-                    if (active) setSortDir((prev) => prev === 'asc' ? 'desc' : 'asc')
-                    else {
-                      setSortField(key)
-                      setSortDir(defaultSortDir(key))
-                    }
-                  }}
-                  title={sortDirTitle(key, active ? sortDir : defaultSortDir(key), active)}
-                  aria-pressed={active}
-                  style={{ padding: '6px 9px', borderRadius: 999, border: `1px solid ${active ? 'var(--blue-500)' : 'var(--slate-700)'}`, background: active ? 'var(--blue-950)' : 'var(--gray-900)', color: active ? 'var(--blue-100)' : 'var(--slate-400)', cursor: 'pointer', fontSize: 'var(--font-caption)', fontWeight: 700 }}
-                >
-                  {label}{active && key !== 'sort_order' ? (sortDir === 'asc' ? ' ↑' : ' ↓') : ''}
-                </button>
-              )
-            })}
-          </div>
-        </div>
         <div style={{ flex: 1, minHeight: 0 }}>
           <GanttView
             key={currentUser?.id ?? 'local'}
@@ -1958,7 +1968,7 @@ export function App(): React.JSX.Element {
   }
 
   if (isStandaloneTaskReportWindow) {
-    return <ViewBoundary>{initialDataLoaded && <TaskReportWindow key={currentUser?.id ?? 'local'} userId={currentUser?.id ?? null} todos={todos} />}</ViewBoundary>
+    return <ViewBoundary>{initialDataLoaded && <TaskReportWindow key={currentUser?.id ?? 'local'} userId={currentUser?.id ?? null} todos={todos} />}<Toast toasts={toasts} onRemove={removeToast} /></ViewBoundary>
   }
 
 
@@ -2064,6 +2074,10 @@ export function App(): React.JSX.Element {
       keywords: '期限 延期 延ばす due',
       run: () => changeDueDate(paletteTask, shiftDateKey(paletteTask.due_date!, 1))
     }] : []),
+    ...(paletteTask.status !== 'done' ? [{
+      key: 'task-remind', group: taskCommandGroup, label: `「${paletteTask.title}」をあとで知らせる…`, keywords: '通知 リマインド 時刻 アラーム remind',
+      run: () => window.setTimeout(() => setReminderTodo(paletteTask), 30)
+    }] : []),
     {
       key: 'task-focus', group: taskCommandGroup, label: `「${paletteTask.title}」の詳細へ移る`, keywords: '詳細 移動 フォーカス',
       run: () => {
@@ -2124,7 +2138,8 @@ export function App(): React.JSX.Element {
         window.setTimeout(() => window.dispatchEvent(new CustomEvent<GanttViewRequest>(GANTT_VIEW_EVENT, { detail: item.request })), 30)
       }
     })),
-    ...(currentUser ? [{ key: 'mine', group: '操作' as const, label: '自分の担当だけを表示', keywords: '担当 絞り込み 自分', run: () => setAssigneeFilter([currentUser.id]) }] : []),
+    ...(currentUser ? [{ key: 'mine', group: '操作' as const, label: '自分の担当だけを表示', keywords: '担当 絞り込み 自分', run: () => setAssigneeFilter([currentUser.id]) },
+      { key: 'requested', group: '操作' as const, label: '自分が頼んだタスクだけを表示', keywords: '担当 絞り込み 依頼 頼んだ', run: () => setAssigneeFilter([requestedBy(currentUser.id)]) }] : []),
     { key: 'clear-filters', group: '操作', label: '一覧の絞り込みを解除', keywords: '絞り込み 解除 全員', run: clearListFilters },
     { key: 'pane-category', group: '操作', label: categoryPaneVisible ? 'カテゴリ一覧を隠す' : 'カテゴリ一覧を表示', keywords: 'パネル 表示', run: () => togglePane('category') },
     { key: 'pane-task', group: '操作', label: taskPaneVisible ? 'タスク一覧を隠す' : 'タスク一覧を表示', keywords: 'パネル 表示', run: () => togglePane('task') },
@@ -2409,7 +2424,7 @@ export function App(): React.JSX.Element {
           ) : activeView === 'kanban' ? (
             <KanbanView
               focusTodoId={showDetailPanel ? selectedTodoId : null}
-              singleAssignee={Boolean(assigneeFilter?.length === 1 && assigneeFilter[0])}
+              singleAssignee={Boolean(assigneeFilter?.length === 1 && assigneeFilter[0] && !isRequested(assigneeFilter[0]))}
               todos={filteredTodos}
               categories={categories}
               runningTodoId={runningTodoId}
@@ -2454,6 +2469,8 @@ export function App(): React.JSX.Element {
               onShiftItem={handleSelectedPlanShift}
               onShiftFollowing={handleSelectedPlanShiftFollowing}
               onReorder={handleSelectedPlanReorder}
+              onRefresh={refreshSelectedPlan}
+              timerStartTime={timerStartTime}
               onDateChange={(date) => setPickedPlanDate(date === todayKey ? null : date)}
               scopeLens={scopeLens}
               onLoadPrevious={loadPreviousPlan}
@@ -2494,6 +2511,7 @@ export function App(): React.JSX.Element {
               initialUnreportedAssigneeId={reportFocusAssigneeId}
               batchTodos={batchReportTodos}
               openBatchRequest={reportBatchRequest}
+              openMeetingRecord={meetingRecordRequest}
             />
           ) : activeView === 'todo' ? (
             <TodoListsView
@@ -2558,10 +2576,13 @@ export function App(): React.JSX.Element {
 
       {showQuickAdd && initialDataLoaded && (
         <QuickAddModal
-          key={`${currentUser?.id ?? 'local'}:${scopeLens}`}
+          key={`${currentUser?.id ?? 'local'}:${quickAddLens.current}`}
           userId={currentUser?.id ?? null}
           lists={quickAddLists}
-          teamView={scopeLens === 'team'}
+          todos={lensTodos}
+          away={quickAddAway}
+          onOpenSimilar={openSimilarTask}
+          teamView={quickAddLens.current === 'team'}
           initialEntry={quickAddDefaults?.entry}
           usePinnedList={quickAddDefaults === null}
           onListItemAdded={(item) => handleListItemsChange(item.todo_id, (rows) =>
@@ -2578,8 +2599,10 @@ export function App(): React.JSX.Element {
           defaultListMode={quickAddDefaults?.listMode ?? false}
           onAdd={handleAdd}
           onAdded={handleAdded}
+          onAddRow={(data) => window.api.todoCreate(data)}
+          onTableAdded={handleTableAdded}
           onStartTimer={start}
-          onClose={() => setShowQuickAdd(false)}
+          onClose={() => { setShowQuickAdd(false); setQuickAddAway(false) }}
           onShowToast={showToast}
         />
       )}
@@ -2600,6 +2623,9 @@ export function App(): React.JSX.Element {
           recentTasksKey={recentKey}
           openTodoId={urlTaskId}
           onOpenTodo={(id) => void openTodoDetail(id, 'title')}
+          userId={currentUser?.id ?? null}
+          hidePersonal={scopeLens === 'team'}
+          onOpenRecord={(target) => void openRecord(target)}
           onClose={() => setShowCommandPalette(false)}
         />
       )}
@@ -2640,6 +2666,7 @@ export function App(): React.JSX.Element {
         </ViewBoundary>
       )}
 
+      {reminderTodo && <ReminderDialog todo={reminderTodo} onClose={() => setReminderTodo(null)} onShowToast={showToast} />}
       {showNotifications && currentUser && (
         <NotificationPanel
           notifications={notifications}

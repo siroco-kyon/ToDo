@@ -71,7 +71,7 @@ export interface UpdateUserInput {
   is_active?: boolean
 }
 
-export type NotificationType = 'progress_reply' | 'task_assigned' | 'progress_reaction' | 'task_due' | 'mention' | 'report_reminder' | 'tweet'
+export type NotificationType = 'progress_reply' | 'task_assigned' | 'progress_reaction' | 'task_due' | 'mention' | 'report_reminder' | 'tweet' | 'task_ready' | 'request_done' | 'reminder'
 /** 通知の受け取り方。off=受け取らない、list=一覧だけ、popup=デスクトップ版のポップアップも */
 export type NotificationLevel = 'off' | 'list' | 'popup'
 
@@ -104,6 +104,8 @@ export interface Todo {
   /** この更新で次回分を作ったときだけ更新結果に付く。 */
   recurrence_created_id?: string
   stopped_timer_seconds?: number
+  /** この更新で終えて、次に始められるようになったタスク（チーム用では自分の担当だけ） */
+  next_ready?: { title: string; from: string | null; count: number }
   id: string
   title: string
   description: string
@@ -114,6 +116,8 @@ export interface Todo {
   assignee_id: string | null
   assignee_name: string | null
   assignee_color: string | null
+  /** 作った人（チーム用だけ） */
+  created_by?: string | null
   status: TodoStatus
   priority: number
   progress: number
@@ -122,6 +126,8 @@ export interface Todo {
   sort_order: number
   /** 繰り返し（完了にすると次回分を作る）。null は繰り返さない */
   recurrence: TodoRecurrence | null
+  /** 繰り返しの細かい決まり（2週ごと・第2水曜など）。recurrence は毎週か毎月のまま。形は server/src/shared/recurrence-rule.ts */
+  recurrence_rule?: string | null
   /** 1 のとき、繰り返しの次回分にサブタスクとチェックリストを未完了で複製する */
   recurrence_copy_subtasks: number
   /** 1 のとき、繰り返しの次回分が土日に当たる場合は平日にずらす */
@@ -266,6 +272,7 @@ export interface CreateTodoInput {
   start_date?: string | null
   due_date?: string | null
   recurrence?: TodoRecurrence | null
+  recurrence_rule?: string | null
   recurrence_copy_subtasks?: number
   recurrence_skip_weekends?: number
   recurrence_skip_holidays?: number
@@ -289,6 +296,7 @@ export interface UpdateTodoInput {
   start_date?: string | null
   due_date?: string | null
   recurrence?: TodoRecurrence | null
+  recurrence_rule?: string | null
   recurrence_copy_subtasks?: number
   recurrence_skip_weekends?: number
   recurrence_skip_holidays?: number

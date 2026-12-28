@@ -1,0 +1,31 @@
+/* タスク追加で、貼った表を確かめる画面（PasteTableForm） */
+.paste-table, .paste-table fieldset { display: flex; flex-direction: column; gap: 12px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.paste-table { font-size: var(--font-control); color: var(--slate-200); }
+.paste-table p { margin: 0; }
+.paste-table-columns { padding: 8px 12px; border: 1px solid var(--slate-700); border-radius: 8px; }
+.paste-table-columns > summary { cursor: pointer; color: var(--slate-300); font-size: var(--font-note); }
+.paste-table-columns[open] > summary { margin-bottom: 8px; }
+.paste-table-roles { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.paste-table-roles > label { display: flex; flex-direction: column; gap: 4px; width: 9.5rem; }
+.paste-table-roles span { height: 1.4em; line-height: 1.4; overflow: hidden; color: var(--slate-400); font-size: var(--font-caption); text-overflow: ellipsis; white-space: nowrap; }
+.paste-table-check { display: flex; align-items: center; gap: 6px; align-self: flex-start; font-size: var(--font-note); color: var(--slate-300); }
+.paste-table-warning { color: var(--amber-300); font-size: var(--font-note); }
+/* 見出しを留めたまま、行だけを送る */
+.paste-table-rows { max-height: 52vh; overflow: auto; border: 1px solid var(--slate-700); border-radius: 8px; }
+.paste-table-rows table { width: 100%; min-width: 46rem; border-collapse: collapse; }
+.paste-table-rows th { position: sticky; top: 0; z-index: 1; padding: 6px; background: var(--surface-overlay); box-shadow: inset 0 -1px var(--slate-700); color: var(--slate-400); font-size: var(--font-caption); font-weight: 600; text-align: left; }
+.paste-table-rows th:first-child, .paste-table-rows td:first-child { width: 2.25rem; text-align: center; }
+.paste-table-rows td { padding: 4px; border-top: 1px solid var(--slate-800); vertical-align: top; }
+.paste-table-rows td:first-child { padding-top: 11px; }
+.paste-table-rows th:nth-child(n+3) { width: 9.5rem; }
+.paste-table-rows :is(input:not([type="checkbox"]), select), .paste-table-roles select {
+  width: 100%; height: 2rem; padding: 0 8px; box-sizing: border-box; border: 1px solid var(--slate-700); border-radius: 6px;
+  background: var(--slate-900); color: var(--slate-200); font: inherit; font-size: var(--font-note);
+}
+.paste-table-rows [data-unread] { border-color: var(--amber-500) !important; }
+.paste-table-rows [data-excluded] :is(input:not([type="checkbox"]), select) { opacity: .45; }
+.paste-table-note { margin-top: 3px; color: var(--amber-300); font-size: var(--font-caption); overflow-wrap: anywhere; }
+.paste-table-error { padding: 10px 12px; border: 1px solid var(--red-500); border-radius: 8px; background: var(--red-950); color: var(--red-200); line-height: 1.6; }
+.paste-table-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.paste-table-foot > span { color: var(--amber-300); font-size: var(--font-note); }
+.paste-table-plain { margin-right: auto; padding: 0; border: none; background: none; color: var(--blue-300); cursor: pointer; font-size: var(--font-note); }

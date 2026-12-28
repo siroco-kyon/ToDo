@@ -79,6 +79,7 @@ src/renderer/src/components/TaskSidePanel.tsx どの画面でも右側にタス�
 src/renderer/src/components/ViewHeader.tsx    本文の上の1段（絞り込み・期間・表示設定などの並び）。段から開く小さな枠は HeaderPopover.tsx
 src/renderer/src/components/TaskFilterBar.tsx 担当・カテゴリ・検索の絞り込み（タスク一覧・ガント・カンバンで共通。概要は担当だけ。担当の選択は AssigneeFilterPicker.tsx）
 src/renderer/src/lib/textSearch.ts            検索の決まり（一覧の検索と Ctrl+K で共通）
+server/src/shared/record-search.ts            過去の記録の検索（Ctrl+K の「記録」。サーバー版・デスクトップ版で共通）
 src/renderer/src/lib/lazyView.ts              分けて読み込む画面。つながらずに読めなかったら、つながったあとに読み直す（ViewBoundary.tsx と組）
 src/renderer/src/lib/taskOpener.ts            開いているタスクの目印・フォーカスの戻し先・押した行の位置（data-open-task を付けたボタンやカードが対象）
 src/renderer/src/components/DateInput.tsx     日付の欄と期間の欄（打ちかけの扱い。打った文字の読み方は lib/typedDate.ts、保存する側の検査は server/src/shared/date-key.ts）
@@ -106,8 +107,11 @@ src/renderer/src/components/TodoChecklist.tsx ToDoリスト（中の項目をチ
 src/renderer/src/lib/todoList.ts              ToDoリストの項目の繰り返しの選択肢と「今回 3/5・残り2」の集計
 src/renderer/src/lib/todoListReport.ts        報告タブの ToDoリストの実施状況（終わった回と今の回を分けて数える。React 非依存）
 server/src/shared/recurring-period.ts         ToDoリストの項目の周期の計算（サーバー版・デスクトップ版で共通）
+server/src/shared/recurrence-rule.ts          タスクの繰り返しの細かい決まり（N週ごと・第○曜日・最終営業日）。欄は RecurrencePicker.tsx
 server/src/db/meetings.ts                     定例の記録（メモ・決まったタスク・前回の宿題。チーム用だけ）
 server/src/shared/tweets.ts                   つぶやき（タスクに付かない投稿）の保存（サーバー版・デスクトップ版で共通。報告・集計には入れない）
+server/src/shared/company-days.ts             会社の休業日・行事の保存（サーバー版・デスクトップ版で共通）
+src/renderer/src/hooks/useOffDays.ts          祝日・休業日・行事の読み込み（画面全体で1回。計算は lib/companyDays.ts、登録の画面は CompanyDaysSettings.tsx）
 src/renderer/src/lib/desktopRelease.ts        配布中のデスクトップ版の取得・検証とバージョン比較（React 非依存）
 src/renderer/src/components/NotificationSettings.tsx 通知の受け取り方（種類ごとの3段階と、ポップアップを出さないとき。条件の判定は lib/popupRules.ts）
 src/renderer/src/components/UserManagementModal.tsx 管理者用ユーザー管理（サーバー版）
@@ -125,6 +129,8 @@ server/src/config.ts       ポート・データ保存先・管理者・セッ�
 server/src/auth.ts         bcrypt 認証・セッション・管理者シード
 server/src/realtime.ts     WebSocket リアルタイム同期
 server/src/db/             マルチユーザー対応の SQLite アクセス層
+server/src/db/task-events.ts 先行のタスク・頼んだタスクが終わったときの通知（始められる後続の計算は server/src/shared/ready-successors.ts で両版共通）
+server/src/shared/reminders.ts 「あとで知らせる」の保存と、時刻になった分の取り出し（両版共通。画面は ReminderDialog.tsx）
 server/src/routes/         auth / data / users の REST ルート
 server/src/desktopRelease.ts latest.yml の解析とインストーラーの検証（サイズ・sha512）、結果のキャッシュ
 server/src/routes/desktopRelease.ts /api/desktop-release（ログイン不要。配布中の版の情報とダウンロード）

@@ -3,7 +3,9 @@ import type { PlanMove } from '../../server/src/shared/plan-time'
 import type { GanttChange } from '../../server/src/shared/gantt-undo'
 import type { BatchRequest, BatchPreview, BatchUndo } from '../../server/src/shared/batch'
 import type { Step, StepEdit } from '../../server/src/shared/steps'
+import type { RecordSearchResult } from '../../server/src/shared/record-search'
 import type { Tweet } from '../../server/src/shared/tweets'
+import type { CompanyDay, CompanyDayInput } from '../../server/src/shared/company-days'
 import type { MeetingNoteResult, MeetingOverview, MeetingRecord, MeetingSummary } from '../../server/src/shared/meetings'
 import { contextBridge, ipcRenderer } from 'electron'
 import type {
@@ -241,6 +243,10 @@ const api = {
   notificationPreferenceSet: async (_type: string, _level: NotificationLevel): Promise<void> => {},
   todoSubscriptionGet: async (_todoId: string): Promise<{ subscribed: boolean }> => ({ subscribed: false }),
   todoSubscriptionSet: async (_todoId: string, subscribed: boolean): Promise<{ subscribed: boolean }> => ({ subscribed }),
+  /** 「あとで知らせる」に決めた日時（自分の分だけ。なければ null） */
+  todoReminderGet: (todoId: string): Promise<string | null> => invoke('todoReminder:get', todoId),
+  /** null で取り消す */
+  todoReminderSet: (todoId: string, remindAt: string | null): Promise<string | null> => invoke('todoReminder:set', todoId, remindAt),
 
   // Progress notes (shared) / digest (admin report; desktop returns a single bucket)
   progressNoteGetByTodo: (todoId: string): Promise<ProgressNote[]> =>
@@ -290,6 +296,13 @@ const api = {
   tweetUpdate: (id: string, body: string): Promise<Tweet> => invoke('tweet:update', id, body),
   tweetDelete: (id: string): Promise<Tweet | null> => invoke('tweet:delete', id),
   tweetReactionToggle: (id: string, emoji: string): Promise<Tweet> => invoke('tweet:toggleReaction', id, emoji),
+  /** 過去の記録（進捗ログ・返信・つぶやき・定例のメモ）を文で探す。新しい順に limit 件 */
+  recordSearch: (query: string, options: { limit: number; hidePersonal: boolean }): Promise<RecordSearchResult> => invoke('record:search', query, options),
+
+  // 会社の休業日と行事（チーム用で登録・変更・削除できるのは管理者だけ）
+  companyDayList: (): Promise<CompanyDay[]> => invoke('companyDay:list'),
+  companyDaySave: (input: CompanyDayInput): Promise<CompanyDay> => invoke('companyDay:save', input),
+  companyDayDelete: (id: string): Promise<void> => invoke('companyDay:delete', id),
 
   // 定例の記録（チーム用だけ。個人用のメモは端末に残す）
   meetingGetOverview: async (): Promise<MeetingOverview | null> => null,
@@ -350,9 +363,9 @@ const api = {
     ipcRenderer.on('navigation:openTodo', handler)
     return () => ipcRenderer.removeListener('navigation:openTodo', handler)
   },
-  /** 'meeting' は定例の記録（チーム用だけ） */
-  onDataChanged: (cb: (scope: 'category' | 'todo' | 'subtask' | 'plan' | 'progress' | 'user' | 'meeting') => void): (() => void) => {
-    const handler = (_event: Electron.IpcRendererEvent, scope: 'category' | 'todo' | 'subtask' | 'plan' | 'progress'): void => cb(scope)
+  /** 'meeting' は定例の記録（チーム用だけ）、'calendar' は休業日・行事 */
+  onDataChanged: (cb: (scope: 'category' | 'todo' | 'subtask' | 'plan' | 'progress' | 'user' | 'meeting' | 'calendar') => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, scope: 'category' | 'todo' | 'subtask' | 'plan' | 'progress' | 'calendar'): void => cb(scope)
     ipcRenderer.on('data:changed', handler)
     return () => ipcRenderer.removeListener('data:changed', handler)
   },

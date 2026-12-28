@@ -135,6 +135,7 @@ export function deleteUser(id: string, actorId: string, confirmationUsername: un
     db.prepare('DELETE FROM TodoCoAssignees WHERE user_id = ?').run(id)
     db.prepare('DELETE FROM Sessions WHERE user_id = ?').run(id)
     db.prepare('DELETE FROM TodoSubscriptions WHERE user_id = ?').run(id)
+    db.prepare('DELETE FROM TodoReminders WHERE user_id = ?').run(id)
     db.prepare('UPDATE Users SET is_active = 0, deleted_at = ?, updated_at = ? WHERE id = ?').run(now, now, id)
   })()
 }

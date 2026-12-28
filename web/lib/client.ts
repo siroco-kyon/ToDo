@@ -169,7 +169,7 @@ const del = <T>(path: string): Promise<T> => request<T>('DELETE', path)
 
 // ─── Realtime + local event bus ───────────────────────────────
 
-type DataScope = 'category' | 'todo' | 'subtask' | 'plan' | 'progress' | 'user' | 'meeting'
+type DataScope = 'category' | 'todo' | 'subtask' | 'plan' | 'progress' | 'user' | 'meeting' | 'calendar'
 
 const dataChangedListeners = new Set<(scope: DataScope) => void>()
 const navigateTodoListeners = new Set<(todoId: string) => void>()
@@ -259,6 +259,7 @@ function openSocket(): void {
       emit(dataChangedListeners, 'progress')
       emit(dataChangedListeners, 'category')
       emit(dataChangedListeners, 'user')
+      emit(dataChangedListeners, 'calendar')
       const revision = ++notificationRevision
       void api.notificationUnreadCount().then((count) => {
         if (ws === socket && notificationRevision === revision) emit(notificationListeners, count)
@@ -511,6 +512,11 @@ export const api: Api = {
   tweetUpdate: (id, body) => put(`/tweets/${id}`, { body }),
   tweetDelete: (id) => del(`/tweets/${id}`),
   tweetReactionToggle: (id, emoji) => post(`/tweets/${id}/reactions`, { emoji }),
+  recordSearch: (query, { limit, hidePersonal }) => get('/records/search', { q: query, limit, hidePersonal: hidePersonal ? 1 : 0 }),
+
+  companyDayList: () => get('/company-days'),
+  companyDaySave: ({ id, ...input }) => id ? put(`/company-days/${id}`, input) : post('/company-days', input),
+  companyDayDelete: (id) => del(`/company-days/${id}`),
 
   meetingGetOverview: () => get('/meetings/overview'),
   meetingList: () => get('/meetings'),
@@ -653,6 +659,8 @@ export const api: Api = {
   notificationPreferenceSet: (type, level) => post<void>('/notification-levels', { type, level }),
   todoSubscriptionGet: (todoId) => get<{ subscribed: boolean }>(`/todos/${todoId}/subscription`),
   todoSubscriptionSet: (todoId, subscribed) => post<{ subscribed: boolean }>(`/todos/${todoId}/subscription`, { subscribed }),
+  todoReminderGet: async (todoId) => (await get<{ remindAt: string | null }>(`/todos/${todoId}/reminder`)).remindAt,
+  todoReminderSet: async (todoId, remindAt) => (await post<{ remindAt: string | null }>(`/todos/${todoId}/reminder`, { remindAt })).remindAt,
 
   // ─── Desktop-only surface: stubbed for the web build ─────────
   iconGetDataUrl: async () => DEFAULT_ICON_DATA_URL,

@@ -14,8 +14,9 @@ import { ProgressSlider } from './ProgressSlider'
 import { ReportSettingsPanel } from './ReportSettingsPanel'
 import type { MeetingGroup } from './MeetingMode'
 import { useLeftMeetingNotes } from './LeftMeetingNotes'
-import { ReportMeeting, initialMeetingView, type MeetingReturn, type MeetingView } from './ReportMeeting'
+import { ReportMeeting, initialMeetingView, type MeetingRecordRequest, type MeetingReturn, type MeetingView } from './ReportMeeting'
 import { useMeetingOverview } from '../hooks/useMeetingOverview'
+import { useOffDays } from '../hooks/useOffDays'
 import { useMeetingProgress } from '../hooks/useMeetingProgress'
 import { getOnHoldInfo } from '../lib/onHold'
 import {
@@ -112,6 +113,8 @@ interface Props {
   batchTodos?: Todo[]
   /** 定例の前日の通知から開いたとき。値が変わるたびに、直近7日の「まとめて報告」を開く */
   openBatchRequest?: number | null
+  /** Ctrl+K の「記録」から開く、過去の定例のメモ。値が変わるたびに、定例モードの「過去の定例」で開く */
+  openMeetingRecord?: MeetingRecordRequest | null
   /** 定例モードを出しているあいだ true にする（通知などから開いたタスクを、その裏のパネルに出さないため） */
   meetingOpenRef?: React.MutableRefObject<boolean>
 }
@@ -955,7 +958,7 @@ function reportToCsv(groups: ReportGroup[], subTaskMode: ReportSubTaskMode, peri
 
 // ─── 画面 ─────────────────────────────────────────────────────
 
-export function ReportView({ viewSwitch, todos, subTasks, categories, users, currentUser, onSelectTodo, onOpenTodoFull, onUpdateTodo, onUpdateSubTask, onCreateSubTask, onShowToast, listFilters, onCreateTodo, initialUnreportedAssigneeId = null, batchTodos, openBatchRequest = null, meetingOpenRef }: Props): React.JSX.Element {
+export function ReportView({ viewSwitch, todos, subTasks, categories, users, currentUser, onSelectTodo, onOpenTodoFull, onUpdateTodo, onUpdateSubTask, onCreateSubTask, onShowToast, listFilters, onCreateTodo, initialUnreportedAssigneeId = null, batchTodos, openBatchRequest = null, openMeetingRecord = null, meetingOpenRef }: Props): React.JSX.Element {
   const multiUser = users.length > 0
   const settingsUserId = currentUser?.id ?? null
   // リマインドの通知から「まとめて報告」を開くときは、続きではなく先頭から出す
@@ -998,7 +1001,7 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
   const batchSendingRef = useRef(false)
   const batchStartRef = useRef(returningView?.batchOpen ? returningView.returning.todoId : undefined)
   // 定例モード（担当者を1人ずつ大きく表示する）。全画面の詳細から戻ったときは、続きから開く
-  const [meeting, setMeeting] = useState<{ returning: MeetingReturn | null; view: MeetingView } | null>(() => returningView?.meeting ? { returning: returningView.meeting, view: returningView.meeting.view } : null)
+  const [meeting, setMeeting] = useState<{ returning: MeetingReturn | null; view: MeetingView; record?: MeetingRecordRequest } | null>(() => returningView?.meeting ? { returning: returningView.meeting, view: returningView.meeting.view } : null)
   const meetingOpen = meeting != null
   useLayoutEffect(() => {
     if (!meetingOpenRef) return
@@ -1131,6 +1134,11 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
     setPreset('7')
     setBatchOpen(true)
   }, [openBatchRequest])
+  useEffect(() => {
+    if (!openMeetingRecord) return
+    setBatchOpen(false)
+    setMeeting((previous) => ({ ...(previous ?? { returning: null, view: initialMeetingView }), record: openMeetingRecord }))
+  }, [openMeetingRecord])
 
   const changeOrder = (mode: ReportOrder): void => {
     setOrder(mode)
@@ -1215,18 +1223,7 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
 
   // 進捗の遅れ（ガントの表示設定の「遅れとみなす日数」「土日・祝日を数えない」に合わせる）
   const [scheduleSettings] = useState(loadScheduleSettings)
-  const [holidayNames, setHolidayNames] = useState<ReadonlyMap<string, string>>(() => new Map())
-  useEffect(() => {
-    if (!scheduleSettings.workingDaysOnly) return
-    let cancelled = false
-    void import('@holiday-jp/holiday_jp')
-      .then((module) => {
-        const library = ((module as { default?: unknown }).default ?? module) as { holidays: Record<string, { name: string }> }
-        if (!cancelled) setHolidayNames(new Map(Object.entries(library.holidays).map(([date, holiday]) => [date, holiday.name])))
-      })
-      .catch(() => { /* 祝日が読めなくても土日だけ除いて数える */ })
-    return () => { cancelled = true }
-  }, [scheduleSettings.workingDaysOnly])
+  const { names: holidayNames } = useOffDays(scheduleSettings.workingDaysOnly)
   const behindOf = useCallback((todo: Todo): ReportRow['behind'] => {
     // 期限を過ぎたものは「期限超過」で出すので、ここでは期限前のものだけ
     if (!isScheduleTracked(todo) || !todo.start_date || !todo.due_date) return null
@@ -2130,6 +2127,7 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
             onOpenTodo={onOpenTodoFull}
             onShowToast={onShowToast}
             returning={meeting.returning}
+            openRecord={meeting.record ?? null}
             onClose={() => {
               setMeeting(null)
               // 閉じたら「定例モード（定例に戻る）」のボタンへ戻す（見出しの畳み方で、開いたボタンと別のボタンになることがある）。

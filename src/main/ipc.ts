@@ -2,7 +2,11 @@ import { movePlanTimes, type PlanMove } from '../../server/src/shared/plan-time'
 import { changeGantt, moveGanttChild, type GanttChange } from '../../server/src/shared/gantt-undo'
 import { batchTodos, getDb as stepDb } from './db'
 import { steps, editSteps, type StepEdit } from '../../server/src/shared/steps'
+import { searchRecords } from '../../server/src/shared/record-search'
 import { createTweet, deleteTweet, getTweet, toggleTweetReaction, tweetTimeline, updateTweet } from '../../server/src/shared/tweets'
+import { getReminder, setReminder } from '../../server/src/shared/reminders'
+import { showDueReminders } from './notifications'
+import { deleteCompanyDay, listCompanyDays, saveCompanyDay, type CompanyDayInput } from '../../server/src/shared/company-days'
 import { ipcMain, dialog, BrowserWindow } from 'electron'
 import type { NativeImage } from 'electron'
 import {
@@ -91,14 +95,14 @@ export function registerIpcHandlers(
   openTodoInMainWindow: (todoId: string) => void,
   openTaskReportWindow: () => void
 ): void {
-  const broadcastDataChange = (scope: 'category' | 'todo' | 'subtask' | 'plan' | 'progress'): void => {
+  const broadcastDataChange = (scope: 'category' | 'todo' | 'subtask' | 'plan' | 'progress' | 'calendar'): void => {
     for (const window of BrowserWindow.getAllWindows()) {
       window.webContents.send('data:changed', scope)
     }
   }
 
   const handleMutation = <TArgs extends unknown[], TResult>(
-    scope: 'category' | 'todo' | 'subtask' | 'plan' | 'progress' | Array<'category' | 'todo' | 'subtask' | 'plan' | 'progress'>,
+    scope: 'category' | 'todo' | 'subtask' | 'plan' | 'progress' | 'calendar' | Array<'category' | 'todo' | 'subtask' | 'plan' | 'progress'>,
     action: (...args: TArgs) => TResult
   ) => (_event: Electron.IpcMainInvokeEvent, ...args: TArgs): TResult => {
     const result = action(...args)
@@ -110,7 +114,11 @@ export function registerIpcHandlers(
   // ToDoリストの繰り返しの項目は、日付が変わったら未チェックに戻して画面に取り直してもらう。
   // unref: アプリはウィンドウとトレイで動き続けるので、この点検でプロセスの終了を引き止めない（テストのプロセスも終われる）
   let lastDayKey = toLocalDateKey(new Date())
+  // 「あとで知らせる」。アプリを閉じていた間の分は、開いたときに出す
+  const remind = (): void => { if (!isFirstLaunch() && showDueReminders(openTodoInMainWindow)) broadcastDataChange('todo') }
+  remind()
   const dayCheck = setInterval(() => {
+    remind()
     const dayKey = toLocalDateKey(new Date())
     if (dayKey === lastDayKey) return
     lastDayKey = dayKey
@@ -142,6 +150,8 @@ export function registerIpcHandlers(
   ipcMain.handle('todo:archive', handleMutation('todo', (id: string) => archiveTodo(id)))
   ipcMain.handle('todo:unarchive', handleMutation('todo', (id: string, status?: 'not_started' | 'active' | 'on_hold' | 'done') => unarchiveTodo(id, status)))
   ipcMain.handle('todo:delete', handleMutation('todo', (id: string) => deleteTodo(id)))
+  ipcMain.handle('todoReminder:get', (_, id: string) => getReminder(stepDb(), id, null))
+  ipcMain.handle('todoReminder:set', handleMutation('todo', (id: string, remindAt: string | null) => setReminder(stepDb(), id, null, remindAt)))
   ipcMain.handle('todo:reorder', handleMutation('todo', (orderedIds: string[]) => reorderTodos(orderedIds)))
   ipcMain.handle('gantt:change', handleMutation(['todo', 'subtask'], (action: GanttChange) =>
     changeGantt(stepDb(), 'local', action, {
@@ -249,6 +259,10 @@ export function registerIpcHandlers(
   ipcMain.handle('tweet:update', handleMutation('progress', (id: string, body: string) => updateTweet(stepDb(), id, body, null)))
   ipcMain.handle('tweet:delete', handleMutation('progress', (id: string) => deleteTweet(stepDb(), id, null)))
   ipcMain.handle('tweet:toggleReaction', handleMutation('progress', (id: string, emoji: string) => toggleTweetReaction(stepDb(), id, emoji, null).tweet))
+  ipcMain.handle('record:search', (_, query: string, options: { limit: number; hidePersonal: boolean }) => searchRecords(stepDb(), { query, ...options }, null))
+  ipcMain.handle('companyDay:list', () => listCompanyDays(stepDb()))
+  ipcMain.handle('companyDay:save', handleMutation('calendar', (input: CompanyDayInput) => saveCompanyDay(stepDb(), input)))
+  ipcMain.handle('companyDay:delete', handleMutation('calendar', (id: string) => deleteCompanyDay(stepDb(), id)))
   ipcMain.handle('progressDigest:get', (_, query: ProgressDigestQuery) => getProgressDigest(query))
 
   // Settings

@@ -542,6 +542,10 @@ dialog::backdrop { background: var(--backdrop); }
 .hakobi-row-predecessor { flex: 0 1e10 auto; min-width: 4em; max-width: 12em; padding: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: none; background: transparent; color: var(--blue-300); font-size: var(--font-note); cursor: pointer; }
 @container (max-width: 34rem) { .hakobi-row-predecessor { display: none; } }
 .hakobi-row-select { flex-shrink: 0; padding: 3px 2px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--slate-300); font-size: var(--font-note); text-align: right; cursor: pointer; appearance: none; }
+.hakobi-row-actual { flex-shrink: 0; min-width: 8.5em; color: var(--text-subtle); font-size: var(--font-note); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* 狭いときは、タスク名の場所を残す（上の段の合計は、段が2つに折れる前に隠す） */
+@container (max-width: 40rem) { .hakobi-row-actual { min-width: 0; } .hakobi-row-actual > span { display: none; } }
+@container view-header (max-width: 72rem) { .hakobi-plan-actual { display: none; } }
 .hakobi-row-select[data-empty] { color: var(--text-subtle); }
 .hakobi-row-select:is(:hover, :focus-visible) { border-color: var(--slate-600); background: var(--slate-900); }
 /* 計画の時間割の予定。枠が狭いとき（2件が重なったときなど）は、−15・+15 を「⋯」のメニューへ入れて、時刻の場所を残す */

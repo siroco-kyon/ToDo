@@ -19,12 +19,14 @@ import { restAfterSent } from '../lib/draftText'
 import { isProgressDraftSending, lockProgressDrafts } from '../lib/progressDraftLock'
 import { CategorySelect } from './CategorySelect'
 import { WorkLogEditor } from './WorkLogEditor'
+import { holdStopNote } from '../lib/stopNoteDraft'
 import { timerStopNotice, workDuration, workLogRange } from '../lib/workLog'
 import { SaveTemplateDialog } from './SaveTemplateDialog'
 import { mergeText } from '../lib/mergeText'
 import { buildEditPatch } from '../lib/editChanges'
 import { ProgressSlider } from './ProgressSlider'
 import { NoteMenu, ProgressNoteThread } from './ProgressNoteThread'
+import { ReminderDialog, ReminderNote, useReminder } from './ReminderDialog'
 import { MentionTextarea } from './MentionTextarea'
 import { ProgressNoteHelpers, cleanProgressNote } from './ProgressNoteHelpers'
 import { TodoChecklist } from './TodoChecklist'
@@ -44,8 +46,10 @@ import { FOCUS_TASK_DETAIL_EVENT, consumeTaskDetailFocus } from '../lib/appEvent
 import { dependencyCandidates } from '../lib/dependencyCandidates'
 import { DependencyPicker } from './DependencyPicker'
 import { GrowingTextarea } from './GrowingTextarea'
-import { TODO_RECURRENCE_OPTIONS, nextRecurrenceDue, recurrenceDoneMessage, recurrenceKindLabel, recurrenceReopenMessage, todoRecurrenceLabel } from '../lib/recurrence'
+import { recurrenceDoneMessage, recurrenceKindLabel, recurrenceReopenMessage, todoRecurrenceLabel } from '../lib/recurrence'
 import { notifyReopenedRecurrence } from '../lib/recurrenceUndo'
+import { activeRecurrenceRule } from '../../../../server/src/shared/recurrence-rule'
+import { RecurrencePicker, type RecurrenceValue } from './RecurrencePicker'
 import { confirmAction } from '../lib/confirm'
 import { mainButtonStyle, plainButtonStyle } from '../lib/buttonStyles'
 import './todo-detail.css'
@@ -271,6 +275,8 @@ export function TodoDetail({
   const [subTaskBarOpen, setSubTaskBarOpen] = useState(false)
   const [addedSubTaskId, setAddedSubTaskId] = useState<string | null>(null)
   const [subscribed, setSubscribed] = useState(false)
+  const [reminder, setReminder] = useReminder(todo?.id ?? null, Boolean(currentUser))
+  const [reminderOpen, setReminderOpen] = useState(false)
   const [subscriptionPending, setSubscriptionPending] = useState(false)
   const subscriptionPendingRef = useRef(false)
   // 中の入力欄（返信・サブタスク・日程など）のうち、書きかけがあるもの
@@ -438,6 +444,7 @@ export function TodoDetail({
     start_date: source.start_date ?? undefined,
     due_date: source.due_date ?? undefined,
     recurrence: source.recurrence ?? undefined,
+    recurrence_rule: source.recurrence_rule ?? undefined,
     recurrence_copy_subtasks: source.recurrence_copy_subtasks ?? 0,
     recurrence_skip_weekends: source.recurrence_skip_weekends ?? 0,
     recurrence_skip_holidays: source.recurrence_skip_holidays ?? 0,
@@ -483,6 +490,10 @@ export function TodoDetail({
     || addQueue.snapshot().failures.length > 0 || description.hasUnsaved() || memo.hasUnsaved() || Boolean(newSubTask.title || newSubTask.description)
     // 停止メモは、計測中だけ欄が出る
     || (runningTodoId === todoId && Boolean(stopNote.trim())))
+  useEffect(() => {
+    if (runningTodoId !== todoId || !todoId || !stopNote.trim()) return
+    return holdStopNote({ todoId, note: stopNote, clear: () => { if (mountedRef.current) setStopNote('') } })
+  }, [runningTodoId, stopNote, todoId])
   useUnloadGuard(() => hasUnsavedEdits() || addQueue.snapshot().pending || Boolean(noteDraft.trim()))
   const hasUnsavedEditsRef = useRef(hasUnsavedEdits)
   hasUnsavedEditsRef.current = hasUnsavedEdits
@@ -1213,6 +1224,8 @@ export function TodoDetail({
   }
 
   const editTheirs = editConflict ?? description.theirs
+  // 最終営業日はもともと土日・祝日に当たらないので、スキップの欄は出さない
+  const repeatsOnWorkday = activeRecurrenceRule(editData)?.kind === 'last-workday'
   const addToToday = async (): Promise<void> => {
     try {
       await onAddToTodayPlan(todo.id)
@@ -1346,7 +1359,7 @@ export function TodoDetail({
                   onChange={(event) => {
                     const list = event.target.value === 'list'
                     // ToDoリストは繰り返し（次回分の作成）を持たない。期限はそのまま（空にすると期限なし）
-                    setEditData((previous) => list ? { ...previous, list_mode: 1, recurrence: null } : { ...previous, list_mode: 0 })
+                    setEditData((previous) => list ? { ...previous, list_mode: 1, recurrence: null, recurrence_rule: null } : { ...previous, list_mode: 0 })
                   }}
                   style={inputStyle}
                 >
@@ -1389,11 +1402,12 @@ export function TodoDetail({
               {!editingListMode && (
                 <div>
                   <label style={labelStyle}>繰り返し（完了にすると次回分を自動で作ります）</label>
-                  <select aria-label="繰り返し" value={editData.recurrence ?? ''} onChange={(event) => setEditData((previous) => ({ ...previous, recurrence: (event.target.value || null) as Todo['recurrence'] }))} style={inputStyle}>
-                    <option value="">なし</option>
-                    {TODO_RECURRENCE_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-                  </select>
-                  <RecurrenceHint data={editData} basis={todo.recurrence_basis} />
+                  <RecurrencePicker
+                    todo={{ ...editData, recurrence_basis: todo.recurrence_basis }}
+                    onChange={(repeat) => setEditData((previous) => ({ ...previous, ...repeat }))}
+                    onDueChange={(due) => { setEditData((previous) => ({ ...previous, due_date: due })); if (fieldError?.field === 'dates') setFieldError(null) }}
+                    selectStyle={inputStyle}
+                  />
                 </div>
               )}
               {!editingListMode && editData.recurrence && (
@@ -1407,7 +1421,7 @@ export function TodoDetail({
                   サブタスクとチェックリストを未完了で引き継ぐ
                 </label>
               )}
-              {!editingListMode && editData.recurrence && (
+              {!editingListMode && editData.recurrence && !repeatsOnWorkday && (
                 <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--font-note)', color: 'var(--slate-300)', cursor: 'pointer' }}>
                   <input
                     type="checkbox"
@@ -1418,7 +1432,7 @@ export function TodoDetail({
                   土日をスキップする
                 </label>
               )}
-              {!editingListMode && editData.recurrence && (
+              {!editingListMode && editData.recurrence && !repeatsOnWorkday && (
                 <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--font-note)', color: 'var(--slate-300)', cursor: 'pointer' }}>
                   <input
                     type="checkbox"
@@ -1426,7 +1440,7 @@ export function TodoDetail({
                     onChange={(event) => setEditData((previous) => ({ ...previous, recurrence_skip_holidays: event.target.checked ? 1 : 0 }))}
                     style={{ accentColor: 'var(--indigo-500)' }}
                   />
-                  日本の祝日をスキップする
+                  祝日・会社の休業日をスキップする
                 </label>
               )}
               <div><label style={labelStyle}>状態</label><select aria-label="状態" value={editData.status ?? 'active'} onChange={(event) => setEditData((previous) => ({ ...previous, status: event.target.value as Todo['status'] }))} style={inputStyle}><option value="not_started">未着手</option><option value="active">進行中</option><option value="on_hold">保留中</option><option value="done">完了</option><option value="archived">アーカイブ</option></select></div>
@@ -1981,6 +1995,7 @@ export function TodoDetail({
               items={[
                 ...(narrowHeader && !isDone && !isArchived && !isInTodayPlan ? [{ label: '今日の予定に入れる', onSelect: () => void addToToday() }] : []),
                 ...(narrowHeader && currentUser ? [{ icon: subscribed ? 'bell' as const : 'bellOff' as const, label: subscribed ? '更新通知をオフにする' : '更新通知をオンにする', onSelect: () => void toggleSubscription() }] : []),
+                ...(!isDone && !isArchived ? [{ label: reminder ? 'あとで知らせる日時を変える…' : 'あとで知らせる…', onSelect: () => setReminderOpen(true) }] : []),
                 // サーバー版だけ。チャットなどに貼ると、このタスクの詳細を開ける（個人用のデスクトップ版はファイルの URL なので出さない）
                 ...(users.length > 0 ? [{ label: 'リンクをコピー', onSelect: () => void copyTaskLink() }] : []),
                 { label: '複製する（サブタスクも一緒に）', onSelect: () => void duplicateTodo() },
@@ -2005,6 +2020,7 @@ export function TodoDetail({
       {!editing && todo.status === 'on_hold' && (
         <HoldReviewDate todo={todo} currentUserId={currentUser?.id ?? (users.length ? undefined : null)} />
       )}
+      {!editing && reminder && !isDone && !isArchived && <ReminderNote todoId={todo.id} at={reminder} onCleared={() => setReminder(null)} onShowToast={onShowToast} />}
       {saveError && <div role="alert" style={{ padding: 10, color: 'var(--red-200)', border: '1px solid var(--red-500)', borderRadius: 8 }}>{saveError}</div>}
       {todo.status === 'archived' && (
         // アーカイブしたタスクは、何ができる状態かを先に書き、戻す操作をここに置く（知らせの「元に戻す」を逃しても戻せるように）
@@ -2040,6 +2056,7 @@ export function TodoDetail({
       <div aria-hidden="true" style={{ height: 4, flexShrink: 0 }} />
     </div>
     </div>
+    {reminderOpen && <ReminderDialog todo={todo} onClose={() => setReminderOpen(false)} onSaved={setReminder} onShowToast={onShowToast} />}
     {templateOpen && (
       <SaveTemplateDialog
         userId={currentUser?.id ?? null}
@@ -2630,7 +2647,8 @@ function scheduleOf(todo: Todo) {
   return {
     start_date: todo.start_date?.slice(0, 10) ?? null,
     due_date: todo.due_date?.slice(0, 10) ?? null,
-    recurrence: todo.recurrence ?? null
+    recurrence: todo.recurrence ?? null,
+    recurrence_rule: todo.recurrence_rule ?? null
   }
 }
 
@@ -2647,12 +2665,13 @@ function QuickProperties({ todo, categories, users, onUpdate, onShowToast }: {
   const [editingSchedule, setEditingSchedule] = useState(false)
   const [startDraft, setStartDraft] = useState('')
   const [dueDraft, setDueDraft] = useState('')
-  const [recurrenceDraft, setRecurrenceDraft] = useState<Todo['recurrence']>(null)
+  const [repeatDraft, setRepeatDraft] = useState<RecurrenceValue>({ recurrence: null, recurrence_rule: null })
   const [scheduleBase, setScheduleBase] = useState(() => scheduleOf(todo))
   const listMode = isListTodo(todo)
   const scheduleDraft = {
     start_date: startDraft || null, due_date: dueDraft || null,
-    recurrence: listMode ? scheduleBase.recurrence : recurrenceDraft
+    recurrence: listMode ? scheduleBase.recurrence : repeatDraft.recurrence,
+    recurrence_rule: listMode ? scheduleBase.recurrence_rule : repeatDraft.recurrence_rule
   }
   const schedulePatch = buildEditPatch(scheduleBase, scheduleDraft)
   useDraftGuard(editingSchedule && Boolean(schedulePatch.expected_values))
@@ -2691,7 +2710,7 @@ function QuickProperties({ todo, categories, users, onUpdate, onShowToast }: {
     setScheduleBase(scheduleOf(todo))
     setStartDraft(todo.start_date?.slice(0, 10) ?? '')
     setDueDraft(todo.due_date?.slice(0, 10) ?? '')
-    setRecurrenceDraft(todo.recurrence ?? null)
+    setRepeatDraft({ recurrence: todo.recurrence ?? null, recurrence_rule: todo.recurrence_rule ?? null })
     setEditingSchedule(true)
   }
 
@@ -2712,8 +2731,8 @@ function QuickProperties({ todo, categories, users, onUpdate, onShowToast }: {
     }
     const message = data.due_date !== undefined && data.due_date
       ? `期限を${formatShortDate(data.due_date)}にしました`
-      : data.recurrence !== undefined && Object.keys(data.expected_values).length === 1
-        ? `繰り返しを「${recurrenceKindLabel(data.recurrence) ?? 'なし'}」にしました`
+      : Object.keys(data.expected_values).every((field) => field.startsWith('recurrence'))
+        ? `繰り返しを「${todoRecurrenceLabel({ ...repeatDraft, start_date: null, due_date: null }) ?? 'なし'}」にしました`
         : '日程を変更しました'
     if (await save(data, message, undo)) setEditingSchedule(false)
   }
@@ -2859,13 +2878,15 @@ function QuickProperties({ todo, categories, users, onUpdate, onShowToast }: {
               <button type="button" onMouseDown={keepTyping} onClick={nextFridayDraft} title="期限を来週の金曜にします" className="hakobi-detail-button">来週金曜</button>
             </span>
             {!listMode && (
-              <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                繰り返し
-                <select value={recurrenceDraft ?? ''} onChange={(event) => setRecurrenceDraft((event.target.value || null) as Todo['recurrence'])} aria-label="繰り返し" title="完了にすると次回分を自動で作ります" style={{ ...compactSelectStyle, width: 'auto' }}>
-                  <option value="">なし</option>
-                  {TODO_RECURRENCE_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-                </select>
-              </label>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0 4px', flexWrap: 'wrap', width: '100%' }}>
+                <span>繰り返し</span>
+                <RecurrencePicker
+                  todo={{ ...todo, ...scheduleDraft }}
+                  onChange={setRepeatDraft}
+                  onDueChange={setDueDraft}
+                  selectStyle={{ ...compactSelectStyle, width: 'auto' }}
+                />
+              </div>
             )}
             {scheduleInvalid && (
               <span id={scheduleErrorId} role="alert" style={{ width: '100%', fontSize: 'var(--font-caption)', color: 'var(--red-300)', fontWeight: 700 }}>
@@ -2901,26 +2922,6 @@ function QuickProperties({ todo, categories, users, onUpdate, onShowToast }: {
       </div>
     </div>
   )
-}
-
-/** 編集欄の繰り返しの下に、次回分の日付を出す（毎年は基準の月日も） */
-function RecurrenceHint({ data, basis }: { data: UpdateTodoInput; basis?: string | null }): React.JSX.Element | null {
-  const recurrence = data.recurrence ?? null
-  if (!recurrence) return null
-  const source = {
-    recurrence_basis: basis,
-    recurrence,
-    start_date: data.start_date ?? null,
-    due_date: data.due_date ?? null,
-    recurrence_skip_weekends: data.recurrence_skip_weekends ?? 0,
-    recurrence_skip_holidays: data.recurrence_skip_holidays ?? 0
-  }
-  const next = nextRecurrenceDue(source)
-  const label = todoRecurrenceLabel(source)
-  const text = next
-    ? `${label}。完了にすると、次回分を${next.kind} ${formatShortDate(next.dateKey)}${next.holidayMayShift ? '（祝日ならその後ろ）' : ''}で作ります`
-    : `${label}。日付がないので、次回分も日付なしで作ります`
-  return <div style={{ marginTop: 4, fontSize: 'var(--font-caption)', color: 'var(--slate-400)', lineHeight: 1.5 }}>{text}</div>
 }
 
 function Badge({ children, color }: { children: React.ReactNode; color: string }): React.JSX.Element {

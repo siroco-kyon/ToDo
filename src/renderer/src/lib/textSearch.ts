@@ -1,13 +1,9 @@
 // 検索の決まり（一覧の検索と Ctrl+K で共通。React 非依存）。
 // 全角・半角と大文字・小文字をそろえ、空白で区切った語をすべて含むものを当たりとする
+import { hasTerms, normalizeText, searchTerms } from '../../../../server/src/shared/text-match'
 import type { SubTask, Todo } from '../types'
 
-export const normalizeText = (value: string): string => value.normalize('NFKC').toLowerCase()
-
-export const searchTerms = (query: string): string[] => normalizeText(query).split(/\s+/).filter(Boolean)
-
-/** normalized は normalizeText を通した文字列 */
-export const hasTerms = (normalized: string, terms: readonly string[]): boolean => terms.every((term) => normalized.includes(term))
+export { hasTerms, normalizeText, searchTerms }
 
 type SearchTodo = Pick<Todo, 'title' | 'description' | 'memo' | 'category_name' | 'assignee_name'> & { co_assignees?: Array<{ display_name: string }> }
 type SearchSubTask = Pick<SubTask, 'title' | 'description' | 'assignee_name'>
@@ -77,7 +73,7 @@ const BEFORE_HIT = 14
 const EXCERPT_LENGTH = 90
 
 /** 最初に当たった所の前後だけを抜き出す（改行は空白にする） */
-function excerpt(text: string, terms: readonly string[]): TextPart[] {
+export function excerpt(text: string, terms: readonly string[]): TextPart[] {
   const parts = markTerms(text.replace(/\s+/g, ' ').trim(), terms)
   if (parts[0]?.hit === false && parts.length > 1 && parts[0].text.length > BEFORE_HIT + 1) {
     parts[0] = { text: `…${Array.from(parts[0].text).slice(-BEFORE_HIT).join('')}`, hit: false }

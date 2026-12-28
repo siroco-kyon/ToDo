@@ -3,6 +3,8 @@
 // 毎月・毎年は、その月にない日を末日に丸める（1/31 の次の月は 2/28、2/29 の次の年は平年なら 2/28）。
 // 画面の予告と両 DB で同じ計算を使う。
 
+import { addDaysToKey, daysBetweenKeys, formatRecurrenceRule, lastDayOfMonth, nextRuleDateKey, type OffDays, type RecurrenceRule } from './recurrence-rule'
+
 export type TodoRecurrence = 'daily' | 'weekly' | 'monthly' | 'yearly'
 
 export const TODO_RECURRENCES: readonly TodoRecurrence[] = ['daily', 'weekly', 'monthly', 'yearly']
@@ -57,13 +59,13 @@ export function installTodoRecurrenceConstraint(db: { exec(sql: string): unknown
 
 type Basis = { scheduled: string; actual: string; day: number }
 type Dates = { start_date: string | null; due_date: string | null; recurrence_basis?: string | null }
-type StoredBasis = { recurrence: TodoRecurrence; start: Basis | null; due: Basis | null }
+type StoredBasis = { recurrence: TodoRecurrence; rule?: string; start: Basis | null; due: Basis | null }
 
-function readBasis(source: Dates, recurrence: TodoRecurrence): StoredBasis | null {
+function readBasis(source: Dates, recurrence: TodoRecurrence, rule?: string): StoredBasis | null {
   if (!source.recurrence_basis) return null
   try {
     const saved = JSON.parse(source.recurrence_basis)
-    return saved?.recurrence === recurrence ? saved : null
+    return saved?.recurrence === recurrence && (saved.rule ?? undefined) === rule ? saved : null
   } catch { return null }
 }
 
@@ -85,5 +87,48 @@ export function nextRecurrenceDates(source: Dates, recurrence: TodoRecurrence, a
   return {
     start_date: start?.actual ?? null, due_date: due?.actual ?? null,
     recurrence_basis: JSON.stringify({ recurrence, start, due } satisfies StoredBasis)
+  }
+}
+
+const isDateKey = (value: unknown): value is string => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)
+
+/**
+ * 細かい決まりのある繰り返しの次回分。期限（なければ開始日）を決まりに当たる次の日へ動かし、
+ * ほかの日付（開始日・サブタスク）は同じ日数だけ動かして間隔を保つ。
+ * parent は基準にするタスク本体。サブタスクの日付を計算するときも、本体と同じ日数だけ動かす
+ */
+export function nextRuleDates(source: Dates, parent: Dates, recurrence: TodoRecurrence, rule: RecurrenceRule,
+  offDays: OffDays, adjust: (day: string) => string) {
+  const ruleText = formatRecurrenceRule(rule)
+  const dayOf = (value: string | null): string | null => value ? value.slice(0, 10) : null
+  // 休日などでずらした日付がそのままなら、ずらす前の日付から数える（手で変えた日付は、その日付から）
+  const baseOf = (current: string, previous?: Basis | null): string =>
+    previous?.actual === current && isDateKey(previous.scheduled) ? previous.scheduled : current
+  const anchor = parent.due_date || parent.start_date ? parent : source
+  const saved = readBasis(anchor, recurrence, ruleText)
+  const previous = anchor.due_date ? saved?.due : saved?.start
+  const current = dayOf(anchor.due_date) ?? dayOf(anchor.start_date)
+  let days = 0
+  if (current) {
+    const base = baseOf(current, previous)
+    let next = nextRuleDateKey(base, rule, offDays)
+    // 期限を同じ回の中で早めただけのときに、同じ月の分をもう一度作らない
+    if (rule.kind !== 'weeks' && isDateKey(previous?.scheduled) && previous.scheduled.slice(0, 7) === next.slice(0, 7)) {
+      next = nextRuleDateKey(lastDayOfMonth(next), rule, offDays)
+    }
+    days = daysBetweenKeys(base, next)
+  }
+  const own = readBasis(source, recurrence, ruleText)
+  const advance = (value: string | null, before?: Basis | null): Basis | null => {
+    const from = dayOf(value)
+    if (!from) return null
+    const scheduled = addDaysToKey(baseOf(from, before), days)
+    return { scheduled, actual: adjust(scheduled), day: Number(scheduled.slice(8)) }
+  }
+  const start = advance(source.start_date, own?.start)
+  const due = advance(source.due_date, own?.due)
+  return {
+    start_date: start?.actual ?? null, due_date: due?.actual ?? null,
+    recurrence_basis: JSON.stringify({ recurrence, rule: ruleText, start, due } satisfies StoredBasis)
   }
 }

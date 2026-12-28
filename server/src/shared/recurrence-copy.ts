@@ -1,22 +1,38 @@
 import type Database from 'better-sqlite3'
 import HolidayJp from '@holiday-jp/holiday_jp'
-import { nextRecurrenceDateKey, nextRecurrenceDates, type TodoRecurrence } from './todo-recurrence'
+import { listCompanyDays } from './company-days'
+import { activeRecurrenceRule, type OffDays } from './recurrence-rule'
+import { nextRecurrenceDateKey, nextRecurrenceDates, nextRuleDates, type TodoRecurrence } from './todo-recurrence'
 
 type Source = {
   id: string; title: string; category_id: string | null
   assignee_id?: string | null; personal_owner_id?: string | null; is_personal?: number
+  start_date: string | null; due_date: string | null; recurrence_basis?: string | null; recurrence_rule?: string | null
   recurrence_skip_weekends: number; recurrence_skip_holidays: number
 }
 
-export function recurrenceDates(source: Source, recurrence: TodoRecurrence) {
-  return (row: Parameters<typeof nextRecurrenceDates>[0]) => nextRecurrenceDates(row, recurrence, candidate => {
+const publicHolidays: OffDays = { has: (dateKey) => HolidayJp.isHoliday(new Date(dateKey + 'T00:00:00')) }
+
+/** 祝日と、登録してある会社の休業日 */
+export function recurrenceOffDays(db: Database.Database): OffDays {
+  const closed = listCompanyDays(db).filter((day) => day.kind === 'closed')
+  return { has: (dateKey) => publicHolidays.has(dateKey) || closed.some((day) => day.start_date <= dateKey && dateKey <= day.end_date) }
+}
+
+/** offDays は「最終営業日」と「祝日・休業日をスキップする」で除く日。既定は日本の祝日 */
+export function recurrenceDates(source: Source, recurrence: TodoRecurrence, offDays: OffDays = publicHolidays) {
+  const adjust = (candidate: string): string => {
     for (;;) {
       const date = new Date(candidate + 'T00:00:00')
       if (!(source.recurrence_skip_weekends && [0, 6].includes(date.getDay())) &&
-          !(source.recurrence_skip_holidays && HolidayJp.isHoliday(date))) return candidate
+          !(source.recurrence_skip_holidays && offDays.has(candidate))) return candidate
       candidate = nextRecurrenceDateKey(candidate, 'daily')
     }
-  })
+  }
+  const rule = activeRecurrenceRule({ recurrence, recurrence_rule: source.recurrence_rule })
+  return (row: Parameters<typeof nextRecurrenceDates>[0]) => rule
+    ? nextRuleDates(row, source, recurrence, rule, offDays, adjust)
+    : nextRecurrenceDates(row, recurrence, adjust)
 }
 
 // 新しい行は次回分の名前・日程が変わっても元の ID で見つける。

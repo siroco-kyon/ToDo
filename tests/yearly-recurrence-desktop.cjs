@@ -50,6 +50,13 @@ try {
       db.archiveTodo(pending.id)
       const done = db.getProgressDigest({ from:'2000-01-01', to:'2099-12-31' }).users[0].completed_todos
       require('node:assert/strict').ok(done.some(item => item.id === kept.id) && !done.some(item => item.id === pending.id))
+      // 決まりの列がない以前の DB を開くと、列だけが足されて元の繰り返しは残る
+      const weekly = db.createTodo({ title: '以前の毎週', recurrence: 'weekly' })
+      db.getDb().exec('ALTER TABLE Todos DROP COLUMN recurrence_rule')
+      db.getDb().close()
+      db.initDb()
+      const reopened = db.getAllTodos().find(item => item.id === weekly.id)
+      assert.deepEqual([reopened.recurrence, reopened.recurrence_rule], ['weekly', null])
       console.log('Desktop yearly recurrence checks passed')
     } finally { db.getDb().close() }
   `)

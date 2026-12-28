@@ -39,6 +39,13 @@ export interface MeetingReturn {
   history: { id: string; scrollTop: number } | null
 }
 
+/** 過去の定例の、ある人のメモを開く合図 */
+export interface MeetingRecordRequest {
+  meetingId: string
+  memberId: string
+  nonce: number
+}
+
 type ShowToast = (message: string, type?: 'success' | 'error', action?: { label: string; run: () => void; key?: string }) => void
 
 interface Props {
@@ -74,6 +81,8 @@ interface Props {
   onShowToast: ShowToast
   /** 全画面の詳細から戻ってきたときの、続き */
   returning: MeetingReturn | null
+  /** 値が変わるたびに、この記録を「過去の定例」で開く */
+  openRecord: MeetingRecordRequest | null
   onClose: () => void
 }
 
@@ -293,7 +302,11 @@ function TeamMeeting(props: Props & { currentUser: PublicUser }): React.JSX.Elem
   }
 
   /** 読んでいる過去の定例の、最初に見せる記録と位置（id が null なら、いちばん新しいもの）。開いていなければ null */
-  const [history, setHistory] = useState<{ id: string | null; scrollTop: number } | null>(props.returning?.history ?? null)
+  const [history, setHistory] = useState<{ id: string | null; scrollTop: number; memberId?: string; nonce?: number } | null>(props.returning?.history ?? null)
+  const { openRecord } = props
+  useEffect(() => {
+    if (openRecord) setHistory({ id: openRecord.meetingId, scrollTop: 0, memberId: openRecord.memberId, nonce: openRecord.nonce })
+  }, [openRecord])
 
   const previousAt = basis?.previous ? Date.parse(basis.previous.started_at) : null
   const startedAt = record ? Date.parse(record.started_at) : serverNow()
@@ -392,7 +405,7 @@ function TeamMeeting(props: Props & { currentUser: PublicUser }): React.JSX.Elem
         open: history != null, onOpenChange: (open) => setHistory(open ? { id: null, scrollTop: 0 } : null),
         content: history && (
           <MeetingHistory
-            users={users} currentUser={currentUser} initialId={history.id} initialScrollTop={history.scrollTop}
+            key={history.nonce} users={users} currentUser={currentUser} initialId={history.id} initialScrollTop={history.scrollTop} initialMemberId={history.memberId}
             onRemove={(id) => { removedRef.current = id }} onCopy={(target) => copyMinutes(target)} onOpenTodo={onOpenTodo} onShowToast={onShowToast}
           />
         )

@@ -70,6 +70,7 @@ export function createSchema(db: Database.Database): void {
       recurrence_copy_subtasks INTEGER DEFAULT 0,
       recurrence_skip_weekends INTEGER DEFAULT 0,
       recurrence_skip_holidays INTEGER DEFAULT 0,
+      recurrence_rule TEXT DEFAULT NULL,
       list_mode INTEGER NOT NULL DEFAULT 0,
       personal_owner_id TEXT DEFAULT NULL,
       legacy_excluded INTEGER NOT NULL DEFAULT 0,
@@ -273,6 +274,7 @@ export function createSchema(db: Database.Database): void {
       progress_note_id TEXT,
       progress_comment_id TEXT,
       tweet_id TEXT,
+      cause_todo_id TEXT,
       title TEXT NOT NULL,
       body TEXT NOT NULL,
       created_at TEXT NOT NULL,
@@ -396,6 +398,9 @@ export function runMigrations(db: Database.Database): void {
   if (!todoColumns.some((c) => c.name === 'recurrence_skip_holidays')) {
     db.prepare('ALTER TABLE Todos ADD COLUMN recurrence_skip_holidays INTEGER DEFAULT 0').run()
   }
+  if (!todoColumns.some((c) => c.name === 'recurrence_rule')) {
+    db.prepare('ALTER TABLE Todos ADD COLUMN recurrence_rule TEXT DEFAULT NULL').run()
+  }
   if (!todoColumns.some((c) => c.name === 'on_hold_since')) {
     db.prepare('ALTER TABLE Todos ADD COLUMN on_hold_since TEXT').run()
     // 最後の保留開始を履歴から復元する。アーカイブの取り消しは開始日時を変えない。
@@ -469,6 +474,10 @@ export function runMigrations(db: Database.Database): void {
   const notificationColumns = db.prepare('PRAGMA table_info(Notifications)').all() as { name: string }[]
   if (!notificationColumns.some((c) => c.name === 'tweet_id')) {
     db.prepare('ALTER TABLE Notifications ADD COLUMN tweet_id TEXT REFERENCES Tweets(id) ON DELETE CASCADE').run()
+  }
+  // 「始められます」「頼んだタスクが終わりました」の、もとになった終わったタスク
+  if (!notificationColumns.some((c) => c.name === 'cause_todo_id')) {
+    db.prepare('ALTER TABLE Notifications ADD COLUMN cause_todo_id TEXT').run()
   }
   const preferenceColumns = db.prepare('PRAGMA table_info(NotificationPreferences)').all() as { name: string }[]
   if (!preferenceColumns.some((c) => c.name === 'popup')) {

@@ -2,6 +2,7 @@ import { useCallback, useRef, useState } from 'react'
 import type { ToastMessage } from '../components/Toast'
 import type { Todo, WorkLog } from '../types'
 import { recordedText } from '../lib/workLog'
+import { takeStopNote } from '../lib/stopNoteDraft'
 import type { useTimer } from './useTimer'
 
 interface ToastAction { label: string; run: () => void }
@@ -80,6 +81,12 @@ export function useTimerActions(options: Options): {
     }
     const previousId = runningTodoId !== todoId ? runningTodoId : null
     try {
+      // 切り替えで止まるタスクに書きかけの停止メモがあれば、その記録に残す
+      const memo = previousId ? takeStopNote(previousId) : null
+      if (memo) {
+        await stopTimer(memo.note)
+        memo.clear()
+      }
       await startTimer(todoId)
     } catch (error) {
       showToast(error instanceof Error ? error.message : '計測を開始できませんでした', 'error')
@@ -95,7 +102,7 @@ export function useTimerActions(options: Options): {
       run: () => void startRef.current(previousId),
       also: previous ? { label: '時刻を直す', run: () => void editStopped(previousId, startTime) } : undefined
     })
-  }, [runningTodoId, showToast, startTime, startTimer])
+  }, [runningTodoId, showToast, startTime, startTimer, stopTimer])
   const startRef = useRef(start)
   startRef.current = start
 

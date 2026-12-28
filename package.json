@@ -6,7 +6,7 @@
   "author": "",
   "private": true,
   "scripts": {
-    "test:ux": "node tests/pane-visibility.cjs && node tests/list-filters.cjs && node tests/text-search.cjs && node tests/typed-date.cjs && node tests/view-tabs.cjs && node tests/task-sequence.cjs && node tests/task-editor-storage.cjs && node tests/plan-agenda.cjs && node tests/ux-usability-electron.cjs",
+    "test:ux": "node tests/pane-visibility.cjs && node tests/list-filters.cjs && node tests/text-search.cjs && node tests/similar-tasks.cjs && node tests/paste-table.cjs && node tests/typed-date.cjs && node tests/view-tabs.cjs && node tests/task-sequence.cjs && node tests/task-editor-storage.cjs && node tests/plan-agenda.cjs && node tests/ux-usability-electron.cjs",
     "test:installer": "node tests/hakobi-installer.cjs",
     "test:gantt-scroll": "node tests/gantt-lib.cjs && node tests/gantt-scroll-regressions.cjs",
     "test:flow": "npm --prefix server run test:flow",
@@ -17,6 +17,8 @@
     "test:links-members": "node tests/links.cjs && npm --prefix server run test:members",
     "test:on-hold": "node tests/on-hold-display.cjs && node tests/on-hold-desktop.cjs && npm --prefix server run test:on-hold",
     "test:todo-list": "node tests/todo-list-display.cjs && node tests/todo-list-desktop.cjs && npm --prefix server run test:todo-list",
+    "test:task-notifications": "node tests/task-notifications-desktop.cjs && npm --prefix server run test:task-notifications",
+    "test:company-days": "node tests/company-days.cjs && node tests/company-days-desktop.cjs && npm --prefix server run test:company-days",
     "test:reorder": "node tests/subtask-reorder.cjs",
     "test:url": "node tests/url-state.cjs",
     "test:yearly": "node tests/recurrence-dates.cjs && node tests/yearly-recurrence-desktop.cjs && npm --prefix server run test:yearly",

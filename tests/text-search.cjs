@@ -65,4 +65,28 @@ function load(file) {
   assert.deepEqual(dates('期限 明日', later), ['10-29×'])
   assert.match(dueChoices('期限 明日', later, today)[0].blocked, /開始日（10\/30）より前/)
 }
+
+// Ctrl+K の「記録」。サーバーが見つけた投稿と、手元のアーカイブしたタスクを新しい順に並べる
+{
+  const { recordItems } = load('recordSearch.ts')
+  const { searchTerms } = load('textSearch.ts')
+  const hit = (data) => ({ id: data.kind, body: '台帳を直した', author_name: '佐藤 健', todo_id: null, todo_title: null, note_id: null, member_id: null, member_name: null, ...data })
+  const result = { total: 9, hits: [
+    hit({ kind: 'reply', at: '2025-12-20T03:00:00.000Z', todo_id: 't1', todo_title: '棚卸し', note_id: 'n1' }),
+    hit({ kind: 'tweet', at: '2025-12-10T03:00:00.000Z', author_name: null }),
+    hit({ kind: 'meeting', at: '2025-12-05T03:00:00.000Z', id: 'm1', member_id: '*' })
+  ] }
+  const archived = (id, data) => ({ id, title: '台帳の移行', description: '', memo: '', category_name: 'ネットワーク', assignee_name: '伊藤 翔', status: 'archived', archived_at: '2025-12-15T03:00:00.000Z', updated_at: '', personal_owner_id: null, ...data })
+  const todos = [archived('a1'), archived('a2', { title: '別の仕事', memo: '台帳は棚の上', archived_at: '2025-12-01T03:00:00.000Z' }),
+    archived('a3', { personal_owner_id: 'other' }), archived('a4', { status: 'done' }), archived('a5', { title: '関係ない' })]
+  const list = (limit) => recordItems(result, { todos, subTasksByTodo: new Map(), terms: searchTerms('台帳'), userId: 'me', limit })
+  assert.deepEqual(list(8).items.map((item) => item.detail), [
+    '返信・佐藤 健・2025/12/20・棚卸し', 'アーカイブしたタスク・伊藤 翔・2025/12/15・ネットワーク', 'つぶやき・不明・2025/12/10', '定例（全体のメモ）・佐藤 健・2025/12/5', 'アーカイブしたタスク・伊藤 翔・2025/12/1・別の仕事'
+  ], 'ほかの人の「自分だけ」と、アーカイブしていないタスクは出さない')
+  assert.deepEqual(list(2).items.map((item) => item.key), ['record:reply:reply', 'record:task:a1'])
+  assert.equal(list(2).total, 11)
+  assert.deepEqual(list(8).items[0].target, { kind: 'post', date: '2025-12-20', todoId: 't1', noteId: 'n1', commentId: 'reply', tweetId: null })
+  assert.deepEqual(list(8).items[3].target, { kind: 'meeting', meetingId: 'm1', memberId: '*' })
+  assert.equal(list(8).items[4].parts.map((part) => part.hit ? `[${part.text}]` : part.text).join(''), 'メモ：[台帳]は棚の上')
+}
 console.log('text-search tests passed')

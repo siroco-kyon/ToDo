@@ -2,6 +2,7 @@ import crypto from 'crypto'
 import Database from 'better-sqlite3'
 import { isItemRecurrence, normalizeRecurrenceDay } from '../shared/recurring-period'
 import { isTodoRecurrence } from '../shared/todo-recurrence'
+import { activeRecurrenceRule, formatRecurrenceRule } from '../shared/recurrence-rule'
 
 /**
  * Imports a single-user desktop (Electron) `todo.db` into the multi-user web
@@ -123,10 +124,10 @@ export function importDesktopDb(options: ImportOptions): ImportResult {
     const insertTodo = webDb.prepare(
       `INSERT OR IGNORE INTO Todos
         (id, title, description, memo, category_id, assignee_id, created_by, status,
-         priority, progress, start_date, due_date, sort_order, recurrence, recurrence_copy_subtasks,
+         priority, progress, start_date, due_date, sort_order, recurrence, recurrence_rule, recurrence_copy_subtasks,
          recurrence_skip_weekends, recurrence_skip_holidays, recurrence_source_id, recurrence_basis, list_mode,
          created_at, updated_at, completed_at, archived_at, on_hold_since, personal_owner_id, legacy_excluded)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     const insertSubTask = webDb.prepare(
       `INSERT OR IGNORE INTO SubTasks
@@ -217,6 +218,7 @@ export function importDesktopDb(options: ImportOptions): ImportResult {
       const personalOwner = asInt(todo.is_personal, 0) === 1 ? targetUserId : null
       const legacyExcluded = !personalOwner && (asInt(todo.legacy_excluded, 0) === 1 ||
         (todo.is_personal === undefined && srcCategoryId != null && legacyCategories.has(srcCategoryId)))
+      const rule = activeRecurrenceRule({ recurrence: asNullableText(todo.recurrence), recurrence_rule: asNullableText(todo.recurrence_rule) })
       const changes = insertTodo.run(
         asText(todo.id),
         asText(todo.title),
@@ -233,6 +235,7 @@ export function importDesktopDb(options: ImportOptions): ImportResult {
         asInt(todo.sort_order, 0),
         // 知らない繰り返しの値は取り込まない（DB の制約で取り込み全体が止まらないように）
         isTodoRecurrence(todo.recurrence) ? todo.recurrence : null,
+        rule ? formatRecurrenceRule(rule) : null,
         asInt(todo.recurrence_copy_subtasks, 0),
         asInt(todo.recurrence_skip_weekends, 0),
         asInt(todo.recurrence_skip_holidays, 0),

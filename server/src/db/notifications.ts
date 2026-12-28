@@ -2,6 +2,7 @@ import crypto from 'crypto'
 import { getDb } from './connection'
 import { isPersonalTodo } from './todo-access'
 import { getSetting } from './settings'
+import { takeDueReminders } from '../shared/reminders'
 import type { NotificationLevel, NotificationType, UserNotification } from './types'
 
 export interface CreateNotificationInput {
@@ -13,13 +14,16 @@ export interface CreateNotificationInput {
   progressCommentId?: string | null
   /** つぶやき、またはつぶやきへの返信 */
   tweetId?: string | null
+  /** 終わったタスク（先行・頼んだタスク）。完了を取り消したら、まだ読んでいない知らせを消す */
+  causeTodoId?: string | null
   title: string
   body: string
 }
 
 /** 選んでいない人の受け取り方。リアクションは数が多いので一覧だけ、新しいつぶやきは選んだ人だけに知らせる */
 const DEFAULT_LEVELS: Record<NotificationType, NotificationLevel> = {
-  task_assigned: 'popup', mention: 'popup', progress_reply: 'popup', progress_reaction: 'list', task_due: 'popup', report_reminder: 'popup', tweet: 'off'
+  task_assigned: 'popup', mention: 'popup', progress_reply: 'popup', progress_reaction: 'list', task_due: 'popup', report_reminder: 'popup', tweet: 'off',
+  task_ready: 'list', request_done: 'list', reminder: 'popup'
 }
 
 export function getNotificationLevels(userId: string): Record<NotificationType, NotificationLevel> {
@@ -177,6 +181,19 @@ export function runReportReminders(now = new Date()): string[] {
   return userIds.filter((userId) => ensureReportReminder(userId, now) != null)
 }
 
+/** 「あとで知らせる」の時刻になった分を通知にし、出した人の ID を返す（サーバーの1分ごとの点検と、起動したときに呼ぶ） */
+export function runReminders(now = new Date()): string[] {
+  const db = getDb()
+  const mayRead = db.prepare('SELECT 1 FROM Todos t, Users u WHERE t.id = ? AND u.id = ? AND u.is_active = 1 AND (t.personal_owner_id IS NULL OR t.personal_owner_id = u.id)')
+  return [...new Set(takeDueReminders(db, now)
+    .filter((row) => mayRead.get(row.todo_id, row.user_id))
+    // 受け取らない人でも、詳細に出している予定が消えたことは知らせる
+    .map((row) => {
+      createNotification({ userId: row.user_id, type: 'reminder', todoId: row.todo_id, title: '知らせる時刻になりました', body: `「${row.title}」` })
+      return row.user_id
+    }))]
+}
+
 /** 期限の通知の見出しと本文（今の期限で書く。日付は画面と同じ「10/22」の書き方） */
 function dueNotificationText(title: string, dueDate: string, today: string): { title: string; body: string } {
   const [, month, day] = dueDate.slice(0, 10).split('-').map(Number)
@@ -253,7 +270,7 @@ export function countUnreadNotifications(userId: string): number {
 /** only を渡すと、この種類をその受け取り方にしている人にだけ作る */
 export function createNotification(input: CreateNotificationInput, only?: NotificationLevel): UserNotification | null {
   if (!input.userId || input.userId === input.actorUserId) return null
-  if (input.todoId && isPersonalTodo(input.todoId) && input.type !== 'task_due') return null
+  if (input.todoId && isPersonalTodo(input.todoId) && input.type !== 'task_due' && input.type !== 'reminder') return null
   const level = getNotificationLevels(input.userId)[input.type]
   if (level === 'off' || (only && level !== only)) return null
 
@@ -263,8 +280,8 @@ export function createNotification(input: CreateNotificationInput, only?: Notifi
     .prepare(
       `INSERT INTO Notifications (
         id, user_id, type, actor_user_id, todo_id, progress_note_id,
-        progress_comment_id, tweet_id, title, body, created_at, read_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`
+        progress_comment_id, tweet_id, cause_todo_id, title, body, created_at, read_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`
     )
     .run(
       id,
@@ -275,6 +292,7 @@ export function createNotification(input: CreateNotificationInput, only?: Notifi
       input.progressNoteId ?? null,
       input.progressCommentId ?? null,
       input.tweetId ?? null,
+      input.causeTodoId ?? null,
       input.title,
       input.body,
       now

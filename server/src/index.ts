@@ -8,7 +8,7 @@ import { initDb } from './db/connection'
 import { attachUser, cleanupExpiredSessions, seedAdminUser } from './auth'
 import { broadcastDataChanged, initRealtime, sendNotificationChanged } from './realtime'
 import { resetRecurringSubTasks } from './db/subtasks'
-import { countUnreadNotifications, runReportReminders } from './db/notifications'
+import { countUnreadNotifications, runReminders, runReportReminders } from './db/notifications'
 import { runDailyBackup } from './backup'
 import { toLocalDateKey } from './shared/recurring-period'
 import { authRouter } from './routes/auth'
@@ -68,11 +68,22 @@ function backupIfNeeded(): void {
 }
 backupIfNeeded()
 
+// 「あとで知らせる」。止まっていた間の分は、起動したときに出す
+function remind(): void {
+  try {
+    for (const userId of runReminders()) sendNotificationChanged(userId, countUnreadNotifications(userId))
+  } catch (error) {
+    console.error('[server] 「あとで知らせる」を確かめられませんでした', error)
+  }
+}
+remind()
+
 // ToDoリストの繰り返しの項目は、日付が変わったら未チェックに戻して各画面に取り直してもらう。
 // 報告のリマインド（定例の前日の17時）も、アプリを開いていない人のデスクトップ版に届くよう1分ごとに確かめる
 let lastDayKey = toLocalDateKey(new Date())
 setInterval(() => {
   backupIfNeeded()
+  remind()
   try {
     for (const userId of runReportReminders()) sendNotificationChanged(userId, countUnreadNotifications(userId))
   } catch (error) {

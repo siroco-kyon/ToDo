@@ -1176,6 +1176,51 @@ async function runElectron() {
     assert.equal(captured.length, 1)
     assert.equal(captured[0].is_personal, 1)
     assert.ok(!captured[0].description)
+
+    // 似た名前のタスクを右で見ても書きかけは残り、表を貼ると行ごとに確かめて追加・取り消しができる
+    await openQuickAdd()
+    await untilDOM(() => !!document.querySelector('#quick-add-input'), 'Quick add did not open for a similar name')
+    await runDOM(() => {
+      const input = document.querySelector('#quick-add-input')
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, '型番を確認する')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await untilDOM(() => !!document.querySelector('[aria-label="似た名前のタスク"] button'), 'Similar task missing')
+    await runDOM(() => document.querySelector('[aria-label="似た名前のタスク"] button').click())
+    await untilDOM(() => !document.querySelector('#quick-add-input').offsetWidth && document.querySelector('#hakobi-main, #hakobi-side-panel') && [...document.querySelectorAll('h2')].some(e => e.offsetWidth && e.textContent.includes('型番の確認')), 'Similar task did not open')
+    assert.equal(await runDOM(() => document.querySelector('[aria-modal="true"]')), null, '隠した小窓が画面の操作を止めない')
+    await untilDOM(() => document.activeElement?.tagName === 'H2', 'Similar task did not take focus')
+    await click('追加に戻る')
+    await untilDOM(() => document.activeElement?.id === 'quick-add-input', 'Draft did not come back')
+    await delay(50)
+    assert.deepEqual(await runDOM(() => [document.activeElement.id, document.querySelector('#quick-add-input').value]), ['quick-add-input', '型番を確認する'])
+    await runDOM(() => {
+      const clipboardData = new DataTransfer()
+      clipboardData.setData('text/plain', 'タスク名\t担当\t開始\t期限\n表の1行目\t別アカウント確認\t2027/1/8\t2027/1/9\n表の2行目\tいない人\t\t来週\n\t\t\t2027/1/9\n')
+      document.querySelector('#quick-add-input').dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData }))
+    })
+    await untilDOM(() => document.querySelectorAll('.paste-table tbody tr').length === 3, 'Table was not read')
+    assert.deepEqual(await runDOM(() => [...document.querySelectorAll('.paste-table-note')].map(e => e.textContent)), ['「いない人」はメンバーから1人に決められません', '「来週」は日付として読めません', '名前を入れてください'])
+    assert.equal(await runDOM(() => document.querySelector('.paste-table [type=submit]').disabled), true, '名前のない行を残したまま追加しない')
+    await runDOM(() => document.querySelector('.paste-table tbody tr:last-child input[type=checkbox]').click())
+    await runDOM(() => {
+      window.realCreate = window.api.todoCreate
+      window.api.todoCreate = data => data.title === '表の1行目' ? Promise.reject(new Error('保存できない')) : window.realCreate(data)
+    })
+    await click('2件を追加')
+    await untilDOM(() => document.querySelector('.paste-table-error')?.textContent.includes('1件は追加済みです'), 'Partial failure not shown')
+    assert.deepEqual(await runDOM(() => [...document.querySelectorAll('.paste-table tbody input[type=text]')].map(e => e.value)), ['表の1行目', ''], '追加した行だけが消える')
+    await runDOM(() => { window.api.todoCreate = window.realCreate })
+    await click('1件を追加')
+    await untilDOM(() => !document.querySelector('.paste-table'), 'Table did not finish')
+    const fromTable = await runDOM(async () => (await window.api.todoGetAll()).filter(todo => /^表の/.test(todo.title)).map(todo => [todo.title, todo.assignee_name, todo.start_date, todo.due_date, todo.status]))
+    assert.deepEqual(fromTable.sort(), [['表の1行目', '別アカウント確認', '2027-01-08', '2027-01-09', 'not_started'], ['表の2行目', null, null, null, 'not_started']])
+    for (const button of [0, 1]) {
+      await click('元に戻す')
+      await untilDOM(() => document.body.innerText.includes('元に戻しました'), 'Undo ' + button + ' not reported')
+    }
+    await untilDOM(async () => (await window.api.todoGetAll()).filter(todo => /^表の/.test(todo.title) && todo.status !== 'archived').length === 0, 'Undo did not archive the rows')
+    await runDOM(() => Object.keys(localStorage).filter(key => key.startsWith('quick-add-draft')).forEach(key => localStorage.removeItem(key)))
     const list = await runDOM(async () => window.api.todoCreate({
       title: '追記テスト', list_mode: 1, status: 'active', assignee_id: (await window.api.authGetCurrentUser()).id
     }))

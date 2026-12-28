@@ -190,4 +190,52 @@ module.exports = function checkYearlyRecurrence(api) {
   const countBeforeUnknown = api.getAllTodos().length
   api.updateTodo(guarded.id, { status: 'done' })
   assert.equal(api.getAllTodos().length, countBeforeUnknown, '知らない値の繰り返しは次回分を作らない')
+
+  // ─── 細かい決まり（N週ごと・第○曜日・最終営業日） ───
+  const datesOf = (item) => [dateOf(item.start_date), dateOf(item.due_date)]
+  const ruled = (title, recurrence, recurrence_rule, start_date, due_date, extra = {}) =>
+    api.createTodo({ title, status: 'active', recurrence, recurrence_rule, start_date, due_date, ...extra })
+  const second = ruled('月例の更新', 'monthly', 'nth:2:3', '2027-01-11', '2027-01-13', { recurrence_copy_subtasks: 1 })
+  assert.deepEqual([second.recurrence, second.recurrence_rule], ['monthly', 'nth:2:3'])
+  api.createSubTask(second.id, { title: '事前の連絡', start_date: '2027-01-06', due_date: '2027-01-08' })
+  const secondFeb = completeAndNext(second)
+  assert.deepEqual([secondFeb.recurrence, secondFeb.recurrence_rule], ['monthly', 'nth:2:3'], '次回分も同じ決まり')
+  assert.deepEqual(datesOf(secondFeb), ['2027-02-08', '2027-02-10'], '期限と開始日の間隔を保つ')
+  assert.deepEqual(datesOf(api.getSubTasksByTodo(secondFeb.id)[0]), ['2027-02-03', '2027-02-05'], 'サブタスクも同じ日数だけ動く')
+  api.updateTodo(second.id, { status: 'active' })
+  assert.equal(api.updateTodo(second.id, { status: 'done' }).recurrence_created_id, undefined, '取り消して完了し直しても重ねない')
+  assert.deepEqual(datesOf(completeAndNext(secondFeb)), ['2027-03-08', '2027-03-10'])
+  assert.deepEqual(datesOf(completeAndNext(completeAndNext(ruled('隔週の点検', 'weekly', 'weeks:2:3', null, '2026-12-16')))), [null, '2027-01-13'])
+  const closing = completeAndNext(ruled('月末の締め（営業日）', 'monthly', 'last-workday', '2028-03-29', '2028-03-31'))
+  assert.deepEqual(datesOf(closing), ['2028-04-26', '2028-04-28'], '土日と祝日をよけた月の最後の日')
+  api.updateTodo(closing.id, { due_date: '2028-04-27' })
+  assert.equal(dateOf(completeAndNext(closing).due_date), '2028-05-31', '早めた回のあとも、同じ月の分を作り直さない')
+  const undatedRule = completeAndNext(ruled('日付なしの第2水曜', 'monthly', 'nth:2:3', null, null))
+  assert.deepEqual([...datesOf(undatedRule), undatedRule.recurrence_rule], [null, null, 'nth:2:3'])
+  // 今までの繰り返しには決まりが付かない
+  assert.equal(api.createTodo({ title: '決まりのない毎月', recurrence: 'monthly' }).recurrence_rule, null)
+  // 変更: 決まりだけ・種類だけ・両方。種類が変わって合わなくなった決まりは外す
+  const edited = api.createTodo({ title: '決まりを変える', due_date: '2027-01-13', recurrence: 'monthly' })
+  assert.equal(api.updateTodo(edited.id, { recurrence_rule: 'nth:last:5', expected_values: { recurrence_rule: null } }).recurrence_rule, 'nth:last:5')
+  assert.throws(() => api.updateTodo(edited.id, { recurrence_rule: 'last-workday', expected_values: { recurrence_rule: 'nth:2:3' } }), /繰り返し.*変更されています/)
+  assert.equal(api.updateTodo(edited.id, { recurrence: 'monthly', title: '決まりを変える2' }).recurrence_rule, 'nth:last:5')
+  assert.throws(() => api.updateTodo(edited.id, { recurrence_rule: 'weeks:2:3' }), /細かい指定が正しくありません/)
+  assert.deepEqual(api.getTodoById(edited.id).recurrence_rule, 'nth:last:5')
+  const biweekly = api.updateTodo(edited.id, { recurrence: 'weekly', recurrence_rule: 'weeks:2:3' })
+  assert.deepEqual([biweekly.recurrence, biweekly.recurrence_rule], ['weekly', 'weeks:2:3'])
+  assert.equal(api.updateTodo(edited.id, { recurrence: 'monthly' }).recurrence_rule, null, '決まりを知らない画面で種類だけ変えたとき')
+  api.updateTodo(edited.id, { recurrence_rule: 'nth:2:3' })
+  assert.deepEqual([api.updateTodo(edited.id, { list_mode: 1 })].map((item) => [item.recurrence, item.recurrence_rule]), [[null, null]], 'ToDoリストにすると決まりも外す')
+  assert.equal(api.updateTodo(edited.id, { recurrence_rule: 'nth:2:3' }).recurrence_rule, null)
+  // 変更履歴には表記で残す
+  const logged = db.prepare("SELECT new_value FROM TodoChangeLogs WHERE todo_id = ? AND field = 'recurrence' ORDER BY rowid").all(edited.id).map((row) => row.new_value)
+  assert.deepEqual(logged, ['毎月 最終金曜', '2週ごと 水曜', 'monthly', '毎月 第2水曜', null])
+  // 古い版が種類だけ書き換えた行・読めない決まりは、ふつうの毎週・毎月として続ける
+  const stale = ruled('古い版で変えた行', 'monthly', 'nth:2:3', null, '2027-01-13')
+  db.prepare("UPDATE Todos SET recurrence = 'weekly' WHERE id = ?").run(stale.id)
+  const staleNext = completeAndNext(stale)
+  assert.deepEqual([dateOf(staleNext.due_date), staleNext.recurrence_rule], ['2027-01-20', null])
+  const unknownRule = ruled('新しい版の決まり', 'monthly', 'nth:2:3', null, '2027-01-13')
+  db.prepare("UPDATE Todos SET recurrence_rule = 'quarter-end' WHERE id = ?").run(unknownRule.id)
+  assert.equal(dateOf(completeAndNext(unknownRule).due_date), '2027-02-13')
 }

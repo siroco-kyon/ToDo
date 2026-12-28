@@ -1,16 +1,19 @@
 import { useUnloadGuard } from '../hooks/useUnloadGuard'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { useDialogFocus } from '../hooks/useDialogFocus'
-import type { Category, CreateTodoInput, PublicUser, SubTask, Todo, TodoRecurrence } from '../types'
+import type { Category, CreateTodoInput, PublicUser, SubTask, Todo } from '../types'
 import { taskEditorStorageKey, readTodoTemplates, startTemplate } from '../lib/taskEditorStorage'
 import { canAppend, listTarget, mailDescription, makeMailDraft, pinnedListKey, splitTitles, validMailLink, type MailDraft } from '../lib/quickAdd'
 import { confirmAction } from '../lib/confirm'
 import { AssigneePicker } from './AssigneePicker'
 import { CategorySelect } from './CategorySelect'
 import { DateInput } from './DateInput'
+import { PasteTableForm } from './PasteTableForm'
+import { SimilarTasks } from './SimilarTasks'
 import { mainButtonStyle } from '../lib/buttonStyles'
 import { formatShortDate, toDateKey } from '../lib/dueDate'
-import { TODO_RECURRENCE_OPTIONS, todoRecurrenceLabel } from '../lib/recurrence'
+import { readPastedTable, type PastedTable } from '../lib/pasteTable'
+import { RecurrencePicker, type RecurrenceValue } from './RecurrencePicker'
 
 interface Props {
   categories: Category[]
@@ -23,6 +26,11 @@ interface Props {
   /** 「ToDoリスト」の画面から開いたときは、最初から ToDoリストを選んでおく */
   defaultListMode?: boolean
   lists: Todo[]
+  /** 似た名前を探すタスク（見てよいものだけ） */
+  todos: Todo[]
+  /** 似たタスクを見ているあいだ、書きかけのまま隠す */
+  away: boolean
+  onOpenSimilar: (id: string) => void
   teamView: boolean
   usePinnedList: boolean
   initialEntry?: 'listItem' | 'mail'
@@ -31,6 +39,9 @@ interface Props {
   onAdd: (data: CreateTodoInput) => Promise<Todo>
   /** 追加がすべて終わったときに、作ったタスクを渡す */
   onAdded?: (created: Todo[]) => void
+  /** 表の1行を追加する（一覧の読み直しは onTableAdded でまとめて行う） */
+  onAddRow: (data: CreateTodoInput) => Promise<Todo>
+  onTableAdded: (created: Todo[]) => void
   /** 「追加して計測」で作ったタスクの計測を始める */
   onStartTimer: (todoId: string) => Promise<void>
   onClose: () => void
@@ -93,6 +104,9 @@ export function QuickAddModal({
   defaultAssigneeId = null,
   defaultListMode = false,
   lists,
+  todos,
+  away,
+  onOpenSimilar,
   teamView,
   usePinnedList,
   initialEntry,
@@ -100,12 +114,14 @@ export function QuickAddModal({
   onListAdded,
   onAdd,
   onAdded,
+  onAddRow,
+  onTableAdded,
   onStartTimer,
   onClose,
   onShowToast
 }: Props): React.JSX.Element {
   const dialogRef = useRef<HTMLDivElement>(null)
-  useDialogFocus(dialogRef)
+  useDialogFocus(dialogRef, !away)
   // 画面共有中は個人表示の下書き・自分だけのテンプレートを復元しない。
   const draftKey = taskEditorStorageKey('quick-add-draft', userId) + (teamView ? ':team' : '')
   const templates = useMemo(() => readTodoTemplates(userId).filter((template) => !teamView || !template.todo.is_personal), [userId, teamView])
@@ -132,7 +148,7 @@ export function QuickAddModal({
   const [status, setStatus] = useState<NonNullable<CreateTodoInput['status']>>('not_started')
   const [priority, setPriority] = useState(3)
   // 繰り返し（完了にすると次回分を作る）。ToDoリストには付けない
-  const [recurrence, setRecurrence] = useState<TodoRecurrence | null>(null)
+  const [repeat, setRepeat] = useState<RecurrenceValue>({ recurrence: null, recurrence_rule: null })
   // 開始日を入れておくと、ガントに今日から1日のバーとして出る（日付なしだと下の「未配置」に回る）
   const [startDate, setStartDate] = useState(() => toDateKey(new Date()))
   const [dueDate, setDueDate] = useState('')
@@ -165,9 +181,11 @@ export function QuickAddModal({
   const [mailDue, setMailDue] = useState('')
   // 貼り付けた複数行は、1件にまとめる前にも下書きに書かない。
   const [pasted, setPasted] = useState(false)
+  // Excel などの表を貼ったら、行ごとに確かめる画面に切り替える
+  const [table, setTable] = useState<{ text: string; read: PastedTable } | null>(null)
   const title = mail ? mail.title : appending ? itemTitle : taskTitle
   const nameLabel = appending ? '項目名' : 'タスク名'
-  const temporary = Boolean(mail || appending || pasted || (personal && teamView))
+  const temporary = Boolean(table || mail || appending || pasted || (personal && teamView))
   const modes: Array<{ kind: Kind; label: string; hint: string }> = [
     { kind: 'task', label: 'タスク', hint: '新しいタスクを作ります' },
     ...(!mail ? [{ kind: 'list' as const, label: 'ToDoリスト', hint: '新しいToDoリストを作ります' }] : []),
@@ -203,14 +221,14 @@ export function QuickAddModal({
   const canSubmit = titles.length > 0 && !blocked
   // 計測できるのは1件だけなので、何行か書いたときは出さない
   const canTime = kind === 'task' && titles.length <= 1 && (Boolean(mail) || (status !== 'done' && status !== 'on_hold'))
-  useUnloadGuard(() => Boolean(submitting || taskTitle.trim() || itemTitle.trim() || description.trim() || memo.trim()
-    || mail?.title || mail?.text || mail?.link || captureStart || dueDate || mailDue || recurrence))
+  useUnloadGuard(() => Boolean(submitting || table || taskTitle.trim() || itemTitle.trim() || description.trim() || memo.trim()
+    || mail?.title || mail?.text || mail?.link || captureStart || dueDate || mailDue || repeat.recurrence))
   const [titleRequiredShown, setTitleRequiredShown] = useState(false)
   const titleMissing = titleRequiredShown && titles.length === 0
 
   useEffect(() => {
-    inputRef.current?.focus()
-  }, [])
+    if (!away) inputRef.current?.focus()
+  }, [away])
 
   const draftText = JSON.stringify({ title: taskTitle, description, memo, personal })
   const savedBySubmit = useRef<string | null>(null)
@@ -281,12 +299,13 @@ export function QuickAddModal({
       if (slowSubmit && await confirmAction('追加の応答を待たずに閉じますか？\n追加されたかどうかは、一覧で確かめてください。' + (temporary ? 'この入力は下書きに残りません。' : '書いた内容は下書きに残ります。'), { confirmLabel: '待たずに閉じる', cancelLabel: '待つ' })) closeOnce()
       return
     }
-    const dirty = title.trim() || mail?.text || mail?.link || (!appending && !mail && (description.trim() || memo.trim()))
+    const dirty = table || title.trim() || mail?.text || mail?.link || (!appending && !mail && (description.trim() || memo.trim()))
     if (dirty && !(await confirmAction('入力中の内容があります。閉じますか？\n' + (temporary ? 'この入力は下書きに残りません。' : '下書きは次回まで保存されます。'), { confirmLabel: '閉じる', cancelLabel: '入力を続ける' }))) return
     closeOnce()
   }
 
   useEffect(() => {
+    if (away) return
     const handleKeyDown = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape' || event.isComposing) return
       event.preventDefault()
@@ -295,7 +314,7 @@ export function QuickAddModal({
 
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [description, memo, onClose, title, slowSubmit, temporary, mail, appending])
+  }, [description, memo, onClose, title, slowSubmit, temporary, mail, appending, away, table])
 
   const applyTemplate = (name: string): void => {
     const source = templates.find((item) => item.name === name)
@@ -309,14 +328,14 @@ export function QuickAddModal({
     setCategoryId(template.todo.category_id ?? '')
     setAssigneeId(template.todo.assignee_id ?? null)
     setStatus('not_started')
-    setRecurrence(template.todo.recurrence ?? null)
+    setRepeat({ recurrence: template.todo.recurrence ?? null, recurrence_rule: template.todo.recurrence_rule ?? null })
     setPriority(template.todo.priority ?? 3)
     setStartDate(template.todo.start_date ?? '')
     setDueDate(template.todo.due_date ?? '')
     changeKind(template.todo.list_mode ? 'list' : 'task')
     setPersonal(Boolean(template.todo.is_personal))
     setTemplateSubTasks(template.subTasks ?? [])
-    if (template.todo.description || template.todo.memo || (template.todo.priority ?? 3) !== 3) setShowDetails(true)
+    if (template.todo.description || template.todo.memo || (template.todo.priority ?? 3) !== 3 || template.todo.recurrence_rule) setShowDetails(true)
   }
 
   const submit = async (timed: boolean): Promise<void> => {
@@ -380,7 +399,8 @@ export function QuickAddModal({
             priority,
             start_date: startDate || null,
             due_date: dueDate || null,
-            recurrence: listMode ? null : recurrence,
+            recurrence: listMode ? null : repeat.recurrence,
+            recurrence_rule: listMode ? null : repeat.recurrence_rule,
             recurrence_copy_subtasks: listMode ? 0 : templateTodo?.recurrence_copy_subtasks,
             recurrence_skip_weekends: listMode ? 0 : templateTodo?.recurrence_skip_weekends,
             recurrence_skip_holidays: listMode ? 0 : templateTodo?.recurrence_skip_holidays,
@@ -443,13 +463,20 @@ export function QuickAddModal({
     timedRef.current = false
   }
 
+  const slowNotice = slowSubmit && (
+    <div role="status" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 'var(--font-control)', color: 'var(--amber-200)' }}>
+      応答がまだありません。待っても終わらないときは、閉じて一覧で追加されたかを確かめてください。
+      <button type="button" onClick={() => void requestClose()} style={{ padding: '4px 10px', borderRadius: 6, border: '1px solid var(--slate-600)', background: 'transparent', color: 'var(--slate-200)', cursor: 'pointer' }}>待たずに閉じる</button>
+    </div>
+  )
+
   return (
     <div
       style={{
         position: 'fixed',
         inset: 0,
         background: 'var(--backdrop)',
-        display: 'flex',
+        display: away ? 'none' : 'flex',
         alignItems: 'center',
         justifyContent: 'center',
         zIndex: 1000,
@@ -463,13 +490,13 @@ export function QuickAddModal({
       <div
         ref={dialogRef}
         role="dialog"
-        aria-modal="true"
+        aria-modal={away ? undefined : 'true'}
         aria-labelledby="quick-add-title"
         style={{
           background: 'var(--surface-overlay)',
           borderRadius: 12,
           padding: 20,
-          width: '36rem',
+          width: table ? '72rem' : '36rem',
           maxWidth: '100%',
           maxHeight: '100%',
           overflowY: 'auto',
@@ -479,10 +506,33 @@ export function QuickAddModal({
         }}
       >
         <h2 id="quick-add-title" style={{ margin: '0 0 14px', fontSize: 'var(--font-title)', color: 'var(--slate-200)' }}>
-          {mail ? 'メールや選択文から1件追加' : appending ? 'ToDoリストに追加' : 'タスクを追加'}
+          {table ? '表からタスクを追加' : mail ? 'メールや選択文から1件追加' : appending ? 'ToDoリストに追加' : 'タスクを追加'}
         </h2>
 
-        <form ref={formRef} onSubmit={handleSubmit} onKeyDown={(event) => {
+        {table ? (
+          <PasteTableForm
+            pasted={table.read}
+            users={users}
+            categories={categories}
+            userId={userId}
+            defaultAssigneeId={assigneeId}
+            defaultCategoryId={categoryId}
+            defaultPersonal={personal}
+            onCreate={onAddRow}
+            onCreated={onTableAdded}
+            onBusy={(busy) => { submittingRef.current = busy; if (mountedRef.current) setSubmitting(busy) }}
+            onLateError={(message) => onShowToast(message, 'error')}
+            onPlainText={() => {
+              setPasted(true)
+              setTaskTitle((previous) => previous + table.text)
+              setTable(null)
+              window.setTimeout(() => inputRef.current?.focus(), 0)
+            }}
+            onCancel={() => void requestClose()}
+            onDone={closeOnce}
+            slowNotice={slowNotice}
+          />
+        ) : <form ref={formRef} onSubmit={handleSubmit} onKeyDown={(event) => {
           // どの欄からでも Ctrl+Enter で追加して計測する
           if (event.key !== 'Enter' || !(event.ctrlKey || event.metaKey) || event.nativeEvent.isComposing) return
           event.preventDefault()
@@ -561,6 +611,12 @@ export function QuickAddModal({
                 if (mail) {
                   event.preventDefault()
                   setMail(makeMailDraft(text, teamView))
+                } else if (kind === 'task') {
+                  const read = readPastedTable(text, { users, categories, today: toDateKey(new Date()) })
+                  if (read) {
+                    event.preventDefault()
+                    setTable({ text, read })
+                  } else if (/[\r\n]/.test(text)) setPasted(true)
                 } else if (!appending && /[\r\n]/.test(text)) setPasted(true)
               }}
               onChange={(event) => {
@@ -587,6 +643,7 @@ export function QuickAddModal({
               style={{ ...selectStyle, fontSize: 'var(--font-title)', resize: 'vertical', lineHeight: 1.5 }}
             />
             {titleMissing && <div id="quick-add-title-error" role="alert" style={{ marginTop: 4, fontSize: 'var(--font-control)', color: 'var(--red-300)', fontWeight: 600 }}>{nameLabel}を入力してください</div>}
+            {!appending && titles.length === 1 && <SimilarTasks title={titles[0]} todos={todos} onOpen={onOpenSimilar} />}
             {submitError && <div id="quick-add-submit-error" role="alert" style={{ marginTop: 8, padding: '10px 12px', borderRadius: 8, border: '1px solid var(--red-500)', background: 'var(--red-950)', color: 'var(--red-200)', fontSize: 'var(--font-control)', lineHeight: 1.6 }}>
               <strong>追加を完了できませんでした。</strong> {submitError}
               {title.trim() && <div>入力は残っています。追加先で保存状況を確認してから「追加」で再試行できます。</div>}
@@ -613,7 +670,7 @@ export function QuickAddModal({
               </div>
             )}
             <div style={{ marginTop: 4, fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>
-              {mail ? 'Enter で1件追加。貼り付けた内容は下書きに残りません。' : `Enter で追加・${canTime ? 'Ctrl+Enter で追加して計測・' : ''}Shift+Enter で改行。複数行は1行ずつ追加します。`}
+              {mail ? 'Enter で1件追加。貼り付けた内容は下書きに残りません。' : `Enter で追加・${canTime ? 'Ctrl+Enter で追加して計測・' : ''}Shift+Enter で改行。複数行は1行ずつ追加し、Excel の表も貼れます。`}
               {titles.length > 1 && (
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
                   <strong style={{ color: 'var(--blue-300)' }}>行ごとに{titles.length}件</strong>
@@ -800,15 +857,13 @@ export function QuickAddModal({
               {!listMode && (
                 <div>
                   <label htmlFor="quick-add-recurrence" style={labelStyle}>繰り返し（完了にすると次回分を自動で作ります）</label>
-                  <select id="quick-add-recurrence" value={recurrence ?? ''} onChange={(event) => setRecurrence((event.target.value || null) as TodoRecurrence | null)} style={selectStyle}>
-                    <option value="">なし</option>
-                    {TODO_RECURRENCE_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-                  </select>
-                  {recurrence && (
-                    <div style={{ marginTop: 4, fontSize: 'var(--font-caption)', color: 'var(--slate-400)', lineHeight: 1.5 }}>
-                      {todoRecurrenceLabel({ recurrence, start_date: startDate || null, due_date: dueDate || null })}。{dueDate || startDate ? '完了にすると、次回分を作ります' : '日付がないので、次回分も日付なしで作ります'}
-                    </div>
-                  )}
+                  <RecurrencePicker
+                    id="quick-add-recurrence"
+                    todo={{ ...repeat, start_date: startDate, due_date: dueDate, recurrence_skip_weekends: templateTodo?.recurrence_skip_weekends, recurrence_skip_holidays: templateTodo?.recurrence_skip_holidays }}
+                    onChange={setRepeat}
+                    onDueChange={setDueDate}
+                    selectStyle={selectStyle}
+                  />
                 </div>
               )}
             </div>
@@ -874,13 +929,8 @@ export function QuickAddModal({
             </button>
           </div>
           </fieldset>
-          {slowSubmit && (
-            <div role="status" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 'var(--font-control)', color: 'var(--amber-200)' }}>
-              応答がまだありません。待っても終わらないときは、閉じて一覧で追加されたかを確かめてください。
-              <button type="button" onClick={() => void requestClose()} style={{ padding: '4px 10px', borderRadius: 6, border: '1px solid var(--slate-600)', background: 'transparent', color: 'var(--slate-200)', cursor: 'pointer' }}>待たずに閉じる</button>
-            </div>
-          )}
-        </form>
+          {slowNotice}
+        </form>}
       </div>
     </div>
   )

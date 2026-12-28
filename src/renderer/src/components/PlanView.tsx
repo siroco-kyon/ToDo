@@ -5,13 +5,17 @@ import { mainButtonStyle, plainButtonStyle } from '../lib/buttonStyles'
 import { dueLabel, parseDateOnly, shiftDateKey } from '../lib/dueDate'
 import { dueHoldReviews, holdReviewDate, setHoldReviewDate } from '../lib/holdReview'
 import { isDialogOpen } from '../lib/openDialog'
+import { actualByItem, actualSeconds } from '../lib/planActual'
 import { buildPlanAgenda, isFinished, isPlannable } from '../lib/planAgenda'
 import { type planUndoHistory, rememberOrder, restoreOrder, sortByTime } from '../lib/planOrder'
+import { serverNow } from '../lib/serverClock'
+import { workDuration } from '../lib/workLog'
 import { DEFAULT_WORK_HOURS, WORK_HOURS_SETTING, formatMinutes, parseWorkHours, planLoad, workMinutesLeft } from '../lib/workHours'
 import { Discussions } from './GanttFocus'
 import { useHoldReviewRevision } from './HoldReview'
 import { PlanAgenda, type AgendaSource, type LoadFailure, type PlacementDraft, type WaitingAnswer } from './PlanAgenda'
 import { ViewHeader } from './ViewHeader'
+import { NearCompanyDays } from './NearCompanyDays'
 
 interface Props extends AgendaSource {
   /** タブの中の画面の切り替え（上の段のいちばん左に出す） */
@@ -30,6 +34,10 @@ interface Props extends AgendaSource {
   onShiftItem: (id: string, deltaMinutes: number) => Promise<void>
   onShiftFollowing: (id: string, deltaMinutes: number) => Promise<void>
   onReorder: (orderedIds: string[]) => Promise<void>
+  /** 予定を読み直す */
+  onRefresh: () => Promise<void>
+  /** 計測を始めた時刻（計測していなければ null） */
+  timerStartTime: string | null
   onDateChange: (date: string) => void
   /** 「自分だけのタスクを隠す」の状態。切り替えたら、直前に予定のあった日を探し直す */
   scopeLens: string
@@ -313,6 +321,8 @@ export function PlanView({
   onShiftItem,
   onShiftFollowing,
   onReorder,
+  onRefresh,
+  timerStartTime,
   onDateChange,
   scopeLens,
   onLoadPrevious,
@@ -436,13 +446,18 @@ export function PlanView({
   // 予定のある日が見つからなかったときは空にする（null は読み込めなかったときに使う）
   const previous = useLoaded(date < today ? null : `${date} ${scopeLens}`, async () => (await onLoadPrevious(date)) ?? { dateKey: null, items: [] }, 'plan')
   const discussions = useLoaded(isToday && currentUserId ? currentUserId : null, () => window.api.progressNoteGetOpenDiscussions(), 'progress')
+  // 明日へ移したタスクを、今日の候補にすすめ直さない
+  const tomorrowItems = useLoaded(isToday ? date : null, () => window.api.dailyPlanGetByDate(shiftDateKey(date, 1)), 'plan').value
   const agenda = useMemo(
     () => buildPlanAgenda({
       date, today, todos, userId: currentUserId, edges: edges.value ?? null, planItems, previousItems: previous.value?.items ?? [],
-      listedIds: new Set(date === today ? todayGroups.map((group) => group.todo.id) : []),
+      listedIds: new Set(date === today ? [
+        ...todayGroups.map((group) => group.todo.id),
+        ...(tomorrowItems ?? []).map((item) => item.todo_id).filter((id) => id !== runningTodoId)
+      ] : []),
       runningTodoId
     }),
-    [currentUserId, date, edges.value, planItems, previous.value, runningTodoId, today, todayGroups, todos]
+    [currentUserId, date, edges.value, planItems, previous.value, runningTodoId, today, todayGroups, todos, tomorrowItems]
   )
   const agendaItems = useMemo(() => sortByTime(planItems), [planItems])
   // 自分が答える番の相談。同じタスクに何件かあるときは、いちばん新しいものを1行で出す
@@ -489,6 +504,16 @@ export function PlanView({
   const timelineBlocks = useMemo(() => buildTimelineBlocks(effectivePlanItems), [effectivePlanItems])
   const columnMap = useMemo(() => packColumns(timelineBlocks), [timelineBlocks])
   const plannedMinutes = planItems.reduce((sum, item) => sum + (item.estimated_minutes ?? 0), 0)
+  // 実際の作業時間。計測を始めた・止めたら読み直す（計測中の分は、1分ごとの描き直しで進む）
+  const { value: workLogs, reload: reloadWorkLogs } = useLoaded(date > today ? null : date, () => window.api.worklogGetByDate(date), 'todo')
+  const timerSeen = useRef(timerStartTime)
+  useEffect(() => {
+    if (timerSeen.current === timerStartTime) return
+    timerSeen.current = timerStartTime
+    reloadWorkLogs()
+  }, [reloadWorkLogs, timerStartTime])
+  const actual = actualByItem(agendaItems, actualSeconds(workLogs ?? [], runningTodoId && timerStartTime ? { todoId: runningTodoId, startTime: timerStartTime } : null, date, serverNow()))
+  const actualTotal = [...actual.values()].reduce((sum, seconds) => sum + seconds, 0)
   const load = planLoad(planItems.map((item) => ({ done: isFinished(item), minutes: item.estimated_minutes })))
   const workHours = useWorkHours()
   const workLeft = workMinutesLeft(workHours, date, new Date())
@@ -865,6 +890,47 @@ export function PlanView({
       await putBack(created.id)
       onShowToast(`「${item.title}」を予定に戻しました`)
     }))
+  }
+  /** 今日の予定を、見積もりはそのまま、時刻を外して翌日へ移す。明日の予定にもう入っているタスクは、今日から外すだけにする */
+  const moveToTomorrow = async (items: DailyPlanItem[]): Promise<void> => {
+    const tomorrow = shiftDateKey(date, 1)
+    rememberDay()
+    const moved: Array<{ item: DailyPlanItem; added: string | null }> = []
+    let failure: unknown = null
+    try {
+      const planned = new Set((await window.api.dailyPlanGetByDate(tomorrow)).map((item) => item.todo_id))
+      for (const item of items) {
+        // 途中で失敗しても予定が消えないよう、明日に入れてから今日のほうを外す
+        const added = planned.has(item.todo_id) ? null
+          : (await window.api.dailyPlanAdd(tomorrow, item.todo_id, { allowDuplicate: true, estimated_minutes: item.estimated_minutes })).id
+        await window.api.dailyPlanDelete(item.id)
+        moved.push({ item, added })
+      }
+    } catch (error) {
+      failure = error
+    }
+    await onRefresh()
+    if (moved.length === 0) throw failure ?? new Error('予定を移せませんでした')
+    const message = moved.length > 1 ? `${moved.length}件の予定を明日へ移しました`
+      : moved[0].added ? `「${moved[0].item.title}」を明日へ移しました` : `「${moved[0].item.title}」を今日の予定から外しました（明日の予定にもう入っています）`
+    onShowToast(message, 'success', undoAction(async () => {
+      try {
+        const inTomorrow = new Set((await window.api.dailyPlanGetByDate(tomorrow)).map((item) => item.id))
+        for (const { item, added } of moved) {
+          const created = await window.api.dailyPlanAdd(date, item.todo_id, {
+            allowDuplicate: true, scheduled_start: item.scheduled_start, estimated_minutes: item.estimated_minutes, lane: item.lane
+          })
+          undoHistory.replace(item.id, created.id)
+          knownOrders.set(date, (knownOrders.get(date) ?? []).map((id) => id === item.id ? created.id : id))
+          if (added && inTomorrow.has(currentId(added))) await window.api.dailyPlanDelete(currentId(added))
+          await putBack(created.id)
+        }
+      } finally {
+        await onRefresh()
+      }
+      onShowToast(moved.length > 1 ? `${moved.length}件を今日の予定に戻しました` : `「${moved[0].item.title}」を今日の予定に戻しました`)
+    }))
+    if (failure) throw failure
   }
   /** 時刻を外して、一覧の「時刻なし」の元の場所に戻す。フォーカスは、一覧の同じ予定の時計へ移す */
   const unschedule = async (item: DailyPlanItem): Promise<void> => {
@@ -1333,7 +1399,7 @@ export function PlanView({
         </span>
         <DateInput aria-label="予定の日付" className="hakobi-head-input" disabled={actionPending} value={date} onDateChange={onDateChange} />
         <span className="hakobi-head-text">（{'日月火水木金土'[parseDateOnly(date).getDay()]}）</span>
-        {!loading && <span className="hakobi-head-text">予定 {planItems.length}件{plannedMinutes > 0 && `・${formatMinutes(plannedMinutes)}`}</span>}
+        {!loading && <span className="hakobi-head-text">予定 {planItems.length}件{plannedMinutes > 0 && `・${formatMinutes(plannedMinutes)}`}{actualTotal > 0 && <span className="hakobi-plan-actual" title="予定に入れたタスクを、この日に計測した時間の合計です">{plannedMinutes > 0 ? ' / ' : '・'}実際 {workDuration(actualTotal)}</span>}</span>}
         {!loading && room !== null && (
           <span
             className="hakobi-head-text"
@@ -1345,6 +1411,8 @@ export function PlanView({
         )}
         {load.unestimated > 0 && <span className="hakobi-head-text" data-minor="">見積もりなし {load.unestimated}件</span>}
       </ViewHeader>
+      {/* 今日は7日先まで、ほかの日はその日の分だけ */}
+      <NearCompanyDays from={date} today={today} within={isToday ? undefined : 0} style={{ flexShrink: 0, padding: '7px 16px 6px' }} />
       {actionError && (
         <div role="alert" style={{ margin: '0 16px 8px', padding: '8px 12px', borderRadius: 8, border: '1px solid var(--red-500)', background: 'var(--red-950)', color: 'var(--slate-100)', fontSize: 'var(--font-control)', display: 'flex', alignItems: 'center', gap: 12 }}>
           <span style={{ flex: 1 }}>予定を変えられませんでした。{actionError}</span>
@@ -1363,6 +1431,7 @@ export function PlanView({
                 today={today}
                 planItems={agendaItems}
                 agenda={agenda}
+                actual={actual}
                 previousDate={previous.value?.dateKey ?? null}
                 failures={failures}
                 answers={answers}
@@ -1374,6 +1443,7 @@ export function PlanView({
                 onDrag={handleDrag}
                 onAdd={(todo, estimate) => void runAction(() => addToDay(todo, estimate))}
                 onCarryOver={() => void runAction(() => onCarryOver(agenda.leftovers.map(({ item }) => item)))}
+                onTomorrow={(items) => void runAction(() => moveToTomorrow(items))}
                 onRemove={(item) => void runAction(() => removeItemWithUndo(item))}
                 onEstimate={(item, minutes) => void runAction(() => onUpdateItem(item.id, { estimated_minutes: minutes }))}
                 onError={(message) => onShowToast(message, 'error')}
