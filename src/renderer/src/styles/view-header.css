@@ -80,8 +80,8 @@
   padding: 0 4px;
   box-sizing: border-box;
   border-radius: 999px;
-  background: var(--indigo-700);
-  color: var(--on-fill-indigo-100);
+  background: var(--blue-600);
+  color: var(--on-fill-white);
   font-size: var(--font-caption);
   font-weight: 700;
   text-align: center;
@@ -127,14 +127,14 @@
   overflow: auto;
   border: 1px solid var(--slate-700);
   border-radius: 10px;
-  background: var(--slate-900);
+  background: var(--surface-overlay);
   color: var(--slate-200);
   font-size: var(--font-note);
   font-weight: 400;
-  box-shadow: 0 16px 40px color-mix(in srgb, var(--slate-950) 60%, transparent);
+  box-shadow: var(--shadow-overlay);
 }
 .hakobi-pick-row { display: flex; align-items: center; min-width: 0; border-radius: 6px; }
-.hakobi-pick-row:hover { background: var(--slate-800); }
+.hakobi-pick-row:hover { background: var(--surface-overlay-hover); }
 .hakobi-pick-row > input { flex-shrink: 0; width: 15px; height: 15px; margin: 0 2px 0 8px; accent-color: var(--blue-600); cursor: pointer; }
 .hakobi-pick-row > button {
   display: flex;
@@ -212,7 +212,7 @@ label.hakobi-pick-label { cursor: pointer; }
 #gantt-view-settings { display: flex; flex-direction: column; gap: 14px; padding: 8px; }
 #gantt-view-settings > details > summary { cursor: pointer; color: var(--slate-300); font-size: var(--font-control); font-weight: 600; }
 #gantt-view-settings > details[open] > summary { margin-bottom: 10px; }
-#gantt-view-settings > * + * { padding-top: 14px; border-top: 1px solid var(--slate-800); }
+#gantt-view-settings > * + * { padding-top: 14px; border-top: 1px solid var(--slate-700); }
 /* 枠の中の、押すと続きを出す見出し（HeaderDisclosure） */
 .hakobi-head-disclosure {
   display: inline-flex;

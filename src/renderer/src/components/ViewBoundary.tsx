@@ -34,7 +34,7 @@ class ViewErrorBoundary extends React.Component<BoundaryProps, State> {
     const updated = isChunkLoadError(error)
     const { onDismiss } = this.props
     const placement: React.CSSProperties = onDismiss
-      ? { position: 'fixed', left: '50%', bottom: 24, transform: 'translateX(-50%)', zIndex: 1200, width: 'min(440px, calc(100vw - 32px))', boxShadow: '0 12px 32px rgba(0, 0, 0, 0.45)' }
+      ? { position: 'fixed', left: '50%', bottom: 24, transform: 'translateX(-50%)', zIndex: 1200, width: 'min(440px, calc(100vw - 32px))', boxShadow: 'var(--shadow-overlay)' }
       : { margin: 24 }
     return (
       <div role="alert" style={{ ...placement, padding: 16, border: '1px solid var(--amber-700)', borderRadius: 10, background: 'var(--c-1c1408)', color: 'var(--amber-200)', fontSize: 'var(--font-control)', lineHeight: 1.6, boxSizing: 'border-box' }}>

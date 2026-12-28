@@ -418,7 +418,7 @@ function NoteMenuButton({ item, onSelect }: { item: NoteMenuItem; onSelect: () =
       onClick={onSelect}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
-      style={{ ...menuItemStyle(item.danger === true), background: hovered ? 'var(--slate-800)' : 'transparent' }}
+      style={{ ...menuItemStyle(item.danger === true), background: hovered ? 'var(--surface-overlay-hover)' : 'transparent' }}
     >
       {item.icon && <><LineIcon name={item.icon} inline /> </>}{item.label}
     </button>
@@ -453,10 +453,10 @@ const menuStyle: React.CSSProperties = {
   display: 'flex',
   flexDirection: 'column',
   padding: 4,
-  background: 'var(--slate-900)',
+  background: 'var(--surface-overlay)',
   border: '1px solid var(--slate-700)',
-  borderRadius: 8,
-  boxShadow: '0 8px 24px rgba(0, 0, 0, 0.4)'
+  borderRadius: 10,
+  boxShadow: 'var(--shadow-overlay)'
 }
 
 function menuItemStyle(danger: boolean): React.CSSProperties {

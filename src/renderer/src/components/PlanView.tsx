@@ -1172,7 +1172,7 @@ export function PlanView({
                     // 「⋯」のメニューを開いている間は、ブロックの外へはみ出して出す
                     overflow: openMenuItemId === item.id ? 'visible' : 'hidden',
                     zIndex: interaction?.itemId === item.id || openMenuItemId === item.id ? 5 : 2,
-                    boxShadow: interaction?.itemId === item.id ? '0 16px 32px color-mix(in srgb, var(--slate-900) 28%, transparent)' : 'none'
+                    boxShadow: interaction?.itemId === item.id ? 'var(--shadow-overlay)' : 'none'
                   }}
                   onDoubleClick={(event) => { if (!(event.target as Element).closest('button, summary')) onSelectTodo(item.todo_id) }}
                 >
@@ -1228,7 +1228,7 @@ export function PlanView({
                               details.open = false
                               details.querySelector('summary')?.focus()
                             }}
-                            style={{ position: 'absolute', right: 0, [item.startMinutes >= MENU_UP_MINUTES ? 'bottom' : 'top']: 'calc(100% + 4px)', zIndex: 20, display: 'flex', flexDirection: 'column', gap: 4, padding: 6, borderRadius: 8, background: 'var(--slate-900)', border: '1px solid var(--slate-700)', boxShadow: '0 8px 20px rgba(0,0,0,0.35)' }}
+                            style={{ position: 'absolute', right: 0, [item.startMinutes >= MENU_UP_MINUTES ? 'bottom' : 'top']: 'calc(100% + 4px)', zIndex: 20, display: 'flex', flexDirection: 'column', gap: 4, padding: 6, borderRadius: 10, background: 'var(--surface-overlay)', border: '1px solid var(--slate-700)', boxShadow: 'var(--shadow-overlay)' }}
                           >
                             <button className="hakobi-plan-shift-menu" onClick={() => shiftBlock(item, -15)} style={menuButtonStyle}>15分早める</button>
                             <button className="hakobi-plan-shift-menu" onClick={() => shiftBlock(item, 15)} style={menuButtonStyle}>15分遅らせる</button>

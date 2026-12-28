@@ -56,15 +56,15 @@ export function DesktopImportModal({ users, onClose, onShowToast }: Props): Reac
   return (
     <div
       style={{
-        position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.65)',
+        position: 'fixed', inset: 0, background: 'var(--backdrop)',
         display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1100
       }}
       onClick={(e) => e.target === e.currentTarget && onClose()}
     >
       <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="デスクトップDBの取り込み" style={{
-        background: 'var(--slate-800)', borderRadius: 14, padding: 28, width: 560,
+        background: 'var(--surface-overlay)', borderRadius: 12, padding: 28, width: 560,
         maxHeight: '88vh', overflowY: 'auto',
-        boxShadow: '0 24px 64px rgba(0,0,0,0.6)', border: '1px solid var(--slate-700)',
+        boxShadow: 'var(--shadow-overlay)', border: '1px solid var(--slate-700)',
         display: 'flex', flexDirection: 'column', gap: 18
       }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
@@ -103,7 +103,7 @@ export function DesktopImportModal({ users, onClose, onShowToast }: Props): Reac
           <button onClick={() => void runImport(true)} disabled={busy} style={btn('var(--slate-700)', 'var(--slate-300)')}>
             {busy ? '処理中...' : 'ドライラン（確認のみ）'}
           </button>
-          <button onClick={() => void runImport(false)} disabled={busy} style={btn('var(--indigo-500)', 'var(--on-fill-white)')}>
+          <button onClick={() => void runImport(false)} disabled={busy} style={btn('var(--blue-600)', 'var(--on-fill-white)')}>
             {busy ? '処理中...' : '取り込みを実行'}
           </button>
         </div>

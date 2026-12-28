@@ -27,7 +27,7 @@ export function ReportAttentionRow({ todoId, view, open, narrow, onToggle, onSel
   children?: React.ReactNode
 }): React.JSX.Element {
   // 理由は、この表示でいちばん見たいものなので切らない（題名と進捗ログのほうを縮める）
-  const reasons = view.reasons.length > 0 && <span style={reasonStyle}>{view.reasons.join('・')}</span>
+  const reasons = view.reasons.length > 0 && <span style={reasonStyle}>{view.reasons.map((reason, index) => <React.Fragment key={reason}>{index > 0 && '・'}<span style={reason.endsWith('日超過') ? overdueReasonStyle : undefined}>{reason}</span></React.Fragment>)}</span>
   const latest = view.latest
     ? <><span style={ellipsisStyle} title={view.latest.text}>{view.latest.text}</span><span style={{ ...metaStyle, flexShrink: 0 }}>{view.latest.meta}</span></>
     : <span style={metaStyle}><span aria-hidden="true">—</span><span className="hakobi-visually-hidden">この期間の進捗ログなし</span></span>
@@ -69,6 +69,8 @@ export function ReportAttentionRow({ todoId, view, open, narrow, onToggle, onSel
 const ellipsisStyle: React.CSSProperties = { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }
 const metaStyle: React.CSSProperties = { fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', whiteSpace: 'nowrap' }
 const reasonStyle: React.CSSProperties = { flexShrink: 0, maxWidth: '65%', fontSize: 'var(--font-caption)', color: 'var(--amber-200)', lineHeight: 1.4 }
+// 期限を過ぎたのは赤、遅れ・報告なしは黄（期限の列・ガント・メンバーと同じ）
+const overdueReasonStyle: React.CSSProperties = { color: 'var(--red-300)', fontWeight: 700 }
 const toggleStyle: React.CSSProperties = { width: 26, height: 26, border: 'none', background: 'transparent', color: 'var(--slate-400)', cursor: 'pointer', fontSize: 'var(--font-control)', borderRadius: 6 }
 const titleStyle: React.CSSProperties = {
   ...ellipsisStyle, border: 'none', background: 'transparent', padding: '2px 0', color: 'var(--slate-100)', cursor: 'pointer',

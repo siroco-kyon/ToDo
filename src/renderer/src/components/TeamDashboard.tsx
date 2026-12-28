@@ -195,7 +195,7 @@ export function TeamDashboard({ viewSwitch, onSelectTodo, onSelectMember, onSele
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               {data.overdue.map((item) => (
-                <DeadlineRow key={item.todo_id} item={item} accent="var(--red-500)" label={`${Math.abs(item.days_until_due)}日超過`} onSelectTodo={onSelectTodo} />
+                <DeadlineRow key={item.todo_id} item={item} accent="var(--red-400)" label={`${Math.abs(item.days_until_due)}日超過`} onSelectTodo={onSelectTodo} />
               ))}
             </div>
           )}

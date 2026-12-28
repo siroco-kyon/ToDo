@@ -68,8 +68,8 @@
   content: '';
   position: absolute;
   inset: 0;
-  background: color-mix(in srgb, var(--sky-400) 12%, transparent);
-  box-shadow: inset 3px 0 0 color-mix(in srgb, var(--sky-400) 85%, transparent), inset 0 0 0 1px color-mix(in srgb, var(--sky-400) 28%, transparent);
+  background: color-mix(in srgb, var(--blue-400) 10%, transparent);
+  box-shadow: inset 3px 0 0 color-mix(in srgb, var(--blue-400) 85%, transparent), inset 0 0 0 1px color-mix(in srgb, var(--blue-400) 28%, transparent);
   pointer-events: none;
   z-index: 5;
 }
@@ -195,7 +195,7 @@
   pointer-events: auto;
 }
 .tarbo-gantt .tarbo-gantt-offscreen:hover {
-  border-color: var(--sky-400);
+  border-color: var(--blue-400);
   color: var(--slate-100);
 }
 

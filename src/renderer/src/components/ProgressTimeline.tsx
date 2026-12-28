@@ -14,7 +14,7 @@ import { NoteMenu, discussionBadgeStyle } from './ProgressNoteThread'
 import { fromTweet, isTweet, loadTimeline, readShowTweets, timelineApi, writeShowTweets, type TimelineItem } from '../lib/timelineItems'
 import { ProgressEditor } from './ProgressEditor'
 import { changeReplyDraft, replyDraftKey, replyStorageKey, readStoredDrafts, tweetDraftKey, useStoredDrafts } from '../hooks/useStoredDrafts'
-import { dataInk } from '../lib/theme'
+import { dataInk, inkOnData } from '../lib/theme'
 import { taskOptionLabel } from '../lib/taskLabel'
 import { AssigneeFilterPicker } from './AssigneeFilterPicker'
 import { HeaderPopover } from './HeaderPopover'
@@ -993,7 +993,7 @@ function Avatar({ name, color, size }: { name: string; color: string; size: numb
         height: size,
         borderRadius: '50%',
         background: color,
-        color: 'var(--white)',
+        color: inkOnData(color),
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',

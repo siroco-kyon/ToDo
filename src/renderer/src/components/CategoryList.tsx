@@ -139,7 +139,7 @@ export function CategoryList({ categories, selectedIds, onSelect, onAdd, onUpdat
                   style={{ ...inputStyle, resize: 'vertical', marginBottom: 4 }}
                 />
                 <div style={{ display: 'flex', gap: 4 }}>
-                  <button type="submit" style={btnStyle('var(--indigo-500)')}>保存</button>
+                  <button type="submit" style={btnStyle('var(--blue-600)')}>保存</button>
                   <button type="button" onClick={() => setEditingId(null)} aria-label="編集をやめる" title="編集をやめる" style={btnStyle('var(--slate-700)')}>×</button>
                 </div>
               </form>
@@ -227,7 +227,7 @@ export function CategoryList({ categories, selectedIds, onSelect, onAdd, onUpdat
             ))}
           </div>
           <div style={{ display: 'flex', gap: 4 }}>
-            <button type="submit" style={btnStyle('var(--indigo-500)')}>追加</button>
+            <button type="submit" style={btnStyle('var(--blue-600)')}>追加</button>
             <button type="button" onClick={() => setAdding(false)} aria-label="追加をやめる" title="追加をやめる" style={btnStyle('var(--slate-700)')}>×</button>
           </div>
         </form>

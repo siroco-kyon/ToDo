@@ -1,7 +1,8 @@
 .hakobi-flow {
   color: var(--slate-100);
-  background: var(--slate-900);
-  border: 1px solid var(--slate-600);
+  background: var(--surface-overlay);
+  --add-bar-background: var(--surface-overlay);
+  border: 1px solid var(--slate-700);
   border-radius: 12px;
   max-height: 85vh;
   overflow: auto;
@@ -10,10 +11,7 @@
   font-size: var(--font-control);
   line-height: 1.6;
   overflow-wrap: anywhere;
-  box-shadow: 0 14px 50px #0004;
-}
-.hakobi-flow::backdrop {
-  background: #060e1d80;
+  box-shadow: var(--shadow-overlay);
 }
 .hakobi-flow header,
 .flow-row {
@@ -31,7 +29,7 @@
 .flow-chip {
   background: var(--slate-800);
   color: var(--slate-100);
-  border: 1px solid var(--slate-600);
+  border: 1px solid var(--slate-700);
   padding: 5px 8px;
   font: inherit;
   border-radius: 6px;
@@ -42,6 +40,10 @@
 .flow-chip {
   cursor: pointer;
 }
+/* 上の一括の指定（font: inherit）より優先させる */
+.hakobi-flow header button:not([hidden]) {
+  font-size: var(--font-control);
+}
 .hakobi-flow button:hover,
 .flow-chip:hover {
   border-color: var(--blue-400);
@@ -50,7 +52,7 @@
 .hakobi-flow :is(button[aria-pressed='true'], .primary),
 .flow-chip[aria-pressed='true'] {
   background: var(--blue-600);
-  color: var(--white);
+  color: var(--on-fill-white);
 }
 .hakobi-flow :disabled {
   opacity: 0.55;

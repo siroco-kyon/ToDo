@@ -3729,7 +3729,7 @@ function GanttViewContent({
       {batch&&<BatchPanel tasks={chartGroups.map(group=>group.todo).filter(t=>!t.personal_owner_id||t.personal_owner_id===currentUserId)} categories={categories} users={users}
         close={()=>setBatch(false)} finish={n=>{setBatch(false);setLastUndoEntry(null);onShowToast?.(n+'件を変更しました','success')}}/>}
       {interaction?.moved && (
-        <div role="status" data-schedule-preview="" style={{ position: 'absolute', zIndex: 30, bottom: 18, left: '50%', transform: 'translateX(-50%)', maxWidth: '90%', width: 'max-content', overflowWrap: 'anywhere', border: '1px solid var(--sky-400)', background: 'var(--slate-900)', color: GANTT_TEXT, borderRadius: 10, padding: '8px 14px', pointerEvents: 'none', fontSize: 'var(--font-control)' }}>
+        <div role="status" data-schedule-preview="" style={{ position: 'absolute', zIndex: 30, bottom: 18, left: '50%', transform: 'translateX(-50%)', maxWidth: '90%', width: 'max-content', overflowWrap: 'anywhere', border: '1px solid var(--sky-400)', background: 'var(--surface-overlay)', boxShadow: 'var(--shadow-overlay)', color: GANTT_TEXT, borderRadius: 10, padding: '8px 14px', pointerEvents: 'none', fontSize: 'var(--font-control)' }}>
           <strong style={{ whiteSpace: 'nowrap' }}>{dragDateLabel(interaction)}</strong>{'　'}
           {interaction.targetType === 'todo' && (preview ? preview.summary + '　' + [...new Set(visibleTodos.filter(t=>preview.tasks.has(t.id)).map(t=>t.assignee_name).filter(Boolean))].join('・') : '関連する日程を確認できません。保存されません')}　Esc で中止
         </div>
@@ -3737,7 +3737,7 @@ function GanttViewContent({
       {reviewTodo && canReviewHold(reviewTodo, currentUserId) && (
         <dialog ref={reviewDialog} aria-labelledby="hold-review-title" onClose={() => setReviewId(null)}
           onKeyDown={(event) => event.stopPropagation()}
-          style={{ background: 'var(--slate-900)', color: GANTT_TEXT, border: '1px solid var(--slate-700)', borderRadius: 10, maxWidth: 'min(90vw, 440px)' }}>
+          style={{ background: 'var(--surface-overlay)', boxShadow: 'var(--shadow-overlay)', color: GANTT_TEXT, border: '1px solid var(--slate-700)', borderRadius: 12, maxWidth: 'min(90vw, 440px)' }}>
           <h3 id="hold-review-title" style={{ marginTop: 0, overflowWrap: 'anywhere' }}>保留中の再確認　{reviewTodo.title}</h3>
           <HoldReviewDate todo={reviewTodo} currentUserId={currentUserId} />
           <form method="dialog" style={{ textAlign: 'right', marginTop: 16 }}>

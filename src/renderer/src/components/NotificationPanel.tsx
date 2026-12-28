@@ -146,7 +146,7 @@ function PopupPause({ userId }: { userId: string }): React.JSX.Element {
   }, [userId])
   const endOfToday = (): number => { const end = new Date(); end.setHours(24, 0, 0, 0); return end.getTime() }
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 16px', borderTop: '1px solid var(--slate-800)', color: 'var(--text-subtle)', fontSize: 'var(--font-caption)' }}>
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 16px', borderTop: '1px solid var(--slate-700)', color: 'var(--text-subtle)', fontSize: 'var(--font-caption)' }}>
       {until == null ? <>
         <span style={{ marginRight: 'auto' }}>ポップアップを止める</span>
         <button onClick={() => writePopupPause(userId, Date.now() + 60 * 60 * 1000)} style={smallButtonStyle}>1時間</button>
@@ -179,7 +179,7 @@ const backdropStyle: React.CSSProperties = {
   position: 'fixed',
   inset: 0,
   zIndex: 40,
-  background: 'color-mix(in srgb, var(--slate-950) 52%, transparent)',
+  background: 'var(--backdrop)',
   display: 'flex',
   justifyContent: 'flex-end',
   alignItems: 'flex-start',
@@ -190,10 +190,10 @@ const panelStyle: React.CSSProperties = {
   // 文字を大きくしたときにボタンや件数が折り返さないよう、幅も文字の大きさに合わせる（100% で 420px）
   width: 'min(26.25rem, calc(100vw - 36px))',
   maxHeight: 'min(620px, calc(100vh - 76px))',
-  background: 'var(--slate-900)',
+  background: 'var(--surface-overlay)',
   border: '1px solid var(--slate-700)',
-  borderRadius: 8,
-  boxShadow: '0 20px 60px rgba(0,0,0,0.35)',
+  borderRadius: 12,
+  boxShadow: 'var(--shadow-overlay)',
   display: 'flex',
   flexDirection: 'column',
   overflow: 'hidden'
@@ -205,7 +205,7 @@ const headerStyle: React.CSSProperties = {
   justifyContent: 'space-between',
   gap: 12,
   padding: '14px 16px',
-  borderBottom: '1px solid var(--slate-800)'
+  borderBottom: '1px solid var(--slate-700)'
 }
 
 const titleStyle: React.CSSProperties = {
@@ -241,7 +241,7 @@ const itemStyle: React.CSSProperties = {
   width: '100%',
   textAlign: 'left',
   border: 'none',
-  borderBottom: '1px solid var(--slate-800)',
+  borderBottom: '1px solid var(--slate-700)',
   background: 'transparent',
   color: 'var(--slate-300)',
   padding: '10px 8px',
@@ -268,7 +268,7 @@ const unreadDotStyle: React.CSSProperties = {
   width: 8,
   height: 8,
   borderRadius: '50%',
-  background: 'var(--sky-400)',
+  background: 'var(--blue-400)',
   flexShrink: 0,
   marginLeft: 'auto'
 }
