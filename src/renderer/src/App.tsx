@@ -16,6 +16,8 @@ import { TodoList } from './components/TodoList'
 import { TaskSidePanel } from './components/TaskSidePanel'
 import { TodoDetail } from './components/TodoDetail'
 import { QuickAddModal } from './components/QuickAddModal'
+import { registerNoticeHost } from './lib/notice'
+import { notifyBulkAdded } from './lib/bulkAdd'
 import { Toast } from './components/Toast'
 import type { ToastMessage } from './components/Toast'
 import { FONT_SCALE_DEFAULT, resolveFontFamily } from './lib/fontSettings'
@@ -291,6 +293,8 @@ export function App(): React.JSX.Element {
     } catch { return [] }
   })
   const [showQuickAdd, setShowQuickAdd] = useState(false)
+  // 似た名前のタスクを右で見ているあいだ、書きかけの追加の小窓を隠しておく
+  const [quickAddAway, setQuickAddAway] = useState(false)
   // 追加画面の初期値（ガントの見出しの「＋」から開いたときなど）。null は左の選択状態から決める
   const [quickAddDefaults, setQuickAddDefaults] = useState<QuickAddDefaults | null>(null)
   const [showSettings, setShowSettings] = useState(false)
@@ -373,6 +377,8 @@ export function App(): React.JSX.Element {
       { id, message, type, actionLabel: action?.label && action.run ? action.label : undefined, onAction: action?.label ? action.run : undefined, also: action?.also, key: action?.key }
     ])
   }, [])
+
+  useEffect(() => registerNoticeHost(showToast), [showToast])
 
   const removeToast = useCallback((id: number) => {
     setToasts((prev) => prev.filter((toast) => toast.id !== id))
@@ -924,7 +930,7 @@ export function App(): React.JSX.Element {
   }, [])
 
   useEffect(() => {
-    const unsubQuickAdd = window.api.onShortcutQuickAdd(() => { setQuickAddDefaults(null); setShowQuickAdd(true) })
+    const unsubQuickAdd = window.api.onShortcutQuickAdd(() => { setQuickAddDefaults(null); setQuickAddAway(false); setShowQuickAdd(true) })
     const unsubExport = window.api.onShortcutExport(() => handleExportClipboard())
     return () => {
       unsubQuickAdd()
@@ -1418,13 +1424,25 @@ export function App(): React.JSX.Element {
     })
   }
 
+  const handleTableAdded = (created: Todo[]): void => {
+    const hidden = created.filter((todo) => (scopeLens === 'team' && Boolean(todo.is_personal)) || !matchesListFilters(todo)).length
+    void loadTodos().catch((error) => showToast(error instanceof Error ? error.message : '追加したタスクを読み込めませんでした', 'error'))
+    notifyBulkAdded(created, hidden, showToast, loadTodos)
+  }
+
   const defaultNewTaskAssigneeId = defaultAssigneeFor(assigneeFilter, currentUser?.id ?? null)
   // 1つのカテゴリに絞っているときは、新しいタスクもそのカテゴリにする
   const defaultNewTaskCategoryId = categoryFilter.length === 1 ? categoryFilter[0] || null : null
   const openQuickAdd = useCallback((defaults?: QuickAddDefaults): void => {
     setQuickAddDefaults(defaults ?? null)
+    setQuickAddAway(false)
     setShowQuickAdd(true)
   }, [])
+  const openSimilarTask = (id: string): void => {
+    flushSync(() => setQuickAddAway(true))
+    void openTodoDetailRef.current(id, 'title')
+    showToast('書きかけのタスクは残っています', 'info', { label: '追加に戻る', key: 'quick-add-away', run: () => setQuickAddAway(false) })
+  }
 
   // 一覧が空のときの「絞り込みを解除」。集計外を隠していてタスクが見えないこともあるので、それも戻す
   const clearListFilters = useCallback((): void => {
@@ -1985,7 +2003,7 @@ export function App(): React.JSX.Element {
   }
 
   if (isStandaloneTaskReportWindow) {
-    return <ViewBoundary>{initialDataLoaded && <TaskReportWindow key={currentUser?.id ?? 'local'} userId={currentUser?.id ?? null} todos={todos} />}</ViewBoundary>
+    return <ViewBoundary>{initialDataLoaded && <TaskReportWindow key={currentUser?.id ?? 'local'} userId={currentUser?.id ?? null} todos={todos} />}<Toast toasts={toasts} onRemove={removeToast} /></ViewBoundary>
   }
 
 
@@ -2596,6 +2614,9 @@ export function App(): React.JSX.Element {
           key={`${currentUser?.id ?? 'local'}:${scopeLens}`}
           userId={currentUser?.id ?? null}
           lists={quickAddLists}
+          todos={lensTodos}
+          away={quickAddAway}
+          onOpenSimilar={openSimilarTask}
           teamView={scopeLens === 'team'}
           initialEntry={quickAddDefaults?.entry}
           usePinnedList={quickAddDefaults === null}
@@ -2613,8 +2634,10 @@ export function App(): React.JSX.Element {
           defaultListMode={quickAddDefaults?.listMode ?? false}
           onAdd={handleAdd}
           onAdded={handleAdded}
+          onAddRow={(data) => window.api.todoCreate(data)}
+          onTableAdded={handleTableAdded}
           onStartTimer={start}
-          onClose={() => setShowQuickAdd(false)}
+          onClose={() => { setShowQuickAdd(false); setQuickAddAway(false) }}
           onShowToast={showToast}
         />
       )}
