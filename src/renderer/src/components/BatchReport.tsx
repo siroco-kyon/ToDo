@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useUnloadGuard } from '../hooks/useUnloadGuard'
 import { readStoredDrafts, useStoredDrafts } from '../hooks/useStoredDrafts'
-import { changesSince, factLines, latestOwnNote, nextActionOf, ownWorkSince, sendReports, withFactLines, type ChangesSince, type OwnWork, type SendState } from '../lib/batchReport'
+import { changesSince, factLines, latestOwnNote, nextActionOf, ownWorkSince, progressFact, replaceFactLine, sendReports, withFactLines, type ChangesSince, type OwnWork, type SendState } from '../lib/batchReport'
 import { diffDaysFromToday, formatShortDate, isoToDateKey, parseDateOnly, toDateKey } from '../lib/dueDate'
 import { restAfterSent } from '../lib/draftText'
 import { announceProgressDraftChanges, subscribeProgressDraftChanges } from '../lib/legacyProgressDrafts'
@@ -55,6 +55,16 @@ function writeDraft(userId: string, todoId: string, value: string): void {
 }
 
 const discussionKey = (userId: string): string => 'batch-discussion:' + userId
+// 送ったのに応答がなく、投稿できたか分からない文。画面を離れて送り直しても、同じ文を2件にしない
+const attemptKey = (userId: string): string => 'batch-attempt:' + userId
+function readAttempt(value: string | undefined): SendState | null {
+  try {
+    const saved = JSON.parse(value ?? 'null') as { body?: unknown; noteIds?: unknown } | null
+    return typeof saved?.body === 'string' && Array.isArray(saved.noteIds)
+      ? { status: 'failed', message: '前に送ったとき、投稿できたかを確かめられませんでした。もう一度押すと、載っていないときだけ投稿します', attempted: saved.body, knownNoteIds: saved.noteIds as string[] }
+      : null
+  } catch { return null }
+}
 
 /** 未報告が0件でも、報告済みの行や完了後の書きかけに戻れるようにする */
 export function canReopenBatch(rows: BatchReportRow[], userId: string): boolean {
@@ -63,7 +73,7 @@ export function canReopenBatch(rows: BatchReportRow[], userId: string): boolean 
 }
 
 /** 自分の担当で、まだ報告していないタスクを1枚に並べ、書いた分だけをまとめて投稿する */
-export function BatchReport({ rows, startAt, userId, mentionUsers, periodFrom, periodText, onUpdateTask, onSelectTodo, onSendingChange, onSent, onClose }: {
+export function BatchReport({ rows, startAt, userId, mentionUsers, periodFrom, periodText, onUpdateTask, onUndoTask, onSelectTodo, onSendingChange, onSent, onClose }: {
   rows: BatchReportRow[]
   /** 全画面の詳細から戻ったときに、続きを書けるようにするタスク */
   startAt?: string
@@ -72,7 +82,8 @@ export function BatchReport({ rows, startAt, userId, mentionUsers, periodFrom, p
   /** 報告の期間の初めの日 */
   periodFrom: string
   periodText: string
-  onUpdateTask: (todo: Todo, data: UpdateTodoInput, successMessage: string) => Promise<boolean>
+  onUpdateTask: (todo: Todo, data: UpdateTodoInput, successMessage: string) => Promise<Todo | null>
+  onUndoTask: (todo: Todo, undo: UpdateTodoInput, saved: Todo) => void
   onSelectTodo: (id: string) => void
   onSendingChange: (sending: boolean) => void
   onSent: (todoIds: string[], failed: number) => void
@@ -81,6 +92,15 @@ export function BatchReport({ rows, startAt, userId, mentionUsers, periodFrom, p
   const [showReported, setShowReported] = useState(false)
   const [drafts, setDrafts] = useState<Record<string, string>>({})
   const [discussion, setDiscussion] = useStoredDrafts(discussionKey(userId))
+  const [attempts, setAttempts] = useState(() => readStoredDrafts(attemptKey(userId)))
+  const keepAttempt = useCallback((id: string, state: SendState | null): void => {
+    const next = { ...readStoredDrafts(attemptKey(userId)) }
+    if (state?.status === 'failed' && state.attempted != null && state.knownNoteIds) next[id] = JSON.stringify({ body: state.attempted, noteIds: state.knownNoteIds })
+    else if (next[id] === undefined) return
+    else delete next[id]
+    setAttempts(next)
+    try { window.localStorage.setItem(attemptKey(userId), JSON.stringify(next)) } catch { /* 残せなくても、この画面にいるあいだは覚えている */ }
+  }, [userId])
   const checkDiscussion = (id: string, checked: boolean): void => {
     setDiscussion((current) => {
       const next = { ...current }
@@ -92,7 +112,7 @@ export function BatchReport({ rows, startAt, userId, mentionUsers, periodFrom, p
   useUnloadGuard(() => Object.values(drafts).some((text) => text.trim() !== ''))
   const [states, setStates] = useState<Record<string, SendState>>({})
   const [previous, setPrevious] = useState<Record<string, PreviousInfo | 'error'>>({})
-  const [completedFrom, setCompletedFrom] = useState<Record<string, UpdateTodoInput>>({})
+  const [completedFrom, setCompletedFrom] = useState<Record<string, { undo: UpdateTodoInput; saved: Todo }>>({})
   const [sending, setSending] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
 
@@ -124,11 +144,16 @@ export function BatchReport({ rows, startAt, userId, mentionUsers, periodFrom, p
   // 下書きを読む。別の窓や右のパネルで書き足されたときも読み直す
   useEffect(() => {
     const ids = shownKey ? shownKey.split('|') : []
-    const read = (id: string): void => setDrafts((current) => ({ ...current, [id]: readDraft(userId, id) }))
+    const read = (id: string): void => {
+      const text = readDraft(userId, id)
+      // 文を消した・詳細から投稿したあとは、前に送った文を照らし合わせない
+      if (!text) keepAttempt(id, null)
+      setDrafts((current) => ({ ...current, [id]: text }))
+    }
     ids.forEach(read)
     const stops = ids.map((id) => subscribeProgressDraftChanges(draftKey(userId, id), () => read(id)))
     return () => stops.forEach((stop) => stop())
-  }, [shownKey, userId])
+  }, [keepAttempt, shownKey, userId])
 
   // 前回の自分の報告と、そこからの変化・自分の作業時間
   const subTasksRef = useRef(byId)
@@ -167,6 +192,20 @@ export function BatchReport({ rows, startAt, userId, mentionUsers, periodFrom, p
       }]))
     }))
   }, [periodStart, userId])
+  // 「文に入れる」で入れた進捗の行は、そのあと進捗を変えたり「元に戻す」で戻したりしたら合わせる（違う数字のまま投稿しないように）
+  const insertedProgressRef = useRef(new Map<string, string>())
+  useEffect(() => {
+    for (const [id, inserted] of insertedProgressRef.current) {
+      const info = previous[id]
+      if (!info || info === 'error' || !info.changes || sending) continue
+      const current = progressFact(info.changes)
+      if (current === inserted) continue
+      const text = readDraft(userId, id)
+      if (text.split('\n').includes(inserted)) changeDraft(id, replaceFactLine(text, inserted, current))
+      if (current) insertedProgressRef.current.set(id, current)
+      else insertedProgressRef.current.delete(id)
+    }
+  }, [previous, sending])
   // 開いたときと、この画面や右のパネルで進捗・期限・サブタスクを変えたときに読む
   const requestedRef = useRef(new Map<string, string>())
   const shownState = JSON.stringify(shown.map(({ todo, subTasks }) => [todo.id, `${periodFrom}|${todo.progress}|${todo.due_date}|${subTasks.filter((subTask) => subTask.done === 1).length}`]))
@@ -185,7 +224,7 @@ export function BatchReport({ rows, startAt, userId, mentionUsers, periodFrom, p
     first?.focus({ preventScroll: true })
   }, [])
 
-  const stateOf = (id: string): SendState => states[id] ?? { status: 'idle' }
+  const stateOf = (id: string): SendState => states[id] ?? readAttempt(attempts[id]) ?? { status: 'idle' }
   const changeDraft = (id: string, value: string): void => {
     setDrafts((current) => ({ ...current, [id]: value }))
     writeDraft(userId, id, value)
@@ -234,6 +273,7 @@ export function BatchReport({ rows, startAt, userId, mentionUsers, periodFrom, p
         setNeedsDiscussion: (id, value) => window.api.progressNoteSetNeedsDiscussion(id, value)
       }, (id, state) => {
         setStates((current) => ({ ...current, [id]: state }))
+        if (state.status !== 'sending') keepAttempt(id, state)
         if (state.status === 'sent') {
           const rest = restAfterSent(readDraft(userId, id), sentDrafts.get(id) ?? '')
           writeDraft(userId, id, rest)
@@ -261,9 +301,9 @@ export function BatchReport({ rows, startAt, userId, mentionUsers, periodFrom, p
 
   const commitProgress = async (row: BatchReportRow, value: number): Promise<void> => {
     const { todo } = row
-    const ok = await onUpdateTask(todo, { progress: value }, `「${todo.title}」の進捗を${value}%にしました`)
+    const saved = await onUpdateTask(todo, { progress: value }, `「${todo.title}」の進捗を${value}%にしました`)
     // 100% にすると完了になる。押し間違えたときのために、行にも戻すボタンを残す
-    if (ok && value >= 100 && todo.status !== 'done') setCompletedFrom((current) => ({ ...current, [todo.id]: { progress: todo.progress, status: todo.status } }))
+    if (saved && value >= 100 && todo.status !== 'done') setCompletedFrom((current) => ({ ...current, [todo.id]: { undo: { progress: todo.progress, status: todo.status }, saved } }))
   }
 
   return (
@@ -314,7 +354,7 @@ export function BatchReport({ rows, startAt, userId, mentionUsers, periodFrom, p
                 {todo.status === 'done' && (
                   <div role="status" style={{ fontSize: 'var(--font-note)', color: 'var(--green-200)', display: 'flex', alignItems: 'center', gap: 8 }}>
                     100%にしたので、完了になりました
-                    {undo && <button type="button" disabled={sending} onClick={() => void onUpdateTask(todo, undo, `「${todo.title}」を元に戻しました`)} style={linkStyle}>元に戻す</button>}
+                    {undo && <button type="button" disabled={sending} onClick={() => onUndoTask(todo, undo.undo, undo.saved)} style={linkStyle}>元に戻す</button>}
                   </div>
                 )}
               </div>
@@ -346,7 +386,12 @@ export function BatchReport({ rows, startAt, userId, mentionUsers, periodFrom, p
                         <button
                           type="button" disabled={locked || withFacts === draft}
                           title={withFacts === draft ? 'もう入っています' : `入力欄に入れます:\n${facts.join('\n')}`}
-                          onClick={() => { changeDraft(id, withFacts); inputOf(id)?.focus() }}
+                          onClick={() => {
+                            const progress = info && info !== 'error' && info.changes ? progressFact(info.changes) : null
+                            if (progress) insertedProgressRef.current.set(id, progress)
+                            changeDraft(id, withFacts)
+                            inputOf(id)?.focus()
+                          }}
                           style={{ ...plainButtonStyle, padding: '3px 10px', color: withFacts === draft ? 'var(--slate-500)' : 'var(--slate-200)' }}
                         >
                           文に入れる

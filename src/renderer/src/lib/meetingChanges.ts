@@ -77,7 +77,8 @@ export function meetingChanges(snapshot: MeetingSnapshot, isShown: (todo: Todo) 
 
   const discussions = snapshot.discussions.flatMap((note): MeetingChange[] => {
     const todo = todos.get(note.todo_id)
-    if (!todo || !note.needs_discussion) return []
+    // アーカイブしたタスクの相談は出さない（1人ずつのページと「まとめ」にも出ないので、ここにだけ残り続けていた）
+    if (!todo || todo.status === 'archived' || !note.needs_discussion) return []
     return [{
       key: note.id, todoId: todo.id, title: todo.title, detail: note.body.trim().replace(/\s+/g, ' '), linked: [],
       meta: discussionMeta(note, nameOf)

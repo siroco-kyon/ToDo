@@ -54,7 +54,7 @@ assert.equal(notice('2026-12-30', '2027-12-07'), '「更新」を 12/30〜2027/1
 assert.equal(batchNotice('shift', [{ direct: true }, { direct: true }, { direct: false }, { direct: false, child: true }]), '2件の日程を変えました。後続1件・サブタスク1件も移動')
 assert.equal(batchNotice('assign', [{ direct: true }]), '1件の担当を変えました')
 assert.equal(batchUndoNotice(3, 0), null)
-assert.equal(batchUndoNotice(3, 1), '元に戻しました。あとから変わっていた1件はそのままです')
+assert.equal(batchUndoNotice(3, 1), '元に戻しました。あとから変わった日程に合わせたため、1件は元の日付になっていません')
 assert.equal(batchUndoNotice(0, 2), 'あとから変わっていたため、戻したものはありません')
 
 console.log('gantt lib checks passed')

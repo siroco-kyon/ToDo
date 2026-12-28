@@ -37,16 +37,17 @@ export function recurrenceDates(source: Source, recurrence: TodoRecurrence, offD
 
 // 新しい行は次回分の名前・日程が変わっても元の ID で見つける。
 // 旧版の行（基準の列も NULL）だけは元の行より後か、日程・担当・カテゴリなども同じかを確かめる。
+// 終わっていないままアーカイブした次回分は数えない（完了を取り消して次回分を片付けたあと、もう一度完了にすると次回分が作られず、繰り返しが止まっていた）。
 export function recurringCopyExists(db: Database.Database, team: boolean, source: Source,
   recurrence: TodoRecurrence, dates: ReturnType<typeof nextRecurrenceDates>): boolean {
   const owner = team ? 'personal_owner_id IS ? AND assignee_id IS ?' : 'is_personal = ?'
   const args = team ? [source.personal_owner_id ?? null, source.assignee_id ?? null] : [source.is_personal ?? 0]
   return Boolean(db.prepare(
-    `SELECT 1 FROM Todos WHERE recurrence_source_id = ? OR (
+    `SELECT 1 FROM Todos WHERE NOT (status = 'archived' AND completed_at IS NULL) AND (recurrence_source_id = ? OR (
        recurrence_source_id IS NULL AND recurrence_basis IS NULL
        AND rowid > (SELECT rowid FROM Todos WHERE id = ?) AND title = ? AND recurrence = ?
        AND COALESCE(substr(start_date, 1, 10), '') = ? AND COALESCE(substr(due_date, 1, 10), '') = ?
        AND category_id IS ? AND ${owner}
-     ) LIMIT 1`
+     )) LIMIT 1`
   ).get(source.id, source.id, source.title, recurrence, dates.start_date ?? '', dates.due_date ?? '', source.category_id, ...args))
 }

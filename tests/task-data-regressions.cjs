@@ -13,15 +13,14 @@ function run(executable, args, extraEnv) {
   if (result.error || result.status !== 0) throw result.error ?? new Error(`Task data test failed (${result.status})`)
 }
 try {
-  buildSync({ entryPoints: [path.join(root, 'server/src/shared/gantt-undo.ts')], outfile: path.join(dir, 'undo.cjs'), platform: 'node', format: 'cjs', bundle: true })
   buildSync({ entryPoints: [path.join(root, 'src/renderer/src/lib/ganttPreview.ts')], outfile: path.join(dir, 'preview.cjs'), platform: 'node', format: 'cjs', bundle: true })
   const source = fs.readFileSync(path.join(root, 'src/main/db.ts'), 'utf8')
   const configImport = "import { getDataDir } from './config'"
   if (!source.includes(configImport)) throw new Error('Missing config import')
-  buildSync({ stdin: { contents: source.replace(configImport, `const getDataDir = () => ${JSON.stringify(path.join(dir, 'local'))}`), resolveDir: path.join(root, 'src/main'), loader: 'ts', sourcefile: 'db.ts' }, outfile: path.join(dir, 'db.cjs'), platform: 'node', format: 'cjs', bundle: true, packages: 'external' })
+  buildSync({ stdin: { contents: source.replace(configImport, `const getDataDir = () => ${JSON.stringify(path.join(dir, 'local'))}`) + "\nexport { changeGantt, moveGanttChild } from '../../server/src/shared/gantt-undo'\n", resolveDir: path.join(root, 'src/main'), loader: 'ts', sourcefile: 'db.ts' }, outfile: path.join(dir, 'db.cjs'), platform: 'node', format: 'cjs', bundle: true, packages: 'external' })
   fs.writeFileSync(path.join(dir, 'local.cjs'), `
-    const api={...require('./db.cjs'), ...require('./undo.cjs'),...require('./preview.cjs')}; api.initDb();
-    try { require(${JSON.stringify(path.join(__dirname, 'task-data-scenarios.cjs'))})({...api,getTodoById:(id)=>api.getAllTodos().find(t=>t.id===id)}); console.log('Local task data regressions passed'); }
+    const api={...require('./db.cjs'),...require('./preview.cjs')}; api.initDb();
+    try { require(${JSON.stringify(path.join(__dirname, 'task-data-scenarios.cjs'))})({...api,scheduleOwner:'local',getTodoById:(id)=>api.getAllTodos().find(t=>t.id===id)}); console.log('Local task data regressions passed'); }
     finally {api.getDb().close()}
     api.switchDatabase(${JSON.stringify(path.join(dir, 'monthly'))})
     try {
@@ -47,11 +46,12 @@ try {
     const timer=await import(${importPath('server/src/db/timer.ts')});
     const logs=await import(${importPath('server/src/db/worklogs.ts')});
     const progress=await import(${importPath('server/src/db/progress.ts')});
+    const undo=await import(${importPath('server/src/shared/gantt-undo.ts')});
     conn.initDb();
     try {
       const now=new Date().toISOString();
       conn.getDb().prepare('INSERT INTO Users(id,username,display_name,password_hash,created_at,updated_at) VALUES(?,?,?,?,?,?)').run('test-user','test','Test','unused',now,now);
-      require(${JSON.stringify(path.join(__dirname, 'task-data-scenarios.cjs'))})({...require('./undo.cjs'),...require('./preview.cjs'),...conn,...todos,...subtasks,...logs,getTodoChangeHistory:progress.getTodoChangeHistory,getTodoChangesByRange:progress.getTodoChangesByRange,startTimer:(id)=>timer.startTimer('test-user',id),stopTimer:()=>timer.stopTimer('test-user')});
+      require(${JSON.stringify(path.join(__dirname, 'task-data-scenarios.cjs'))})({scheduleOwner:'',timerUser:'test-user',...undo,...require('./preview.cjs'),...conn,...todos,...subtasks,...logs,getTodoChangeHistory:progress.getTodoChangeHistory,getTodoChangesByRange:progress.getTodoChangesByRange,startTimer:(id)=>timer.startTimer('test-user',id),stopTimer:()=>timer.stopTimer('test-user')});
       const assert = require('node:assert/strict')
       const { importDesktopDb } = await import(${importPath('server/src/import/import-desktop-db.ts')})
       const importMonthly = () => importDesktopDb({

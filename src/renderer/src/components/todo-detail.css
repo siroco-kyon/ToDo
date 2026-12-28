@@ -117,7 +117,8 @@
 
 .hakobi-detail-clamp {
   display: -webkit-box;
-  overflow: hidden;
+  /* hidden だと、隠れている行のリンクへ Tab で移ったときに中身がずれて戻らない */
+  overflow: clip;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
   color: var(--slate-200);

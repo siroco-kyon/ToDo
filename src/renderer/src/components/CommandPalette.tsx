@@ -56,13 +56,15 @@ interface PaletteItem {
 
 const MAX_TASKS = 30
 const MAX_RECENT = 5
+const MORE_KEY = 'record:more'
 
 // Ctrl+K で開く移動・操作のパレット。タスク名で探して開く、画面の切り替え、よく使う操作をキーボードだけでできる
 export function CommandPalette({ commands, commandsFor, todos, subTasks, recentTasksKey, openTodoId, onOpenTodo, userId, hidePersonal, onOpenRecord, onClose }: Props): React.JSX.Element {
   const dialogRef = useRef<HTMLDivElement>(null)
   useDialogFocus(dialogRef)
   const [query, setQuery] = useState('')
-  const [activeIndex, setActiveIndex] = useState(0)
+  // 選んでいる項目は key で覚える。開いているあいだに知らせが消えたり出たりして並びがずれても、別の操作に移らない
+  const [active, setActive] = useState<{ key: string | null; index: number }>({ key: null, index: 0 })
   const [recentIds] = useState<string[]>(() => {
     try { return parseRecentTasks(window.localStorage.getItem(recentTasksKey)) } catch { return [] }
   })
@@ -133,11 +135,20 @@ export function CommandPalette({ commands, commandsFor, todos, subTasks, recentT
     ...mainItems,
     ...records.items.map(({ key, parts, detail, target }): PaletteItem => ({ key, group: '記録', label: parts.map((part) => part.text).join(''), parts, detail, run: () => onOpenRecord(target) })),
     ...(records.total > records.items.length && recordLimit === FIRST_RECORDS
-      ? [{ key: 'record:more', group: '記録' as const, label: `ほか ${records.total - records.items.length}件`, stay: true, run: () => setRecordLimit(MORE_RECORDS) }] : [])
+      ? [{ key: MORE_KEY, group: '記録' as const, label: `ほか ${records.total - records.items.length}件`, stay: true, run: () => setRecordLimit(MORE_RECORDS) }] : [])
   ], [mainItems, onOpenRecord, recordLimit, records])
 
+  const keyIndex = active.key === null ? -1 : items.findIndex((item) => item.key === active.key)
+  // 選んでいた項目がなくなったら先頭に戻す（「ほか N件」を開いたときは、その場所に出た記録を選ぶ）
+  const activeIndex = keyIndex >= 0 ? keyIndex : active.key === null || active.key === MORE_KEY ? Math.min(active.index, Math.max(0, items.length - 1)) : 0
+  const setActiveIndex = (index: number): void => setActive({ key: items[index]?.key ?? null, index })
+  const shownKey = items[activeIndex]?.key ?? null
   useEffect(() => {
-    setActiveIndex(0)
+    if (keyIndex < 0 && shownKey !== null) setActive({ key: shownKey, index: activeIndex })
+  }, [activeIndex, keyIndex, shownKey])
+
+  useEffect(() => {
+    setActive({ key: null, index: 0 })
     setRecordLimit(FIRST_RECORDS)
   }, [query])
 
@@ -155,10 +166,10 @@ export function CommandPalette({ commands, commandsFor, todos, subTasks, recentT
     if (event.nativeEvent.isComposing) return
     if (event.key === 'ArrowDown') {
       event.preventDefault()
-      setActiveIndex((previous) => items.length === 0 ? 0 : (previous + 1) % items.length)
+      if (items.length > 0) setActiveIndex((activeIndex + 1) % items.length)
     } else if (event.key === 'ArrowUp') {
       event.preventDefault()
-      setActiveIndex((previous) => items.length === 0 ? 0 : (previous - 1 + items.length) % items.length)
+      if (items.length > 0) setActiveIndex((activeIndex - 1 + items.length) % items.length)
     } else if (event.key === 'Enter') {
       event.preventDefault()
       choose(items[activeIndex])

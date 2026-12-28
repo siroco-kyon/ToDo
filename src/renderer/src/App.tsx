@@ -50,7 +50,9 @@ import { taskPosition, type TaskPosition } from './lib/taskSequence'
 import { buildUrlSearch, parseUrlState } from './lib/urlState'
 import { parseStartView, START_VIEW_KEY, tabOf, VIEW_LABELS, viewTabs, viewToOpen, type CenterView, type ViewTab } from './lib/viewTabs'
 import { recurrenceDoneMessage, recurrenceReopenMessage } from './lib/recurrence'
-import { notifyReopenedRecurrence } from './lib/recurrenceUndo'
+import { notifyReopenedRecurrence, tellUndone } from './lib/recurrenceUndo'
+import { withStopNote } from './lib/stopNoteDraft'
+import { restoredCompletion, undoTodoUpdate } from './lib/undoTodo'
 import { formatShortDate, shiftDateKey } from './lib/dueDate'
 import { lazyView } from './lib/lazyView'
 import { dueChoices } from './lib/paletteDue'
@@ -1279,6 +1281,9 @@ export function App(): React.JSX.Element {
     else showInPanel(id)
     window.setTimeout(() => requestTaskDetailFocus('title'), 30)
   }
+  // 詳細を閉じたら、たどった道筋は忘れる（あとで一覧から同じタスクを開いたときに、前の道筋が生き返らないように）
+  const detailShown = activeView === 'detail' || detailPanelOpen
+  useEffect(() => { if (!detailShown) setLinkTrail(null) }, [detailShown])
   const linkedFromId = linkOrigin(linkTrail, selectedTodoId)
   const linkedFromTodo = linkedFromId ? lensTodos.find((todo) => todo.id === linkedFromId) : undefined
 
@@ -1462,29 +1467,16 @@ export function App(): React.JSX.Element {
     }
     let saved: Todo
     try {
-      saved = await window.api.todoUpdate(id, await withSteps(id,null,data))
+      saved = await withStopNote(id, await withSteps(id, null, data), (patch) => window.api.todoUpdate(id, patch))
     } catch (error) {
       scheduleWatchRef.current = null
       throw error
     }
-    try { await Promise.all([loadTodos(), loadSelectedPlan(planDate), syncTimer()]) }
+    // 知らせの「元に戻す」は、別の日の予定を開いてからも押せる。読み直すのは今開いている日
+    try { await Promise.all([loadTodos(), loadSelectedPlan(selectedPlanDateRef.current), syncTimer()]) }
     catch (error) { showToast(`変更は保存しましたが、表示を更新できませんでした: ${error instanceof Error ? error.message : '再読み込みしてください'}`, 'error') }
     return saved
-  }, [loadTodos, loadSelectedPlan, planDate, showToast, syncTimer])
-  const handleUpdate = useCallback(async (id: string, data: UpdateTodoInput) => {
-    const before = data.progress === 100 ? todosRef.current.find((t) => t.id === id) : undefined
-    const saved = await handleDetailUpdate(id, data)
-    if (before && before.status !== 'done' && saved.status === 'done') {
-      showToast(`「${saved.title}」を完了にしました` + timerStopNotice(saved), 'success', {
-        label: '元に戻す', key: 'progress:' + id,
-        run: () => void handleDetailUpdate(id, { progress: before.progress, status: before.status,
-          expected_values: { progress: saved.progress, status: saved.status } }).then(
-          () => showToast('元に戻しました'),
-          (error: unknown) => showToast(error instanceof Error ? error.message : '元に戻せませんでした', 'error')
-        )
-      })
-    }
-  }, [handleDetailUpdate, showToast])
+  }, [loadTodos, loadSelectedPlan, showToast, syncTimer])
 
   // 依存関係の後続が自動で動いたことの知らせ（後続はほかの人のタスクのこともあり、気づかないと計画を読み違える）
   useEffect(() => {
@@ -1649,7 +1641,7 @@ export function App(): React.JSX.Element {
     // 繰り返しタスクの次回分はDB層が完了時に自動生成する
     let saved: Todo
     try {
-      saved = await window.api.todoUpdate(todo.id, await withSteps(todo.id,null,{ status: newStatus }))
+      saved = await withStopNote(todo.id, await withSteps(todo.id, null, { status: newStatus }), (patch) => window.api.todoUpdate(todo.id, patch))
     } catch (error) {
       // 進捗ログと同じく、知らせからそのまま送り直せるようにする
       showToast(error instanceof Error ? error.message : '状態を変えられませんでした', 'error', { label: '再試行', run: () => { void handleToggleDoneRef.current(todo) } })
@@ -1693,7 +1685,7 @@ export function App(): React.JSX.Element {
     if (todo.status === status) return
     let saved: Todo
     try {
-      saved = await window.api.todoUpdate(todo.id, await withSteps(todo.id,null,{ status }))
+      saved = await withStopNote(todo.id, await withSteps(todo.id, null, { status }), (patch) => window.api.todoUpdate(todo.id, patch))
     } catch (error) {
       showToast(error instanceof Error ? error.message : '状態を変えられませんでした', 'error')
       return
@@ -1706,8 +1698,8 @@ export function App(): React.JSX.Element {
       // 同じカードを続けて動かしたときは、前の「元に戻す」を置き換える（古い方を押すと逆の操作になる）
       key: `status:${todo.id}`,
       run: () => {
-        void window.api.todoUpdate(todo.id, { status: previousStatus }).then(
-          () => { showToast(`「${todo.title}」を${KANBAN_STATUS_LABELS[previousStatus]}に戻しました`); void loadTodos() },
+        void window.api.todoUpdate(todo.id, { status: previousStatus, ...restoredCompletion(todo) }).then(
+          () => { void loadTodos(); void tellUndone(todo, saved, `「${todo.title}」を${KANBAN_STATUS_LABELS[previousStatus]}に戻しました`, showToast, loadTodos) },
           (error: unknown) => showToast(error instanceof Error ? error.message : '元に戻せませんでした', 'error')
         )
       }
@@ -1950,7 +1942,7 @@ export function App(): React.JSX.Element {
             onSelectTodo={(id) => {
               void window.api.windowOpenTodo(id)
             }}
-            onUpdateTodo={handleUpdate}
+            onUpdateTodo={handleDetailUpdate}
             onReorderTodos={handleReorder} onStartReorder={startManualOrder} addSession={ganttAdd}
             groupByCategory={categoryFilter.length !== 1}
             textScale={(Number.parseFloat(fontScale) || 100) / 100}
@@ -2014,7 +2006,7 @@ export function App(): React.JSX.Element {
     void handleDetailUpdate(todo.id, { due_date: date, expected_values: { due_date: before } }).then(
       (saved) => showToast(`「${todo.title}」の期限を${saved.due_date ? formatShortDate(saved.due_date) : 'なし'}にしました${saved.due_date && saved.due_date.slice(0, 10) !== date ? '（サブタスクの期限に合わせました）' : ''}`, 'success', {
         label: '元に戻す',
-        run: () => void handleDetailUpdate(todo.id, { due_date: before, expected_values: { due_date: saved.due_date?.slice(0, 10) ?? null } }).then(() => showToast('期限を元に戻しました'), (error) => showToast(error instanceof Error ? error.message : '元に戻せませんでした', 'error'))
+        run: () => void undoTodoUpdate(saved, { due_date: before, expected_values: { due_date: saved.due_date?.slice(0, 10) ?? null } }, (data) => handleDetailUpdate(todo.id, data)).then(() => showToast('期限を元に戻しました'), (error) => showToast(error instanceof Error ? error.message : '元に戻せませんでした', 'error'))
       }),
       (error) => showToast(error instanceof Error ? error.message : '期限を変えられませんでした', 'error')
     )
@@ -2406,7 +2398,7 @@ export function App(): React.JSX.Element {
               currentUserId={reviewUserId}
               todos={filteredTodos}
               onSelectTodo={selectTodoStable}
-              onUpdateTodo={handleUpdate}
+              onUpdateTodo={handleDetailUpdate}
               onReorderTodos={handleReorder} onStartReorder={startManualOrder} addSession={ganttAdd}
               focusTodoId={showDetailPanel ? selectedTodoId : null}
               onOpenSeparateWindow={handleOpenGanttWindow}

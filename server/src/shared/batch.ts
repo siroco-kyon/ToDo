@@ -3,6 +3,7 @@ import crypto from 'node:crypto'
 import HolidayJp from '@holiday-jp/holiday_jp'
 import { scheduleImpact, type DatedChild, type ScheduleImpact } from './schedule-impact'
 import { moveChildren } from './save-schedule'
+import { canRestoreSchedule, reverseSchedule, scheduleContext, type ScheduleContext } from './schedule-restore'
 import { listCompanyDays, type CompanyDay } from './company-days'
 import { toLocalDateKey } from './recurring-period'
 
@@ -68,7 +69,7 @@ const sameDates = (a: Dates, b: Dates): boolean => fmt(days(a)) === fmt(days(b))
 type Write<T> = (task: T, patch: Patch, op: string, now: string, direct: boolean) => void
 type Field = 'category_id' | 'assignee_id'
 type Entry = { owner: string; undo:
-  | { kind: 'shift'; tasks: ScheduleImpact['tasks']; children: ScheduleImpact['children'] }
+  | { kind: 'shift'; tasks: ScheduleImpact['tasks']; children: ScheduleImpact['children']; context?: ScheduleContext }
   | { kind: Field; rows: { id: string; before: string | null; after: string | null }[] } }
 // gantt-undo と同じく、控えはメモリだけに持つ。DBを替えたときや再起動後は戻せない
 const history = new WeakMap<Database.Database, Map<string, Entry>>()
@@ -97,7 +98,16 @@ function undoBatch<T extends Task>(db: Database.Database, id: string, lookup: (i
       try { return lookup(taskId) } catch { return undefined }
     }
     let skipped = 0
-    if (undo.kind === 'shift') {
+    if (undo.kind === 'shift' && undo.context && undo.tasks.every((row) => find(row.id)) && canRestoreSchedule(db, undo, undo.context)) {
+      // まわりも変わっていなければ、控えの日付をそのまま書く（連鎖を計算し直すと、完了した後続などが元の日付に戻らない）
+      const impact = reverseSchedule(undo)
+      for (const row of impact.tasks) {
+        const task = lookup(row.id)
+        changes.push({ id: row.id, title: task.title, who: task.assignee_name || '', direct: true, before: fmt(row.before), after: fmt(row.after) })
+        write(task, row.after, op, now, true)
+      }
+      moveChildren(db, impact, op, now, user)
+    } else if (undo.kind === 'shift') {
       const current = new Map<string, DatedChild & { title: string }>()
       const list = (taskId: string): (DatedChild & { title: string })[] => {
         const rows = db.prepare(CHILDREN).all(taskId) as (DatedChild & { title: string })[]
@@ -106,12 +116,12 @@ function undoBatch<T extends Task>(db: Database.Database, id: string, lookup: (i
       }
       const kids = new Map(undo.children.map((row) => [row.id, row]))
       const moved = (child: DatedChild): boolean => kids.has(child.id) && sameDates(kids.get(child.id)!.after, child)
-      const edits = new Map<string, Dates & { move: true; delta: number }>()
+      const edits = new Map<string, Dates & { move: true; keep: boolean; delta: number }>()
       for (const row of undo.tasks) {
         const task = find(row.id)
         if (!task || !sameDates(task, row.after)) { skipped++; continue }
         const from = row.after.start_date ?? row.after.due_date, to = row.before.start_date ?? row.before.due_date
-        edits.set(row.id, { ...row.before, move: true, delta: from && to ? (Date.parse(to) - Date.parse(from)) / 86400000 : 0 })
+        edits.set(row.id, { ...row.before, move: true, keep: ['done', 'archived'].includes(task.status), delta: from && to ? (Date.parse(to) - Date.parse(from)) / 86400000 : 0 })
       }
       const impact = scheduleImpact('', db.prepare(EDGES).all() as Parameters<typeof scheduleImpact>[1], lookup,
         (taskId) => {
@@ -124,6 +134,9 @@ function undoBatch<T extends Task>(db: Database.Database, id: string, lookup: (i
         const task = lookup(row.id)
         changes.push({ id: row.id, title: task.title, who: task.assignee_name || '', direct: edits.has(row.id), before: fmt(row.before), after: fmt(row.after) })
       }
+      // 先行の日程に合わせて、元の日付にならなかったものも「戻していない」に数える
+      const landed = new Map(impact.tasks.map((row) => [row.id, row.after]))
+      skipped += undo.tasks.filter((row) => edits.has(row.id) && !sameDates(landed.get(row.id) ?? row.after, row.before)).length
       const restored = new Set(impact.children.map((row) => row.id))
       skipped += undo.children.filter((row) => !restored.has(row.id)).length
       for (const row of impact.tasks) write(lookup(row.id), row.after, op, now, edits.has(row.id))
@@ -231,8 +244,12 @@ export function runBatch<T extends Task>(
           after: fmt(row.after)
         })
       }
-      move = () => moveChildren(db, impact, op, now, user)
-      undo = { kind: 'shift', ...impact }
+      const shifted: Extract<Entry['undo'], { kind: 'shift' }> = { kind: 'shift', ...impact }
+      undo = shifted
+      move = () => {
+        moveChildren(db, impact, op, now, user)
+        shifted.context = scheduleContext(db, impact)
+      }
     } else {
       if (req.kind !== 'assign' && req.kind !== 'category') throw new Error('変更の種類が不正です')
       if (req.kind === 'assign' && !user) throw new Error('担当変更はチーム接続専用です')

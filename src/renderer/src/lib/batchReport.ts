@@ -82,18 +82,36 @@ export function ownWorkSince(todoId: string, logs: ReadonlyArray<Pick<WorkLogSum
 export function factLines(changes: ChangesSince | null, work: OwnWork | null): string[] {
   return [
     ...(changes && changes.finishedSubTasks.length > 0 ? [`終わったサブタスク: ${changes.finishedSubTasks.join('、')}`] : []),
-    ...(changes?.progress ? [`進捗 ${changes.progress.from}% → ${changes.progress.to}%`] : []),
+    ...(changes?.progress ? [progressFact(changes)!] : []),
     ...(work?.memos ?? [])
   ]
 }
 
+export function progressFact(changes: Pick<ChangesSince, 'progress'>): string | null {
+  return changes.progress && `進捗 ${changes.progress.from}% → ${changes.progress.to}%`
+}
+
+/** 入れてあった事実の行を書き換える。next が null なら、その行だけを消す */
+export function replaceFactLine(draft: string, line: string, next: string | null): string {
+  return draft.split('\n').flatMap((item) => item !== line ? [item] : next === null ? [] : [next]).join('\n')
+}
+
 const PROGRESS_FACT = /^進捗 \d+% → \d+%$/
+const FINISHED_FACT = '終わったサブタスク: '
+
+/** 前に入れた「終わったサブタスク」の行か（自分で書き足した行は書き換えない） */
+const isEarlierList = (line: string, finished: string): boolean => {
+  const names = new Set(finished.slice(FINISHED_FACT.length).split('、'))
+  return line.slice(FINISHED_FACT.length).split('、').every((name) => names.has(name))
+}
 
 /** 書きかけの文に、まだ入っていない行だけを足す。ひな形の「やったこと：」があれば、その中に入れる */
 export function withFactLines(draft: string, facts: readonly string[]): string {
-  // 入れたあとに進捗を変えたときは、前に入れた進捗の行を書き換える
+  // 入れたあとに進捗を変えた・サブタスクがもう1つ終わったときは、前に入れた行を書き換える
   const progress = facts.find((line) => PROGRESS_FACT.test(line))
-  const current = progress ? draft.split('\n').map((line) => PROGRESS_FACT.test(line) ? progress : line).join('\n') : draft
+  const finished = facts.find((line) => line.startsWith(FINISHED_FACT))
+  const current = draft.split('\n').map((line) => progress && PROGRESS_FACT.test(line) ? progress
+    : finished && line.startsWith(FINISHED_FACT) && isEarlierList(line, finished) ? finished : line).join('\n')
   const missing = facts.filter((line) => !current.includes(line))
   if (missing.length === 0) return current
   const lines = current.trimEnd() === '' ? [] : current.trimEnd().split('\n')

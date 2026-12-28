@@ -47,7 +47,8 @@ import { dependencyCandidates } from '../lib/dependencyCandidates'
 import { DependencyPicker } from './DependencyPicker'
 import { GrowingTextarea } from './GrowingTextarea'
 import { recurrenceDoneMessage, recurrenceKindLabel, recurrenceReopenMessage, todoRecurrenceLabel } from '../lib/recurrence'
-import { notifyReopenedRecurrence } from '../lib/recurrenceUndo'
+import { notifyReopenedRecurrence, tellUndone } from '../lib/recurrenceUndo'
+import { restoredCompletion, undoTodoUpdate } from '../lib/undoTodo'
 import { activeRecurrenceRule } from '../../../../server/src/shared/recurrence-rule'
 import { RecurrencePicker, type RecurrenceValue } from './RecurrencePicker'
 import { confirmAction } from '../lib/confirm'
@@ -69,7 +70,7 @@ interface Props {
   onStartTimer: (todoId: string) => Promise<void>
   onStopTimer: (note?: string) => Promise<void>
   onAddToTodayPlan: (todoId: string) => Promise<DailyPlanItem>
-  onShowToast: (message: string, type?: 'success' | 'error', action?: { label?: string; run?: () => void; key?: string }) => void
+  onShowToast: (message: string, type?: 'success' | 'error' | 'info', action?: { label?: string; run?: () => void; key?: string }) => void
   /** この詳細から離れる前に呼ぶ関数を入れる。説明・メモの書きかけを保存し終え、未保存なら破棄を確定するための関数を返す */
   leaveGuardRef?: React.MutableRefObject<(() => Promise<(() => void) | null>) | null>
   /** 「⋯」から片付ける（一覧から外す。あとで戻せる。完全な削除はアーカイブの中から） */
@@ -494,6 +495,22 @@ export function TodoDetail({
     if (runningTodoId !== todoId || !todoId || !stopNote.trim()) return
     return holdStopNote({ todoId, note: stopNote, clear: () => { if (mountedRef.current) setStopNote('') } })
   }, [runningTodoId, stopNote, todoId])
+  // ほかの端末などで計測が止まったら、書きかけの停止メモは次の計測に持ち越さない（別の回の記録に付いていた）
+  const stopNoteRef = useRef(stopNote)
+  stopNoteRef.current = stopNote
+  const showToastRef = useRef(onShowToast)
+  showToastRef.current = onShowToast
+  useEffect(() => {
+    if (runningTodoId === todoId || !stopNoteRef.current.trim()) return
+    // この画面から止めたときは、応答が届くと欄が空になる
+    const timer = window.setTimeout(() => {
+      const left = stopNoteRef.current.trim()
+      if (!left) return
+      setStopNote('')
+      showToastRef.current(`計測は止まっていました。停止メモ「${left}」は記録に入っていません`, 'info')
+    }, 1500)
+    return () => window.clearTimeout(timer)
+  }, [runningTodoId, todoId])
   useUnloadGuard(() => hasUnsavedEdits() || addQueue.snapshot().pending || Boolean(noteDraft.trim()))
   const hasUnsavedEditsRef = useRef(hasUnsavedEdits)
   hasUnsavedEditsRef.current = hasUnsavedEdits
@@ -673,7 +690,7 @@ export function TodoDetail({
         key: `progress:${todoId}`,
         run: () => {
           progressUndoBaseRef.current = null
-          void onUpdate(todoId, { progress: base.progress, status: base.status, expected_values: { progress, status: afterStatus } }).then(
+          void onUpdate(todoId, { progress: base.progress, status: base.status, ...(todo && base.status === 'done' && restoredCompletion(todo)), expected_values: { progress, status: afterStatus } }).then(
             () => {
               lastSavedProgressRef.current = null
               if (todo && afterStatus === 'done' && base.status !== 'done' && recurrenceKindLabel(todo.recurrence)) {
@@ -711,7 +728,7 @@ export function TodoDetail({
       // 完了と取り消しを続けたとき、前の知らせ（古い「元に戻す」）を置き換える
       key: `status:${todoId}`,
       run: () => {
-        void onUpdate(todoId, { status: previousStatus }).then(
+        void onUpdate(todoId, { status: previousStatus, ...restoredCompletion(source) }).then(
           () => nextStatus === 'done' && recurrenceKindLabel(source.recurrence)
             ? void notifyReopenedRecurrence(source, saved.recurrence_created_id, onShowToast, () => undefined)
             : onShowToast('元に戻しました'),
@@ -964,7 +981,7 @@ export function TodoDetail({
         label: '元に戻す', key: 'status:' + todo.id,
         run: () => void onUpdate(todo.id, { status: todo.status, progress: todo.progress,
           expected_values: { status: 'done', progress: savedTask?.progress } }).then(
-          () => onShowToast('完了を取り消しました'),
+          () => tellUndone(todo, savedTask!, '完了を取り消しました', onShowToast, () => undefined),
           (e: unknown) => onShowToast(e instanceof Error ? e.message : '元に戻せませんでした', 'error')
         )
       } : undefined)
@@ -2659,7 +2676,7 @@ function QuickProperties({ todo, categories, users, onUpdate, onShowToast }: {
   categories: Category[]
   users: PublicUser[]
   onUpdate: (id: string, data: UpdateTodoInput) => Promise<Todo>
-  onShowToast: (message: string, type?: 'success' | 'error', action?: { label?: string; run?: () => void; key?: string }) => void
+  onShowToast: (message: string, type?: 'success' | 'error' | 'info', action?: { label?: string; run?: () => void; key?: string }) => void
 }): React.JSX.Element {
   const [saving, setSaving] = useState(false)
   const [editingSchedule, setEditingSchedule] = useState(false)
@@ -2691,7 +2708,7 @@ function QuickProperties({ todo, categories, users, onUpdate, onShowToast }: {
       onShowToast(message + timerStopNotice(saved), 'success', undo ? {
         label: '元に戻す',
         run: () => {
-          void onUpdate(todo.id, undo).then(
+          void undoTodoUpdate(saved, undo, (patch) => onUpdate(todo.id, patch)).then(
             () => onShowToast('元に戻しました', 'success', { key: 'schedule-change' }),
             (error: unknown) => onShowToast(error instanceof Error ? error.message : '元に戻せませんでした', 'error')
           )

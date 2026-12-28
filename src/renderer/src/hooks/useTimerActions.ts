@@ -44,8 +44,12 @@ export function useTimerActions(options: Options): {
 
   const stop = useCallback(async (note?: string) => {
     let log: WorkLog | null
-    try { log = await stopTimer(note) }
-    catch (error) {
+    // 上の帯・一覧・Ctrl+K から止めたときも、詳細に書いた停止メモを残す
+    const memo = note === undefined && runningTodoId ? takeStopNote(runningTodoId) : null
+    try {
+      log = await stopTimer(memo?.note ?? note)
+      memo?.clear()
+    } catch (error) {
       showToast(error instanceof Error ? error.message : '計測を停止できませんでした', 'error')
       // The caller keeps the stop memo on failure. List/detail handlers consume this rejection.
       throw error
@@ -56,7 +60,7 @@ export function useTimerActions(options: Options): {
       key: TIMER_TOAST_KEY,
       ...(!latest.current.isHidden(stopped.todo_id) && { label: '時刻を直す', run: () => setEditingLog(stopped) })
     })
-  }, [showToast, stopTimer])
+  }, [runningTodoId, showToast, stopTimer])
 
   const stopQuietly = useCallback(() => { void stop().catch(() => { /* 失敗は stop が知らせる */ }) }, [stop])
 

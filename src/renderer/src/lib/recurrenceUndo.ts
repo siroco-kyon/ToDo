@@ -7,6 +7,15 @@ import { formatShortDate } from './dueDate'
 
 type Toast = (message: string, type?: 'success' | 'error', action?: { label: string; run: () => void }) => void
 
+/** 「元に戻す」で完了を取り消したあとの知らせ。完了にしたときに次回分を作っていたら、残っていることと片付ける操作を知らせる */
+export async function tellUndone(
+  source: Pick<Todo, 'id' | 'title' | 'recurrence'>, completed: Pick<Todo, 'recurrence_created_id'>, message: string,
+  showToast: Toast, reload: () => Promise<unknown> | void
+): Promise<void> {
+  if (completed.recurrence_created_id) await notifyReopenedRecurrence(source, completed.recurrence_created_id, showToast, reload)
+  else showToast(message)
+}
+
 /** 完了の取り消しのあとに出す知らせ。次回分が残っていれば、アーカイブする操作を付ける */
 export async function notifyReopenedRecurrence(
   source: Pick<Todo, 'id' | 'title' | 'recurrence'>,

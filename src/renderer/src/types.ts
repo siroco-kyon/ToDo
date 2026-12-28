@@ -103,6 +103,8 @@ export interface Todo {
   recurrence_basis?: string | null
   /** この更新で次回分を作ったときだけ更新結果に付く。 */
   recurrence_created_id?: string
+  /** 日程を変えたときだけ。ganttChange の undo に渡すと、後続・サブタスクまで変える前の日付に戻る */
+  gantt_undo_id?: string
   stopped_timer_seconds?: number
   /** この更新で終えて、次に始められるようになったタスク（チーム用では自分の担当だけ） */
   next_ready?: { title: string; from: string | null; count: number }
@@ -285,6 +287,10 @@ export interface UpdateTodoInput {
   stepDecision?: { expected: string; finish: boolean }
   gantt_schedule?: { move: boolean; expected: string }
   expected_values?: Record<string, unknown>
+  /** 完了・保留で自分の計測が止まるときに、その記録へ残す停止メモ */
+  stop_note?: string
+  /** 「元に戻す」で完了に戻すとき、前に完了した日時 */
+  restore_completed_at?: string
   title?: string
   description?: string
   memo?: string

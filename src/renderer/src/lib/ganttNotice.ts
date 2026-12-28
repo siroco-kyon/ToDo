@@ -43,5 +43,7 @@ export function batchNotice(kind: 'shift' | 'category' | 'assign', changes: Read
 /** 一括変更を戻したときの知らせ。すべて戻せたときは null */
 export function batchUndoNotice(restored: number, skipped: number): string | null {
   if (skipped === 0) return null
-  return restored > 0 ? `元に戻しました。あとから変わっていた${skipped}件はそのままです` : 'あとから変わっていたため、戻したものはありません'
+  return restored > 0
+    ? `元に戻しました。あとから変わった日程に合わせたため、${skipped}件は元の日付になっていません`
+    : 'あとから変わっていたため、戻したものはありません'
 }

@@ -1,6 +1,8 @@
 import type Database from 'better-sqlite3'
 import { randomUUID } from 'node:crypto'
 import { dependencyCascadeOrder } from './dependency-order'
+import { canRestoreSchedule, reverseSchedule, scheduleContext, type ScheduleContext } from './schedule-restore'
+import type { ScheduleImpact } from './schedule-impact'
 
 export type GanttChange =
   | { kind: 'create'; from: string; to: string; lag: number }
@@ -18,6 +20,8 @@ type Actions = {
   remove: (id: string) => void
   task: (id: string, dates: Dates) => void
   child: (id: string, dates: Dates) => void
+  /** 計算し直さずに、渡した日付をそのまま書く */
+  restore: (impact: ScheduleImpact) => void
 }
 type Reverse = { kind: 'child'; id: string; dates: Dates } | Exclude<GanttChange, { kind: 'undo' }>
 
@@ -42,17 +46,29 @@ function snapshot(db: Db, root: string) {
 }
 
 type Snapshot = ReturnType<typeof snapshot>
-type Entry = { owner: string; root: string; before: Snapshot; after: Snapshot; reverse: Reverse }
+type Entry = { owner: string } & (
+  | { root: string; before: Snapshot; after: Snapshot; reverse: Reverse }
+  | { impact: ScheduleImpact; context: ScheduleContext })
 // 画面には操作IDだけを返す。DBを替えたときや再起動後は以前の控えを使わない。
 const history = new WeakMap<Db, Map<string, Entry>>()
 
-function remember(db: Db, owner: string, root: string, before: Snapshot, reverse: Reverse): string {
+function add(db: Db, entry: Entry): string {
   const entries = history.get(db) ?? new Map<string, Entry>()
   history.set(db, entries)
   const key = randomUUID()
-  entries.set(key, { owner, root, before, after: snapshot(db, root), reverse })
-  if (entries.size > 64) entries.delete(entries.keys().next().value!)
+  entries.set(key, entry)
+  if (entries.size > 128) entries.delete(entries.keys().next().value!)
   return key
+}
+
+function remember(db: Db, owner: string, root: string, before: Snapshot, reverse: Reverse): string {
+  return add(db, { owner, root, before, after: snapshot(db, root), reverse })
+}
+
+/** タスクの日程を保存した直後（同じトランザクションの中）に呼ぶ。後続・サブタスクまで、変える前の日付に戻せるようにする */
+export function rememberSchedule(db: Db, owner: string, impact: ScheduleImpact): string | undefined {
+  if (impact.tasks.length === 0) return undefined
+  return add(db, { owner, impact, context: scheduleContext(db, impact) })
 }
 
 export function moveGanttChild<T extends object>(db: Db, owner: string, id: string, save: () => T): T & { gantt_undo_id: string } {
@@ -99,6 +115,16 @@ export function changeGantt(db: Db, owner: string, action: GanttChange, ops: Act
 
     const entry = history.get(db)?.get(action.id)
     if (!entry || entry.owner !== owner) throw new Error('変更直後の日程を確認できないため元に戻せません。')
+    if ('impact' in entry) {
+      for (const task of entry.impact.tasks) {
+        if (!db.prepare('SELECT 1 FROM Todos WHERE id = ?').get(task.id)) throw new Error(conflict)
+        ops.access(task.id)
+      }
+      if (!canRestoreSchedule(db, entry.impact, entry.context)) throw new Error(conflict)
+      ops.restore(reverseSchedule(entry.impact))
+      history.get(db)?.delete(action.id)
+      return null
+    }
     const { root, before, after, reverse } = entry
     for (const task of after.tasks) ops.access(task.id)
     if (JSON.stringify(snapshot(db, root)) !== JSON.stringify(after)) throw new Error(conflict)
