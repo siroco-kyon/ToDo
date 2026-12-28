@@ -2,6 +2,8 @@ import React, { useRef } from 'react'
 import type { MeetingRecord, MeetingTask } from '../../../../server/src/shared/meetings'
 import { plainButtonStyle } from '../lib/buttonStyles'
 import type { MeetingChange, MeetingChangeSummary } from '../lib/meetingChanges'
+import { useTodayKey } from '../hooks/useTodayKey'
+import { NearCompanyDays } from './NearCompanyDays'
 import { MeetingTaskRow, MeetingTaskTitle, meetingDetailStyle, meetingRowStyle } from './MeetingTaskRow'
 
 interface Props {
@@ -26,6 +28,7 @@ const VISIBLE_ROWS = 8
 
 /** 定例の最初の画面。前回の宿題と、前回から変わったことを1画面で見せる */
 export function MeetingStartPage({ summary, failed, onRetry, homework, hiddenCount, onShowHidden, openedColumns, onOpenColumn, onCopy, onOpenTodo }: Props): React.JSX.Element {
+  const today = useTodayKey()
   const columns = homework ? 5 : 4
   const column = (title: string): { title: string; open: boolean; onOpen: () => void } => ({ title, open: openedColumns.includes(title), onOpen: () => onOpenColumn(title) })
   const change = (row: MeetingChange): React.JSX.Element => (
@@ -46,6 +49,7 @@ export function MeetingStartPage({ summary, failed, onRetry, homework, hiddenCou
   const previousNote = homework?.previous?.notes.find((note) => note.member_id === '*')?.body.trim()
   return (
     <div className="hakobi-meeting-start">
+      <NearCompanyDays from={today} today={today} style={{ marginBottom: 12 }} />
       <div className="hakobi-meeting-columns" style={{ '--columns': `repeat(${columns}, minmax(0, 1fr))`, '--narrow-columns': `repeat(${columns - 1}, minmax(0, 1fr))`, '--last-column': columns - 1 } as React.CSSProperties}>
         {homework && (
           <Column {...column('前回の宿題')} rows={homework.tasks.map((task) => <MeetingTaskRow key={task.todo_id} task={task} onOpen={onOpenTodo} />)} empty={homework.previous ? '前回決まったタスクはありません' : '終えた定例の記録がまだありません。次の定例から、ここに宿題が出ます'}>

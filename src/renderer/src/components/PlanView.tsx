@@ -15,6 +15,7 @@ import { Discussions } from './GanttFocus'
 import { useHoldReviewRevision } from './HoldReview'
 import { PlanAgenda, type AgendaSource, type LoadFailure, type PlacementDraft, type WaitingAnswer } from './PlanAgenda'
 import { ViewHeader } from './ViewHeader'
+import { NearCompanyDays } from './NearCompanyDays'
 
 interface Props extends AgendaSource {
   /** タブの中の画面の切り替え（上の段のいちばん左に出す） */
@@ -1410,6 +1411,8 @@ export function PlanView({
         )}
         {load.unestimated > 0 && <span className="hakobi-head-text" data-minor="">見積もりなし {load.unestimated}件</span>}
       </ViewHeader>
+      {/* 今日は7日先まで、ほかの日はその日の分だけ */}
+      <NearCompanyDays from={date} today={today} within={isToday ? undefined : 0} style={{ flexShrink: 0, padding: '7px 16px 6px' }} />
       {actionError && (
         <div role="alert" style={{ margin: '0 16px 8px', padding: '8px 12px', borderRadius: 8, border: '1px solid var(--red-500)', background: 'var(--red-950)', color: 'var(--slate-100)', fontSize: 'var(--font-control)', display: 'flex', alignItems: 'center', gap: 12 }}>
           <span style={{ flex: 1 }}>予定を変えられませんでした。{actionError}</span>

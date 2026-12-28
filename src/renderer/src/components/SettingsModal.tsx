@@ -11,10 +11,11 @@ import { todoRecurrenceLabel } from '../lib/recurrence'
 import { handleTablistKeyDown } from '../lib/tablistKeys'
 import { parseStartView, START_VIEW_KEY, START_VIEWS, VIEW_LABELS, type StartView } from '../lib/viewTabs'
 import { WorkHoursSettings } from './WorkHoursSettings'
+import { CompanyDaysSettings } from './CompanyDaysSettings'
 
 interface Props {
   onClose: () => void
-  onShowToast: (message: string, type?: 'success' | 'error') => void
+  onShowToast: (message: string, type?: 'success' | 'error', action?: { label: string; run: () => void }) => void
   themeMode: ThemeMode
   onThemeChange: (mode: ThemeMode) => Promise<void>
   fontFamily: string
@@ -562,6 +563,8 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
           <WorkHoursSettings onShowToast={onShowToast} />
         </section>
 
+        {!showTeamTab && <CompanyDaysSettings editable={!serverManaged} onShowToast={onShowToast} />}
+
         {!showTeamTab && desktopReleaseSection}
 
         {serverManaged && <section>
@@ -783,6 +786,8 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
             )}
           </section>
         )}
+
+        <CompanyDaysSettings editable onShowToast={onShowToast} />
 
         {serverManaged && <section>
           <h3 style={sectionHead}>バックアップ</h3>

@@ -6,6 +6,7 @@ import { searchRecords } from '../../server/src/shared/record-search'
 import { createTweet, deleteTweet, getTweet, toggleTweetReaction, tweetTimeline, updateTweet } from '../../server/src/shared/tweets'
 import { getReminder, setReminder } from '../../server/src/shared/reminders'
 import { showDueReminders } from './notifications'
+import { deleteCompanyDay, listCompanyDays, saveCompanyDay, type CompanyDayInput } from '../../server/src/shared/company-days'
 import { ipcMain, dialog, BrowserWindow } from 'electron'
 import type { NativeImage } from 'electron'
 import {
@@ -94,14 +95,14 @@ export function registerIpcHandlers(
   openTodoInMainWindow: (todoId: string) => void,
   openTaskReportWindow: () => void
 ): void {
-  const broadcastDataChange = (scope: 'category' | 'todo' | 'subtask' | 'plan' | 'progress'): void => {
+  const broadcastDataChange = (scope: 'category' | 'todo' | 'subtask' | 'plan' | 'progress' | 'calendar'): void => {
     for (const window of BrowserWindow.getAllWindows()) {
       window.webContents.send('data:changed', scope)
     }
   }
 
   const handleMutation = <TArgs extends unknown[], TResult>(
-    scope: 'category' | 'todo' | 'subtask' | 'plan' | 'progress' | Array<'category' | 'todo' | 'subtask' | 'plan' | 'progress'>,
+    scope: 'category' | 'todo' | 'subtask' | 'plan' | 'progress' | 'calendar' | Array<'category' | 'todo' | 'subtask' | 'plan' | 'progress'>,
     action: (...args: TArgs) => TResult
   ) => (_event: Electron.IpcMainInvokeEvent, ...args: TArgs): TResult => {
     const result = action(...args)
@@ -259,6 +260,9 @@ export function registerIpcHandlers(
   ipcMain.handle('tweet:delete', handleMutation('progress', (id: string) => deleteTweet(stepDb(), id, null)))
   ipcMain.handle('tweet:toggleReaction', handleMutation('progress', (id: string, emoji: string) => toggleTweetReaction(stepDb(), id, emoji, null).tweet))
   ipcMain.handle('record:search', (_, query: string, options: { limit: number; hidePersonal: boolean }) => searchRecords(stepDb(), { query, ...options }, null))
+  ipcMain.handle('companyDay:list', () => listCompanyDays(stepDb()))
+  ipcMain.handle('companyDay:save', handleMutation('calendar', (input: CompanyDayInput) => saveCompanyDay(stepDb(), input)))
+  ipcMain.handle('companyDay:delete', handleMutation('calendar', (id: string) => deleteCompanyDay(stepDb(), id)))
   ipcMain.handle('progressDigest:get', (_, query: ProgressDigestQuery) => getProgressDigest(query))
 
   // Settings

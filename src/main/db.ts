@@ -8,6 +8,7 @@ import { resetRecurringSteps, applyStepDecision, copyUncheckedSteps, installStep
 import { installTweets } from '../../server/src/shared/tweets'
 import { installReminders } from '../../server/src/shared/reminders'
 import { nextReady, readySuccessors, type NextReady } from '../../server/src/shared/ready-successors'
+import { installCompanyDays } from '../../server/src/shared/company-days'
 export interface DesktopDownloadStat {
   version: string
   downloadCount: number
@@ -53,6 +54,7 @@ export function switchDatabase(dir: string, commit?: () => void): void {
     installSteps(db)
     installTweets(db, { users: false })
     installReminders(db, { users: false })
+    installCompanyDays(db)
     insertDefaultSettings()
     commit?.()
   } catch (error) {

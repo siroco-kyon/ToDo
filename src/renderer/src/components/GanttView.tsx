@@ -1,8 +1,10 @@
 import { japanDateTime } from '../../../shared/japanTime'
 import { useUnloadGuard } from '../hooks/useUnloadGuard'
+import { useOffDays } from '../hooks/useOffDays'
 import { Discussions, useGanttFocus } from './GanttFocus'
 import { FlowPanel } from './FlowPanel'
 import { GanttDependencyLines, type DependencyPath } from './GanttDependencyLines'
+import { GanttDayMarkLabels, GanttDayMarkLines, useGanttDayMarks } from './GanttDayMarks'
 import { BatchPanel } from './BatchPanel'
 import { withSteps } from '../lib/stepCompletion'
 import { createSubtaskQueue, useSubtaskQueue } from '../hooks/useSubtaskQueue'
@@ -1116,8 +1118,7 @@ function GanttViewContent({
   }, [])
   const [behindThresholdDays, setBehindThresholdDays] = useState(initialSettings.behindThresholdDays)
   const [workingDaysOnly, setWorkingDaysOnly] = useState(initialSettings.workingDaysOnly)
-  // 祝日（YYYY-MM-DD → 名前）。ライブラリが大きいので表示後に読み込む
-  const [holidayNames, setHolidayNames] = useState<Map<string, string>>(() => new Map())
+  const { names: holidayNames, closed: closedDays } = useOffDays()
   // バーのツールチップ・要相談マーク用
   const [latestNoteByTodo, setLatestNoteByTodo] = useState<Map<string, ProgressNote>>(() => new Map())
   const [lastReportByTodo, setLastReportByTodo] = useState<Map<string, string>>(() => new Map())
@@ -1278,28 +1279,12 @@ function GanttViewContent({
         void loadProgressSignals()
         return
       }
-      if (scope === 'meeting') return
+      if (scope === 'meeting' || scope === 'calendar') return
       void loadGanttData()
       if (scope === 'todo') void loadProgressSignals()
     })
     return () => unsubscribe()
   }, [loadGanttData, loadProgressSignals])
-
-  useEffect(() => {
-    let cancelled = false
-    void import('@holiday-jp/holiday_jp')
-      .then((module) => {
-        const library = ((module as { default?: unknown }).default ?? module) as { holidays: Record<string, { name: string }> }
-        if (cancelled) return
-        setHolidayNames(new Map(Object.entries(library.holidays).map(([date, holiday]) => [date, holiday.name])))
-      })
-      .catch(() => {
-        // 祝日が読めなくても土日の塗り分けだけで表示する
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [])
 
   useEffect(() => {
     // 絞り込みで隠れているだけのタスクは、選んだままにする（検索を変えながら何件も選べるように）
@@ -2471,7 +2456,7 @@ function GanttViewContent({
         key: `${timeScale}-${unitStart}`,
         startDate: unitStart,
         endDate: unitEnd,
-        primaryLabel: holidayName ? '祝' : labels.primaryLabel,
+        primaryLabel: holidayName ? (closedDays.has(unitStart) ? '休' : '祝') : labels.primaryLabel,
         secondaryLabel: labels.secondaryLabel,
         isCurrent: isCurrentUnit(unitStart, todayKey, timeScale),
         background: getUnitBackground(unitStart, todayKey, timeScale, dayKind),
@@ -2479,8 +2464,9 @@ function GanttViewContent({
         holidayName
       }
     })
-  ), [holidayNames, timeScale, timelineStart, todayKey, totalUnits])
+  ), [closedDays, holidayNames, timeScale, timelineStart, todayKey, totalUnits])
   const timelineWidth = totalUnits * unitWidth
+  const dayMarks = useGanttDayMarks({ start: timelineStart, end: axisEnd, scale: timeScale, unitWidth, width: timelineWidth }, todayKey, textScale, barTextWidth)
   const todayIndex = diffUnits(todayKey, timelineStart, timeScale)
   // バー・基準線・依存関係の線は、どれもこの関数で日付から位置を出す（今日の線も同じ計算）
   const spanOf = useCallback((bar: TodoBar, dayInset: number) => (
@@ -2606,12 +2592,12 @@ function GanttViewContent({
       const row = container.querySelector<HTMLElement>(`[data-gantt-todo-id="${CSS.escape(focusTodoId)}"]`)
       if (!row) return
       const rowTop = row.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop
-      const headerHeight = 48
+      const headerHeight = 48 + dayMarks.height
       if (rowTop >= container.scrollTop + headerHeight && rowTop + row.offsetHeight <= container.scrollTop + container.clientHeight) return
       container.scrollTop = Math.max(0, rowTop - headerHeight - 24)
     })
     return () => window.cancelAnimationFrame(frame)
-  }, [focusRowOrder, focusTodoId])
+  }, [dayMarks.height, focusRowOrder, focusTodoId])
 
   // Ctrl+K や通知から開いたタスクの行が画面の外なら、上から 1/3 に出す。畳んだ見出しの中なら開く
   const revealedRowRef = useRef<string | null>(null)
@@ -2628,11 +2614,11 @@ function GanttViewContent({
     revealedRowRef.current = focusTodoId
     const row = container.querySelector<HTMLElement>(`[data-gantt-todo-id="${CSS.escape(focusTodoId)}"]`)
     if (!row) return
-    const headerHeight = 48
+    const headerHeight = 48 + dayMarks.height
     const top = row.getBoundingClientRect().top - container.getBoundingClientRect().top
     if (top >= headerHeight && top + row.offsetHeight <= container.clientHeight) return
     container.scrollTop += top - headerHeight - Math.round((container.clientHeight - headerHeight) / 3)
-  }, [chartSections, focusTodoId, hasScrollableChart])
+  }, [chartSections, dayMarks.height, focusTodoId, hasScrollableChart])
 
   // 詳細を開いたとき・そのタスクの日程が変わったときは、バーが見えるように横へ送る。
   // ほかの人の変更で読み直しただけのときは送らない（自分で横に送った所から勝手に戻さない）
@@ -3570,8 +3556,9 @@ function GanttViewContent({
           <span style={legendItemStyle()}><TaskStateIcon decorative status="active" list />ToDoリスト</span>
           <span style={legendItemStyle()}><span style={{ ...discussionBadgeStyle, padding: '1px 4px', display: 'inline-flex' }}><LineIcon name="comment" size="0.8125rem" /></span>要相談（数は件数）</span>
           <span style={legendItemStyle()}><span style={{ width: 2, height: 12, background: TODAY_LINE_COLOR }} />今日</span>
+          {dayMarks.height > 0 && <span style={legendItemStyle()}><span style={{ height: 12, borderLeft: '1px dashed var(--slate-400)' }} />行事</span>}
           {timeScale === 'day' && (
-            <span style={legendItemStyle()}><span style={{ width: 10, height: 10, borderRadius: 2, background: 'color-mix(in srgb, var(--slate-400) 25%, transparent)', border: '1px solid color-mix(in srgb, var(--slate-400) 40%, transparent)' }} />土日祝</span>
+            <span style={legendItemStyle()}><span style={{ width: 10, height: 10, borderRadius: 2, background: 'color-mix(in srgb, var(--slate-400) 25%, transparent)', border: '1px solid color-mix(in srgb, var(--slate-400) 40%, transparent)' }} />土日・祝日・休業日</span>
           )}
           <span style={legendItemStyle()}><span style={{ width: 14, height: 10, borderRadius: 2, boxSizing: 'border-box', background: NO_DUE_BAR_TONE.track, border: `1px dashed ${NO_DUE_BAR_TONE.border}` }} />期限なし（開始日だけ）</span>
           {showScheduleSignals && (
@@ -3684,7 +3671,7 @@ function GanttViewContent({
         </div>
         <label style={toggleLabelStyle}>
           <input type="checkbox" checked={workingDaysOnly} onChange={(event) => setWorkingDaysOnly(event.target.checked)} />
-          <span>土日・祝日を除いて数える</span>
+          <span>土日・祝日・休業日を除いて数える</span>
         </label>
         <div style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', lineHeight: 1.6 }}>
           例: 10日間のタスクの5日目なら予定は45%。実際が20%なら約2.5日分の遅れです。
@@ -3987,7 +3974,7 @@ function GanttViewContent({
           <div ref={scrollRef} onScroll={handleChartScroll} style={{ height: '100%', minHeight: 0, overflow: 'auto' }}>
             <div style={{ minWidth: leftTableWidth + timelineWidth }}>
               <div style={{ display: 'flex', position: 'sticky', top: 0, zIndex: 6 }}>
-                <div style={{ position: 'sticky', left: 0, width: leftTableWidth, minWidth: leftTableWidth, boxSizing: 'border-box', background: 'var(--slate-900)', borderRight: '1px solid var(--slate-800)', borderBottom: '1px solid var(--slate-800)', padding: '6px 8px' }}>
+                <div style={{ position: 'sticky', left: 0, zIndex: 1, width: leftTableWidth, minWidth: leftTableWidth, boxSizing: 'border-box', background: 'var(--slate-900)', borderRight: '1px solid var(--slate-800)', borderBottom: '1px solid var(--slate-800)', padding: '6px 8px' }}>
                   <div style={{ ...leftHeaderGridStyle, gridTemplateColumns: leftGridTemplate }}>
                     {visibleLeftColumnDefs.map((column) => (
                       <div key={column.key} style={leftHeaderCellStyle}>
@@ -4025,7 +4012,7 @@ function GanttViewContent({
                   </div>
                 </div>
 
-                <div style={{ width: timelineWidth, display: 'flex', background: 'var(--slate-900)', borderBottom: '1px solid var(--slate-800)' }}>
+                <div style={{ position: 'relative', width: timelineWidth, paddingBottom: dayMarks.height, display: 'flex', background: 'var(--slate-900)', borderBottom: '1px solid var(--slate-800)' }}>
                   {timelineUnits.map((unit) => (
                     <div
                       key={unit.key}
@@ -4045,6 +4032,9 @@ function GanttViewContent({
                       <div style={{ marginTop: 2, fontSize: 'var(--font-caption)', color: unit.isCurrent ? 'var(--blue-100)' : 'var(--slate-300)', fontWeight: unit.isCurrent ? 700 : 500 }}>{unit.secondaryLabel}</div>
                     </div>
                   ))}
+                  <GanttDayMarkLabels {...dayMarks} />
+                  {/* 行事の段で今日の線が途切れないようにつなぐ */}
+                  {dayMarks.height > 0 && todayLineX !== null && <div aria-hidden="true" style={{ position: 'absolute', bottom: 0, left: todayLineX - 1, width: 2, height: dayMarks.height, background: TODAY_LINE_COLOR }} />}
                 </div>
               </div>
 
@@ -4060,6 +4050,7 @@ function GanttViewContent({
                   height={rowLayout.totalHeight}
                 />
 
+                <GanttDayMarkLines marks={dayMarks.marks} left={leftTableWidth} scrollLeft={settledScrollLeft} />
                 {todayLineX !== null && (
                   <div
                     aria-hidden="true"

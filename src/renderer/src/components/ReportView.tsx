@@ -16,6 +16,7 @@ import type { MeetingGroup } from './MeetingMode'
 import { useLeftMeetingNotes } from './LeftMeetingNotes'
 import { ReportMeeting, initialMeetingView, type MeetingRecordRequest, type MeetingReturn, type MeetingView } from './ReportMeeting'
 import { useMeetingOverview } from '../hooks/useMeetingOverview'
+import { useOffDays } from '../hooks/useOffDays'
 import { useMeetingProgress } from '../hooks/useMeetingProgress'
 import { getOnHoldInfo } from '../lib/onHold'
 import {
@@ -1222,18 +1223,7 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
 
   // 進捗の遅れ（ガントの表示設定の「遅れとみなす日数」「土日・祝日を数えない」に合わせる）
   const [scheduleSettings] = useState(loadScheduleSettings)
-  const [holidayNames, setHolidayNames] = useState<ReadonlyMap<string, string>>(() => new Map())
-  useEffect(() => {
-    if (!scheduleSettings.workingDaysOnly) return
-    let cancelled = false
-    void import('@holiday-jp/holiday_jp')
-      .then((module) => {
-        const library = ((module as { default?: unknown }).default ?? module) as { holidays: Record<string, { name: string }> }
-        if (!cancelled) setHolidayNames(new Map(Object.entries(library.holidays).map(([date, holiday]) => [date, holiday.name])))
-      })
-      .catch(() => { /* 祝日が読めなくても土日だけ除いて数える */ })
-    return () => { cancelled = true }
-  }, [scheduleSettings.workingDaysOnly])
+  const { names: holidayNames } = useOffDays(scheduleSettings.workingDaysOnly)
   const behindOf = useCallback((todo: Todo): ReportRow['behind'] => {
     // 期限を過ぎたものは「期限超過」で出すので、ここでは期限前のものだけ
     if (!isScheduleTracked(todo) || !todo.start_date || !todo.due_date) return null

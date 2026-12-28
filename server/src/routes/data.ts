@@ -3,6 +3,7 @@ import { changeGantt, moveGanttChild } from '../shared/gantt-undo'
 import { steps, editSteps } from '../shared/steps'
 import { searchRecords } from '../shared/record-search'
 import { createTweet, deleteTweet, getTweet, toggleTweetReaction, tweetTimeline, updateTweet } from '../shared/tweets'
+import { deleteCompanyDay, listCompanyDays, saveCompanyDay } from '../shared/company-days'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -780,6 +781,15 @@ dataRouter.get('/progress-digest', (req, res) => {
     return getProgressDigest(from, to, userIds, includePrivate, personalTasks)
   })
 })
+
+// ─── 休業日・行事（見るのは全員、登録・変更・削除は管理者） ───
+dataRouter.get('/company-days', (_req, res) => run(res, () => listCompanyDays(getDb())))
+dataRouter.post('/company-days', requireAdmin, (req, res) =>
+  run(res, () => saveCompanyDay(getDb(), { ...req.body, id: undefined }), 'calendar'))
+dataRouter.put('/company-days/:id', requireAdmin, (req, res) =>
+  run(res, () => saveCompanyDay(getDb(), { ...req.body, id: req.params.id }), 'calendar'))
+dataRouter.delete('/company-days/:id', requireAdmin, (req, res) =>
+  run(res, () => deleteCompanyDay(getDb(), req.params.id), 'calendar'))
 
 // ─── Backup (admin) ───────────────────────────────────────────
 // 今の DB のスナップショットをダウンロードする。一時ファイルに書き出してから送り、送り終えたら消す
