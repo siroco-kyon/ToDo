@@ -1,0 +1,128 @@
+/* タスクの詳細（右のパネル・全画面）の中だけの見た目。面・欄・ボタン・行の形はここで1つに決め、部品ごとに作らない */
+:root {
+  --detail-surface: #1b1c20;
+  --detail-field: #222429;
+  --detail-line: color-mix(in srgb, var(--slate-700) 70%, transparent);
+}
+:root[data-theme="light"] {
+  --detail-surface: #ffffff;
+  --detail-field: #ffffff;
+}
+
+/* ほかの画面でも使う部品（保留の再確認日・ToDoリスト）にも、詳細の中では同じ面と欄を使わせる */
+.hakobi-detail { --hold-field: var(--detail-field); }
+.hakobi-detail-checklist {
+  --checklist-surface: var(--detail-surface);
+  --checklist-line: var(--detail-line);
+  --checklist-field: var(--detail-field);
+  --checklist-title: var(--slate-200);
+  --add-bar-background: var(--detail-surface);
+}
+
+.hakobi-detail-card {
+  min-width: 0;
+  margin: 0;
+  padding: 12px 14px;
+  box-sizing: border-box;
+  border: 1px solid var(--detail-line);
+  border-radius: 10px;
+  background: var(--detail-surface);
+}
+
+/* 欄の見出し。読み上げで欄ごとに飛べるように h3 にする */
+.hakobi-detail-title {
+  margin: 0;
+  color: var(--slate-200);
+  font-size: var(--font-control);
+  font-weight: 700;
+}
+.hakobi-detail-title:focus { outline: none; }
+.hakobi-detail-title[id] { scroll-margin-top: 12px; }
+
+/* 線だけで区切る行（サブタスク・依存関係・作業ログ・変更履歴） */
+.hakobi-detail-row { padding: 8px 2px; border-bottom: 1px solid var(--detail-line); }
+
+/* 小さいボタン。塗るのは is-stop（計測の停止）だけ */
+.hakobi-detail-button,
+.hakobi-detail .flow-chip.steps {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  flex-shrink: 0;
+  min-height: 28px;
+  box-sizing: border-box;
+  padding: 2px 10px;
+  border: 1px solid var(--slate-700);
+  border-radius: 7px;
+  background: var(--detail-field);
+  color: var(--slate-200);
+  font-size: var(--font-note);
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.hakobi-detail-button[aria-pressed="true"] { background: var(--slate-700); color: var(--slate-100); }
+.hakobi-detail-button.is-main { border-color: var(--blue-600); background: var(--blue-950); color: var(--blue-100); }
+.hakobi-detail-button.is-danger { color: var(--red-300); }
+.hakobi-detail-button.is-stop { border-color: var(--red-600); background: var(--red-600); color: var(--on-fill-white); }
+.hakobi-detail-button:disabled { border-color: var(--slate-700); background: transparent; color: var(--slate-500); cursor: default; }
+.hakobi-detail select.flow-chip { min-height: 28px; border-color: var(--slate-700); background: var(--detail-field); }
+
+.hakobi-detail-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+
+/* サブタスクのチェック。見た目は 16px のまま、押せる範囲は 26px */
+.hakobi-detail-check {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 26px;
+  height: 26px;
+  margin: 0 -5px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+}
+.hakobi-detail-check span {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  box-sizing: border-box;
+  border: 2px solid var(--slate-600);
+  border-radius: 3px;
+  color: var(--slate-950);
+}
+.hakobi-detail-check[data-done] span { border-color: var(--green-400); background: var(--green-400); }
+
+/* 文字のまま押せる名前（依存関係の相手・戻る先）。長い名前は折り返すか、1行で切る */
+.hakobi-detail-link {
+  min-width: 0;
+  max-width: 100%;
+  padding: 2px 0;
+  border: none;
+  background: none;
+  color: var(--slate-200);
+  font-size: var(--font-note);
+  font-weight: 700;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.hakobi-detail-link:hover { text-decoration: underline; }
+.hakobi-detail-back { overflow: hidden; color: var(--blue-300); font-size: var(--font-control); text-overflow: ellipsis; white-space: nowrap; }
+
+.hakobi-detail-clamp {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  color: var(--slate-200);
+  font-size: var(--font-control);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}

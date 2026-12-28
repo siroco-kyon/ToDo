@@ -708,6 +708,35 @@ async function runElectron() {
     // ブラウザの「戻る」では、パネルを開いた状態に戻る
     await js('history.go(-2);void 0')
     await until(panelShows(titleB) + '&&Boolean(' + opener(tasks.b.id) + ')', 'History did not restore the panel')
+    // 依存関係の相手は同じパネルで開き、元のタスクへ戻れる。狭いパネルでは、説明→最新の進捗ログ→進捗の順に並ぶ
+    await runDOM(async () => {
+      const linked = await window.api.todoCreate({ title: '依存の相手' })
+      window.linkedId = linked.id
+      await window.api.todoDependencyCreate(linked.id, window.tasks.b.id, 0)
+      window.linkedNote = await window.api.progressNoteCreate(window.tasks.b.id, Array.from({ length: 9 }, (_, i) => (i + 1) + '行目').join(String.fromCharCode(10)))
+    })
+    const linkButton = (text) => 'Array.from(document.querySelectorAll("#hakobi-side-panel button")).find(b=>b.textContent.includes(' + JSON.stringify(text) + '))'
+    await until('Boolean(' + linkButton('依存の相手') + ')&&Boolean(' + linkButton('すべて見る') + ')', 'The panel did not show the link and the latest log')
+    assert.equal(await runDOM(() => {
+      const top = (selector) => document.querySelector('#hakobi-side-panel ' + selector).getBoundingClientRect().top
+      const latest = document.querySelector('#hakobi-side-panel [aria-label="最新の進捗ログ"]')
+      const body = latest.querySelector('.hakobi-detail-clamp')
+      return top('textarea[aria-label=説明]') < top('textarea[aria-label=メモ]') && top('textarea[aria-label=メモ]') < latest.getBoundingClientRect().top &&
+        latest.getBoundingClientRect().top < top('[role=slider]') && body.scrollHeight > body.clientHeight * 2
+    }), true, 'The first sections are out of order or the latest log is not cut to three lines')
+    await js(linkButton('すべて見る') + '.click();void 0')
+    await until('document.activeElement?.textContent.startsWith("進捗ログ")&&document.activeElement.tagName==="H3"', 'The full log did not take the focus')
+    await js(linkButton('依存の相手') + '.click();void 0')
+    await until(panelShows('依存の相手'), 'The linked task did not open in the same panel')
+    assert.equal(await place(), 'kanban/' + await js('window.linkedId'))
+    await js(linkButton('← 元のタスク') + '.click();void 0')
+    await until(panelShows(titleB), 'Could not go back to the original task')
+    assert.equal(await js('Boolean(' + linkButton('← 元のタスク') + ')'), false, 'The trail did not end')
+    await runDOM(async () => {
+      await window.api.progressNoteDelete(window.linkedNote.id)
+      await window.api.todoDelete(window.linkedId)
+    })
+    await until('!' + linkButton('依存の相手'), 'The deleted link remained')
     // 途中で並びが変わっても、開いたときの順で移る
     const extras = await js('Promise.all(["並びA","並びB","並びC"].map(title=>window.api.todoCreate({title}))).then(rows=>rows.map(row=>row.id))')
     const listed = () => js('Array.from(document.querySelectorAll("#hakobi-main [data-open-task]")).map(e=>e.dataset.openTask)')
@@ -983,6 +1012,7 @@ async function runElectron() {
     const beforeEdit = await stored(tasks.a.id)
     await runDOM(() => document.querySelector('button[aria-label=日程を変更]').click())
     await untilDOM(() => !!document.querySelector('select[aria-label=繰り返し]'), 'Schedule did not open')
+    assert.equal(await runDOM(() => document.activeElement?.getAttribute('aria-label')), '期限', 'The schedule must start from the due date')
     await otherUpdate(tasks.a.id, { due_date: '2031-02-17' })
     await delay(250)
     await runDOM(() => {

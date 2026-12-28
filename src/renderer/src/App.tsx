@@ -1,4 +1,4 @@
-import { timerStopNotice } from './lib/workLog'
+import { timerStopNotice, workDuration } from './lib/workLog'
 import { shiftTimeKey, type PlanMove } from '../../../server/src/shared/plan-time'
 import { useUnloadGuard } from './hooks/useUnloadGuard'
 import { withSteps } from './lib/stepCompletion'
@@ -37,6 +37,7 @@ import { defaultAssigneeFor, keepKnownAssignees, matchesAssigneeFilter, parseAss
 import { buildChecklistSummaries, buildTodayGroups, countRemaining, groupListItems, isActiveList, isMyList } from './lib/todoList'
 import { mergeSubsetOrder } from './lib/reorder'
 import { clearReportReturn, markReportReturn } from './lib/reportReturn'
+import { followLink, linkOrigin, type LinkTrail } from './lib/linkTrail'
 import { findTaskOpener, holdMain, openTaskMark, readTaskOrder, revealTask, rowInView, type TaskOrder } from './lib/taskOpener'
 import { taskPosition, type TaskPosition } from './lib/taskSequence'
 import { buildUrlSearch, parseUrlState } from './lib/urlState'
@@ -486,7 +487,7 @@ export function App(): React.JSX.Element {
   // ヘッダーの■から止めたときは、記録した時間を知らせる
   const stopFromToolbar = useCallback(() => {
     const seconds = elapsedSecondsSince(timerStartTime)
-    const recorded = seconds < 60 ? '1分未満' : `約${Math.round(seconds / 60)}分`
+    const recorded = seconds < 60 ? '1分未満' : `約${workDuration(seconds)}`
     void stop().then(() => showToast(`計測を止めました（${recorded}を記録）`), () => { /* 失敗は stop が知らせる */ })
   }, [showToast, stop, timerStartTime])
 
@@ -1270,6 +1271,17 @@ export function App(): React.JSX.Element {
     movingToRef.current = null
     if (leaving) showInPanel(id)
   }
+  // 依存関係の相手は、右のパネルでも全画面でも同じ場所に開き、元のタスクへ戻れるようにする
+  const [linkTrail, setLinkTrail] = useState<LinkTrail | null>(null)
+  const openLinkedTask = async (id: string): Promise<void> => {
+    if (!selectedTodoId || !(await confirmLeaveDetail('別のタスクへ移動しますか？'))) return
+    setLinkTrail(followLink(linkTrail, selectedTodoId, id))
+    if (activeView === 'detail') setSelectedTodoId(id)
+    else showInPanel(id)
+    window.setTimeout(() => requestTaskDetailFocus('title'), 30)
+  }
+  const linkedFromId = linkOrigin(linkTrail, selectedTodoId)
+  const linkedFromTodo = linkedFromId ? lensTodos.find((todo) => todo.id === linkedFromId) : undefined
 
   const openNotifications = useCallback((page: 'list' | 'settings' = 'list') => {
     setShowNotifications(page)
@@ -2162,7 +2174,9 @@ export function App(): React.JSX.Element {
     leaveGuardRef: detailLeaveGuardRef,
     onArchive: handleArchive,
     onDelete: handleDelete,
-    onUnarchive: handleUnarchive
+    onUnarchive: handleUnarchive,
+    onOpenLinked: (id) => void openLinkedTask(id),
+    linkedFrom: linkedFromTodo ? { title: linkedFromTodo.title, onReturn: () => void openLinkedTask(linkedFromTodo.id) } : null
   }
 
   return (

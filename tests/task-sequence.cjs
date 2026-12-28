@@ -38,4 +38,24 @@ assert.deepEqual(around(posts, 6), ['c', 'a', 'b', 'd'])
 assert.deepEqual(around(['x', 'a', 'x'], 1), ['a', 'x'])
 assert.deepEqual(around([], -1), [])
 
+// 依存関係からたどった道筋（lib/linkTrail.ts）と、作業した時間の書き方（lib/workLog.ts）
+const load = (file) => {
+  const box = { module: { exports: {} } }
+  vm.runInNewContext(buildSync({ entryPoints: [path.join(__dirname, '../src/renderer/src/lib', file)], bundle: true, write: false, format: 'cjs', platform: 'node' }).outputFiles[0].text, box)
+  return box.module.exports
+}
+const { followLink, linkOrigin } = load('linkTrail.ts')
+const toB = followLink(null, 'a', 'b')
+assert.equal(linkOrigin(toB, 'b'), 'a')
+const toC = followLink(toB, 'b', 'c')
+assert.equal(linkOrigin(toC, 'c'), 'b')
+// 戻ると、ひとつ前の道筋になる。ほかの方法で開いたタスクには出さない
+const backToB = followLink(toC, 'c', 'b')
+assert.equal(linkOrigin(backToB, 'b'), 'a')
+assert.equal(linkOrigin(followLink(backToB, 'b', 'a'), 'a'), null)
+assert.equal(linkOrigin(toC, 'x'), null)
+assert.equal(linkOrigin(followLink(toC, 'x', 'y'), 'y'), 'x')
+const { workDuration } = load('workLog.ts')
+assert.deepEqual([0, 40, 1200, 7200, 15300].map(workDuration), ['0分', '1分未満', '20分', '2時間', '4時間15分'])
+
 console.log('task-sequence: ok')

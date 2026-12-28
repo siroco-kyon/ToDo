@@ -1,3 +1,4 @@
+import { formatMinutes as hoursAndMinutes } from './workHours'
 import { MEETING_ALL, type MeetingRecord, type MeetingTask } from '../../../../server/src/shared/meetings'
 import { formatShortDate, isoToDateKey } from './dueDate'
 import type { MeetingChange, MeetingChangeSummary } from './meetingChanges'
@@ -32,7 +33,7 @@ export function formatDuration(seconds: number): string {
 
 export function formatMinutes(seconds: number): string {
   const minutes = Math.round(seconds / 60)
-  return minutes < 1 ? '1分未満' : `${minutes}分`
+  return minutes < 1 ? '1分未満' : hoursAndMinutes(minutes)
 }
 
 export function formatClock(time: number): string {
