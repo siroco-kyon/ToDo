@@ -106,6 +106,7 @@ src/renderer/src/components/TodoChecklist.tsx ToDoリスト（中の項目をチ
 src/renderer/src/lib/todoList.ts              ToDoリストの項目の繰り返しの選択肢と「今回 3/5・残り2」の集計
 src/renderer/src/lib/todoListReport.ts        報告タブの ToDoリストの実施状況（終わった回と今の回を分けて数える。React 非依存）
 server/src/shared/recurring-period.ts         ToDoリストの項目の周期の計算（サーバー版・デスクトップ版で共通）
+server/src/shared/recurrence-rule.ts          タスクの繰り返しの細かい決まり（N週ごと・第○曜日・最終営業日）。欄は RecurrencePicker.tsx
 server/src/db/meetings.ts                     定例の記録（メモ・決まったタスク・前回の宿題。チーム用だけ）
 server/src/shared/tweets.ts                   つぶやき（タスクに付かない投稿）の保存（サーバー版・デスクトップ版で共通。報告・集計には入れない）
 src/renderer/src/lib/desktopRelease.ts        配布中のデスクトップ版の取得・検証とバージョン比較（React 非依存）

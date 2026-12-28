@@ -1,7 +1,7 @@
 import { useUnloadGuard } from '../hooks/useUnloadGuard'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { useDialogFocus } from '../hooks/useDialogFocus'
-import type { Category, CreateTodoInput, PublicUser, SubTask, Todo, TodoRecurrence } from '../types'
+import type { Category, CreateTodoInput, PublicUser, SubTask, Todo } from '../types'
 import { taskEditorStorageKey, readTodoTemplates, startTemplate } from '../lib/taskEditorStorage'
 import { canAppend, listTarget, mailDescription, makeMailDraft, pinnedListKey, splitTitles, validMailLink, type MailDraft } from '../lib/quickAdd'
 import { confirmAction } from '../lib/confirm'
@@ -10,7 +10,7 @@ import { CategorySelect } from './CategorySelect'
 import { DateInput } from './DateInput'
 import { mainButtonStyle } from '../lib/buttonStyles'
 import { formatShortDate, toDateKey } from '../lib/dueDate'
-import { TODO_RECURRENCE_OPTIONS, todoRecurrenceLabel } from '../lib/recurrence'
+import { RecurrencePicker, type RecurrenceValue } from './RecurrencePicker'
 
 interface Props {
   categories: Category[]
@@ -132,7 +132,7 @@ export function QuickAddModal({
   const [status, setStatus] = useState<NonNullable<CreateTodoInput['status']>>('not_started')
   const [priority, setPriority] = useState(3)
   // 繰り返し（完了にすると次回分を作る）。ToDoリストには付けない
-  const [recurrence, setRecurrence] = useState<TodoRecurrence | null>(null)
+  const [repeat, setRepeat] = useState<RecurrenceValue>({ recurrence: null, recurrence_rule: null })
   // 開始日を入れておくと、ガントに今日から1日のバーとして出る（日付なしだと下の「未配置」に回る）
   const [startDate, setStartDate] = useState(() => toDateKey(new Date()))
   const [dueDate, setDueDate] = useState('')
@@ -204,7 +204,7 @@ export function QuickAddModal({
   // 計測できるのは1件だけなので、何行か書いたときは出さない
   const canTime = kind === 'task' && titles.length <= 1 && (Boolean(mail) || (status !== 'done' && status !== 'on_hold'))
   useUnloadGuard(() => Boolean(submitting || taskTitle.trim() || itemTitle.trim() || description.trim() || memo.trim()
-    || mail?.title || mail?.text || mail?.link || captureStart || dueDate || mailDue || recurrence))
+    || mail?.title || mail?.text || mail?.link || captureStart || dueDate || mailDue || repeat.recurrence))
   const [titleRequiredShown, setTitleRequiredShown] = useState(false)
   const titleMissing = titleRequiredShown && titles.length === 0
 
@@ -309,14 +309,14 @@ export function QuickAddModal({
     setCategoryId(template.todo.category_id ?? '')
     setAssigneeId(template.todo.assignee_id ?? null)
     setStatus('not_started')
-    setRecurrence(template.todo.recurrence ?? null)
+    setRepeat({ recurrence: template.todo.recurrence ?? null, recurrence_rule: template.todo.recurrence_rule ?? null })
     setPriority(template.todo.priority ?? 3)
     setStartDate(template.todo.start_date ?? '')
     setDueDate(template.todo.due_date ?? '')
     changeKind(template.todo.list_mode ? 'list' : 'task')
     setPersonal(Boolean(template.todo.is_personal))
     setTemplateSubTasks(template.subTasks ?? [])
-    if (template.todo.description || template.todo.memo || (template.todo.priority ?? 3) !== 3) setShowDetails(true)
+    if (template.todo.description || template.todo.memo || (template.todo.priority ?? 3) !== 3 || template.todo.recurrence_rule) setShowDetails(true)
   }
 
   const submit = async (timed: boolean): Promise<void> => {
@@ -380,7 +380,8 @@ export function QuickAddModal({
             priority,
             start_date: startDate || null,
             due_date: dueDate || null,
-            recurrence: listMode ? null : recurrence,
+            recurrence: listMode ? null : repeat.recurrence,
+            recurrence_rule: listMode ? null : repeat.recurrence_rule,
             recurrence_copy_subtasks: listMode ? 0 : templateTodo?.recurrence_copy_subtasks,
             recurrence_skip_weekends: listMode ? 0 : templateTodo?.recurrence_skip_weekends,
             recurrence_skip_holidays: listMode ? 0 : templateTodo?.recurrence_skip_holidays,
@@ -800,15 +801,13 @@ export function QuickAddModal({
               {!listMode && (
                 <div>
                   <label htmlFor="quick-add-recurrence" style={labelStyle}>繰り返し（完了にすると次回分を自動で作ります）</label>
-                  <select id="quick-add-recurrence" value={recurrence ?? ''} onChange={(event) => setRecurrence((event.target.value || null) as TodoRecurrence | null)} style={selectStyle}>
-                    <option value="">なし</option>
-                    {TODO_RECURRENCE_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-                  </select>
-                  {recurrence && (
-                    <div style={{ marginTop: 4, fontSize: 'var(--font-caption)', color: 'var(--slate-400)', lineHeight: 1.5 }}>
-                      {todoRecurrenceLabel({ recurrence, start_date: startDate || null, due_date: dueDate || null })}。{dueDate || startDate ? '完了にすると、次回分を作ります' : '日付がないので、次回分も日付なしで作ります'}
-                    </div>
-                  )}
+                  <RecurrencePicker
+                    id="quick-add-recurrence"
+                    todo={{ ...repeat, start_date: startDate, due_date: dueDate, recurrence_skip_weekends: templateTodo?.recurrence_skip_weekends, recurrence_skip_holidays: templateTodo?.recurrence_skip_holidays }}
+                    onChange={setRepeat}
+                    onDueChange={setDueDate}
+                    selectStyle={selectStyle}
+                  />
                 </div>
               )}
             </div>
