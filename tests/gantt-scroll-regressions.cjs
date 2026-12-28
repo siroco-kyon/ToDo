@@ -27,7 +27,7 @@ async function main() {
       window.makeTodo = makeTodo
       window.rows = [makeTodo('A','バー検査','2026-01-01','2027-12-31',0), makeTodo('B','他の予定','2026-10-01','2026-10-10',1)]
       window.listeners = new Set(); window.updates = []; window.held = []; window.holdSubtasks = false
-      window.api = { stepsGet: async () => [], subtaskGetAll: () => window.holdSubtasks ? new Promise(resolve => window.held.push(resolve)) : Promise.resolve(window.childrenForTest ?? []),
+      window.api = { stepsGet: async () => [], companyDayList: async () => window.companyDays ?? [], subtaskGetAll: () => window.holdSubtasks ? new Promise(resolve => window.held.push(resolve)) : Promise.resolve(window.childrenForTest ?? []),
         todoDependencyGetAll: async () => window.edges ?? [], progressNoteGetByRange: async () => [],
         progressNoteGetOpenDiscussions: async () => [], progressNoteGetLastActivity: async () => [],
         todoGetAll: async () => window.rows,
@@ -556,6 +556,16 @@ async function main() {
       await settle()
       assert.equal(await js('document.body.innerText.includes("子の予定")'),true)
       await until('window.attempts >= 2', 'No retry after failed reload')
+      // 休業日は「休」と名前、行事は見出しの下の名前と縦の線。登録を知らされても、見ている位置は動かさない
+      const scrolledTo=await js('window.chart().scrollLeft')
+      assert.equal(await js('Boolean(document.querySelector("[aria-label=行事]"))'),false,'No event row without events')
+      await js('(()=>{const bar=window.rows[0].start_date.slice(0,10);window.companyDays=[{id:"c",kind:"closed",name:"休業テスト",start_date:bar,end_date:bar},{id:"e1",kind:"event",name:"監査",start_date:bar,end_date:bar},{id:"e2",kind:"event",name:"出荷日",start_date:bar,end_date:bar}];for(const callback of window.listeners)callback("calendar")})()')
+      await until('Boolean(document.querySelector("[aria-label=行事]"))','Events appear when they are registered')
+      assert.equal(await js('document.querySelector("[aria-label=行事]").textContent'),'監査 ほか1件')
+      assert.ok((await js('document.querySelector("[title=休業テスト]").innerText')).startsWith('休'))
+      assert.equal(await js('window.chart().scrollLeft'),scrolledTo)
+      await js('window.companyDays=[];for(const callback of window.listeners)callback("calendar");void 0');await settle()
+      assert.equal(await js('Boolean(document.querySelector("[aria-label=行事]"))'),false)
       await click('月')
       // 月の途中から始まる予定は、月の途中から描く。開始日だけのタスクは点線の枠にして「期限なし」と出す
       const barBox=()=>js('(()=>{const e=Array.from(document.querySelectorAll("[data-gantt-todo-id=A] div")).find(e=>e.title.includes("バー検査")&&e.style.cursor==="grab");return [e.offsetLeft/window.snapshot().unitWidth%1,e.offsetWidth,getComputedStyle(e).borderTopStyle]})()')
