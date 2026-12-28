@@ -11,6 +11,9 @@ export interface ToastMessage {
   key?: string
 }
 
+/** 知らせが重なると困る、操作中の部品（本文全体や小窓そのものにフォーカスがあるだけなら、下に出したままにする） */
+const CONTROLS = 'input, textarea, select, button, a[href], [contenteditable="true"], [role="button"], [role="slider"], [role="combobox"]'
+
 interface Props {
   toasts: ToastMessage[]
   onRemove: (id: number) => void
@@ -42,7 +45,7 @@ export function Toast({ toasts, onRemove }: Props): React.JSX.Element {
       }
       // 開いているメニュー・候補の一覧も隠さない（進捗ログの「⋯」のメニューなど）
       const popupCovered = Array.from(document.querySelectorAll('[role="menu"], [role="listbox"]')).some((element) => !element.closest('[data-toast]') && covers(element))
-      const activeCovered = active instanceof HTMLElement && active !== document.body && !active.closest('[data-toast]') && covers(active)
+      const activeCovered = active instanceof HTMLElement && active.matches(CONTROLS) && !active.closest('[data-toast]') && covers(active)
       setPlaceTop(popupCovered || activeCovered)
     }
     update()

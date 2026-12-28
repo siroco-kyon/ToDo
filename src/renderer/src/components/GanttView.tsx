@@ -4,7 +4,6 @@ import { Discussions, useGanttFocus } from './GanttFocus'
 import { FlowPanel } from './FlowPanel'
 import { GanttDependencyLines, type DependencyPath } from './GanttDependencyLines'
 import { BatchPanel } from './BatchPanel'
-import { ProgressSlider } from './ProgressSlider'
 import { withSteps } from '../lib/stepCompletion'
 import { createSubtaskQueue, useSubtaskQueue } from '../hooks/useSubtaskQueue'
 import { FailedAdds } from './FailedAdds'
@@ -35,7 +34,8 @@ import { GANTT_ORDERS, compareGanttRows, keepGanttOrderKeys, readGanttOrder, typ
 import { addDays, addUnits, diffCalendarDays, diffUnits, endOfUnit, formatDateKey, parseDateKey, startOfUnit, type TimeScale } from '../lib/ganttScale'
 import { PERIOD_END, PERIOD_START, scrollLeftToShowBar, STEP_UNITS, timelineRoom } from '../lib/ganttScroll'
 import { GANTT_VIEW_EVENT, type GanttViewRequest } from '../lib/appEvents'
-import { formatShortDate } from '../lib/dueDate'
+import { batchNotice, batchUndoNotice, scheduleNotice } from '../lib/ganttNotice'
+import type { BatchPreview, BatchRequest } from '../../../../server/src/shared/batch'
 import { BEHIND_THRESHOLD_OPTIONS, DEFAULT_BEHIND_THRESHOLD_DAYS, GANTT_VIEW_SETTINGS_STORAGE_KEY, behindDaysLabel, calculateSchedule, isBehindSchedule, isScheduleTracked, type ScheduleOptions } from '../lib/scheduleHealth'
 
 interface Props {
@@ -171,10 +171,13 @@ interface NewSubTaskDraft {
 
 interface UndoEntry {
   label: string
-  run: () => Promise<void>
+  /** 戻す。全部は戻せなかったときは、知らせる文を返す */
+  run: () => Promise<string | null | void>
   /** この変更の知らせの key（「1つ戻る」で戻したら、その知らせを「元に戻しました」で置き換える） */
-  toastKey?: string
+  toastKey: string
 }
+/** 日程を続けて変えたとき、知らせはいちばん新しい1枚だけにする */
+const SCHEDULE_TOAST_KEY = 'gantt-schedule'
 
 type EditableTodoField = 'start_date' | 'due_date' | 'progress' | 'assignee_id'
 type EditableSubTaskField = 'title' | 'start_date' | 'due_date' | 'progress' | 'done' | 'assignee_id'
@@ -991,8 +994,36 @@ function GanttViewContent({
     setDependencyFeedback(message)
     onShowToast?.(message, 'error')
   }, [onShowToast])
+  const notify = useCallback((message: string, type: 'success' | 'error' | 'info' = 'success', action?: { label?: string; run?: () => void; key?: string }): void => {
+    if (onShowToast) onShowToast(message, type, action)
+    else setDependencyFeedback(message)
+  }, [onShowToast])
   const [lastUndoEntry, setLastUndoEntry] = useState<UndoEntry | null>(null)
   const [undoPending, setUndoPending] = useState(false)
+  const undoRunningRef = useRef(false)
+  const runUndo = useCallback(async (entry: UndoEntry): Promise<void> => {
+    if (undoRunningRef.current) return
+    undoRunningRef.current = true
+    setUndoPending(true)
+    try {
+      const partly = await entry.run()
+      setLastUndoEntry((current) => current === entry ? null : current)
+      setDependencyFeedback(`元に戻しました: ${entry.label}`)
+      notify(partly ?? `元に戻しました（${entry.label}）`, 'success', { key: entry.toastKey })
+    } catch (error) {
+      reportProblem(error instanceof Error ? error.message : '元に戻せませんでした。')
+    } finally {
+      undoRunningRef.current = false
+      setUndoPending(false)
+    }
+  }, [notify, reportProblem])
+  /** 変えたことを知らせ、知らせの「元に戻す」と Ctrl+Z の両方で戻せるようにする */
+  const announceUndoable = useCallback((message: string, entry: UndoEntry): void => {
+    setLastUndoEntry(entry)
+    notify(message, 'success', { key: entry.toastKey, label: '元に戻す', run: () => void runUndo(entry) })
+  }, [notify, runUndo])
+  // 表の日付の欄の保存。計算に使う控えがそろう所（下）で入れる
+  const saveCellDateRef = useRef<(todo: Todo, field: 'start_date' | 'due_date', value: string | null, original: unknown) => Promise<void>>(async () => undefined)
   const [isReorderMode, setIsReorderMode] = useState(false)
   const [draggingTodoId, setDraggingTodoId] = useState<string | null>(null)
   const [dragOverTodoId, setDragOverTodoId] = useState<string | null>(null)
@@ -1174,6 +1205,18 @@ function GanttViewContent({
       if (request === scheduleRequest.current) setLoading(false)
     }
   }, [])
+
+  const undoGanttChange = useCallback(async (id: string): Promise<void> => {
+    await window.api.ganttChange({ kind: 'undo', id })
+    await loadGanttData()
+  }, [loadGanttData])
+  const announceSubTaskMove = useCallback((updated: SubTask & { gantt_undo_id?: string }): void => {
+    const id = updated.gantt_undo_id
+    const extended = updated.parent_due_date_extended_to
+    const message = 'サブタスク' + scheduleNotice({ title: updated.title, dates: updated }, getTodayKey())
+      + (extended ? `。親の期限も ${shortDateLabel(extended)} まで延びました` : '')
+    if (id) announceUndoable(message, { label: 'サブタスクの日程　' + updated.title, toastKey: SCHEDULE_TOAST_KEY, run: () => undoGanttChange(id) })
+  }, [announceUndoable, undoGanttChange])
 
   const signalRequest=useRef(0)
   const loadProgressSignals = useCallback(async (): Promise<void> => {
@@ -1636,13 +1679,27 @@ function GanttViewContent({
     setEditingTodoCellSaving(true)
     setEditingTodoCell(null)
     try {
+      if (edit.field === 'start_date' || edit.field === 'due_date') {
+        await saveCellDateRef.current(todo, edit.field, edit.value || null, edit.original)
+        return
+      }
       await onUpdateTodo(todo.id,{...update,expected_values:{[edit.field]:edit.original}})
+      if (update.progress !== undefined) {
+        const { progress } = update
+        // 0% や 100% では状態も変わるので、戻すときは状態も一緒に戻す
+        const status = progress === 100 || ['not_started', 'done'].includes(todo.status) ? { status: todo.status } : {}
+        const entry: UndoEntry = { label: '進捗の変更　' + todo.title, toastKey: 'progress:' + todo.id,
+          run: () => onUpdateTodo(todo.id, { progress: todo.progress, ...status, expected_values: { progress } }) }
+        // 100% で完了になったことは App が知らせる
+        if (progress === 100 && todo.status !== 'done') setLastUndoEntry(entry)
+        else announceUndoable(`「${todo.title}」の進捗を${progress}%にしました（${todo.progress}%から）`, entry)
+      }
     } catch(error) {
       onShowToast?.(error instanceof Error?error.message:'更新できませんでした','error')
     } finally {
       setEditingTodoCellSaving(false)
     }
-  }, [dateError, editingTodoCell, editingTodoCellSaving, onUpdateTodo, todoById, onShowToast])
+  }, [announceUndoable, dateError, editingTodoCell, editingTodoCellSaving, onUpdateTodo, todoById, onShowToast])
 
   const handleTodoCellEditorKeyDown = useCallback((event: React.KeyboardEvent<HTMLInputElement | HTMLSelectElement>): void => {
     event.stopPropagation()
@@ -1762,18 +1819,29 @@ function GanttViewContent({
     }
 
     update.expected_values = { [edit.field]: edit.original }
+    // バーを動かしたときと同じく、親と後続まで戻せるように控える
+    if (edit.field === 'start_date' || edit.field === 'due_date') update.gantt_move = true
     setEditingSubTaskCellSaving(true)
     setEditingSubTaskCell(null)
     try {
       const updated = await window.api.subtaskUpdate(subTask.id, await withSteps(subTask.todo_id,subTask.id,update))
       setSubTasks((previous) => previous.map((item) => item.id === updated.id ? updated : item))
+      if (updated.gantt_undo_id) announceSubTaskMove(updated)
+      else if (update.progress !== undefined) {
+        const { progress } = update
+        const before = clamp(subTask.done ? 100 : subTask.progress ?? 0, 0, 100)
+        announceUndoable(`サブタスク「${subTask.title}」の進捗を${progress}%にしました（${before}%から）`, { label: '進捗の変更　' + subTask.title, toastKey: 'progress:' + subTask.id, run: async () => {
+          await window.api.subtaskUpdate(subTask.id, { progress: before, expected_values: { progress } })
+          await loadGanttData()
+        } })
+      }
     } catch (error) {
       reportProblem(error instanceof Error ? error.message : 'サブタスクを更新できませんでした。')
       if (edit.field === 'title') setEditingSubTaskCell(edit)
     } finally {
       setEditingSubTaskCellSaving(false)
     }
-  }, [dateError, editingSubTaskCell, editingSubTaskCellSaving, onShowToast, reportProblem, subTaskById])
+  }, [announceSubTaskMove, announceUndoable, dateError, editingSubTaskCell, editingSubTaskCellSaving, loadGanttData, onShowToast, reportProblem, subTaskById])
 
   const handleSubTaskCellEditorKeyDown = useCallback((event: React.KeyboardEvent<HTMLInputElement | HTMLSelectElement>): void => {
     event.stopPropagation()
@@ -2247,34 +2315,60 @@ function GanttViewContent({
       setLastUndoEntry(null)
       return
     }
-    setLastUndoEntry({ label, run: async () => {
-      await window.api.ganttChange({ kind: 'undo', id })
-      await loadGanttData()
-    } })
-  }, [loadGanttData])
+    setLastUndoEntry({ label, toastKey: 'gantt-dependency', run: () => undoGanttChange(id) })
+  }, [undoGanttChange])
 
-  const commitSchedule = useCallback(async (id: string, preview: NonNullable<ReturnType<typeof buildPreview>>, label: string): Promise<() => Promise<void>> => {
-    const undo = async (): Promise<void> => {
-      await onUpdateTodo(id, preview.undo)
-      await loadGanttData()
-    }
-    await onUpdateTodo(id, preview.update)
-    setLastUndoEntry({ label, run: undo, toastKey: 'gantt-schedule:' + id })
+  // expected は、表の欄を開いたときの値（開いているあいだに、ほかの人が変えていないかを確かめる）
+  const commitSchedule = useCallback(async (todo: Todo, preview: NonNullable<ReturnType<typeof buildPreview>>, label: string, expected?: Record<string, unknown>): Promise<void> => {
+    await onUpdateTodo(todo.id, expected ? { ...preview.update, expected_values: expected } : preview.update)
     await loadGanttData()
     const moved = visibleTodos.filter(todo => preview.tasks.has(todo.id)).map(todo => ({ ...todo, ...preview.tasks.get(todo.id)!.after }))
     ensureRangeIncludesTodos([...preview.tasks.keys()], moved)
-    return undo
-  }, [onUpdateTodo, ensureRangeIncludesTodos, loadGanttData, visibleTodos])
+    announceUndoable(scheduleNotice({
+      title: todo.title, dates: preview.tasks.get(todo.id)?.after ?? todo, followers: preview.followers, children: preview.children.size, adjusted: preview.adjusted
+    }, getTodayKey()), { label, toastKey: SCHEDULE_TOAST_KEY, run: async () => {
+      await onUpdateTodo(todo.id, preview.undo)
+      await loadGanttData()
+    } })
+  }, [announceUndoable, onUpdateTodo, ensureRangeIncludesTodos, loadGanttData, visibleTodos])
+
+  saveCellDateRef.current = async (todo, field, value, original) => {
+    const before = { start_date: todo.start_date?.slice(0, 10) ?? null, due_date: todo.due_date?.slice(0, 10) ?? null }
+    const next = { ...before, [field]: value }
+    const label = (field === 'start_date' ? '開始日の変更　' : '期限の変更　') + todo.title
+    let plan: ReturnType<typeof buildPreview> = null
+    try {
+      if (scheduleLoaded && (next.start_date || next.due_date)) plan = buildPreview(visibleTodos, dependencies, subTasks, {
+        targetId: todo.id, mode: field === 'start_date' ? 'resizeStart' : 'resizeEnd', previewStartDate: next.start_date!, previewEndDate: next.due_date!
+      })
+    } catch { /* 関連する日程が見えないときは、下でこのタスクだけを送る */ }
+    if (plan && !plan.tasks.size) { notify('先行またはサブタスクの日程により変更できません。', 'info'); return }
+    if (plan && (before.start_date || before.due_date)) return commitSchedule(todo, plan, label, { [field]: original })
+    // 日付を初めて付ける・全部外すときは、動かす前後の日程を比べられないので、このタスクの値だけで戻す
+    const after = plan?.tasks.get(todo.id)?.after ?? next
+    await onUpdateTodo(todo.id, { [field]: value, expected_values: { [field]: original } })
+    announceUndoable(scheduleNotice({ title: todo.title, dates: after, followers: plan?.followers, adjusted: plan?.adjusted }, getTodayKey()), {
+      label, toastKey: SCHEDULE_TOAST_KEY, run: () => onUpdateTodo(todo.id, { ...before, expected_values: after })
+    })
+  }
+
+  const finishBatch = useCallback((result: BatchPreview, kind: BatchRequest['kind']): void => {
+    setBatch(false)
+    const id = result.undo_id
+    const message = batchNotice(kind, result.changes)
+    if (!id) { notify(message); return }
+    announceUndoable(message, { label: '一括変更', toastKey: SCHEDULE_TOAST_KEY, run: async () => {
+      const undone = await window.api.batchTodos({ undo: id })
+      await loadGanttData()
+      return batchUndoNotice(undone.changes.length, undone.skipped ?? 0)
+    } })
+  }, [announceUndoable, loadGanttData, notify])
 
   // 行のタスク名で Alt+→ / Alt+← を押すと期限を1日ずらす。Shift も押すと開始日ごと（日程を）ずらす。
   // バーのドラッグと同じく、後続のタスクとサブタスクも動き、「1つ戻る」（Ctrl+Z）で戻せる
   const shiftTodoByKeyboard = useCallback((todo: Todo, days: number, moveWhole: boolean): void => {
     const start = todo.start_date?.slice(0, 10) ?? null
     const due = todo.due_date?.slice(0, 10) ?? null
-    const notify = (message: string, type: 'success' | 'error' | 'info' = 'success', action?: { label?: string; run?: () => void; key?: string }): void => {
-      if (onShowToast) onShowToast(message, type, action)
-      else setDependencyFeedback(message)
-    }
     const update: UpdateTodoInput = {}
     if (moveWhole) {
       if (!start && !due) {
@@ -2306,39 +2400,12 @@ function GanttViewContent({
     if (!plan) { notify('関連する日程を確認できません。最新の情報を確認してください。', 'error'); return }
     if (!plan.tasks.size) { notify('先行または子の日程により変更できません。', 'info'); return }
     const label = (moveWhole ? '日程の移動' : '期限の変更') + '　' + todo.title
-    const toastKey = 'gantt-schedule:' + todo.id
-    const saved = plan.tasks.get(todo.id)?.after ?? todo
-    void commitSchedule(todo.id, plan, label).then(undo => {
-      const range = moveWhole
-        ? `${saved.start_date ? formatShortDate(saved.start_date) : '—'}〜${saved.due_date ? formatShortDate(saved.due_date) : '—'}`
-        : formatShortDate(saved.due_date!)
-      notify(`「${todo.title}」の${moveWhole ? '日程' : '期限'}を${range}にしました`, 'success', {
-        key: toastKey,
-        label: '元に戻す',
-        run: () => {
-          setLastUndoEntry(null)
-          void undo().then(() => notify('元に戻しました'), (error) => notify(error instanceof Error ? error.message : '元に戻せませんでした', 'error'))
-        }
-      })
-    }, (error) => notify(error instanceof Error ? error.message : '日程を変えられませんでした', 'error'))
-  }, [commitSchedule, dependencies, onShowToast, scheduleLoaded, subTasks, visibleTodos])
+    void commitSchedule(todo, plan, label).catch((error) => notify(error instanceof Error ? error.message : '日程を変えられませんでした', 'error'))
+  }, [commitSchedule, dependencies, notify, scheduleLoaded, subTasks, visibleTodos])
 
   const performUndo = useCallback(async (): Promise<void> => {
-    if (!lastUndoEntry || undoPending) return
-
-    setUndoPending(true)
-    try {
-      await lastUndoEntry.run()
-      setLastUndoEntry(entry => entry === lastUndoEntry ? null : entry)
-      setDependencyFeedback(`元に戻しました: ${lastUndoEntry.label}`)
-      // キーで変えたときの知らせが残っていれば、「元に戻しました」で置き換える
-      if (lastUndoEntry.toastKey && onShowToast) onShowToast(`元に戻しました（${lastUndoEntry.label}）`, 'success', { key: lastUndoEntry.toastKey })
-    } catch (error) {
-      reportProblem(error instanceof Error ? error.message : '元に戻せませんでした。')
-    } finally {
-      setUndoPending(false)
-    }
-  }, [lastUndoEntry, onShowToast, reportProblem, undoPending])
+    if (lastUndoEntry) await runUndo(lastUndoEntry)
+  }, [lastUndoEntry, runUndo])
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent): void => {
@@ -2719,8 +2786,8 @@ function GanttViewContent({
           return
         }
         if (!finalPlan.tasks.size) return
-        const todoTitle = todoById.get(current.targetId)?.title ?? 'タスク'
-        void commitSchedule(current.targetId, finalPlan, '日程の変更　' + todoTitle).catch(error => {
+        const todo = todoById.get(current.targetId)!
+        void commitSchedule(todo, finalPlan, '日程の変更　' + todo.title).catch(error => {
           failure(error instanceof Error ? error.message : '日程を更新できませんでした。最新の予定を確認してください。')
           void loadGanttData()
         })
@@ -2738,7 +2805,7 @@ function GanttViewContent({
         gantt_move: true
       }).then(async (updated) => {
         setSubTasks((previous) => previous.map((item) => item.id === updated.id ? updated : item))
-        rememberUndo('サブタスク移動', updated.gantt_undo_id)
+        announceSubTaskMove(updated)
         if (updated.parent_due_date_extended_to) {
           const affected = collectDependentTodoIds([current.ownerTodoId])
           try { ensureRangeIncludesTodos(affected, await window.api.todoGetAll()) }
@@ -2768,7 +2835,7 @@ function GanttViewContent({
     interaction,
     isTimelineEditable,
     onUpdateTodo,
-    rememberUndo,
+    announceSubTaskMove,
     reportProblem,
     commitSchedule,
     dependencies,
@@ -3700,7 +3767,7 @@ function GanttViewContent({
       </FlowPanel>}
       {discussionTodo&&<Discussions userId={currentUserId ?? null} key={discussionTodo.id} todo={discussionTodo} visible={visibleTodos} users={users} edges={dependencies} close={()=>setDiscussionTask('')}/>}
       {batch&&<BatchPanel tasks={chartGroups.map(group=>group.todo).filter(t=>!t.personal_owner_id||t.personal_owner_id===currentUserId)} categories={categories} users={users}
-        close={()=>setBatch(false)} finish={n=>{setBatch(false);setLastUndoEntry(null);onShowToast?.(n+'件を変更しました','success')}}/>}
+        close={()=>setBatch(false)} finish={finishBatch}/>}
       {interaction?.moved && (
         <div role="status" data-schedule-preview="" style={{ position: 'absolute', zIndex: 30, bottom: 18, left: '50%', transform: 'translateX(-50%)', maxWidth: '90%', width: 'max-content', overflowWrap: 'anywhere', border: '1px solid var(--sky-400)', background: 'var(--slate-900)', color: GANTT_TEXT, borderRadius: 10, padding: '8px 14px', pointerEvents: 'none', fontSize: 'var(--font-control)' }}>
           <strong style={{ whiteSpace: 'nowrap' }}>{dragDateLabel(interaction)}</strong>{'　'}
@@ -4367,23 +4434,20 @@ function GanttViewContent({
                             listMode ? (
                               <span title={`ToDoリストは進捗率を使いません（項目は ${checklistText ?? 'なし'}）`} style={{ ...tableCellButtonStyle, cursor: 'default' }}>-</span>
                             ) : (
-                            <div style={{display:'flex',flexDirection:'column-reverse',alignItems:'stretch',justifyContent:'center',minWidth:0,gap:0,position:'relative'}}>
-                            <div style={{position:'absolute',bottom:-7,left:4,right:4}}>
-                              <ProgressSlider showValue={false} height={5} value={progress} label={group.todo.title+'の進捗率'}
-                                disabled={isReorderMode||!!group.todo.personal_owner_id&&group.todo.personal_owner_id!==currentUserId}
-                                onCommit={value=>onUpdateTodo(group.todo.id,{progress:value,expected_values:{progress:group.todo.progress}}).catch(e=>onShowToast?.(e.message,'error'))}/>
-                            </div>
                             <button
                               onClick={() => beginTodoCellEdit(group.todo, 'progress')}
-                              style={{...tableCellButtonStyle,paddingBottom:9}}
+                              aria-label={`「${group.todo.title}」の進捗 ${progress}%。押すと数字で直せます`}
+                              style={{ ...tableCellButtonStyle, position: 'relative' }}
                               title={showScheduleSignals && scheduleHealth ? scheduleHealth.label : undefined}
                             >
                               {showScheduleSignals && scheduleHealth && scheduleHealth.status !== 'onTrack' && (
                                 <span style={{ ...statusDotStyle, background: scheduleHealth.accent }} />
                               )}
                               {progress}%
+                              <span aria-hidden="true" style={{ position: 'absolute', left: 4, right: 4, bottom: 0, height: 3, borderRadius: 2, overflow: 'hidden', background: GANTT_LINE }}>
+                                <span style={{ display: 'block', width: `${progress}%`, height: '100%', background: HEALTH_BAR_TONE.onTrack.border }} />
+                              </span>
                             </button>
-                            </div>
                             )
                           )}
                           {editingTodoCell?.todoId === group.todo.id && editingTodoCell.field === 'assignee_id' ? (
@@ -5030,7 +5094,10 @@ function GanttViewContent({
                   <button onClick={() => void onUpdateTodo(group.todo.id, {
                     start_date: todayKey, due_date: todayKey,
                     expected_values: { start_date: group.todo.start_date, due_date: group.todo.due_date }
-                  }).catch(error => reportProblem(error instanceof Error ? error.message : '今日に配置できませんでした。'))} style={{ marginTop: 10, padding: '6px 10px', borderRadius: 8, border: '1px solid var(--blue-600)', background: 'var(--blue-950)', color: 'var(--blue-100)', cursor: 'pointer', fontSize: 'var(--font-caption)', fontWeight: 700 }}>今日に配置</button>
+                  }).then(() => announceUndoable(scheduleNotice({ title: group.todo.title, dates: { start_date: todayKey, due_date: todayKey } }, todayKey), {
+                    label: '今日に配置　' + group.todo.title, toastKey: SCHEDULE_TOAST_KEY,
+                    run: () => onUpdateTodo(group.todo.id, { start_date: null, due_date: null, expected_values: { start_date: todayKey, due_date: todayKey } })
+                  }), error => reportProblem(error instanceof Error ? error.message : '今日に配置できませんでした。'))} style={{ marginTop: 10, padding: '6px 10px', borderRadius: 8, border: '1px solid var(--blue-600)', background: 'var(--blue-950)', color: 'var(--blue-100)', cursor: 'pointer', fontSize: 'var(--font-caption)', fontWeight: 700 }}>今日に配置</button>
                 </div>
               ))}
             </div>

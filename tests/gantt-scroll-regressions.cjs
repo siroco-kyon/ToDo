@@ -43,6 +43,7 @@ async function main() {
           if (notify) for (const callback of window.listeners) callback('todo')
         }
         return <GanttView todos={rows} categories={[]} currentUserId={null} onSelectTodo={() => {}} filters={filters} assigneeFilter={null} onApplyAssignee={() => {}}
+          onShowToast={(message,type='success',action) => { window.toast={message,type,key:action?.key,undo:action?.run} }}
           onUpdateTodo={async (id,data) => window.update(id,data,true)}/>
       }
       window.mount = (snapshot, restoreSettings = false) => {
@@ -256,6 +257,16 @@ async function main() {
       assert.equal((await snapshot()).leftDate,future.leftDate,'Resizing a column preserves the date')
       await js('window.grip.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowLeft",bubbles:true}))');await settle()
       assert.equal(await columnWidth(),grip.column,'Keyboard resizing restores the original width')
+      await drag('end',5)
+      // バーを動かしたら知らせ、知らせの「元に戻す」と Ctrl+Z のどちらでも戻せる
+      const toast=()=>js('window.toast&&[window.toast.message,window.toast.key]')
+      assert.deepEqual(await toast(),['「バー検査」を 2026/1/1〜2028/1/5 にしました','gantt-schedule'])
+      await js('window.toast.undo()');await settle()
+      assert.equal(await js('window.rows[0].due_date'),'2027-12-31')
+      assert.deepEqual(await toast(),['元に戻しました（日程の変更　バー検査）','gantt-schedule'])
+      await drag('end',5)
+      await js('window.dispatchEvent(new KeyboardEvent("keydown",{key:"z",ctrlKey:true,bubbles:true}))');await settle()
+      assert.equal(await js('window.rows[0].due_date'),'2027-12-31')
       await drag('end',5)
       assert.equal((await snapshot()).leftDate,future.leftDate,'Extending the final task cannot return to today')
       assert.equal((await snapshot()).scrollLeft,future.scrollLeft,'Extending right range preserves horizontal offset')
@@ -497,6 +508,28 @@ async function main() {
       assert.equal(await js('window.badDate.isConnected && window.badDate.value'), '2027-02-01')
       assert.equal(await js('window.rows[0].start_date'),'2027-01-30')
       await js('window.badDate.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}))');await settle()
+      // 表の期限と進捗も、変えたら同じ形で知らせて戻せる。進捗は数字の欄だけで直す
+      const typeCell = async (find, value) => {
+        await js('Array.from(document.querySelectorAll("[data-gantt-todo-id=A] button")).find(e=>'+find+').click()');await settle()
+        await js(\`(() => {
+          const field = document.querySelector('[data-gantt-todo-id=A] input')
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field, \${JSON.stringify(value)})
+          field.dispatchEvent(new Event('input',{bubbles:true}))
+        })()\`);await settle()
+        await js('document.querySelector("[data-gantt-todo-id=A] input").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true}))');await settle()
+      }
+      await typeCell('e.textContent==="1/31"','2027-02-03')
+      assert.equal(await js('window.toast.message'),'「バー検査」を 1/30〜2/3 にしました')
+      assert.deepEqual(await js('window.updates.at(-1).data.expected_values'),{due_date:'2027-01-31'})
+      await js('window.dispatchEvent(new KeyboardEvent("keydown",{key:"z",ctrlKey:true,bubbles:true}))');await settle()
+      assert.equal(await js('window.rows[0].due_date'),'2027-01-31')
+      await js('localStorage.setItem("gantt-left-visible-columns",JSON.stringify(["start","due","progress"]));window.unmount();window.mount(null)')
+      await until('!!document.querySelector("[data-gantt-row-title]")','No row after showing the progress column');await settle()
+      assert.equal(await js('document.querySelectorAll("[data-gantt-todo-id] input[type=range],[data-gantt-todo-id] [role=slider]").length'),0,'The table must not change progress on a single press')
+      await typeCell('e.textContent==="0%"','30')
+      assert.equal(await js('window.toast.message'),'「バー検査」の進捗を30%にしました（0%から）')
+      await js('window.toast.undo()');await settle()
+      assert.equal(await js('window.rows[0].progress'),0)
 
       // 描画を待たずに、最後の移動と同時に離す。保存位置は pointerup の座標。
       const release = async (units) => {
@@ -543,7 +576,7 @@ async function main() {
   let output = ''
   child.stdout.on('data', chunk => { output += chunk })
   child.stderr.on('data', chunk => { output += chunk })
-  const timeout = setTimeout(() => child.kill(), 45000)
+  const timeout = setTimeout(() => child.kill(), 90000)
   const result = await new Promise((resolve,reject) => { child.once('error',reject);child.once('exit',(code,signal)=>resolve({code,signal})) })
   clearTimeout(timeout)
   process.stdout.write(output)

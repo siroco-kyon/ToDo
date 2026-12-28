@@ -1576,7 +1576,7 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
       // メモは最終報告日時に、進捗・期限は期間中の変化の表示に影響するので取り直す
       await load()
       const completed = saved.status === 'done' && todo.status !== 'done' && (data.status === 'done' || data.progress === 100)
-      onShowToast((completed ? '完了にしました' : successMessage) + timerStopNotice(saved), 'success', {
+      onShowToast((completed ? `「${saved.title}」を完了にしました` : successMessage) + timerStopNotice(saved), 'success', {
         label: '元に戻す',
         // 同じタスクの同じ項目を続けて変えたときは、知らせを1枚にまとめる
         key: `report:${todo.id}:${fields.sort().join(',')}`,
@@ -1842,7 +1842,8 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
               onSent={(todoIds, failed) => {
                 setReportedNowIds((previous) => new Set([...previous, ...todoIds]))
                 void load()
-                if (todoIds.length > 0) onShowToast(`進捗ログを${todoIds.length}件投稿しました`)
+                // 全部送れたことは画面の下の帯に出る（知らせを出すと、その帯のボタンに重なる）
+                if (todoIds.length > 0 && failed > 0) onShowToast(`進捗ログを${todoIds.length}件投稿しました`)
                 if (failed > 0) onShowToast(`${failed}件を送れませんでした。文は残っています`, 'error')
               }}
               onClose={closeBatch}

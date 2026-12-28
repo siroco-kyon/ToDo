@@ -3,7 +3,7 @@ import { checkCategoryName } from '../../server/src/shared/category-name'
 import { normalizeTimeKey, shiftTimeKey } from '../../server/src/shared/plan-time'
 import { insertProgressNote, type ProgressPostOptions } from '../../server/src/shared/progress-create'
 import { recurrenceDates, recurringCopyExists } from '../../server/src/shared/recurrence-copy'
-import { runBatch, type BatchRequest, type BatchPreview } from '../../server/src/shared/batch'
+import { runBatch, type BatchRequest, type BatchPreview, type BatchUndo } from '../../server/src/shared/batch'
 import { resetRecurringSteps, applyStepDecision, copyUncheckedSteps, installSteps } from '../../server/src/shared/steps'
 import { installTweets } from '../../server/src/shared/tweets'
 export interface DesktopDownloadStat {
@@ -2956,7 +2956,7 @@ export interface OverviewData {
   memberActivity: ProgressDigestUser[]
 }
 
-export function batchTodos(req:BatchRequest): BatchPreview {
+export function batchTodos(req:BatchRequest|BatchUndo): BatchPreview {
   return runBatch(getDb(),req,getTodoById,(before,patch,op,now,direct)=>{
     applyTodoUpdate(before.id,patch,now)
     recordTodoChanges(before,getTodoById(before.id),now,op,direct?'direct':'dependency')

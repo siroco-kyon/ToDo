@@ -1,5 +1,5 @@
 import { recurrenceDates, recurringCopyExists } from '../shared/recurrence-copy'
-import { runBatch, type BatchRequest, type BatchPreview } from '../shared/batch'
+import { runBatch, type BatchRequest, type BatchPreview, type BatchUndo } from '../shared/batch'
 import { copyUncheckedSteps, applyStepDecision } from '../shared/steps'
 import { createSubTask,updateSubTask,deleteSubTask } from './subtasks'
 import { assertAssignableUser } from './users'
@@ -551,7 +551,7 @@ export function deleteTodoDependency(id: string, userId: string | null = null): 
   })()
 }
 
-export function batchTodos(req:BatchRequest, user:string, access:(id:string)=>void): BatchPreview {
+export function batchTodos(req:BatchRequest|BatchUndo, user:string, access:(id:string)=>void): BatchPreview {
   return runBatch(getDb(),req,id=>{
     access(id)
     return getTodoById(id)

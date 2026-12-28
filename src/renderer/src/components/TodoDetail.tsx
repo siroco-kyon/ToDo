@@ -686,7 +686,7 @@ export function TodoDetail({
         }
       }
       onShowToast(updated.status === 'done' && previous.status !== 'done'
-        ? '進捗が100%になったので完了にしました' + timerStopNotice(updated)
+        ? `「${updated.title}」を完了にしました` + timerStopNotice(updated)
         : `進捗を${progress}%にしました${base.progress !== previous.progress ? `（${base.progress}%から）` : ''}`, 'success', undo)
     } catch (error) {
       lastSavedProgressRef.current = null
@@ -724,7 +724,7 @@ export function TodoDetail({
         const recurrenceMessage = recurrenceDoneMessage(saved)
         // サブタスクが残ったまま完了にしたときは件数を書き添える（一覧で完了にしたときと同じ）
         const openSubTaskCount = todo.list_mode ? 0 : subTasks.filter((subTask) => subTask.progress < 100).length
-        const doneMessage = openSubTaskCount > 0 ? `完了にしました（未完了のサブタスクが${openSubTaskCount}件あります）` : '完了にしました'
+        const doneMessage = `「${saved.title}」を完了にしました` + (openSubTaskCount > 0 ? `（未完了のサブタスクが${openSubTaskCount}件あります）` : '')
         onShowToast(doneMessage + timerStopNotice(saved) + (recurrenceMessage ? `。${recurrenceMessage}` : ''), 'success', undo)
       } else {
         const reopenMessage = recurrenceReopenMessage(todo)
@@ -957,7 +957,7 @@ export function TodoDetail({
       setEditing(false)
       const extendedTo = updatedSubTasks.map((item) => item.parent_due_date_extended_to).filter(Boolean).sort().at(-1)
       const completed = savedTask?.status === 'done' && todo.status !== 'done' && (taskPatch.status === 'done' || taskPatch.progress === 100)
-      const message = completed ? '完了にしました' : 'タスクを更新しました'
+      const message = completed ? `「${savedTask?.title ?? todo.title}」を完了にしました` : 'タスクを更新しました'
       const extension = extendedTo ? '。親期限を' + extendedTo + 'まで延長しました' : ''
       onShowToast(message + (savedTask ? timerStopNotice(savedTask) : '') + extension, 'success', completed && savedTask ? {
         label: '元に戻す', key: 'status:' + todo.id,

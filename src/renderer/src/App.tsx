@@ -1408,8 +1408,8 @@ export function App(): React.JSX.Element {
   }, [])
 
   const handleDetailUpdate = useCallback(async (id: string, data: UpdateTodoInput) => {
-    // 日程を変えたときは、依存関係でほかのタスクが動いたかを読み込み後に確かめて知らせる
-    if (data.start_date !== undefined || data.due_date !== undefined) {
+    // 日程を変えたときは、依存関係でほかのタスクが動いたかを読み込み後に確かめて知らせる（ガントは自分の知らせに件数を入れる）
+    if (!data.gantt_schedule && (data.start_date !== undefined || data.due_date !== undefined)) {
       scheduleWatchRef.current = { editedId: id, before: new Map(todosRef.current.map((todo) => [todo.id, scheduleKeyOf(todo)])) }
     }
     let saved: Todo
@@ -1427,7 +1427,7 @@ export function App(): React.JSX.Element {
     const before = data.progress === 100 ? todosRef.current.find((t) => t.id === id) : undefined
     const saved = await handleDetailUpdate(id, data)
     if (before && before.status !== 'done' && saved.status === 'done') {
-      showToast('進捗が100%になったので完了にしました' + timerStopNotice(saved), 'success', {
+      showToast(`「${saved.title}」を完了にしました` + timerStopNotice(saved), 'success', {
         label: '元に戻す', key: 'progress:' + id,
         run: () => void handleDetailUpdate(id, { progress: before.progress, status: before.status,
           expected_values: { progress: saved.progress, status: saved.status } }).then(

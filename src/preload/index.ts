@@ -1,7 +1,7 @@
 import type { WorkLogChange } from '../../server/src/shared/worklog-edit'
 import type { PlanMove } from '../../server/src/shared/plan-time'
 import type { GanttChange } from '../../server/src/shared/gantt-undo'
-import type { BatchRequest, BatchPreview } from '../../server/src/shared/batch'
+import type { BatchRequest, BatchPreview, BatchUndo } from '../../server/src/shared/batch'
 import type { Step, StepEdit } from '../../server/src/shared/steps'
 import type { Tweet } from '../../server/src/shared/tweets'
 import type { MeetingNoteResult, MeetingOverview, MeetingRecord, MeetingSummary } from '../../server/src/shared/meetings'
@@ -157,7 +157,7 @@ const api = {
     invoke('todoDependency:update', id, lagDays),
   todoDependencyDelete: (id: string): Promise<void> => invoke('todoDependency:delete', id),
 
-  batchTodos: (request: BatchRequest): Promise<BatchPreview> => invoke('todo:batch', request),
+  batchTodos: (request: BatchRequest | BatchUndo): Promise<BatchPreview> => invoke('todo:batch', request),
   stepsGet: (todo?: string): Promise<Step[]> => invoke('steps:get', todo),
   stepsEdit: (edit: StepEdit): Promise<Step[]> => invoke('steps:edit', edit),
   // SubTasks
