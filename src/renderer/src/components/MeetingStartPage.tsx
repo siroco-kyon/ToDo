@@ -64,7 +64,7 @@ export function MeetingStartPage({ summary, failed, onRetry, homework, hiddenCou
       </div>
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginTop: 20, fontSize: 'var(--font-note)', color: 'var(--slate-400)' }}>
         {failed && <span role="alert" style={{ color: 'var(--red-300)' }}>前回からの変化を読み込めませんでした <button type="button" onClick={onRetry} style={{ ...plainButtonStyle, marginLeft: 6 }}>再試行</button></span>}
-        {summary && <button type="button" onClick={onCopy} title="この画面の内容を Markdown でコピーします" style={plainButtonStyle}>この内容をコピー</button>}
+        {summary && <button type="button" onClick={onCopy} title="この画面の内容をコピーします。メールや Word には、見出しと箇条書きのまま貼れます" style={plainButtonStyle}>この内容をコピー</button>}
         {hiddenCount > 0 && <span>絞り込みで {hiddenCount}件を出していません <button type="button" onClick={onShowHidden} style={linkStyle}>すべて出す</button></span>}
       </div>
     </div>

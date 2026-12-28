@@ -17,7 +17,7 @@ export const isPlannable = (todo: Pick<Todo, 'status'>): boolean => !isFinished(
 
 export interface AgendaTask {
   todo: Todo
-  /** 期限のほかに添える一言（「先行の完了待ち」「後続2件」など） */
+  /** 期限のほかに添える一言（「進行中」「先行の完了待ち」「後続2件」など） */
   note: string
   /** 終わっていない先行タスク */
   predecessor?: Todo
@@ -44,7 +44,7 @@ const byDue = (a: Todo, b: Todo): number =>
  * 同じタスクは、上の見出しから順に、最初に当てはまる所へ1回だけ出す。その日の予定に入れてあるタスクは出さない。
  * 前回の残りのほかは、自分が担当のタスクだけを対象にする。
  */
-export function buildPlanAgenda({ date, today, todos, userId, edges, planItems, previousItems, listedIds }: {
+export function buildPlanAgenda({ date, today, todos, userId, edges, planItems, previousItems, listedIds, runningTodoId }: {
   date: string
   today: string
   /** 画面に出してよいタスク（公開範囲と表示設定で絞ったもの） */
@@ -56,6 +56,7 @@ export function buildPlanAgenda({ date, today, todos, userId, edges, planItems, 
   previousItems: DailyPlanItem[]
   /** 「今日のToDo」に項目が出ている ToDoリスト。候補と、まだ始められないタスクには重ねて出さない */
   listedIds: ReadonlySet<string>
+  runningTodoId?: string | null
 }): PlanAgenda {
   const byId = new Map(todos.map((todo) => [todo.id, todo]))
   const shown = new Set(planItems.map((item) => item.todo_id))
@@ -67,8 +68,10 @@ export function buildPlanAgenda({ date, today, todos, userId, edges, planItems, 
     leftovers.push({ todo, item })
   }
   const rest = todos.filter((todo) => isPlannable(todo) && !shown.has(todo.id) && isMyTodo(todo, userId)).sort(byDue)
-  const suggestions = planSuggestions(rest, todos, edges ?? [], date, today)
-  const ready = suggestions.ready.map(({ todo, reason }): AgendaTask => ({ todo, note: SAID_BY_DUE.has(reason) ? '' : reason }))
+  const suggestions = planSuggestions(rest, todos, edges ?? [], date, today, runningTodoId)
+  const ready = suggestions.ready.map(({ todo, state, reason }): AgendaTask => ({
+    todo, note: [state, SAID_BY_DUE.has(reason) ? '' : reason].filter(Boolean).join('・')
+  }))
   const waiting = suggestions.waiting.map(({ todo, reason, predecessor }): AgendaTask => ({ todo, note: reason, predecessor }))
   const dueOf = ({ todo }: AgendaTask): string => todo.due_date?.slice(0, 10) ?? ''
   // 先行が終わっていなくても、期限が来ていれば気づけるように、待ちのものも入れる

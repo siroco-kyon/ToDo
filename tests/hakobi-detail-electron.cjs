@@ -879,11 +879,15 @@ async function runElectron() {
     await delay(400)
     assert.ok(Math.abs(await cardTop() - cardAt) <= 2, 'The card came back ' + (await cardTop() - cardAt) + 'px away')
 
-    // パネルを開いたまま定例モードに入ったら、Ctrl+K の「進捗ログを書く」は、裏のパネルではなく全画面の詳細に書く
+    // パネルを開いたまま定例モードに入ったら、Ctrl+K の「進捗ログを書く」は、裏のパネルではなく、選んでいるカードの全画面の詳細に書く
     await js(cards2 + '[1].click();void 0')
     await until(panelShows(titleA), 'The card did not open again')
     await js('Array.from(document.querySelectorAll("[data-meeting-open]")).find(b=>!b.disabled).click();void 0')
     await until('Boolean(document.querySelector("[role=dialog][aria-label=定例モード]"))', 'Meeting mode did not open')
+    const meetingTask = 'document.querySelector("[role=dialog][aria-label=定例モード] [data-open-task]")'
+    await js('Array.from(document.querySelectorAll("[role=dialog][aria-label=定例モード] button")).find(b=>b.textContent==="1人目へ").click();void 0')
+    await until('Boolean(' + meetingTask + ')', 'The first page of the meeting did not open')
+    await js(meetingTask + '.focus();void 0')
     await fromPalette('進捗ログ', '進捗ログを書く')
     await until('new URLSearchParams(location.search).get("view")==="detail"&&document.activeElement?.getAttribute("aria-label")==="進捗ログを書く"', 'The palette wrote behind the meeting')
     await click('← 報告へ戻る')
@@ -935,6 +939,7 @@ async function runElectron() {
     // Ctrl+K の「進捗ログを書く」は、全画面で開いたときも入力欄にフォーカスを移す
     await click('← カンバンへ戻る')
     await until('Boolean(' + opener(tasks.a.id) + ')', 'Did not return to the narrow board')
+    await js(opener(tasks.a.id) + '.focus();void 0')
     await js('document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"k",ctrlKey:true,bubbles:true,cancelable:true}));void 0')
     const writeLog = 'Array.from(document.querySelectorAll("[role=dialog] [role=option]")).find(e=>e.textContent.includes("進捗ログを書く"))'
     await until('Boolean(' + writeLog + ')', 'The palette did not offer to write a progress log')
@@ -1040,6 +1045,44 @@ async function runElectron() {
     const timerLogs = await js('window.api.worklogGetByTodo(window.tasks.b.id)')
     assert.equal(timerLogs.length, 1)
     assert.equal(timerLogs[0].note, '失敗しても残す停止メモ')
+    // 詳細から止めたときも、知らせからその記録の時刻を直せる
+    await click('時刻を直す')
+    await untilDOM(() => document.querySelector('dialog[aria-label=作業時間を直す]')?.textContent.includes('別メンバーの変更'), 'Stopped record did not open')
+    await runDOM(() => document.querySelector('dialog[aria-label=作業時間を直す] header button').click())
+    await untilDOM(() => !document.querySelector('dialog[open]'), 'Stopped record did not close')
+
+    // 追加の途中でカテゴリを作り、Ctrl+Enter で追加して計測する。切り替えた知らせから元のタスクに戻れる
+    await openQuickAdd()
+    await untilDOM(() => !!document.querySelector('#quick-add-category'), 'Quick add did not open for the category')
+    await runDOM(() => {
+      const type = (field, value) => {
+        Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value').set.call(field, value)
+        field.dispatchEvent(new Event(field.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }))
+      }
+      window.typeInto = type
+      type(document.querySelector('#quick-add-input'), '追加して計測するタスク')
+      type(document.querySelector('#quick-add-category'), '__new__')
+    })
+    await untilDOM(() => document.activeElement?.getAttribute('aria-label') === 'カテゴリ名', 'Category name was not focused')
+    await runDOM(() => {
+      const field = document.querySelector('input[aria-label=カテゴリ名]')
+      window.typeInto(field, '追加の途中で作る')
+      field.form.requestSubmit()
+    })
+    await untilDOM(() => document.querySelector('#quick-add-category')?.selectedOptions[0].textContent === '追加の途中で作る' && !document.querySelector('dialog[open]'), 'New category was not selected')
+    assert.equal(await runDOM(() => document.querySelector('#quick-add-input').value), '追加して計測するタスク', 'Creating a category submitted the task')
+    await runDOM(() => document.querySelector('#quick-add-input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true })))
+    await untilDOM(() => !document.querySelector('#quick-add-input') && !!document.querySelector('[title^="計測中: 追加して計測するタスク"]'), 'Ctrl+Enter did not add and start')
+    const timed = (await js('window.api.todoGetAll()')).filter(todo => todo.title === '追加して計測するタスク')
+    assert.deepEqual(timed.map(todo => todo.category_name), ['追加の途中で作る'])
+    await click('計測開始')
+    await untilDOM(() => Array.from(document.querySelectorAll('[data-toast] button')).some(e => e.textContent.endsWith('に戻る')), 'Switching did not offer a way back')
+    assert.equal((await js('window.api.timerGetRunning()')).todo_id, tasks.b.id)
+    await runDOM(() => Array.from(document.querySelectorAll('[data-toast] button')).find(e => e.textContent.endsWith('に戻る')).click())
+    await until('window.api.timerGetRunning().then(running=>running.todo_id===' + JSON.stringify(timed[0].id) + ')', 'Could not go back to the previous task')
+    await runDOM(() => document.querySelector('button[aria-label="計測を止める"]').click())
+    await until('window.api.timerGetRunning().then(running=>!running)', 'Timer did not stop')
+    await js('window.api.todoDelete(' + JSON.stringify(timed[0].id) + ')')
 
     // Background category/plan refresh failures must be visible and handled too.
     await js('window.fetch=async(...args)=>{if(String(args[0])==="/api/categories"&&args[1]?.method==="GET")return new Response(JSON.stringify({error:"カテゴリ同期テスト失敗"}),{status:500,headers:{"Content-Type":"application/json"}});return window.originalFetch(...args);};void 0;')

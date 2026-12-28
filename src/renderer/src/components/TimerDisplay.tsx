@@ -4,9 +4,10 @@ import { useElapsedSeconds } from '../hooks/useElapsedSeconds'
 interface Props {
   elapsedSeconds: number
   isRunning: boolean
+  color?: string
 }
 
-export function TimerDisplay({ elapsedSeconds, isRunning }: Props): React.JSX.Element {
+export function TimerDisplay({ elapsedSeconds, isRunning, color }: Props): React.JSX.Element {
   const h = Math.floor(elapsedSeconds / 3600)
   const m = Math.floor((elapsedSeconds % 3600) / 60)
   const s = elapsedSeconds % 60
@@ -22,7 +23,7 @@ export function TimerDisplay({ elapsedSeconds, isRunning }: Props): React.JSX.El
       style={{
         fontFamily: 'monospace',
         fontSize: 'var(--font-title)',
-        color: isRunning ? 'var(--green-400)' : 'var(--slate-400)',
+        color: color ?? (isRunning ? 'var(--green-400)' : 'var(--slate-400)'),
         fontWeight: isRunning ? 'bold' : 'normal'
       }}
     >

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useId, useRef, useState } from 'react'
 import { DuePicker, StartPicker } from './DatePresets'
 import { StepButton, type useSteps } from './WorkSteps'
 import { withSteps } from '../lib/stepCompletion'
@@ -630,8 +630,11 @@ export function QuickCheckItem({ steps, item, pending, todayKey, listTitle, onTo
   /** どの ToDoリストの項目か（ツールチップ用） */
   listTitle?: string
   onToggle: () => void
-  onOpen: () => void
+  /** 名前を押したときに開く。渡さなければ、名前を押してもチェックする */
+  onOpen?: () => void
 }): React.JSX.Element {
+  const id = useId()
+  const nameStyle: React.CSSProperties = { flex: 1, minWidth: 0, background: 'none', border: 'none', padding: 0, textAlign: 'left', cursor: 'pointer', color: item.done ? 'var(--slate-500)' : 'var(--slate-200)', textDecoration: item.done ? 'line-through' : 'none', fontSize: 'var(--font-control)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }
   const done = Boolean(item.done)
   const repeat = repeatLabel(item)
   const overdue = !done && isDueByToday(item, todayKey) && (item.due_date ?? '').slice(0, 10) < todayKey
@@ -640,6 +643,7 @@ export function QuickCheckItem({ steps, item, pending, todayKey, listTitle, onTo
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 7, padding: '3px 2px', minWidth: 0 }}>
       <input
+        id={id}
         type="checkbox"
         checked={done}
         // 保存中も無効にはしない（無効にするとフォーカスが外れ、キーボードで続けてチェックできなかった）。保存中の操作は受け付けない
@@ -659,13 +663,15 @@ export function QuickCheckItem({ steps, item, pending, todayKey, listTitle, onTo
         aria-label={`${item.title}を${done ? '未チェックに戻す' : 'チェックする'}`}
         style={{ width: 18, height: 18, accentColor: 'var(--green-500)', cursor: pending ? 'progress' : 'pointer', flexShrink: 0, margin: 3, opacity: pending ? 0.6 : 1 }}
       />
-      <button
-        onClick={(event) => { event.stopPropagation(); onOpen() }}
-        title={listTitle ? `「${listTitle}」を開く` : 'ToDoリストを開く'}
-        style={{ flex: 1, minWidth: 0, background: 'none', border: 'none', padding: 0, textAlign: 'left', cursor: 'pointer', color: done ? 'var(--slate-500)' : 'var(--slate-200)', textDecoration: done ? 'line-through' : 'none', fontSize: 'var(--font-control)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
-      >
-        {item.title}
-      </button>
+      {onOpen ? (
+        <button
+          onClick={(event) => { event.stopPropagation(); onOpen() }}
+          title={listTitle ? `「${listTitle}」を開く` : 'ToDoリストを開く'}
+          style={nameStyle}
+        >
+          {item.title}
+        </button>
+      ) : <label htmlFor={id} title={item.title} style={nameStyle}>{item.title}</label>}
       {steps}
       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexShrink: 0, fontSize: 'var(--font-caption)' }}>
         {period && (

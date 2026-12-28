@@ -39,15 +39,54 @@ export function setNotificationLevel(userId: string, type: string, level: string
   ).run(userId, type, level === 'off' ? 0 : 1, level === 'popup' ? 1 : 0)
 }
 
+// 投稿の文は、通知を作ったときのものではなく、読むたびに元の投稿から取る（直した文は直したあとで出し、消えた投稿の文は残さない）。
+// ほかの人の「自分だけ」のタスクの投稿は、通知が残っていても文を取らない。管理者にも、通知では出さない
 const NOTIFICATION_SELECT = `
   SELECT n.*,
          actor.display_name AS actor_name,
          actor.color AS actor_color,
-         t.title AS todo_title
+         t.title AS todo_title,
+         CASE
+           WHEN n.tweet_id IS NOT NULL THEN tweet.body
+           WHEN t.id IS NULL OR (t.personal_owner_id IS NOT NULL AND t.personal_owner_id <> n.user_id) THEN NULL
+           WHEN n.progress_comment_id IS NOT NULL THEN (SELECT c.body FROM ProgressNoteComments c JOIN ProgressNotes p ON p.id = c.note_id
+             WHERE c.id = n.progress_comment_id AND p.todo_id = n.todo_id)
+           ELSE (SELECT p.body FROM ProgressNotes p WHERE p.id = n.progress_note_id AND p.todo_id = n.todo_id)
+         END AS written,
+         CASE WHEN n.title LIKE '返信に返信%' THEN parent.body ELSE thread.body END AS replied_to
   FROM Notifications n
   LEFT JOIN Users actor ON n.actor_user_id = actor.id
   LEFT JOIN Todos t ON n.todo_id = t.id
+  LEFT JOIN Tweets tweet ON n.tweet_id = tweet.id
+  LEFT JOIN Tweets parent ON parent.id = tweet.parent_id
+  LEFT JOIN Tweets thread ON thread.id = tweet.thread_id
 `
+
+type NotificationRow = Omit<UserNotification, 'popup' | 'excerpt'> & { written: string | null; replied_to: string | null }
+
+/** 書かれた文を出す種類。リアクションと期限などは、文がなくても用件が分かる */
+const EXCERPT_TYPES: ReadonlySet<NotificationType> = new Set(['mention', 'progress_reply', 'tweet'])
+/** 画面では2行で切る。それより少し長く返す */
+const EXCERPT_LENGTH = 160
+/** つぶやきの通知の本文に「」で入れる、つぶやきの冒頭 */
+export const QUOTE_LENGTH = 30
+
+/** 改行を空白にして、冒頭だけを残す */
+export function oneLine(text: string, length: number): string {
+  const letters = Array.from(text.replace(/\s+/g, ' ').trim())
+  return letters.length > length ? `${letters.slice(0, length).join('')}…` : letters.join('')
+}
+
+function toNotification({ written, replied_to: repliedTo, ...row }: NotificationRow, levels: Record<NotificationType, NotificationLevel>): UserNotification {
+  // つぶやきの通知の本文は「元の文」であなたが… の形で残っているので、「」の中を今の文に置き換える
+  const quoted = row.type === 'progress_reply' ? repliedTo : written
+  return {
+    ...row,
+    body: row.tweet_id ? (quoted ? row.body.replace(/^「[\s\S]*」/, () => `「${oneLine(quoted, QUOTE_LENGTH)}」`) : row.title) : row.body,
+    excerpt: EXCERPT_TYPES.has(row.type) && written ? oneLine(written, EXCERPT_LENGTH) : null,
+    popup: levels[row.type] === 'popup'
+  }
+}
 
 function clampLimit(limit: number): number {
   if (!Number.isFinite(limit)) return 50
@@ -57,8 +96,8 @@ function clampLimit(limit: number): number {
 function getNotificationForUser(userId: string, id: string): UserNotification | undefined {
   const row = getDb()
     .prepare(`${NOTIFICATION_SELECT} WHERE n.user_id = ? AND n.id = ?`)
-    .get(userId, id) as Omit<UserNotification, 'popup'> | undefined
-  return row && { ...row, popup: getNotificationLevels(userId)[row.type] === 'popup' }
+    .get(userId, id) as NotificationRow | undefined
+  return row && toNotification(row, getNotificationLevels(userId))
 }
 
 function localDateKey(offsetDays = 0, base = new Date()): string {
@@ -192,12 +231,12 @@ export function listNotifications(userId: string, limit = 50): UserNotification[
   const db = getDb()
   const unread = db
     .prepare(`${NOTIFICATION_SELECT} WHERE n.user_id = ? AND n.read_at IS NULL ORDER BY n.created_at DESC`)
-    .all(userId) as Array<Omit<UserNotification, 'popup'>>
+    .all(userId) as NotificationRow[]
   const recent = db
     .prepare(`${NOTIFICATION_SELECT} WHERE n.user_id = ? ORDER BY n.created_at DESC LIMIT ?`)
-    .all(userId, clampLimit(limit)) as Array<Omit<UserNotification, 'popup'>>
+    .all(userId, clampLimit(limit)) as NotificationRow[]
   const levels = getNotificationLevels(userId)
-  return Array.from(new Map([...unread, ...recent].map((notification) => [notification.id, { ...notification, popup: levels[notification.type] === 'popup' }])).values())
+  return Array.from(new Map([...unread, ...recent].map((notification) => [notification.id, toNotification(notification, levels)])).values())
     .sort((a, b) => b.created_at.localeCompare(a.created_at))
 }
 

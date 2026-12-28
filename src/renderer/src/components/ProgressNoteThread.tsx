@@ -34,6 +34,8 @@ interface Props {
   /** 成功したら true を返す（編集欄を閉じる） */
   onUpdate?: (noteId: string, body: string) => Promise<boolean>
   onDelete?: (noteId: string) => void
+  /** 「返信」の左に足す操作（定例の「✓ 相談済みにする」） */
+  extraAction?: React.ReactNode
 }
 
 function formatDateTime(iso: string): string {
@@ -180,7 +182,8 @@ export function ProgressNoteThread({
   onToggleDiscussion,
   canModify = false,
   onUpdate,
-  onDelete
+  onDelete,
+  extraAction
 }: Props): React.JSX.Element {
   const [editing, setEditing] = useState(false)
   // 返信先: 'note' は進捗ログ本体、それ以外はコメントID
@@ -258,6 +261,7 @@ export function ProgressNoteThread({
       {!editing && (onToggleReaction || countReactions(note) > 0 || onReply || onToggleDiscussion || canEdit || canDelete) && (
         <div style={{ marginTop: 6, display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
           <ReactionBar reactions={note.reactions} onToggle={onToggleReaction ? (emoji) => onToggleReaction(note.id, emoji) : undefined} />
+          {extraAction}
           {onReply && replyingTo !== 'note' && (
             <button ref={noteReplyButtonRef} onClick={() => setReplyingTo('note')} aria-label={`${getAuthorName(note.author_name)}さんの進捗ログに返信する`} style={inlineActionStyle}>返信</button>
           )}

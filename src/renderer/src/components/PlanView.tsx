@@ -439,9 +439,10 @@ export function PlanView({
   const agenda = useMemo(
     () => buildPlanAgenda({
       date, today, todos, userId: currentUserId, edges: edges.value ?? null, planItems, previousItems: previous.value?.items ?? [],
-      listedIds: new Set(date === today ? todayGroups.map((group) => group.todo.id) : [])
+      listedIds: new Set(date === today ? todayGroups.map((group) => group.todo.id) : []),
+      runningTodoId
     }),
-    [currentUserId, date, edges.value, planItems, previous.value, today, todayGroups, todos]
+    [currentUserId, date, edges.value, planItems, previous.value, runningTodoId, today, todayGroups, todos]
   )
   const agendaItems = useMemo(() => sortByTime(planItems), [planItems])
   // 自分が答える番の相談。同じタスクに何件かあるときは、いちばん新しいものを1行で出す

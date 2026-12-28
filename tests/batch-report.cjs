@@ -40,6 +40,26 @@ assert.deepEqual(plain(lib.changesSince('t', [{ id: 's1', title: '見積もり',
 assert.deepEqual(plain(lib.changesSince('t', [], [change('progress', '40', '50', '2026-12-18T05:00:00Z'), change('progress', '50', '40', '2026-12-18T06:00:00Z')], since)),
   { progress: null, due: null, finishedSubTasks: [] }, '元に戻した変更は出さない')
 
+// 自分の作業時間と停止メモ。報告より前に始めた記録は、報告のあとの分だけ。同じメモは1つにする
+const log = (start_time, end_time, note = '', todo_id = 't') => ({ todo_id, start_time, end_time, duration_seconds: (Date.parse(end_time) - Date.parse(start_time)) / 1000, note })
+const work = plain(lib.ownWorkSince('t', [
+  log('2026-12-18T01:00:00.000Z', '2026-12-18T02:00:00.000Z', ' 型番を確認 '),
+  log('2026-12-17T02:00:00.000Z', '2026-12-17T03:30:00.000Z', '図面を直した'),
+  log('2026-12-17T01:00:00.000Z', '2026-12-17T02:00:00.000Z', '前回の分'),
+  log('2026-12-18T03:00:00.000Z', '2026-12-18T03:10:00.000Z', '型番を確認'),
+  log('2026-12-18T01:00:00.000Z', '2026-12-18T09:00:00.000Z', '別のタスク', 'other')
+], since))
+assert.deepEqual(work, { seconds: 6000, memos: ['図面を直した', '型番を確認'] })
+
+// 「文に入れる」: 作業時間は入れない。押し直しても重ねず、進捗だけ新しくする
+const facts = Array.from(lib.factLines({ progress: { from: 40, to: 60 }, due: { from: null, to: '2027-01-08' }, finishedSubTasks: ['見積もり', '発注'] }, work))
+assert.deepEqual(facts, ['終わったサブタスク: 見積もり、発注', '進捗 40% → 60%', '図面を直した', '型番を確認'])
+assert.equal(lib.factLines(null, null).length, 0)
+assert.equal(lib.withFactLines('', facts), facts.join('\n'))
+assert.equal(lib.withFactLines(lib.withFactLines('書きかけ\n', facts), facts), ['書きかけ', ...facts].join('\n'))
+assert.equal(lib.withFactLines('進捗 40% → 50%\n続き', ['進捗 40% → 60%']), '進捗 40% → 60%\n続き')
+assert.equal(lib.withFactLines('やったこと：\n次にやること：試作\n困っていること：', facts.slice(0, 2)), ['やったこと：', ...facts.slice(0, 2), '次にやること：試作', '困っていること：'].join('\n'))
+
 // 送信
 const httpError = (status) => Object.assign(new Error(`HTTP ${status}`), { status })
 function fakeServer(plan = {}) {

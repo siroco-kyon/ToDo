@@ -5,18 +5,19 @@ import type { MeetingOverviewState } from '../hooks/useMeetingOverview'
 import type { UpdateMeetingProgress } from '../hooks/useMeetingProgress'
 import { useMeetingSnapshot } from '../hooks/useMeetingSnapshot'
 import { filledButtonStyle, plainButtonStyle } from '../lib/buttonStyles'
-import { copyTextToClipboard } from '../lib/clipboard'
+import { copyMarkdownToClipboard } from '../lib/clipboard'
 import { confirmAction } from '../lib/confirm'
 import { formatShortDate, parseDateOnly, toDateKey } from '../lib/dueDate'
-import { countHiddenChanges, meetingChanges, readLocalCheckpoint, writeLocalCheckpoint, type LateOf } from '../lib/meetingChanges'
+import { countHiddenChanges, discussionMeta, meetingChanges, readLocalCheckpoint, writeLocalCheckpoint, type LateOf } from '../lib/meetingChanges'
 import { changesMarkdown, formatClock, formatMeetingDay, meetingMinutesMarkdown, memberName, memberRank, recordMembers, recordMinutes, type Minutes } from '../lib/meetingMinutes'
 import { MeetingNoteStore, meetingDraftStorage } from '../lib/meetingNotes'
 import { LOCAL_MEETING, createMeetingProgress, goToPage, joinMeeting, leaveMeeting, pauseMeeting, resumeMeeting, spentSecondsOf, type MeetingProgress } from '../lib/meetingProgress'
 import { serverNow } from '../lib/serverClock'
-import type { Category, CreateTodoInput, PublicUser, Todo } from '../types'
+import type { Category, CreateTodoInput, ProgressNote, PublicUser, Todo } from '../types'
+import { MeetingLeftDiscussions } from './MeetingDiscussions'
 import { MeetingHistory } from './MeetingHistory'
 import { MeetingMode, type MeetingGroup } from './MeetingMode'
-import { MeetingDecisions, MeetingNoteEditor, emptyDecision, type DecisionDraft } from './MeetingPersonPanel'
+import { MeetingDecisions, MeetingNoteEditor, emptyDecision, type DecisionDraft, type NewDecision } from './MeetingPersonPanel'
 import { MeetingRecordView } from './MeetingRecordView'
 import { MeetingStartPage } from './MeetingStartPage'
 
@@ -51,6 +52,9 @@ interface Props {
   isShown: (todo: Todo) => boolean
   /** 最初の画面の「遅れているもの」の判定 */
   lateOf: LateOf
+  /** 要相談の進捗ログ（絞り込みに当てはまるもの。この定例で相談済みにした分も、印を外して入れる） */
+  discussions: ProgressNote[]
+  onSettle: (note: ProgressNote, settled: boolean) => Promise<void>
   /** 報告の担当・件数で絞っているときの、その名前 */
   narrowedBy: string | null
   view: MeetingView
@@ -117,9 +121,15 @@ function useStartPage({ users, isShown, lateOf, narrowedBy, view, onViewChange, 
   return { page, ready: summary != null || failed }
 }
 
+/** 議事録に入れる、相談中のまま残った件 */
+function leftDiscussionLines({ discussions, users }: Props): string[] {
+  return discussions.filter((note) => note.needs_discussion === 1).map((note) =>
+    `${note.todo_title}: ${note.body.trim().replace(/\s+/g, ' ')}（${discussionMeta(note, (id) => users.find((user) => user.id === id)?.display_name ?? null)}）`)
+}
+
 async function copy(text: string, message: string, onShowToast: ShowToast): Promise<boolean> {
   try {
-    await copyTextToClipboard(text)
+    await copyMarkdownToClipboard(text)
     onShowToast(message)
     return true
   } catch {
@@ -129,12 +139,15 @@ async function copy(text: string, message: string, onShowToast: ShowToast): Prom
 }
 
 /** 決まったことをタスクにする。間違えて作ったときのために「元に戻す」（アーカイブ）を付ける */
-async function createDecidedTodo({ onCreateTodo, onShowToast }: Props, data: CreateTodoInput, onUndone?: (todo: Todo) => void): Promise<Todo | null> {
+async function createDecidedTodo({ onCreateTodo, onShowToast, users }: Props, decision: NewDecision, onUndone?: (todo: Todo) => void): Promise<Todo | null> {
   if (!onCreateTodo) return null
-  const { title, due_date: due } = data
+  const { title, due, assigneeId, categoryId } = decision
+  const assignee = users.find((user) => user.id === assigneeId)?.display_name
+  const details = [assignee && `担当 ${assignee}`, due && `期限 ${formatShortDate(due)}`].filter(Boolean).join('・')
+  const data: CreateTodoInput = { title, due_date: due, assignee_id: assigneeId, category_id: categoryId }
   try {
     const created = await onCreateTodo({ status: 'not_started', start_date: toDateKey(new Date()), ...data })
-    onShowToast(`タスク「${title}」を作りました${due ? `（期限 ${formatShortDate(due)}）` : ''}`, 'success', {
+    onShowToast(`タスク「${title}」を作りました${details ? `（${details}）` : ''}`, 'success', {
       label: '元に戻す',
       run: () => {
         void window.api.todoArchive(created.id).then(
@@ -234,7 +247,7 @@ function TeamMeeting(props: Props & { currentUser: PublicUser }): React.JSX.Elem
     }) }
   }, [record, store, store?.getRevision()]) // 書くたびに版が変わる
   const minutesOf = (target: MeetingRecord): Minutes => recordMinutes(target, users, target.id === joinedId && target.started_by === currentUser.id ? spentSecondsOf(progress) : {}, serverNow())
-  const copyMinutes = (target: MeetingRecord): void => { void copy(meetingMinutesMarkdown(minutesOf(target)), '議事録をコピーしました', onShowToast) }
+  const copyMinutes = (target: MeetingRecord, leftDiscussions?: string[]): void => { void copy(meetingMinutesMarkdown({ ...minutesOf(target), leftDiscussions }), '議事録をコピーしました', onShowToast) }
 
   // メモや決まったことがある人は、絞り込みで一覧から外れても、ページを残す
   const userIds = users.map((user) => user.id)
@@ -273,8 +286,8 @@ function TeamMeeting(props: Props & { currentUser: PublicUser }): React.JSX.Elem
       onShowToast(`タスク「${todo.title}」は作りましたが、定例の記録に入れられませんでした`, 'error', { label: '再試行', run: () => recordTask(meetingId, todo, memberId) })
     })
   }, [onShowToast, reload])
-  const createTask = async (memberId: string, title: string, due: string | null): Promise<boolean> => {
-    const todo = await createDecidedTodo(props, { title, due_date: due, assignee_id: users.some((user) => user.id === memberId) ? memberId : null })
+  const createTask = async (memberId: string, decision: NewDecision): Promise<boolean> => {
+    const todo = await createDecidedTodo(props, decision)
     if (todo && joinedId) recordTask(joinedId, todo, memberId)
     return todo != null
   }
@@ -302,10 +315,10 @@ function TeamMeeting(props: Props & { currentUser: PublicUser }): React.JSX.Elem
       <>
         {record && groupKey != null && onCreateTodo && (
           <MeetingDecisions
-            hint={groupKey ? `担当: ${name}` : '担当: なし'}
+            key={groupKey} users={users} categories={props.categories} initial={{ assigneeId: users.some((user) => user.id === groupKey) ? groupKey : null, categoryId: null }}
             draft={decisions[groupKey] ?? emptyDecision} onDraftChange={(draft) => setDecisions((previous) => ({ ...previous, [groupKey]: draft }))}
             tasks={(shownRecord ? minutesOf(shownRecord).people.find((person) => person.key === groupKey)?.tasks : null) ?? []}
-            onCreate={(title, due) => createTask(groupKey, title, due)} onOpenTodo={onOpenTodo}
+            onCreate={(decision) => createTask(groupKey, decision)} onOpenTodo={onOpenTodo}
           />
         )}
         {record && store && (
@@ -334,7 +347,7 @@ function TeamMeeting(props: Props & { currentUser: PublicUser }): React.JSX.Elem
           {day} {formatClock(startedAt)}〜{shownRecord.ended_at ? `${formatClock(Date.parse(shownRecord.ended_at))}　定例を終えました。この記録は「過去の定例」からいつでも読めます` : ''}
         </span>
         <span style={{ flex: 1 }} />
-        {!empty && <button type="button" onClick={() => copyMinutes(shownRecord)} title="メモ・決まったことをまとめて Markdown でコピーします" style={plainButtonStyle}>議事録をコピー</button>}
+        {!empty && <button type="button" onClick={() => copyMinutes(shownRecord, leftDiscussionLines(props))} title="メモ・決まったこと・残った相談をまとめてコピーします。メールや Word には、見出しと箇条書きのまま貼れます" style={plainButtonStyle}>議事録をコピー</button>}
         {live && empty && <button type="button" onClick={() => void finish(false)} title="何も書いていないので、記録に残さず終えます。次回の「前回から」の始まりも変わりません" style={plainButtonStyle}>残さずに終える</button>}
         {live && <button type="button" onClick={() => void finish(true)} title="全員の定例を終えて、記録に残します。次回は、この定例を始めた時刻からの変化が出ます" style={filledButtonStyle}>{empty ? '記録に残して終える' : '定例を終える'}</button>}
       </div>
@@ -346,6 +359,7 @@ function TeamMeeting(props: Props & { currentUser: PublicUser }): React.JSX.Elem
           ))}
         </div>
       )}
+      <MeetingLeftDiscussions notes={props.discussions} users={users} onSettle={props.onSettle} onOpenTodo={onOpenTodo} />
       <MeetingRecordView minutes={minutesOf(shownRecord)} onOpenTodo={onOpenTodo} />
     </>
   )
@@ -379,7 +393,7 @@ function TeamMeeting(props: Props & { currentUser: PublicUser }): React.JSX.Elem
         content: history && (
           <MeetingHistory
             users={users} currentUser={currentUser} initialId={history.id} initialScrollTop={history.scrollTop}
-            onRemove={(id) => { removedRef.current = id }} onCopy={copyMinutes} onOpenTodo={onOpenTodo} onShowToast={onShowToast}
+            onRemove={(id) => { removedRef.current = id }} onCopy={(target) => copyMinutes(target)} onOpenTodo={onOpenTodo} onShowToast={onShowToast}
           />
         )
       }}
@@ -412,7 +426,7 @@ function PersonalMeeting(props: Props): React.JSX.Element {
     key, label: labelOf(key), color: categories.find((category) => category.id === key)?.color ?? null, summary: '出ているタスクはありません'
   }))].sort((a, b) => categoryRank(a.key) - categoryRank(b.key))
   const minutes = (now = Date.now()): Minutes => ({
-    startedAt, endedAt: now, lines: [`報告の期間: ${periodLabel}`],
+    startedAt, endedAt: now, leftDiscussions: leftDiscussionLines(props), lines: [`報告の期間: ${periodLabel}`],
     activeSeconds: pausedMs > 0 ? (now - startedAt - pausedMs) / 1000 : undefined,
     people: [...groups.map((group) => group.key), ...Object.keys(spent).filter((key) => !groups.some((group) => group.key === key))].map((key) => ({
       key, label: labelOf(key), color: categories.find((category) => category.id === key)?.color ?? null, seconds: spent[key],
@@ -436,22 +450,23 @@ function PersonalMeeting(props: Props): React.JSX.Element {
   const startPage = useStartPage(props, { since: since ?? parseDateOnly(periodFrom).getTime(), through: startedAt, active: page === 'start', title: `定例 ${formatMeetingDay(startedAt)}・${sinceText}` })
 
   const [decisions, setDecisions] = useState<Record<string, DecisionDraft>>({})
-  const createTask = async (key: string, title: string, due: string | null): Promise<boolean> => {
+  const createTask = async (key: string, decision: NewDecision): Promise<boolean> => {
     const change = (update: (tasks: MeetingProgress['createdTasks'][string]) => MeetingProgress['createdTasks'][string]): void =>
       onProgressChange((previous) => ({ ...previous, createdTasks: { ...previous.createdTasks, [key]: update(previous.createdTasks[key] ?? []) } }))
     const todo = await createDecidedTodo(
-      props, { title, due_date: due, category_id: categories.some((category) => category.id === key) ? key : null, assignee_id: currentUser?.id ?? null },
+      props, { ...decision, assigneeId: currentUser?.id ?? null },
       (undone) => change((tasks) => tasks.filter((task) => task.id !== undone.id))
     )
-    if (todo) change((tasks) => [...tasks, { id: todo.id, title }])
+    if (todo) change((tasks) => [...tasks, { id: todo.id, title: decision.title }])
     return todo != null
   }
   const renderAside = (key: string | null): React.ReactNode => key == null ? null : (
     <>
       {onCreateTodo && (
         <MeetingDecisions
-          hint={`カテゴリ: ${key ? labelOf(key) : 'なし'}`} draft={decisions[key] ?? emptyDecision} onDraftChange={(draft) => setDecisions((previous) => ({ ...previous, [key]: draft }))}
-          tasks={(createdTasks[key] ?? []).map((task) => ({ text: task.title }))} onCreate={(title, due) => createTask(key, title, due)} onOpenTodo={onOpenTodo}
+          key={key} users={[]} categories={categories} initial={{ assigneeId: null, categoryId: categories.some((category) => category.id === key) ? key : null }}
+          draft={decisions[key] ?? emptyDecision} onDraftChange={(draft) => setDecisions((previous) => ({ ...previous, [key]: draft }))}
+          tasks={(createdTasks[key] ?? []).map((task) => ({ text: task.title }))} onCreate={(decision) => createTask(key, decision)} onOpenTodo={onOpenTodo}
         />
       )}
       <MeetingNoteEditor
@@ -475,6 +490,7 @@ function PersonalMeeting(props: Props): React.JSX.Element {
             {written && <button type="button" onClick={() => void copy(meetingMinutesMarkdown(minutes()), '議事録をコピーしました', onShowToast)} style={plainButtonStyle}>議事録をコピー</button>}
             <button type="button" onClick={() => void finish()} style={filledButtonStyle}>定例を終える</button>
           </div>
+          <MeetingLeftDiscussions notes={props.discussions} users={props.users} onSettle={props.onSettle} onOpenTodo={onOpenTodo} />
           <MeetingRecordView minutes={minutes()} onOpenTodo={onOpenTodo} />
         </>
       )}

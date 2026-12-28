@@ -2344,6 +2344,8 @@ export interface UserNotification {
   tweet_id: string | null
   title: string
   body: string
+  /** 書かれた文の冒頭（メンション・返信・つぶやき）。今の投稿から読み、見られない投稿と、文のない通知では null */
+  excerpt: string | null
   created_at: string
   read_at: string | null
   /** この種類をポップアップでも受け取るか */

@@ -51,6 +51,12 @@ export function writeLocalCheckpoint(through: number): void {
   window.localStorage.setItem(LOCAL_CHECKPOINT_KEY, JSON.stringify({ through }))
 }
 
+/** 要相談の、書いた人・日付・回答者 */
+export function discussionMeta(note: ProgressNote, nameOf: (userId: string) => string | null): string {
+  const responder = note.responder ? nameOf(note.responder) : null
+  return [note.author_name, formatShortDate(isoToDateKey(note.created_at)), responder ? `回答 ${responder}` : null].filter(Boolean).join('・')
+}
+
 /** 何度も変えていても、前回と今の違いだけを1行にする。元に戻っていれば null */
 function dateChange(entries: TodoChangeEntry[], field: 'start_date' | 'due_date'): string | null {
   const own = entries.filter((entry) => entry.field === field)
@@ -72,10 +78,9 @@ export function meetingChanges(snapshot: MeetingSnapshot, isShown: (todo: Todo) 
   const discussions = snapshot.discussions.flatMap((note): MeetingChange[] => {
     const todo = todos.get(note.todo_id)
     if (!todo || !note.needs_discussion) return []
-    const responder = note.responder ? nameOf(note.responder) : null
     return [{
       key: note.id, todoId: todo.id, title: todo.title, detail: note.body.trim().replace(/\s+/g, ' '), linked: [],
-      meta: [note.author_name, formatShortDate(isoToDateKey(note.created_at)), responder ? `回答 ${responder}` : null].filter(Boolean).join('・')
+      meta: discussionMeta(note, nameOf)
     }]
   })
 

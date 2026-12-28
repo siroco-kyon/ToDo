@@ -28,6 +28,16 @@ export function selectNewNotifications(items: UserNotification[], previous: Noti
   return { show, next }
 }
 
+const EXCERPT_LENGTH = 80
+
+/** A mention or reply says what was written, so the member can tell from the pop-up whether to open it now. */
+function desktopBody(item: UserNotification): string {
+  if (!item.excerpt) return item.actor_name ? `${item.body}（${item.actor_name}）` : item.body
+  const letters = Array.from(item.excerpt)
+  const text = letters.length > EXCERPT_LENGTH ? `${letters.slice(0, EXCERPT_LENGTH).join('')}…` : item.excerpt
+  return `${item.todo_title ? `「${item.todo_title.slice(0, 60)}」\n` : ''}${item.actor_name ? `${item.actor_name}：` : ''}${text}`
+}
+
 /**
  * A burst (for example after sleep) becomes one summary instead of a stack of OS notifications.
  * held: the items waited until pop-ups were allowed again, so even two of them become one summary.
@@ -42,7 +52,7 @@ export function toDesktopNotifications(items: UserNotification[], held = false):
   return items.map((item) => ({
     notificationId: item.id,
     title: item.title.slice(0, 200),
-    body: (item.actor_name ? `${item.body}（${item.actor_name}）` : item.body).slice(0, 1000)
+    body: desktopBody(item).slice(0, 1000)
   }))
 }
 

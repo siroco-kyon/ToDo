@@ -11,7 +11,7 @@ function load(name) {
     entryPoints: [path.join(__dirname, '../src/renderer/src/lib', name + '.ts')],
     bundle: true, write: false, format: 'cjs', platform: 'node'
   }).outputFiles[0].text
-  const sandbox = { module: { exports: {} }, Date: FixedDate }
+  const sandbox = { module: { exports: {} }, Date: FixedDate, URL }
   vm.runInNewContext(code, sandbox)
   return sandbox.module.exports
 }
@@ -27,7 +27,7 @@ const tasks = [later, due, blocked, make('soon', { due_date: '2026-12-14' }), ma
 const edges = [{ predecessor_todo_id: prior.id, successor_todo_id: blocked.id, lag_days: 1 }]
 const suggest = (before, asOf = date) => planSuggestions(tasks, before ? [...tasks, before] : tasks, edges, asOf, date)
 const { ready, waiting } = suggest(prior)
-assert.deepEqual(Array.from(ready, row => row.todo.id), ['late', 'due', 'soon'])
+assert.deepEqual(Array.from(ready, row => row.todo.id), ['soon', 'late', 'due'], '期間中で進行中のものを先に')
 assert.equal(waiting.length, 2)
 assert.equal(waiting[0].reason, '開始前・12/13から', 'いつから始められるかを添える')
 assert.equal(waiting[1].predecessor.id, prior.id)
@@ -40,6 +40,16 @@ assert.equal(suggest({ ...prior, status: 'done' }, '2026-12-13').waiting.length,
 const { dueLabel } = load('dueDate')
 assert.deepEqual(['2026-12-22', '2026-12-24', '2026-12-25', '2026-12-28', '2027-01-08'].map((due) => dueLabel(due)), ['2日超過', '今日まで', '明日まで', '12/28まで', '2027/1/8まで'])
 assert.deepEqual(['2026-12-22', '2026-12-24', '2026-12-28', '2027-01-08'].map((due) => dueLabel(due, '2026-12-28')), ['2日超過', '今日まで', 'この日まで', '2027/1/8まで'])
+
+// 上の帯の計測: 日をまたいだか8時間を超えたら、止め忘れに気づけるように添える
+const { recordedText, timerWarning } = load('workLog')
+const clock = (text) => new Date(text).getTime()
+assert.deepEqual([
+  ['2026-12-28T09:00:00', '2026-12-28T17:00:00'], ['2026-12-28T09:00:00', '2026-12-28T17:00:01'],
+  ['2026-12-27T23:50:00', '2026-12-28T00:10:00'], ['2026-12-25T17:00:00', '2026-12-28T08:30:00']
+].map(([from, now]) => timerWarning(new Date(from).toISOString(), clock(now))), [null, '長時間', '昨日から', '12/25から'])
+assert.equal(timerWarning(null, clock('2026-12-28T09:00:00')), null)
+assert.deepEqual([59, 1500, 3600, 5400].map(recordedText), ['1分未満', '約25分', '約1時間', '約1時間30分'])
 
 const { countHiddenChanges, meetingChanges } = load('meetingChanges')
 const all = () => true
@@ -119,6 +129,14 @@ assert.equal(meetingMinutesMarkdown(recordMinutes(record, people, { aoi: 125 }))
   '', '## 健', '- 決まったこと（タスクにしたもの）', '  - 見積書を出し直す（健・期限 12/28）', '- メモ', '  部品は手配済み', '  納期は来週',
   '', '## 退職した人', '- 決まったこと（タスクにしたもの）', '  - 引き継ぎ',
   '', '## 未割り当て', '- メモ', '  誰がやるか決める', ''].join('\n'))
+assert.match(meetingMinutesMarkdown({ ...recordMinutes(record, people), leftDiscussions: ['A: いつにするか（健・12/24）'] }), /決める\n\n## 相談中のまま残った件\n- A: いつにするか（健・12\/24）\n$/)
+
+// 書式つきのコピー: 見出し・入れ子の箇条書き・続きの行。利用者が書いた記号はそのまま文字で出す
+const { markdownToHtml } = load('markdownHtml')
+assert.equal(markdownToHtml(['# 定例', '', '- 時間: 10:02〜10:44', '', '## 健', '- 決まったこと', '  - A <b> & "c"', '- メモ', '  1行目', '  - 部品', '', '  2行目 https://example.com/?a=1&b=2', '- [x] 済み', '- [進行中] 途中', '', '> 引用', '段落1', '段落2'].join('\n')), [
+  '<h1>定例</h1><ul><li>時間: 10:02〜10:44</li></ul><h2>健</h2>',
+  '<ul><li>決まったこと<ul><li>A &lt;b&gt; &amp; &quot;c&quot;</li></ul></li><li>メモ<br>1行目<ul><li>部品</li></ul><br>2行目 <a href="https://example.com/?a=1&amp;b=2">https://example.com/?a=1&amp;b=2</a></li>',
+  '<li>☑ 済み</li><li>[進行中] 途中</li></ul><blockquote>引用</blockquote><p>段落1<br>段落2</p>'].join(''))
 
 
 // Ctrl+K の「最近開いたタスク」: 新しい順、重複なし、10件まで。壊れた値は空にする

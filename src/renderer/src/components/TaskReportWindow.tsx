@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react'
-import { copyTextToClipboard } from '../lib/clipboard'
+import { copyMarkdownToClipboard } from '../lib/clipboard'
 import type { Todo } from '../types'
 import { readTaskReportSnapshot, taskReportSnapshotKey, type TaskReportSnapshot } from '../lib/taskReportSnapshot'
 import {
@@ -32,7 +32,7 @@ export function TaskReportWindow({ userId, todos }: { userId: string | null; tod
     try {
       const latest = await window.api.todoGetAll()
       const allowed = new Set(latest.filter((todo) => !todo.is_personal && !todo.legacy_excluded).map((todo) => todo.id))
-      await copyTextToClipboard(perTaskReportToMarkdown(rows.filter((row) => allowed.has(row.todo.id))))
+      await copyMarkdownToClipboard(perTaskReportToMarkdown(rows.filter((row) => allowed.has(row.todo.id))))
       setCopied(true)
       setTimeout(() => setCopied(false), 2000)
     } catch {
