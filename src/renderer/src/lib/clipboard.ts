@@ -44,12 +44,12 @@ function copyWithSelection(text: string, html?: string): void {
   ta.focus()
   ta.select()
   const addFormats = (event: ClipboardEvent): void => {
-    if (html == null || !event.clipboardData) return
+    if (!html || !event.clipboardData) return
     event.preventDefault()
     event.clipboardData.setData('text/plain', text)
     event.clipboardData.setData('text/html', html)
   }
-  ta.addEventListener('copy', addFormats)
+  if (html) ta.addEventListener('copy', addFormats)
   try {
     if (!document.execCommand('copy')) throw new Error('コピーできませんでした')
   } finally {

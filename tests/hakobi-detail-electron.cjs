@@ -908,11 +908,15 @@ async function runElectron() {
     await delay(400)
     assert.ok(Math.abs(await cardTop() - cardAt) <= 2, 'The card came back ' + (await cardTop() - cardAt) + 'px away')
 
-    // パネルを開いたまま定例モードに入ったら、Ctrl+K の「進捗ログを書く」は、裏のパネルではなく全画面の詳細に書く
+    // パネルを開いたまま定例モードに入ったら、Ctrl+K の「進捗ログを書く」は、裏のパネルではなく、選んでいるカードの全画面の詳細に書く
     await js(cards2 + '[1].click();void 0')
     await until(panelShows(titleA), 'The card did not open again')
     await js('Array.from(document.querySelectorAll("[data-meeting-open]")).find(b=>!b.disabled).click();void 0')
     await until('Boolean(document.querySelector("[role=dialog][aria-label=定例モード]"))', 'Meeting mode did not open')
+    const meetingTask = 'document.querySelector("[role=dialog][aria-label=定例モード] [data-open-task]")'
+    await js('Array.from(document.querySelectorAll("[role=dialog][aria-label=定例モード] button")).find(b=>b.textContent==="1人目へ").click();void 0')
+    await until('Boolean(' + meetingTask + ')', 'The first page of the meeting did not open')
+    await js(meetingTask + '.focus();void 0')
     await fromPalette('進捗ログ', '進捗ログを書く')
     await until('new URLSearchParams(location.search).get("view")==="detail"&&document.activeElement?.getAttribute("aria-label")==="進捗ログを書く"', 'The palette wrote behind the meeting')
     await click('← 報告へ戻る')
@@ -964,6 +968,7 @@ async function runElectron() {
     // Ctrl+K の「進捗ログを書く」は、全画面で開いたときも入力欄にフォーカスを移す
     await click('← カンバンへ戻る')
     await until('Boolean(' + opener(tasks.a.id) + ')', 'Did not return to the narrow board')
+    await js(opener(tasks.a.id) + '.focus();void 0')
     await js('document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"k",ctrlKey:true,bubbles:true,cancelable:true}));void 0')
     const writeLog = 'Array.from(document.querySelectorAll("[role=dialog] [role=option]")).find(e=>e.textContent.includes("進捗ログを書く"))'
     await until('Boolean(' + writeLog + ')', 'The palette did not offer to write a progress log')
