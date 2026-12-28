@@ -5,6 +5,7 @@ import { dataInk } from '../lib/theme'
 import { formatShortDate } from '../lib/dueDate'
 import { behindDaysOf, isBehindSchedule, isScheduleTracked, loadScheduleSettings } from '../lib/scheduleHealth'
 import { ViewHeader } from './ViewHeader'
+import { useOffDays } from '../hooks/useOffDays'
 
 interface Props {
   /** タブの中の画面の切り替え（上の段のいちばん左に出す） */
@@ -104,18 +105,7 @@ export function TeamDashboard({ viewSwitch, onSelectTodo, onSelectMember, onSele
 
   // 遅れ（期限前で、予定の進捗より遅れている主担当のタスク）。ガントの表示設定の「遅れとみなす日数」「土日・祝日を数えない」に合わせる
   const [scheduleSettings] = useState(loadScheduleSettings)
-  const [holidayNames, setHolidayNames] = useState<ReadonlyMap<string, string>>(() => new Map())
-  useEffect(() => {
-    if (!scheduleSettings.workingDaysOnly) return
-    let cancelled = false
-    void import('@holiday-jp/holiday_jp')
-      .then((module) => {
-        const library = ((module as { default?: unknown }).default ?? module) as { holidays: Record<string, { name: string }> }
-        if (!cancelled) setHolidayNames(new Map(Object.entries(library.holidays).map(([date, holiday]) => [date, holiday.name])))
-      })
-      .catch(() => { /* 祝日が読めなくても土日だけ除いて数える */ })
-    return () => { cancelled = true }
-  }, [scheduleSettings.workingDaysOnly])
+  const { names: holidayNames } = useOffDays(scheduleSettings.workingDaysOnly)
   const todayKey = toDateKey(new Date(nowMs))
   const behindCountByUser = useMemo(() => {
     const counts = new Map<string, number>()

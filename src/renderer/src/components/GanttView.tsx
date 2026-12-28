@@ -1,5 +1,6 @@
 import { japanDateTime } from '../../../shared/japanTime'
 import { useUnloadGuard } from '../hooks/useUnloadGuard'
+import { useOffDays } from '../hooks/useOffDays'
 import { Discussions, useGanttFocus } from './GanttFocus'
 import { FlowPanel } from './FlowPanel'
 import { GanttDependencyLines, type DependencyPath } from './GanttDependencyLines'
@@ -1116,8 +1117,7 @@ function GanttViewContent({
   }, [])
   const [behindThresholdDays, setBehindThresholdDays] = useState(initialSettings.behindThresholdDays)
   const [workingDaysOnly, setWorkingDaysOnly] = useState(initialSettings.workingDaysOnly)
-  // 祝日（YYYY-MM-DD → 名前）。ライブラリが大きいので表示後に読み込む
-  const [holidayNames, setHolidayNames] = useState<Map<string, string>>(() => new Map())
+  const { names: holidayNames } = useOffDays()
   // バーのツールチップ・要相談マーク用
   const [latestNoteByTodo, setLatestNoteByTodo] = useState<Map<string, ProgressNote>>(() => new Map())
   const [lastReportByTodo, setLastReportByTodo] = useState<Map<string, string>>(() => new Map())
@@ -1284,22 +1284,6 @@ function GanttViewContent({
     })
     return () => unsubscribe()
   }, [loadGanttData, loadProgressSignals])
-
-  useEffect(() => {
-    let cancelled = false
-    void import('@holiday-jp/holiday_jp')
-      .then((module) => {
-        const library = ((module as { default?: unknown }).default ?? module) as { holidays: Record<string, { name: string }> }
-        if (cancelled) return
-        setHolidayNames(new Map(Object.entries(library.holidays).map(([date, holiday]) => [date, holiday.name])))
-      })
-      .catch(() => {
-        // 祝日が読めなくても土日の塗り分けだけで表示する
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [])
 
   useEffect(() => {
     // 絞り込みで隠れているだけのタスクは、選んだままにする（検索を変えながら何件も選べるように）
