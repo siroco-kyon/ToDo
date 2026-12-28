@@ -30,6 +30,8 @@ interface Props extends AgendaSource {
   onShiftItem: (id: string, deltaMinutes: number) => Promise<void>
   onShiftFollowing: (id: string, deltaMinutes: number) => Promise<void>
   onReorder: (orderedIds: string[]) => Promise<void>
+  /** 予定を読み直す */
+  onRefresh: () => Promise<void>
   onDateChange: (date: string) => void
   /** 「自分だけのタスクを隠す」の状態。切り替えたら、直前に予定のあった日を探し直す */
   scopeLens: string
@@ -313,6 +315,7 @@ export function PlanView({
   onShiftItem,
   onShiftFollowing,
   onReorder,
+  onRefresh,
   onDateChange,
   scopeLens,
   onLoadPrevious,
@@ -436,13 +439,18 @@ export function PlanView({
   // 予定のある日が見つからなかったときは空にする（null は読み込めなかったときに使う）
   const previous = useLoaded(date < today ? null : `${date} ${scopeLens}`, async () => (await onLoadPrevious(date)) ?? { dateKey: null, items: [] }, 'plan')
   const discussions = useLoaded(isToday && currentUserId ? currentUserId : null, () => window.api.progressNoteGetOpenDiscussions(), 'progress')
+  // 明日へ移したタスクを、今日の候補にすすめ直さない
+  const tomorrowItems = useLoaded(isToday ? date : null, () => window.api.dailyPlanGetByDate(shiftDateKey(date, 1)), 'plan').value
   const agenda = useMemo(
     () => buildPlanAgenda({
       date, today, todos, userId: currentUserId, edges: edges.value ?? null, planItems, previousItems: previous.value?.items ?? [],
-      listedIds: new Set(date === today ? todayGroups.map((group) => group.todo.id) : []),
+      listedIds: new Set(date === today ? [
+        ...todayGroups.map((group) => group.todo.id),
+        ...(tomorrowItems ?? []).map((item) => item.todo_id).filter((id) => id !== runningTodoId)
+      ] : []),
       runningTodoId
     }),
-    [currentUserId, date, edges.value, planItems, previous.value, runningTodoId, today, todayGroups, todos]
+    [currentUserId, date, edges.value, planItems, previous.value, runningTodoId, today, todayGroups, todos, tomorrowItems]
   )
   const agendaItems = useMemo(() => sortByTime(planItems), [planItems])
   // 自分が答える番の相談。同じタスクに何件かあるときは、いちばん新しいものを1行で出す
@@ -865,6 +873,47 @@ export function PlanView({
       await putBack(created.id)
       onShowToast(`「${item.title}」を予定に戻しました`)
     }))
+  }
+  /** 今日の予定を、見積もりはそのまま、時刻を外して翌日へ移す。明日の予定にもう入っているタスクは、今日から外すだけにする */
+  const moveToTomorrow = async (items: DailyPlanItem[]): Promise<void> => {
+    const tomorrow = shiftDateKey(date, 1)
+    rememberDay()
+    const moved: Array<{ item: DailyPlanItem; added: string | null }> = []
+    let failure: unknown = null
+    try {
+      const planned = new Set((await window.api.dailyPlanGetByDate(tomorrow)).map((item) => item.todo_id))
+      for (const item of items) {
+        // 途中で失敗しても予定が消えないよう、明日に入れてから今日のほうを外す
+        const added = planned.has(item.todo_id) ? null
+          : (await window.api.dailyPlanAdd(tomorrow, item.todo_id, { allowDuplicate: true, estimated_minutes: item.estimated_minutes })).id
+        await window.api.dailyPlanDelete(item.id)
+        moved.push({ item, added })
+      }
+    } catch (error) {
+      failure = error
+    }
+    await onRefresh()
+    if (moved.length === 0) throw failure ?? new Error('予定を移せませんでした')
+    const message = moved.length > 1 ? `${moved.length}件の予定を明日へ移しました`
+      : moved[0].added ? `「${moved[0].item.title}」を明日へ移しました` : `「${moved[0].item.title}」を今日の予定から外しました（明日の予定にもう入っています）`
+    onShowToast(message, 'success', undoAction(async () => {
+      try {
+        const inTomorrow = new Set((await window.api.dailyPlanGetByDate(tomorrow)).map((item) => item.id))
+        for (const { item, added } of moved) {
+          const created = await window.api.dailyPlanAdd(date, item.todo_id, {
+            allowDuplicate: true, scheduled_start: item.scheduled_start, estimated_minutes: item.estimated_minutes, lane: item.lane
+          })
+          undoHistory.replace(item.id, created.id)
+          knownOrders.set(date, (knownOrders.get(date) ?? []).map((id) => id === item.id ? created.id : id))
+          if (added && inTomorrow.has(currentId(added))) await window.api.dailyPlanDelete(currentId(added))
+          await putBack(created.id)
+        }
+      } finally {
+        await onRefresh()
+      }
+      onShowToast(moved.length > 1 ? `${moved.length}件を今日の予定に戻しました` : `「${moved[0].item.title}」を今日の予定に戻しました`)
+    }))
+    if (failure) throw failure
   }
   /** 時刻を外して、一覧の「時刻なし」の元の場所に戻す。フォーカスは、一覧の同じ予定の時計へ移す */
   const unschedule = async (item: DailyPlanItem): Promise<void> => {
@@ -1374,6 +1423,7 @@ export function PlanView({
                 onDrag={handleDrag}
                 onAdd={(todo, estimate) => void runAction(() => addToDay(todo, estimate))}
                 onCarryOver={() => void runAction(() => onCarryOver(agenda.leftovers.map(({ item }) => item)))}
+                onTomorrow={(items) => void runAction(() => moveToTomorrow(items))}
                 onRemove={(item) => void runAction(() => removeItemWithUndo(item))}
                 onEstimate={(item, minutes) => void runAction(() => onUpdateItem(item.id, { estimated_minutes: minutes }))}
                 onError={(message) => onShowToast(message, 'error')}

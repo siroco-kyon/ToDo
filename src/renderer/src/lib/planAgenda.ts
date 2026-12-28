@@ -54,7 +54,7 @@ export function buildPlanAgenda({ date, today, todos, userId, edges, planItems, 
   edges: TodoDependency[] | null
   planItems: Array<Pick<DailyPlanItem, 'todo_id'>>
   previousItems: DailyPlanItem[]
-  /** 「今日のToDo」に項目が出ている ToDoリスト。候補と、まだ始められないタスクには重ねて出さない */
+  /** 「今日のToDo」に項目が出ている ToDoリストと、明日の予定に入れてあるタスク。候補と、まだ始められないタスクには重ねて出さない */
   listedIds: ReadonlySet<string>
   runningTodoId?: string | null
 }): PlanAgenda {

@@ -72,6 +72,8 @@ interface Props extends AgendaSource {
   onAdd: (todo: Todo, estimate: number | null) => void
   onCarryOver: () => void
   onRemove: (item: DailyPlanItem) => void
+  /** 今日の予定を、時刻を外して明日へ移す */
+  onTomorrow: (items: DailyPlanItem[]) => void
   onEstimate: (item: DailyPlanItem, minutes: number | null) => void
   /** できなかったことを知らせる */
   onError: (message: string) => void
@@ -83,6 +85,8 @@ const ESTIMATES = [15, 30, 45, 60, 90, 120, 180, 240, 360, 480]
 /** はじめに見せる件数。残りは折りたたむ */
 const FIRST_OVERDUE = 5
 const FIRST_CANDIDATES = 5
+/** 残りの予定をまとめて明日へ移すボタンを出し始める時刻 */
+const EVENING_HOUR = 17
 
 export function PlanAgenda(props: Props): React.JSX.Element {
   const { date, today, planItems, agenda, todos, currentUserId, todayGroups, answers, reviews, onSelectTodo } = props
@@ -117,6 +121,8 @@ export function PlanAgenda(props: Props): React.JSX.Element {
       </Row>
     )
   }
+  /** 明日へ移せる予定か（終わったもの・保留中・計測中のものは今日に残す） */
+  const canMove = (item: DailyPlanItem): boolean => isToday && isPlannable(byId.get(item.todo_id) ?? item) && props.runningTodoId !== item.todo_id
   const agendaRow = ({ todo, note, predecessor }: AgendaTask, hideDue = false): React.JSX.Element => taskRow(todo, { note, predecessor, hideDue })
 
   const planRow = (item: DailyPlanItem): React.JSX.Element => {
@@ -144,12 +150,16 @@ export function PlanAgenda(props: Props): React.JSX.Element {
           {estimates.map((minutes) => <option key={minutes} value={minutes}>{formatMinutes(minutes)}</option>)}
         </select>
         {todo ? timer(todo) : <span style={leadStyle} />}
+        {isToday && (canMove(item)
+          ? <RowIcon icon="arrowRight" action="tomorrow" extra label={`「${item.title}」を明日へ移す`} hint="明日へ移す（時刻は外します）" onClick={() => props.onTomorrow([item])} />
+          : <span style={leadStyle} />)}
         <RowIcon icon="close" action="remove" extra label={`「${item.title}」を予定から外す（タスクは消えません）`} hint="予定から外す（タスクは消えません）" onClick={() => props.onRemove(item)} />
       </Row>
     )
   }
 
   const past = date < today
+  const movable = new Date().getHours() >= EVENING_HOUR ? planItems.filter(canMove) : []
   const suggested = past ? 0 : agenda.leftovers.length + agenda.overdue.length + agenda.dueOnDate.length + agenda.candidates.length
   const stepRows = todayStepRows(steps.byTodo, todos, today)
   const checks = isToday ? [...todayGroups.flatMap((group) => group.items), ...stepRows.map((row) => row.item)].map((item) => Boolean(item.done)) : []
@@ -158,7 +168,8 @@ export function PlanAgenda(props: Props): React.JSX.Element {
 
   return (
     <div ref={root} className="hakobi-agenda" {...keepFocus} {...deliberateClicks}>
-      <Section title={`${day}の予定`} count={planItems.length}>
+      <Section title={`${day}の予定`} count={planItems.length}
+        action={movable.length > 0 && <button type="button" data-action="tomorrow-all" onClick={() => props.onTomorrow(movable)} title="終わっていない予定を、時刻を外して明日へ移します（計測中と保留中は残します）" style={smallButtonStyle}>残り{movable.length}件を明日へ</button>}>
         {planItems.map(planRow)}
         {planItems.length === 0 && (
           <p style={hintStyle}>{past ? '予定はありません' : suggested > 0 ? 'まだありません。下のタスクの「＋」で入れられます' : 'まだありません。「タスクを探す」から入れられます'}</p>
@@ -233,6 +244,7 @@ export function PlanAgenda(props: Props): React.JSX.Element {
           <ul style={{ margin: '4px 0 12px', paddingLeft: 24, color: 'var(--slate-400)', fontSize: 'var(--font-note)', lineHeight: 1.8 }}>
             <li>「＋」で時刻を決めずに予定へ入ります。時刻を決めるときは、行を時間割へドラッグするか、時計のボタンを押して空いている時間を選びます</li>
             <li>時間割の予定は、ドラッグで時刻を、下の端を引いて長さを変えられます。同じタスクを1日に何回でも置けます</li>
+            <li>今日できなかった予定は、行の「→」で明日へ移せます。17時を過ぎると、見出しのボタンでまとめて移せます</li>
             <li>上の「空き」は、勤務が終わるまでの時間から、終わっていない予定の見積もりを引いた時間です。勤務時間は「設定」で変えられます</li>
           </ul>
         )}</Fold>

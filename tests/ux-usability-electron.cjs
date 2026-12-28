@@ -780,6 +780,19 @@ async function runElectron() {
     assert.deepEqual(await planOn('2030-03-05','[i.title,i.scheduled_start,i.estimated_minutes]'),[[firstDue,'09:00',60]],'Dropped at 9:00')
     await js('window.api.dailyPlanGetByDate("2030-03-05").then(items=>window.api.dailyPlanDelete(items[0].id))')
     await until(dueAdds+'.length===2','Back in the list')
+    // 今日の予定は「→」で翌日へ。見積もりは残して時刻を外し、「元に戻す」で時刻ごと今日へ戻る
+    const [todayKey, tomorrowKey] = await js('[0,1].map(days=>{const d=new Date();d.setDate(d.getDate()+days);return d.toLocaleDateString("sv")})')
+    await js('(async()=>{const me=(await window.api.authGetCurrentUser()).id;const t=await window.api.todoCreate({title:"UX明日へ",assignee_id:me});await window.api.dailyPlanAdd('+JSON.stringify(todayKey)+',t.id,{scheduled_start:"15:00",estimated_minutes:45})})()')
+    const movedOn = (date) => js('window.api.dailyPlanGetByDate('+JSON.stringify(date)+').then(items=>items.filter(i=>i.title==="UX明日へ").map(i=>[i.scheduled_start,i.estimated_minutes]))')
+    const moveButton = 'document.querySelector("button[aria-label=\\"「UX明日へ」を明日へ移す\\"]")'
+    await setPlanDate(todayKey)
+    await until('Boolean('+moveButton+')','Row of today')
+    await js(moveButton+'.click();void 0')
+    await until(toastShown('「UX明日へ」を明日へ移しました'),'Moved to tomorrow')
+    assert.deepEqual([await movedOn(todayKey), await movedOn(tomorrowKey)],[[],[[null,45]]],'The estimate goes along, the time does not')
+    await pressUndo('「UX明日へ」を明日へ')
+    await until(toastShown('「UX明日へ」を今日の予定に戻しました'),'Back to today')
+    assert.deepEqual([await movedOn(todayKey), await movedOn(tomorrowKey)],[[['15:00',45]],[]])
     // 置く途中で見積もりを変えると、その長さで置く。「元に戻す」で、時刻のない予定の順番も元に戻る
     await js('(async()=>{const me=(await window.api.authGetCurrentUser()).id;for(const title of ["UX並び1","UX並び2","UX並び3"]){const t=await window.api.todoCreate({title,assignee_id:me});await window.api.dailyPlanAdd("2030-03-07",t.id,{estimated_minutes:60})}})()')
     await setPlanDate('2030-03-07')

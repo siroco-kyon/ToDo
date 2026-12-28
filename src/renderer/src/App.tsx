@@ -2454,6 +2454,7 @@ export function App(): React.JSX.Element {
               onShiftItem={handleSelectedPlanShift}
               onShiftFollowing={handleSelectedPlanShiftFollowing}
               onReorder={handleSelectedPlanReorder}
+              onRefresh={refreshSelectedPlan}
               onDateChange={(date) => setPickedPlanDate(date === todayKey ? null : date)}
               scopeLens={scopeLens}
               onLoadPrevious={loadPreviousPlan}
