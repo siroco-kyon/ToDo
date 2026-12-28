@@ -910,10 +910,15 @@ export function App(): React.JSX.Element {
       showToast(moved
         ? `画面の場所が変わりました。計画・ToDo・記録は「今日」${hasTeam ? '、チームは「報告」' : ''}の中にあります`
         : 'はじめての方へ: 毎日することを3つの手順にまとめました',
-      'info', { label: moved ? '変わった場所を見る' : '使い方を見る', run: () => setShowGettingStarted(true) })
+      'info', { key: 'getting-started', label: moved ? '変わった場所を見る' : '使い方を見る', run: () => setShowGettingStarted(true) })
     }, 1200)
     return () => window.clearTimeout(timer)
   }, [gettingStartedKey, hasTeam, initialDataLoaded, initialPanes, isFirstLaunch, isStandaloneGanttWindow, isStandaloneTaskReportWindow, showToast])
+
+  // 案内を開いたら、同じ案内の知らせは消す（小窓の手前に残って文を隠していた）
+  useEffect(() => {
+    if (showGettingStarted && toasts.some((toast) => toast.key === 'getting-started')) setToasts((prev) => prev.filter((toast) => toast.key !== 'getting-started'))
+  }, [showGettingStarted, toasts])
 
   // 詳細を開いたタスクを覚え、Ctrl+K の「最近開いたタスク」に出す
   const recentKey = recentTasksKey(currentUser?.id)

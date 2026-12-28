@@ -14,7 +14,8 @@ const load = (name) => {
 }
 const { MeetingNoteStore, sendLeftNotes } = load('meetingNotes')
 const { mergeText } = load('mergeText')
-const { createMeetingProgress, goToPage, joinMeeting, leaveMeeting, pauseMeeting, resumeMeeting, spentSecondsOf } = load('meetingProgress')
+const { createMeetingProgress, goToPage, joinMeeting, leaveMeeting, pauseMeeting, readMeetingProgress, resumeMeeting, spentSecondsOf } = load('meetingProgress')
+const { isAfterPeriodStart, isInPeriod, meetingPeriod } = load('meetingRange')
 
 mock.timers.enable({ apis: ['setTimeout', 'Date'] })
 const settle = async () => { for (let i = 0; i < 20; i += 1) await Promise.resolve() }
@@ -54,6 +55,37 @@ function makeStorage(initial = {}) {
 }
 
 async function run() {
+  // 定例で見る期間: 報告タブの期間と前回の定例のうち、早いほうから
+  {
+    const at = (day, time) => new Date(`${day}T${time}:00`)
+    const week = { from: '2026-12-30', to: '2027-01-05' }
+    const previous = at('2026-12-29', '10:00').getTime()
+    const period = meetingPeriod(week, previous, '2027-01-05')
+    assert.deepEqual(period, { from: '2026-12-29', to: '2027-01-05', since: previous }, '前回の定例当日から')
+    assert.equal(isInPeriod(at('2026-12-29', '15:00').toISOString(), period), true, '前回の定例のあとに書いた報告を落とさない')
+    assert.equal(isInPeriod(at('2026-12-29', '09:00').toISOString(), period), false, '前回までに報告した分は、今回の報告に数えない')
+    assert.equal(isInPeriod(at('2027-01-06', '09:00').toISOString(), period), false)
+    assert.equal(isAfterPeriodStart(at('2027-01-06', '09:00').toISOString(), period), true)
+    assert.equal(meetingPeriod(week, at('2027-01-04', '10:00').getTime(), '2027-01-05'), week, '前回が期間の中なら、報告タブと同じ')
+    assert.equal(meetingPeriod(week, null, '2027-01-05'), week, '前回がなければ、報告タブと同じ')
+    assert.deepEqual(meetingPeriod(week, at('2026-08-01', '10:00').getTime(), '2027-01-05'), { from: '2026-11-06', to: '2027-01-05' }, '長く空いたときは60日前まで')
+  }
+
+  // 決まったことの書きかけは、見ているページと一緒に残る。前の版が残した進み具合も読める
+  {
+    const kept = new Map()
+    globalThis.window = { localStorage: { getItem: (key) => kept.get(key) ?? null } }
+    const { decisions: _none, ...old } = createMeetingProgress('m1')
+    kept.set('old', JSON.stringify(old))
+    assert.deepEqual(readMeetingProgress('old').decisions, {})
+    const draft = { title: '書きかけ', due: null }
+    const writing = { ...createMeetingProgress('m1'), decisions: { sato: draft } }
+    kept.set('new', JSON.stringify(writing))
+    assert.deepEqual(readMeetingProgress('new').decisions, { sato: draft })
+    assert.deepEqual(joinMeeting(leaveMeeting(writing), 'm2').decisions, { sato: draft }, '次の定例に入っても消さない')
+    delete globalThis.window
+  }
+
   // 入力が止まって1.5秒で保存する。打つたびには送らない
   {
     const server = makeServer(), storage = makeStorage()

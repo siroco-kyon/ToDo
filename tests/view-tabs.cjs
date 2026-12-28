@@ -24,6 +24,8 @@ for (const team of [true, false]) {
     assert.equal(tabs.some(tab => /みんな|メンバー|誰/.test(tab.description)), team, '個人用にチームの言葉を出さない')
     assert.equal(tabOf(tabs, 'detail'), null)
     assert.equal(tabOf(tabs, 'overview'), null)
+    // 前の並びには「予定」という名前のタブがない
+    if (classic) assert.ok(tabs.every(tab => !tab.description.includes('「予定」')))
     assert.deepEqual(viewChoices(tabs, 'todo').map(item => item.label), classic ? [] : ['予定', 'ToDoリスト', '作業時間'])
     assert.deepEqual(viewChoices(tabs, 'report').map(item => item.label), team && !classic ? ['報告', 'メンバー'] : [])
     for (const tab of tabs) {

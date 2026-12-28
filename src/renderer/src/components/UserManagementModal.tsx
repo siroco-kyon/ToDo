@@ -13,6 +13,12 @@ interface Props {
 
 const USER_COLORS = ['#6366f1', '#22c55e', '#f59e0b', '#ef4444', '#06b6d4', '#a855f7', '#ec4899', '#84cc16', '#f97316', '#14b8a6']
 
+/** まだ使っていない色。使い切ったら順に回す */
+function nextColor(users: PublicUser[]): string {
+  const used = new Set(users.map((user) => user.color.toLowerCase()))
+  return USER_COLORS.find((color) => !used.has(color)) ?? USER_COLORS[users.length % USER_COLORS.length]
+}
+
 function roleLabel(role: UserRole): string {
   return role === 'admin' ? '管理者' : 'メンバー'
 }
@@ -40,7 +46,9 @@ export function UserManagementModal({ currentUserId, onClose, onShowToast, onCha
   const [newDisplayName, setNewDisplayName] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [newRole, setNewRole] = useState<UserRole>('member')
-  const [newColor, setNewColor] = useState(USER_COLORS[0])
+  /** 選んだ色。選ぶまでは、まだ使っていない色 */
+  const [pickedColor, setPickedColor] = useState<string | null>(null)
+  const newColor = pickedColor ?? nextColor(users)
   const [creating, setCreating] = useState(false)
 
   const load = useCallback(async () => {
@@ -58,18 +66,36 @@ export function UserManagementModal({ currentUserId, onClose, onShowToast, onCha
     void load()
   }, [load])
 
+  // 開いた欄や削除の確認を閉じたら、それを開いたボタンへフォーカスを戻す
+  // （処理中はボタンが押せず、フォーカスも外れるので、押せるようになってから戻す）
+  const returnFocusRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (returnFocusRef.current == null || busyId !== null || deletePreview) return
+    const button = dialogRef.current?.querySelector<HTMLButtonElement>(`[data-row-action="${CSS.escape(returnFocusRef.current)}"]`)
+    returnFocusRef.current = null
+    // 削除した人の行はもうない
+    ;(button ?? dialogRef.current)?.focus()
+  })
+  const closeRow = useCallback((): void => {
+    returnFocusRef.current = editId ? `edit:${editId}` : pwdId ? `password:${pwdId}` : null
+    setEditId(null)
+    setPwdId(null)
+    setPwdValue('')
+  }, [editId, pwdId])
+
   useEffect(() => {
     const handler = (e: KeyboardEvent): void => {
       if (e.key === 'Escape' && !e.isComposing) {
         e.preventDefault()
         if (actionPending.current) return
         if (deletePreview) setDeletePreview(null)
+        else if (editId || pwdId) closeRow()
         else onClose()
       }
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [onClose, deletePreview])
+  }, [onClose, deletePreview, editId, pwdId, closeRow])
 
   const beginEdit = (user: PublicUser): void => {
     setPwdId(null)
@@ -90,6 +116,7 @@ export function UserManagementModal({ currentUserId, onClose, onShowToast, onCha
     setBusyId(user.id)
     try {
       setDeletePreview(await window.api.userDeletePreview(user.id))
+      returnFocusRef.current = `delete:${user.id}`
     } catch (error) {
       onShowToast(error instanceof Error ? error.message : '削除対象を確認できませんでした', 'error')
     } finally {
@@ -142,7 +169,7 @@ export function UserManagementModal({ currentUserId, onClose, onShowToast, onCha
       setNewDisplayName('')
       setNewPassword('')
       setNewRole('member')
-      setNewColor(USER_COLORS[0])
+      setPickedColor(null)
       await load()
       onChanged()
     } catch (err) {
@@ -167,7 +194,7 @@ export function UserManagementModal({ currentUserId, onClose, onShowToast, onCha
     try {
       await window.api.userUpdate(user.id, patch)
       onShowToast(`「${editName.trim()}」を更新しました`)
-      setEditId(null)
+      closeRow()
       await load()
       onChanged()
     } catch (err) {
@@ -186,8 +213,7 @@ export function UserManagementModal({ currentUserId, onClose, onShowToast, onCha
     try {
       await window.api.userResetPassword(user.id, pwdValue)
       onShowToast(`「${user.display_name}」のパスワードを変更しました`)
-      setPwdId(null)
-      setPwdValue('')
+      closeRow()
     } catch (err) {
       onShowToast(err instanceof Error ? err.message : 'パスワードの変更に失敗しました', 'error')
     } finally {
@@ -195,12 +221,8 @@ export function UserManagementModal({ currentUserId, onClose, onShowToast, onCha
     }
   }
 
-  if (deletePreview) {
-    return <DeleteMemberConfirmation key={deletePreview.user.id} preview={deletePreview} busy={busyId !== null}
-      onCancel={() => { if (!actionPending.current) setDeletePreview(null) }} onDelete={handleDelete} />
-  }
-
   return (
+    <>
     <div
       style={{
         position: 'fixed', inset: 0, background: 'var(--backdrop)',
@@ -208,7 +230,8 @@ export function UserManagementModal({ currentUserId, onClose, onShowToast, onCha
       }}
       onClick={(e) => e.target === e.currentTarget && !actionPending.current && onClose()}
     >
-      <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="ユーザー管理" style={{
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="ユーザー管理" tabIndex={-1} style={{
+        outline: 'none',
         background: 'var(--surface-overlay)', borderRadius: 12, padding: 24, width: 'min(40rem, 94vw)',
         maxHeight: '88vh', overflowY: 'auto',
         boxShadow: 'var(--shadow-overlay)', border: '1px solid var(--slate-700)',
@@ -224,7 +247,7 @@ export function UserManagementModal({ currentUserId, onClose, onShowToast, onCha
         {/* ─── メンバー一覧 ─── */}
         <section>
           <h3 style={sectionHead}>メンバー（{users.length}人）</h3>
-          {loading ? (
+          {loading && users.length === 0 ? (
             <div style={{ color: 'var(--text-subtle)', fontSize: 'var(--font-note)', padding: '12px 0' }}>読み込み中…</div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 10 }}>
@@ -255,15 +278,16 @@ export function UserManagementModal({ currentUserId, onClose, onShowToast, onCha
                       </div>
                       {!isEditing && (
                         <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
-                          <button onClick={() => beginEdit(user)} style={ghostBtn} disabled={rowBusy}>編集</button>
+                          <button data-row-action={`edit:${user.id}`} onClick={() => beginEdit(user)} style={ghostBtn} disabled={rowBusy}>編集</button>
                           <button
+                            data-row-action={`password:${user.id}`}
                             onClick={() => { setEditId(null); setPwdId(isPwd ? null : user.id); setPwdValue('') }}
                             style={ghostBtn}
                             disabled={rowBusy}
                           >
                             パスワード
                           </button>
-                          <button onClick={() => void beginDelete(user)} style={{ ...ghostBtn, color: 'var(--red-300)' }}
+                          <button data-row-action={`delete:${user.id}`} onClick={() => void beginDelete(user)} style={{ ...ghostBtn, color: 'var(--red-300)' }}
                             disabled={isSelf || rowBusy} title={isSelf ? '自分自身は削除できません' : undefined}>削除</button>
                         </div>
                       )}
@@ -271,10 +295,10 @@ export function UserManagementModal({ currentUserId, onClose, onShowToast, onCha
 
                     {/* インライン編集 */}
                     {isEditing && (
-                      <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                      <form onSubmit={(event) => { event.preventDefault(); if (!rowBusy) void handleSaveEdit(user) }} style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
                         <div>
                           <label style={fieldLabel}>表示名</label>
-                          <input value={editName} onChange={(e) => setEditName(e.target.value)} style={inputStyle} />
+                          <input autoFocus aria-label="表示名" value={editName} onChange={(e) => setEditName(e.target.value)} style={inputStyle} />
                         </div>
                         <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
                           <div>
@@ -292,17 +316,17 @@ export function UserManagementModal({ currentUserId, onClose, onShowToast, onCha
                           </div>
                           <div>
                             <label style={fieldLabel}>状態</label>
-                            <button
-                              onClick={() => !isSelf && setEditActive((v) => !v)}
+                            <select
+                              aria-label="状態"
+                              value={editActive ? 'active' : 'inactive'}
+                              onChange={(e) => setEditActive(e.target.value === 'active')}
                               disabled={isSelf}
                               title={isSelf ? '自分自身は無効化できません' : undefined}
-                              style={{
-                                ...inputStyle, width: 140, cursor: isSelf ? 'default' : 'pointer',
-                                color: editActive ? 'var(--green-400)' : 'var(--red-400)', opacity: isSelf ? 0.5 : 1, textAlign: 'left'
-                              }}
+                              style={{ ...inputStyle, width: 200, opacity: isSelf ? 0.5 : 1 }}
                             >
-                              {editActive ? '有効' : '無効'}
-                            </button>
+                              <option value="active">有効</option>
+                              <option value="inactive">無効（ログインできない）</option>
+                            </select>
                           </div>
                         </div>
                         <div>
@@ -310,29 +334,31 @@ export function UserManagementModal({ currentUserId, onClose, onShowToast, onCha
                           <ColorSwatches value={editColor} onChange={setEditColor} />
                         </div>
                         <div style={{ display: 'flex', gap: 8, marginTop: 2 }}>
-                          <button onClick={() => void handleSaveEdit(user)} style={primaryBtn} disabled={rowBusy}>
+                          <button type="submit" style={primaryBtn} disabled={rowBusy}>
                             {rowBusy ? '保存中…' : '保存'}
                           </button>
-                          <button onClick={() => setEditId(null)} style={secondaryBtn} disabled={rowBusy}>キャンセル</button>
+                          <button type="button" onClick={closeRow} style={secondaryBtn} disabled={rowBusy}>キャンセル</button>
                         </div>
-                      </div>
+                      </form>
                     )}
 
                     {/* パスワード再設定 */}
                     {isPwd && !isEditing && (
-                      <div style={{ marginTop: 12, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                      <form onSubmit={(event) => { event.preventDefault(); if (!rowBusy) void handleResetPassword(user) }} style={{ marginTop: 12, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                         <input
+                          autoFocus
                           type="password"
+                          aria-label={`${user.display_name}の新しいパスワード`}
                           value={pwdValue}
                           onChange={(e) => setPwdValue(e.target.value)}
                           placeholder="新しいパスワード（6文字以上）"
                           style={{ ...inputStyle, flex: 1, minWidth: 200 }}
                         />
-                        <button onClick={() => void handleResetPassword(user)} style={primaryBtn} disabled={rowBusy}>
+                        <button type="submit" style={primaryBtn} disabled={rowBusy}>
                           {rowBusy ? '設定中…' : '設定'}
                         </button>
-                        <button onClick={() => { setPwdId(null); setPwdValue('') }} style={secondaryBtn} disabled={rowBusy}>キャンセル</button>
-                      </div>
+                        <button type="button" onClick={closeRow} style={secondaryBtn} disabled={rowBusy}>キャンセル</button>
+                      </form>
                     )}
                   </div>
                 )
@@ -370,7 +396,7 @@ export function UserManagementModal({ currentUserId, onClose, onShowToast, onCha
             </div>
             <div>
               <label style={fieldLabel}>カラー</label>
-              <ColorSwatches value={newColor} onChange={setNewColor} />
+              <ColorSwatches value={newColor} onChange={setPickedColor} />
             </div>
             <button onClick={() => void handleCreate()} style={{ ...primaryBtn, marginTop: 4, alignSelf: 'flex-start' }} disabled={creating}>
               {creating ? '追加中…' : '＋ 追加'}
@@ -379,6 +405,12 @@ export function UserManagementModal({ currentUserId, onClose, onShowToast, onCha
         </section>
       </div>
     </div>
+    {/* 一覧の上に重ねて出す（入れ替えると、戻ったあとに一覧の小窓が Tab を受け持てなくなる） */}
+    {deletePreview && (
+      <DeleteMemberConfirmation key={deletePreview.user.id} preview={deletePreview} busy={busyId !== null}
+        onCancel={() => { if (!actionPending.current) setDeletePreview(null) }} onDelete={handleDelete} />
+    )}
+    </>
   )
 }
 
@@ -388,6 +420,7 @@ function ColorSwatches({ value, onChange }: { value: string; onChange: (color: s
       {USER_COLORS.map((color) => (
         <button
           key={color}
+          type="button"
           onClick={() => onChange(color)}
           title={color}
           style={{
@@ -475,6 +508,7 @@ function DeleteMemberConfirmation({ preview, busy, onCancel, onDelete }: {
         {Boolean(preview.personalTaskCount) && <p>自分だけのタスク {preview.personalTaskCount}件は、管理者だけが閲覧できます。</p>}
         <p style={{ margin: '14px 0' }}>削除後はログインできなくなり、接続中のセッションを終了します。計測中の作業は停止してログを保存します。</p>
         <p style={{ margin: '14px 0' }}>タスク・作業ログ・投稿・変更履歴は残ります。削除は取り消せません。同じログインIDは再利用できません。</p>
+        <p style={{ margin: '14px 0' }}>しばらく使わないだけなら、「編集」で状態を「無効」にできます。</p>
         <label style={fieldLabel} htmlFor="delete-member-id">確認のため、対象のログインIDを入力してください</label>
         <input id="delete-member-id" value={confirmation} onChange={(event) => setConfirmation(event.target.value)}
           disabled={busy} autoComplete="off" spellCheck={false} style={inputStyle} />

@@ -48,7 +48,7 @@ export function viewTabs(multiUser: boolean, classic = false): ViewTab[] {
       progressTab(multiUser),
       { key: 'report', label: '報告', description: REPORT_DESCRIPTION, views: ['report'] },
       { key: 'plan', label: '計画', description: '「今日のToDo」と予定を確かめて、時間割に並べます', views: ['plan'] },
-      { key: 'todo', label: 'ToDo', description: 'リストごとに項目を追加・チェックできます。今日の分は「予定」の「今日のToDo」にも出ます', views: ['todo'] },
+      { key: 'todo', label: 'ToDo', description: 'リストごとに項目を追加・チェックできます。今日の分は「計画」の「今日のToDo」にも出ます', views: ['todo'] },
       { key: 'log', label: '記録', description: 'タイマーで計測した作業時間を表示します', views: ['log'] }
     ]
   }

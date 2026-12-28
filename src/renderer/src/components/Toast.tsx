@@ -27,7 +27,7 @@ interface Props {
 
 export function Toast({ toasts, onRemove }: Props): React.JSX.Element {
   // 知らせは右下に出す。右に詳細などのパネルが開いているときは、そのパネルの左に出す（変えた結果を確かめたい所を隠さないように）。
-  // 操作中の部品（フォーカスのある進捗バーなど）が知らせの位置にあって隠れるときは、上に出す
+  // 操作中の部品（フォーカスのある進捗バーなど）や小窓の下のボタンが知らせの位置にあって隠れるときは、上に出す
   const [placeTop, setPlaceTop] = useState(false)
   const [rightOffset, setRightOffset] = useState(20)
   useEffect(() => {
@@ -51,8 +51,16 @@ export function Toast({ toasts, onRemove }: Props): React.JSX.Element {
       }
       // 開いているメニュー・候補の一覧も隠さない（進捗ログの「⋯」のメニューなど）
       const popupCovered = Array.from(document.querySelectorAll('[role="menu"], [role="listbox"]')).some((element) => !element.closest('[data-toast]') && covers(element))
+      // 小窓の下のボタン（「追加」など）も隠さない。画面いっぱいの小窓（定例モード）は、下がボタンの並びではないので見ない
+      const dialog = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"][aria-modal="true"]')).filter((element) => element.checkVisibility()).at(-1)
+      const dialogRect = dialog?.getBoundingClientRect()
+      const footerCovered = dialog != null && dialogRect!.width < window.innerWidth
+        && Array.from(dialog.querySelectorAll('button')).some((button) => {
+          const { bottom } = button.getBoundingClientRect()
+          return bottom > dialogRect!.bottom - 80 && bottom <= dialogRect!.bottom && covers(button)
+        })
       const activeCovered = active instanceof HTMLElement && active.matches(CONTROLS) && !active.closest('[data-toast]') && covers(active)
-      setPlaceTop(popupCovered || activeCovered)
+      setPlaceTop(popupCovered || footerCovered || activeCovered)
     }
     update()
     // メニューが開いた・閉じたことは DOM の変化で拾う（知らせが出ているあいだだけ見る）。
