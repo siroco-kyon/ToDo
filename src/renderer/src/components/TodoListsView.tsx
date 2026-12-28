@@ -2,7 +2,7 @@ import { TodaySteps, todayStepRows, useSteps } from './WorkSteps'
 import React, { useMemo, useState } from 'react'
 import type { PublicUser, SubTask, Todo } from '../types'
 import { getDueDateColor, toDateKey } from '../lib/dueDate'
-import { checklistBadgeText, isActiveList, isMyList, summarizeChecklist } from '../lib/todoList'
+import { checklistHeadingText, isActiveList, isMyList, summarizeChecklist } from '../lib/todoList'
 import { TodoChecklist } from './TodoChecklist'
 import { dataInk } from '../lib/theme'
 import { confirmAction } from '../lib/confirm'
@@ -57,7 +57,6 @@ export function TodoListsView({ viewSwitch, todos, childrenList, itemsByTodo, us
     .filter((todo) => effectiveScope === 'all' || isMyList(todo, itemsByTodo.get(todo.id) ?? [], userId)),
   [effectiveScope, itemsByTodo, todos, userId])
 
-  const [managementOpen, setManagementOpen] = useState(true)
   const todayKey = toDateKey(new Date())
   // 表示中の範囲に ToDoリストがない（まだ使っていない・全部終えた）ときは、使い方の案内を出す
   const showIntro = lists.length === 0
@@ -131,7 +130,7 @@ export function TodoListsView({ viewSwitch, todos, childrenList, itemsByTodo, us
         )}
       </ViewHeader>
       <div style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
-      <div style={{ padding: '16px 20px 40px', display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 1400, margin: '0 auto' }}>
+      <div style={{ padding: '14px 16px 40px', display: 'flex', flexDirection: 'column', gap: 16 }}>
         {showIntro && (
           <section aria-label="ToDoリストとは" style={{ ...cardStyle, display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ fontSize: 'var(--font-control)', fontWeight: 800, color: 'var(--indigo-100)' }}>ToDoリストを使ってみる</div>
@@ -155,9 +154,6 @@ export function TodoListsView({ viewSwitch, todos, childrenList, itemsByTodo, us
         )}
 
         {!showIntro && (
-          <details open={managementOpen} onToggle={(event) => setManagementOpen(event.currentTarget.open)}>
-          <summary style={{ cursor: 'pointer', fontWeight: 700, color: 'var(--slate-200)', fontSize: 'var(--font-control)', padding: '6px 0' }}>リストと項目を管理・追加する（{lists.length}リスト）</summary>
-          <p style={{ margin: '6px 0 14px', color: 'var(--text-subtle)', fontSize: 'var(--font-caption)' }}>日付・繰り返しの設定や項目の追加ができます。今日の分は「予定」の「今日のToDo」にも出ます。</p>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 420px), 1fr))', gap: 16, alignItems: 'start' }}>
             {lists.map((todo) => {
               const items = itemsByTodo.get(todo.id) ?? []
@@ -175,7 +171,7 @@ export function TodoListsView({ viewSwitch, todos, childrenList, itemsByTodo, us
                         期限 {Number(todo.due_date.slice(5, 7))}/{Number(todo.due_date.slice(8, 10))}
                       </span>
                     )}
-                    <span style={{ fontSize: 'var(--font-caption)', color: 'var(--indigo-300)', marginLeft: 'auto' }}>{checklistBadgeText(summarizeChecklist(items, todayKey))}</span>
+                    <span style={{ fontSize: 'var(--font-caption)', color: 'var(--indigo-300)', marginLeft: 'auto' }}>{checklistHeadingText(summarizeChecklist(items, todayKey))}</span>
                   </div>
                   <TodoChecklist
                     stepStore={stepStore}
@@ -193,7 +189,6 @@ export function TodoListsView({ viewSwitch, todos, childrenList, itemsByTodo, us
               )
             })}
           </div>
-          </details>
         )}
         <TodaySteps store={stepStore} rows={todayStepRows(stepStore.byTodo, todos, todayKey)} childrenList={childrenList} onError={(message) => onShowToast(message, 'error')} />
       </div>

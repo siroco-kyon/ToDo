@@ -12,6 +12,8 @@
  * - 白は白のまま（色の付いたボタンやバーの上の文字）。黒は白（明るい塗りの上の黒い文字は、ライトでは濃い塗りの上の白い文字になる）
  * - --c-<16進> は、slate の段の入れ替えと同じ曲線で明るさを反対にし、色相と彩度は保つ
  *
+ * 押せる所の色は藍（--blue-*）だけにする。--indigo-* は以前の名前で、値は --blue-* と同じ（紫がかった藍と2色に見えていた）。
+ *
  * カテゴリ・担当者の色（利用者が選んだ色）はトークンにしない。文字に使うときは lib/theme.ts の dataInk() を通す。
  * トークンを足すときは、両方のテーマに値を書く。
  */
@@ -58,11 +60,11 @@ input[type="date"]:user-invalid:focus-visible { outline-color: var(--red-500) !i
 .hakobi-column-resize:is(:hover, :focus, [data-resizing])::before {
   opacity: 1;
   height: 23px;
-  border-left: 4px solid var(--sky-400);
+  border-left: 4px solid var(--blue-400);
 }
 
 .hakobi-column-resize:focus-visible {
-  outline: 2px solid var(--sky-400);
+  outline: 2px solid var(--blue-400);
   outline-offset: 2px;
 }
 
@@ -142,15 +144,15 @@ input[type="date"]:user-invalid:focus-visible { outline-color: var(--red-500) !i
   --green-800: #166534;
   --green-900: #14532d;
   --green-950: #052e16;
-  --indigo-100: #e0e7ff;
-  --indigo-200: #c7d2fe;
-  --indigo-300: #a5b4fc;
-  --indigo-400: #818cf8;
-  --indigo-500: #6366f1;
-  --indigo-600: #4f46e5;
-  --indigo-700: #4338ca;
-  --indigo-900: #312e81;
-  --indigo-950: #1e1b4b;
+  --indigo-100: #dfe3ff;
+  --indigo-200: #c3cbfe;
+  --indigo-300: #a9b4fb;
+  --indigo-400: #8c9af5;
+  --indigo-500: #6b7aea;
+  --indigo-600: #5261d9;
+  --indigo-700: #4755c6;
+  --indigo-900: #2b3370;
+  --indigo-950: #1c2042;
   --orange-200: #fed7aa;
   --orange-400: #fb923c;
   --orange-500: #f97316;
@@ -248,7 +250,7 @@ input[type="date"]:user-invalid:focus-visible { outline-color: var(--red-500) !i
   /* 小さな補足の文字（以前の slate-500・600 の文字）。暗い地に対して 4.5:1 以上になる明るさ */
   --text-subtle: #8d9094;
   --bar-label-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
-  --gantt-bar-active: #4338ca;
+  --gantt-bar-active: #4755c6;
   --gantt-bar-done: #047857;
   --gantt-bar-archived: #475569;
   --gantt-fill-blue: #2563eb;
@@ -279,6 +281,13 @@ input[type="date"]:user-invalid:focus-visible { outline-color: var(--red-500) !i
   --c-e9f1f7: #e9f1f7;
   --c-f0ba70: #f0ba70;
   --c-ffb7aa: #ffb7aa;
+  /* メニュー・小窓・通知の面と、中で選んでいる行、後ろの幕、影。角丸はメニュー 10px・小窓 12px */
+  --surface-overlay: #1f2026;
+  --surface-overlay-hover: #2f3138;
+  --backdrop: rgba(0, 0, 0, 0.55);
+  --shadow-overlay: 0 16px 40px rgba(0, 0, 0, 0.5);
+  /* ガントの表の、まとまりの見出し（作業の行は gantt-neumorphic.css） */
+  --gantt-heading: #1f2026;
 }
 
 :root[data-theme="light"] {
@@ -328,15 +337,15 @@ input[type="date"]:user-invalid:focus-visible { outline-color: var(--red-500) !i
   --green-800: #bbf7d0;
   --green-900: #dcfce7;
   --green-950: #f0fdf4;
-  --indigo-100: #312e81;
-  --indigo-200: #3730a3;
-  --indigo-300: #4f46e5;
-  --indigo-400: #4f46e5;
-  --indigo-500: #4f46e5;
-  --indigo-600: #4f46e5;
-  --indigo-700: #4f46e5;
-  --indigo-900: #e0e7ff;
-  --indigo-950: #eef2ff;
+  --indigo-100: #2b3370;
+  --indigo-200: #39459e;
+  --indigo-300: #4452c4;
+  --indigo-400: #4452c4;
+  --indigo-500: #4c5bd0;
+  --indigo-600: #4c5bd0;
+  --indigo-700: #4452c4;
+  --indigo-900: #dfe3ff;
+  --indigo-950: #eff1ff;
   --orange-200: #9a3412;
   --orange-400: #c2410c;
   --orange-500: #c2410c;
@@ -435,7 +444,7 @@ input[type="date"]:user-invalid:focus-visible { outline-color: var(--red-500) !i
   /* 小さな補足の文字。明るい地に対して 4.5:1 以上 */
   --text-subtle: #5e6167;
   --bar-label-shadow: 0 0 3px rgba(255, 255, 255, 0.95);
-  --gantt-bar-active: #a5b4fc;
+  --gantt-bar-active: #a9b4fb;
   --gantt-bar-done: #6ee7b7;
   --gantt-bar-archived: #cbd5e1;
   --gantt-fill-blue: #93c5fd;
@@ -465,6 +474,11 @@ input[type="date"]:user-invalid:focus-visible { outline-color: var(--red-500) !i
   --c-e9f1f7: #132634;
   --c-f0ba70: #985e10;
   --c-ffb7aa: #891500;
+  --surface-overlay: #ffffff;
+  --surface-overlay-hover: #eceef0;
+  --backdrop: rgba(15, 23, 42, 0.38);
+  --shadow-overlay: 0 12px 32px rgba(15, 23, 42, 0.18), 0 2px 6px rgba(15, 23, 42, 0.08);
+  --gantt-heading: #f3f5f6;
 }
 
 /* 押下中の濃淡は動きを減らす設定でも残す。表のセル・ドラッグ用つまみは移動させない。 */
@@ -488,6 +502,21 @@ button:enabled:not([aria-disabled="true"], [draggable="true"]):active {
   :is(button[data-ripple],.hakobi-view-tabs button,.hakobi-flow button,.flow-chip):enabled:not([aria-disabled=true]):active {
     scale:.975; transition-duration:45ms;
   }
+}
+dialog::backdrop { background: var(--backdrop); }
+/* 押せるボタンにマウスを乗せたら、文字の色を薄く重ねる。地の色は inline で書いているので、上に重なる background-image で足す。
+   専用の hover があるもの（class で決めている部品）と、ガントのバー・時間割の予定は除く */
+@media (hover:hover) and (forced-colors:none) {
+  button:enabled:not([aria-disabled="true"], [aria-busy="true"], [draggable="true"], .flow-chip, .hakobi-flow *, .hakobi-launcher *, .hakobi-head-button, .hakobi-head-clear, .hakobi-head-count, .hakobi-head-disclosure, .hakobi-row-icon, .hakobi-toolbar-action, .hakobi-toolbar-menu-item, .hakobi-tabs-scroll, .hakobi-meeting-title, .hakobi-pick-row *, .hakobi-view-switch *, .hakobi-head-segment *, .gantt-ghost, .tarbo-gantt-offscreen, .gantt-add-fields *):hover {
+    background-image:linear-gradient(color-mix(in srgb, currentColor 9%, transparent), color-mix(in srgb, currentColor 9%, transparent)) !important;
+  }
+  /* 余白も枠もない文字だけのボタンは、面を付けると文字に張り付くので下線にする */
+  button:enabled:is([style*="padding: 0px;"], [style*="padding: 2px 0px;"]):is([style*="background: none"], [style*="background: transparent"])[style*="border: none"]:not([aria-disabled="true"], [aria-busy="true"], [style*="border-radius: 50%"], :has(> svg:only-child)):hover {
+    background-image:none !important;
+    text-decoration-line:underline !important;
+    text-underline-offset:3px;
+  }
+  button:enabled[style*="line-through"]:hover { text-decoration-line:underline line-through !important; }
 }
 /* 1件1行で並べる一覧（報告・計画）の、マウスを乗せた行 */
 :root { --row-hover: color-mix(in srgb, var(--slate-700) 32%, transparent); }
@@ -552,4 +581,9 @@ button:enabled:not([aria-disabled="true"], [draggable="true"]):active {
   .hakobi-meeting-columns { grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); grid-template-rows: none; }
   .hakobi-meeting-columns > :nth-last-child(n) { grid-area: auto; }
 }
+/* ToDoリストの項目。「☑＋」と「✎」は、行にマウスを乗せるか、行の中にフォーカスがあるときだけ見せる（場所は取ったまま。「☑ 1/4」は flow-step-empty が付かないので常に出る） */
+@media (hover: hover) {
+  .hakobi-checklist-row:not(:hover, :focus-within) .hakobi-checklist-edit { opacity: 0; }
+}
+.hakobi-checklist-row:focus-within .flow-step-empty { opacity: 1; }
 .hakobi-meeting-title:hover { text-decoration: underline; text-underline-offset: 3px; }

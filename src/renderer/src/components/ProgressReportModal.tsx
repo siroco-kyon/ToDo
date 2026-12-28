@@ -591,19 +591,19 @@ export function ProgressReportModal({ users, onClose, onShowToast, selfOnly = fa
   return (
     <div
       style={{
-        position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.65)',
+        position: 'fixed', inset: 0, background: 'var(--backdrop)',
         display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1100
       }}
       onClick={(e) => e.target === e.currentTarget && onClose()}
     >
       <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="進捗レポート" style={{
-        background: 'var(--slate-800)', borderRadius: 14, padding: 28, width: 680,
+        background: 'var(--surface-overlay)', borderRadius: 12, padding: 28, width: 680,
         maxHeight: '88vh', overflowY: 'auto',
-        boxShadow: '0 24px 64px rgba(0,0,0,0.6)', border: '1px solid var(--slate-700)',
+        boxShadow: 'var(--shadow-overlay)', border: '1px solid var(--slate-700)',
         display: 'flex', flexDirection: 'column', gap: 22
       }}>
         {/* 見出しはスクロールしても上に残す（長いレポートを読み進めても、閉じる・コピーを押せるように） */}
-        <div style={{ position: 'sticky', top: -28, zIndex: 2, margin: '-28px -28px 0', padding: '18px 28px 12px', background: 'var(--slate-800)', borderBottom: '1px solid var(--slate-700)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+        <div style={{ position: 'sticky', top: -28, zIndex: 2, margin: '-28px -28px 0', padding: '18px 28px 12px', background: 'var(--surface-overlay)', borderBottom: '1px solid var(--slate-700)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
           <h2 style={{ fontSize: 'var(--font-title)', color: 'var(--slate-200)', margin: 0 }}>
             {selfOnly ? '自分の進捗レポート' : '進捗レポート'}
           </h2>
@@ -1010,7 +1010,7 @@ const closeBtnStyle: React.CSSProperties = {
 }
 
 const primaryBtn: React.CSSProperties = {
-  padding: '8px 18px', background: 'var(--indigo-500)', border: 'none',
+  padding: '8px 18px', background: 'var(--blue-600)', border: 'none',
   borderRadius: 8, color: 'var(--on-fill-white)', cursor: 'pointer', fontSize: 'var(--font-control)',
   fontWeight: 'bold', whiteSpace: 'nowrap', alignSelf: 'flex-start'
 }

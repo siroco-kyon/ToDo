@@ -420,7 +420,7 @@ function ToolbarMenu({ menuKey, label, buttonContent, title, sections, footer, a
           style={{ ...menuPopoverStyle, [align === 'right' ? 'right' : 'left']: 0 }}
         >
           {sections.map((section, sectionIndex) => (
-            <div key={section.key} role="group" aria-label={section.title} style={{ borderTop: sectionIndex > 0 ? '1px solid var(--slate-800)' : 'none', paddingTop: sectionIndex > 0 ? 4 : 0, marginTop: sectionIndex > 0 ? 4 : 0 }}>
+            <div key={section.key} role="group" aria-label={section.title} style={{ borderTop: sectionIndex > 0 ? '1px solid var(--slate-700)' : 'none', paddingTop: sectionIndex > 0 ? 4 : 0, marginTop: sectionIndex > 0 ? 4 : 0 }}>
               {section.title && <div style={{ padding: '4px 10px 2px', fontSize: 'var(--font-caption)', fontWeight: 700, color: 'var(--slate-400)' }}>{section.title}</div>}
               {section.items.map((item) => (
                 <button
@@ -444,7 +444,7 @@ function ToolbarMenu({ menuKey, label, buttonContent, title, sections, footer, a
               ))}
             </div>
           ))}
-          {footer && <div style={{ borderTop: '1px solid var(--slate-800)', marginTop: 4, padding: '6px 10px 2px', fontSize: 'var(--font-caption)', color: 'var(--slate-400)', lineHeight: 1.5 }}>{footer}</div>}
+          {footer && <div style={{ borderTop: '1px solid var(--slate-700)', marginTop: 4, padding: '6px 10px 2px', fontSize: 'var(--font-caption)', color: 'var(--slate-400)', lineHeight: 1.5 }}>{footer}</div>}
         </div>
       )}
     </div>
@@ -466,10 +466,10 @@ const menuPopoverStyle: React.CSSProperties = {
   top: 'calc(100% + 6px)',
   minWidth: 220,
   padding: 6,
-  background: 'var(--slate-900)',
+  background: 'var(--surface-overlay)',
   border: '1px solid var(--slate-700)',
   borderRadius: 10,
-  boxShadow: '0 16px 40px color-mix(in srgb, var(--slate-950) 60%, transparent)',
+  boxShadow: 'var(--shadow-overlay)',
   zIndex: 40
 }
 
@@ -543,8 +543,8 @@ const tabBadgeStyle: React.CSSProperties = {
 // ToDoリストの今日の残り。新着のような赤ではなく、落ち着いた色にする
 const todoBadgeStyle: React.CSSProperties = {
   ...tabBadgeStyle,
-  background: 'var(--indigo-700)',
-  color: 'var(--on-fill-indigo-100)'
+  background: 'var(--blue-600)',
+  color: 'var(--on-fill-white)'
 }
 
 // 選んでいるタブは明るい文字と下線。塗りの「タスクを追加」と見分けられるようにする

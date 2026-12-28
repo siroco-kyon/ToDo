@@ -194,8 +194,8 @@ const listStyle: React.CSSProperties = {
   padding: 4,
   borderRadius: 10,
   border: '1px solid var(--slate-700)',
-  background: 'var(--slate-900)',
-  boxShadow: '0 10px 28px rgba(0, 0, 0, 0.45)',
+  background: 'var(--surface-overlay)',
+  boxShadow: 'var(--shadow-overlay)',
   display: 'flex',
   flexDirection: 'column'
 }

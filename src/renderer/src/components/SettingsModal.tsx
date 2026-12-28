@@ -473,15 +473,15 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
   return (
     <><div
       style={{
-        position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.65)',
+        position: 'fixed', inset: 0, background: 'var(--backdrop)',
         display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000
       }}
       onClick={(e) => e.target === e.currentTarget && onClose()}
     >
       <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="設定" style={{
-        background: 'var(--slate-800)', borderRadius: 14, padding: 24, width: 'min(36rem, 94vw)',
+        background: 'var(--surface-overlay)', borderRadius: 12, padding: 24, width: 'min(36rem, 94vw)',
         maxHeight: '85vh', overflowY: 'auto',
-        boxShadow: '0 24px 64px rgba(0,0,0,0.6)', border: '1px solid var(--slate-700)',
+        boxShadow: 'var(--shadow-overlay)', border: '1px solid var(--slate-700)',
         display: 'flex', flexDirection: 'column', gap: 28
       }}>
         {/* ヘッダー */}
@@ -987,7 +987,7 @@ const closeBtnStyle: React.CSSProperties = {
 }
 
 const primaryBtn: React.CSSProperties = {
-  padding: '7px 14px', background: 'var(--indigo-500)', border: 'none',
+  padding: '7px 14px', background: 'var(--blue-600)', border: 'none',
   borderRadius: 7, color: 'var(--on-fill-white)', cursor: 'pointer', fontSize: 'var(--font-control)',
   fontWeight: 'bold', whiteSpace: 'nowrap'
 }

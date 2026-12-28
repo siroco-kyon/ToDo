@@ -213,7 +213,7 @@ function InfoTip({ text }: { text: string }): React.JSX.Element {
         id={tipId}
         role="tooltip"
         hidden={!open}
-        style={{ position: 'absolute', top: 'calc(100% + 6px)', left: -8, zIndex: 20, width: 280, padding: '8px 10px', borderRadius: 8, border: '1px solid var(--slate-700)', background: 'var(--slate-900)', color: 'var(--slate-200)', fontSize: 'var(--font-control)', lineHeight: 1.6, boxShadow: '0 10px 24px color-mix(in srgb, var(--slate-950) 50%, transparent)', textTransform: 'none', letterSpacing: 0 }}
+        style={{ position: 'absolute', top: 'calc(100% + 6px)', left: -8, zIndex: 20, width: 280, padding: '8px 10px', borderRadius: 8, border: '1px solid var(--slate-700)', background: 'var(--surface-overlay)', color: 'var(--slate-200)', fontSize: 'var(--font-control)', lineHeight: 1.6, boxShadow: 'var(--shadow-overlay)', textTransform: 'none', letterSpacing: 0 }}
       >
         {text}
       </span>
@@ -1481,7 +1481,7 @@ export function TodoDetail({
                 </div>
               )}
               {!editingListMode && <div><label style={labelStyle}>進捗 {editData.progress ?? 0}%</label><input type="range" aria-label="進捗率" min={0} max={100} step={5} value={editData.progress ?? 0} onChange={(event) => setEditData((previous) => ({ ...previous, progress: Number(event.target.value) }))} style={{ width: '100%', accentColor: 'var(--indigo-500)' }} /></div>}
-              <button onClick={() => void handleSave()} disabled={saving} style={{ ...buttonStyle('var(--indigo-500)'), alignSelf: 'flex-end' }}>{saving ? '保存中…' : '保存'}</button>
+              <button onClick={() => void handleSave()} disabled={saving} style={{ ...buttonStyle('var(--blue-600)'), alignSelf: 'flex-end' }}>{saving ? '保存中…' : '保存'}</button>
             </fieldset>
           )}
     </>
@@ -1626,7 +1626,7 @@ export function TodoDetail({
                     onClick={() => void handleAddProgressNote()}
                     data-ripple="" aria-busy={noteSaving}
                     disabled={!canPostNote}
-                    style={buttonStyle(canPostNote ? 'var(--indigo-500)' : 'var(--slate-800)', canPostNote ? 'var(--on-fill-white)' : 'var(--slate-500)')}
+                    style={buttonStyle(canPostNote ? 'var(--blue-600)' : 'var(--slate-800)', canPostNote ? 'var(--on-fill-white)' : 'var(--slate-500)')}
                   >
                     {noteSaving ? '投稿中...' : '投稿'}
                   </button>
@@ -2536,7 +2536,7 @@ function ReadonlySubTaskItem({ subTask, users, steps, onToggle, onSave, onDelete
         </label>
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
           <button onClick={() => setEditing(false)} style={buttonStyle('var(--slate-700)')}>キャンセル</button>
-          <button onClick={() => void handleSave()} disabled={saving} style={buttonStyle('var(--indigo-500)')}>{saving ? '保存中...' : '保存'}</button>
+          <button onClick={() => void handleSave()} disabled={saving} style={buttonStyle('var(--blue-600)')}>{saving ? '保存中...' : '保存'}</button>
         </div>
       </fieldset>
     )

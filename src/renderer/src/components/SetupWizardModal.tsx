@@ -38,8 +38,8 @@ export function SetupWizardModal({ onComplete }: Props): React.JSX.Element {
       }}
     >
       <div style={{
-        background: 'var(--slate-800)', borderRadius: 16, padding: 40, width: 520,
-        boxShadow: '0 32px 80px rgba(0,0,0,0.7)', border: '1px solid var(--slate-700)',
+        background: 'var(--surface-overlay)', borderRadius: 12, padding: 40, width: 520,
+        boxShadow: 'var(--shadow-overlay)', border: '1px solid var(--slate-700)',
         display: 'flex', flexDirection: 'column', gap: 24
       }}>
         {/* ヘッダー */}
@@ -93,7 +93,7 @@ export function SetupWizardModal({ onComplete }: Props): React.JSX.Element {
           onClick={handleComplete}
           disabled={loading}
           style={{
-            padding: '12px 24px', background: loading ? 'var(--slate-700)' : 'var(--indigo-500)',
+            padding: '12px 24px', background: loading ? 'var(--slate-700)' : 'var(--blue-600)',
             border: 'none', borderRadius: 10, color: loading ? 'var(--slate-500)' : 'var(--on-fill-white)',
             cursor: loading ? 'not-allowed' : 'pointer', fontSize: 'var(--font-title)',
             fontWeight: 'bold', transition: 'background 0.2s'

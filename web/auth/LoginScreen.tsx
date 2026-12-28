@@ -115,7 +115,7 @@ const styles: Record<string, React.CSSProperties> = {
     borderRadius: 18,
     border: '1px solid var(--slate-800)',
     background: 'var(--c-0b1220)',
-    boxShadow: '0 24px 60px color-mix(in srgb, var(--slate-950) 60%, transparent)'
+    boxShadow: 'var(--shadow-overlay)'
   },
   brand: { display: 'flex', alignItems: 'center', gap: 12, marginBottom: 4 },
   logo: { display: 'flex', alignItems: 'center', justifyContent: 'center' },

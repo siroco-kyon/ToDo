@@ -131,8 +131,8 @@ export function LegacyDraftRecoveryModal({ onClose, onShowToast }: Props): React
   </div>
 }
 
-const backdrop: React.CSSProperties = { position: 'fixed', inset: 0, zIndex: 1100, background: 'rgba(0,0,0,0.75)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 18, boxSizing: 'border-box' }
-const panel: React.CSSProperties = { width: 620, maxWidth: '100%', maxHeight: '85vh', overflowY: 'auto', background: 'var(--slate-800)', color: 'var(--slate-200)', padding: 24, borderRadius: 14, border: '1px solid var(--slate-600)', display: 'flex', flexDirection: 'column', gap: 14, boxSizing: 'border-box' }
+const backdrop: React.CSSProperties = { position: 'fixed', inset: 0, zIndex: 1100, background: 'var(--backdrop)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 18, boxSizing: 'border-box' }
+const panel: React.CSSProperties = { width: 620, maxWidth: '100%', maxHeight: '85vh', overflowY: 'auto', background: 'var(--surface-overlay)', color: 'var(--slate-200)', padding: 24, borderRadius: 12, boxShadow: 'var(--shadow-overlay)', border: '1px solid var(--slate-700)', display: 'flex', flexDirection: 'column', gap: 14, boxSizing: 'border-box' }
 const text: React.CSSProperties = { margin: 0, color: 'var(--slate-400)', fontSize: 'var(--font-note)', lineHeight: 1.6 }
 const button: React.CSSProperties = { padding: '7px 12px', color: 'var(--slate-300)', background: 'var(--slate-700)', border: 0, borderRadius: 6, cursor: 'pointer', fontSize: 'var(--font-note)' }
 const primary: React.CSSProperties = { ...button, color: 'var(--on-fill-white)', background: 'var(--teal-700)', padding: '10px 14px', alignSelf: 'flex-start' }

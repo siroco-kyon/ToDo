@@ -190,7 +190,7 @@ function KanbanCard({
           </span>
         )}
         {prog > 0 && (
-          <span style={{ fontSize: 'var(--font-caption)', color: progressColor(prog) }}>{prog}%</span>
+          <span style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)', fontVariantNumeric: 'tabular-nums' }}>{prog}%</span>
         )}
         {((!singleAssignee && todo.assignee_name) || coAssignees.length > 0) && (
           <span style={{ display: 'inline-flex', alignItems: 'center', marginLeft: 'auto', gap: 2 }}>

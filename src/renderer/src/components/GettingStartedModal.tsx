@@ -62,14 +62,14 @@ export function GettingStartedModal({ multiUser, tabs, moved, onOpenReport, onCl
   ]
   const changed = moved.length > 0
   return (
-    <div style={{ position: 'fixed', inset: 0, zIndex: 1000, background: 'color-mix(in srgb, var(--slate-950) 60%, transparent)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }} onMouseDown={onClose}>
+    <div style={{ position: 'fixed', inset: 0, zIndex: 1000, background: 'var(--backdrop)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }} onMouseDown={onClose}>
       <div
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="getting-started-title"
         onMouseDown={(event) => event.stopPropagation()}
-        style={{ width: `min(${changed ? 42 : 36}rem, calc(100vw - 32px))`, maxHeight: 'calc(100vh - 32px)', overflowY: 'auto', background: 'var(--slate-800)', border: '1px solid var(--slate-700)', borderRadius: 14, padding: '20px 24px', boxShadow: '0 24px 64px rgba(0,0,0,0.5)', display: 'flex', flexDirection: 'column', gap: 18 }}
+        style={{ width: `min(${changed ? 42 : 36}rem, calc(100vw - 32px))`, maxHeight: 'calc(100vh - 32px)', overflowY: 'auto', background: 'var(--surface-overlay)', border: '1px solid var(--slate-700)', borderRadius: 12, padding: '20px 24px', boxShadow: 'var(--shadow-overlay)', display: 'flex', flexDirection: 'column', gap: 18 }}
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
           <h2 id="getting-started-title" style={{ margin: 0, fontSize: 'var(--font-heading)', color: 'var(--slate-100)' }}>{changed ? '使い方' : 'はじめに: 毎日することは3つです'}</h2>
