@@ -10,7 +10,7 @@ import { BatchPanel } from './BatchPanel'
 import { isStepsCancelled, withSteps } from '../lib/stepCompletion'
 import { createSubtaskQueue, useSubtaskQueue } from '../hooks/useSubtaskQueue'
 import { FailedAdds } from './FailedAdds'
-import { GanttRowActions } from './GanttRowActions'
+import { focusGanttTitle, GanttRowActions } from './GanttRowActions'
 import { StepButton, useSteps } from './WorkSteps'
 import { LineIcon } from './LineIcon'
 import { TaskStateIcon, taskStateColor } from './TaskStateIcon'
@@ -3086,7 +3086,8 @@ function GanttViewContent({
 
   const cancelAddSubTask = (): void => {
     if (creatingSubTask || failures.length) return
-    addOpener.current?.focus()
+    if (addOpener.current?.isConnected) addOpener.current.focus()
+    else if (addingSubTaskTodoId) focusGanttTitle(addingSubTaskTodoId)
     setAddingSubTaskTodoId(null)
     setNewSubTaskDraft({ title: '', startDate: '', dueDate: '' })
   }
@@ -4468,7 +4469,7 @@ function GanttViewContent({
                               todo={group.todo} viewer={currentUserId} store={stepStore} childrenList={subTasks}
                               width={displayedLeftColumnWidths.title / leftColumnScale - (isReorderMode ? 20 : 0)}
                               tabIndex={rowTabbable ? 0 : -1}
-                              addingDisabled={creatingSubTask || isReorderMode}
+                              addingDisabled={creatingSubTask || isReorderMode} reviewing={reviewId === group.todo.id}
                               onAdd={() => beginAddSubTask(group.todo, displayedTodoBar ?? todoBar)}
                               onToggleHold={() => toggleHold(group.todo)}
                               onReview={() => setReviewId(group.todo.id)}

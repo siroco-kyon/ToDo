@@ -133,14 +133,14 @@ export function HeaderPopover({ id, label, name, title, active = false, align = 
 }
 
 /** 枠の中で、押すと続きを出す見出し。枠（popover）の中の <details> は、Tab で中の欄へ進めないので使わない */
-export function HeaderDisclosure({ summary, children }: { summary: React.ReactNode; children: () => React.ReactNode }): React.JSX.Element {
+export function HeaderDisclosure({ summary, children }: { summary: React.ReactNode; children: (close: () => void) => React.ReactNode }): React.JSX.Element {
   const [open, setOpen] = useState(false)
   return (
     <div>
       <button type="button" className="hakobi-head-disclosure" aria-expanded={open} onClick={() => setOpen(!open)}>
         <LineIcon name="down" size="0.75rem" />{summary}
       </button>
-      {open && children()}
+      {open && children(() => setOpen(false))}
     </div>
   )
 }

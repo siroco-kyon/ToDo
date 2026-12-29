@@ -1477,7 +1477,8 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
       })
       .sort((a, b) => rank(a) - rank(b))
   }, [activity, batchTodos, behindOf, canBatch, changesByTodo, currentUserId, hiddenCategoryKeySet, hiddenTodoIdSet, notesByTodo, range, subTasksByTodo, todos])
-  const { total: batchPendingCount, outside: batchOutside } = useMemo(() => batchPendingScope(batchRows, rows), [batchRows, rows])
+  // 「報告なし」など各ボタンが数えている一覧と同じ範囲で比べる。別の件数ボタンを押しても母数は変えない。
+  const { total: batchPendingCount, outside: batchOutside } = useMemo(() => batchPendingScope(batchRows, baseRows), [batchRows, baseRows])
   const batchScopeNote = batchOutside > 0
     ? batchOutside === batchPendingCount ? '（すべて一覧の外）' : `（うち${batchOutside}件は一覧の外）`
     : ''

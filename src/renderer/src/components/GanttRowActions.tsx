@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useLayoutEffect, useRef } from 'react'
 import type { SubTask, Todo } from '../types'
 import { canReviewHold } from '../lib/holdReview'
 import { moveBetweenRows } from './AssigneeFilterPicker'
@@ -15,13 +15,28 @@ interface Props {
   width: number
   tabIndex: number
   addingDisabled: boolean
+  reviewing: boolean
   onAdd: () => void
   onToggleHold: () => void
   onReview: () => void
 }
 
-export function GanttRowActions({ todo, viewer, store, childrenList, width, tabIndex, addingDisabled, onAdd, onToggleHold, onReview }: Props): React.JSX.Element | null {
+export function focusGanttTitle(id: string): void {
+  document.querySelector<HTMLElement>(`[data-gantt-todo-id="${CSS.escape(id)}"] [data-gantt-row-title]`)?.focus({ preventScroll: true })
+}
+
+export function GanttRowActions({ todo, viewer, store, childrenList, width, tabIndex, addingDisabled, reviewing, onAdd, onToggleHold, onReview }: Props): React.JSX.Element | null {
   const steps = useStepButton({ todo, viewer, store, childrenList, compact: true, tabIndex })
+  // 小窓の表示中に列幅が変わると、開いたボタンが「…」と入れ替わってブラウザがフォーカスを戻せない。
+  const dialogOpen = reviewing || Boolean(steps?.panel)
+  const wasOpen = useRef(false)
+  useLayoutEffect(() => {
+    if (wasOpen.current && !dialogOpen) {
+      const active = document.activeElement
+      if (!active || active === document.body || active.id === 'hakobi-main') focusGanttTitle(todo.id)
+    }
+    wasOpen.current = dialogOpen
+  }, [dialogOpen, todo.id])
   if (todo.personal_owner_id && todo.personal_owner_id !== viewer) return null
 
   const held = todo.status === 'on_hold'

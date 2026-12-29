@@ -31,6 +31,7 @@ async function main() {
         todoDependencyGetAll: async () => window.edges ?? [], progressNoteGetByRange: async () => [],
         progressNoteGetOpenDiscussions: async () => [], progressNoteGetLastActivity: async () => [],
         todoGetAll: async () => window.rows,
+        settingsGet: async () => null, // チェックリストのひな形はまだ保存していない
         onDataChanged: (callback) => { window.listeners.add(callback); return () => window.listeners.delete(callback) } }
       window.unhandled = []; window.addEventListener('unhandledrejection', event => { window.unhandled.push(String(event.reason)); event.preventDefault() })
       const filters = { assignee: null, fields: null, labels: [], categoryIds: [], query: '', showArchived: false, apply() {}, clear() {} }
@@ -703,6 +704,15 @@ async function main() {
       await until('!!document.querySelector("dialog[open] textarea")','Opening the checklist must keep it mounted')
       await js('document.querySelector("dialog[open] header button").click()');await settle()
       assert.equal(await js('document.activeElement==='+more),true,'Closing the checklist must return to the row')
+      await openActions()
+      await js('Array.from(document.querySelectorAll(":popover-open button")).find(e=>e.innerText.trim()==="チェックリスト").click()')
+      await until('!!document.querySelector("dialog[open] textarea")','Checklist unavailable before resizing')
+      win.setContentSize(1400,760)
+      await until('!'+more,'Resizing must switch to individual controls')
+      await js('document.querySelector("dialog[open] header button").click()');await settle()
+      assert.equal(await js('document.activeElement===document.querySelector("[data-gantt-todo-id=A] [data-gantt-row-title]")'),true,'A removed opener must return focus to the same task')
+      win.setContentSize(520,760)
+      await until('!!'+more,'Expected compact row actions again')
       await openActions()
       await js('Array.from(document.querySelectorAll(":popover-open button")).find(e=>e.innerText==="保留する").click()')
       await until('window.rows[0].status==="on_hold"','Menu did not hold the task')

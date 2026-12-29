@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Category, PublicUser } from '../types'
 import { assigneeFilterLabel } from '../lib/assigneeFilter'
 import { ganttStatesLabel } from '../lib/ganttStates'
@@ -27,6 +27,13 @@ export function SavedGanttFilters({ viewer, users, categories, current, preview,
     try { return read() } catch { return [] }
   })
   const [message, setMessage] = useState('')
+  const focusAfterSave = useRef(false)
+  const lastButton = useRef<HTMLButtonElement>(null)
+  useLayoutEffect(() => {
+    if (!focusAfterSave.current) return
+    focusAfterSave.current = false
+    lastButton.current?.focus()
+  }, [saved])
   useEffect(() => {
     const sync = (event: StorageEvent): void => {
       if (event.key === key || event.key === null) setSaved(parseSavedGanttFilters(event.newValue))
@@ -69,7 +76,7 @@ export function SavedGanttFilters({ viewer, users, categories, current, preview,
           {onRestore && <button type="button" className="hakobi-head-button" data-pick="" onClick={onRestore}>直前の条件に戻す</button>}
         </div>
       )}
-      {saved.map((row) => {
+      {saved.map((row, index) => {
         const values = resolveGanttFilter(row, current, userIds, categoryIds)
         const summary = values ? [
           describe(values),
@@ -78,7 +85,8 @@ export function SavedGanttFilters({ viewer, users, categories, current, preview,
         ].filter(Boolean).join(' / ') : '保存したカテゴリがなくなりました'
         return (
           <div className="hakobi-pick-row" key={row.name}>
-            <button type="button" className="hakobi-saved-apply" data-pick="" disabled={!values} title={summary} onClick={() => values && onApply(values)}>
+            <button type="button" className="hakobi-saved-apply" data-pick="" disabled={!values} title={summary}
+              ref={index === saved.length - 1 ? lastButton : undefined} onClick={() => values && onApply(values)}>
               <span>
                 <strong>{row.name}</strong>
                 {values && <small>{ready ? '日程あり ' + count(values) + '件' : '確認中'}</small>}
@@ -89,14 +97,16 @@ export function SavedGanttFilters({ viewer, users, categories, current, preview,
           </div>
         )
       })}
-      {saved.length > 0 && (
-        <small>日程ありは、期間・遅れの絞り込みと折りたたみを適用する前の件数です。カテゴリと検索はカンバン・報告にも反映されます。</small>
-      )}
-      <HeaderDisclosure summary="今の条件に名前を付けて保存">
-        {() => <SaveForm current={current} summary={describe(current)} count={ready ? count : undefined}
-          categoryNames={names(current.categoryIds)} saved={saved} onSave={change} />}
-      </HeaderDisclosure>
       {message && <small role="status">{message}</small>}
+      {saved.length > 0 && <small>期間・遅れ・折りたたみを適用する前の件数です。カテゴリと検索はカンバン・報告にも反映されます。</small>}
+      <HeaderDisclosure summary="今の条件に名前を付けて保存">
+        {(close) => <SaveForm current={current} summary={describe(current)} count={ready ? count : undefined}
+          categoryNames={names(current.categoryIds)} saved={saved} onSave={(row) => {
+            if (!change(row)) return
+            focusAfterSave.current = true
+            close()
+          }} />}
+      </HeaderDisclosure>
     </section>
   )
 }
@@ -107,7 +117,7 @@ function SaveForm({ current, summary, count, categoryNames, saved, onSave }: {
   count?: (filters: GanttFilters) => number
   categoryNames: string
   saved: SavedGanttFilter[]
-  onSave: (row: SavedGanttFilter) => boolean
+  onSave: (row: SavedGanttFilter) => void
 }): React.JSX.Element {
   const [name, setName] = useState('')
   const [includeCategory, setIncludeCategory] = useState(true)
@@ -116,16 +126,17 @@ function SaveForm({ current, summary, count, categoryNames, saved, onSave }: {
   const includeSearch = !!query && consentedQuery === query
   useEffect(() => { setConsentedQuery('') }, [query])
   const duplicate = saved.some((row) => row.name === name.trim())
+  const form = useRef<HTMLFormElement>(null)
+  useLayoutEffect(() => {
+    if (form.current?.contains(document.activeElement)) form.current.scrollIntoView({ block: 'nearest' })
+  }, [duplicate, includeCategory, includeSearch])
   const size = useMemo(() => count?.({
     ...current, categoryIds: includeCategory ? current.categoryIds : [], query: includeSearch ? query : ''
   }), [count, current, includeCategory, includeSearch, query])
   return (
-    <form className="hakobi-saved-form" onSubmit={(event) => {
+    <form ref={form} className="hakobi-saved-form" onSubmit={(event) => {
       event.preventDefault()
-      if (!name.trim() || duplicate || !onSave(saveGanttFilter(name, current, includeCategory, includeSearch))) return
-      setName('')
-      setIncludeCategory(true)
-      setConsentedQuery('')
+      if (name.trim() && !duplicate) onSave(saveGanttFilter(name, current, includeCategory, includeSearch))
     }}>
       <small>この端末に保存する条件</small>
       <span>{summary}</span>

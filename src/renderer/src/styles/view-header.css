@@ -197,6 +197,7 @@ label.hakobi-pick-label { cursor: pointer; }
   justify-content: space-between;
   gap: 6px;
 }
+.hakobi-saved-form { scroll-margin-block: 10px; }
 .hakobi-saved-form > div { margin-top: 6px; }
 .hakobi-saved-form .hakobi-filter-search { min-width: 0; }
 .hakobi-saved-form > span { font-size: var(--font-note); overflow-wrap: anywhere; }
