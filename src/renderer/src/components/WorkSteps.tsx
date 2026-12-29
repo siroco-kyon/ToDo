@@ -61,8 +61,15 @@ type Display = {
   sub?: string
   compact?: boolean
   viewer?: string | null
+  tabIndex?: number
 }
 export function StepButton(props: Display): React.JSX.Element | null {
+  const steps = useStepButton(props)
+  return steps && <>{steps.button}{steps.panel}</>
+}
+
+/** 狭いガントでは別のボタンから開く。メニューを閉じたり列幅を変えたりしても入力中の小窓は残す。 */
+export function useStepButton(props: Display) {
   const { store, todo, sub, compact, viewer } = props
   const [open, setOpen] = useState(false)
   if (todo.personal_owner_id && todo.personal_owner_id !== viewer) return null
@@ -70,27 +77,32 @@ export function StepButton(props: Display): React.JSX.Element | null {
   if (todo.list_mode && !sub && !items.length) return null
   const count = items.filter((row) => row.done).length
   const label = 'チェックリスト ' + (sub ? props.childrenList.find((t) => t.id === sub)?.title : todo.title)
-  return (
-    <>
+  const progress = items.length ? count + '/' + items.length : ''
+  const show = (): void => setOpen(true)
+  return {
+    progress,
+    show,
+    button: (
       <button
         type="button"
+        tabIndex={props.tabIndex}
         className={'flow-chip steps' + (!items.length && compact ? ' flow-step-empty' : '')}
         title={label}
         aria-label={label}
         onClick={(e) => {
           e.stopPropagation()
-          setOpen(true)
+          show()
         }}
       >
         {items.length
-          ? '☑ ' + count + '/' + items.length + (items[0].auto ? ' 自動' : '')
+          ? '☑ ' + progress + (items[0].auto ? ' 自動' : '')
           : compact
             ? '☑＋'
             : '＋ チェックリスト'}
       </button>
-      {open && <StepPanel {...props} close={() => setOpen(false)} />}
-    </>
-  )
+    ),
+    panel: open && <StepPanel {...props} close={() => setOpen(false)} />
+  }
 }
 
 type Template = { name: string; titles: string[] }

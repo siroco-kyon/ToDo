@@ -19,14 +19,17 @@ interface Props {
   width?: number
   /** ▾ を出さない（アイコンだけのボタンで使う） */
   bare?: boolean
-  children: (close: () => void) => React.ReactNode
+  /** 表の行から開く場合は、行のボタンの見た目と Tab 順を使う */
+  buttonClassName?: string
+  tabIndex?: number
+  children: (close: () => void, trigger: HTMLButtonElement | null) => React.ReactNode
 }
 
 /**
  * 画面の上の段のボタンから開く小さな枠。枠の外を押すか Esc で閉じ、閉じたらボタンへフォーカスを戻す。
  * ブラウザの popover を使うので、いちばん上に重なり、スクロールする枠の端で切れない
  */
-export function HeaderPopover({ id, label, name, title, active = false, align = 'start', width = 17, bare = false, children }: Props): React.JSX.Element {
+export function HeaderPopover({ id, label, name, title, active = false, align = 'start', width = 17, bare = false, buttonClassName, tabIndex, children }: Props): React.JSX.Element {
   const generatedId = useId()
   const panelId = id ?? generatedId
   const buttonRef = useRef<HTMLButtonElement>(null)
@@ -87,7 +90,8 @@ export function HeaderPopover({ id, label, name, title, active = false, align = 
       <button
         ref={buttonRef}
         type="button"
-        className="hakobi-head-button"
+        className={buttonClassName ?? 'hakobi-head-button'}
+        tabIndex={tabIndex}
         data-active={active || undefined}
         data-icon={bare || undefined}
         aria-label={name}
@@ -122,7 +126,7 @@ export function HeaderPopover({ id, label, name, title, active = false, align = 
           buttonRef.current?.focus({ preventScroll: true })
         }}
       >
-        {open && children(close)}
+        {open && children(close, buttonRef.current)}
       </div>
     </>
   )
