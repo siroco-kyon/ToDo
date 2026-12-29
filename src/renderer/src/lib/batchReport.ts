@@ -3,6 +3,17 @@ import type { ProgressNote, SubTask, TodoChangeEntry, WorkLogSummaryRow } from '
 
 const NOTE_HEADINGS = ['やったこと', '次にやること', '困っていること']
 
+/** 一覧には別の人のタスクもあるため、件数の差ではなく対象のIDで照らし合わせる。 */
+export function batchPendingScope(
+  batch: readonly { todo: { id: string }; pending: boolean }[],
+  rows: readonly { todo: { id: string } }[]
+): { total: number; outside: number } {
+  const pending = batch.filter((row) => row.pending)
+  if (!pending.length) return { total: 0, outside: 0 }
+  const listed = new Set(rows.map((row) => row.todo.id))
+  return { total: pending.length, outside: pending.filter((row) => !listed.has(row.todo.id)).length }
+}
+
 /** 自分が書いた、いちばん新しい進捗ログ */
 export function latestOwnNote<T extends Pick<ProgressNote, 'user_id' | 'created_at'>>(notes: readonly T[], userId: string): T | null {
   return notes.reduce<T | null>((latest, note) =>

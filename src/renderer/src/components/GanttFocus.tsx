@@ -102,7 +102,7 @@ export function useGanttFocus({ tasks, visible, viewer, edges, ready, notes, rep
               const count = index.filter((row) => states.includes(row.task.status as GanttState) && row.flags.includes(flag) && flags.every((other) => row.flags.includes(other))).length
               return (
                 <button key={flag} type="button" aria-pressed={selected} onClick={() => setFlags(selected ? flags.filter((value) => value !== flag) : [...flags, flag])}>
-                  {flag} {count}
+                  {flag === '自分の回答待ち' ? 'この一覧で自分の回答待ち' : flag} {count}
                 </button>
               )
             })}

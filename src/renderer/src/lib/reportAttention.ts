@@ -2,6 +2,16 @@
 
 export type AttentionSection = 'discussion' | 'overdue' | 'behind' | 'dueToday' | 'needsReport' | 'onHold' | 'onTrack' | 'upcoming' | 'done' | 'undated'
 
+/** 開いた行は元の区分に残る。分類をやり直さず、実際にほかの区分に置いた未報告を数える。 */
+export function missingInOtherSections(sections: readonly { key: AttentionSection | 'filtered'; rows: readonly { needsReport: boolean }[] }[]): number {
+  let count = 0
+  for (const section of sections) {
+    if (section.key === 'needsReport' || section.key === 'filtered') continue
+    for (const row of section.rows) if (row.needsReport) count++
+  }
+  return count
+}
+
 export const ATTENTION_SECTIONS: ReadonlyArray<{ key: AttentionSection; title: string; folded?: boolean }> = [
   { key: 'discussion', title: '相談したい' },
   { key: 'overdue', title: '期限を過ぎた' },

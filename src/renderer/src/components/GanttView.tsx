@@ -4039,8 +4039,8 @@ function GanttViewContent({
             </button>
           )}
           {waitingForMe.length > 0 && (
-            <button type="button" className="hakobi-head-count" onClick={() => setInbox(true)} aria-label={`自分の回答待ち ${waitingForMe.length}`} title="回答を依頼されたタスクを出します">
-              回答待ち {waitingForMe.length}
+            <button type="button" className="hakobi-head-count" onClick={() => setInbox(true)} title="絞り込みの外も含め、自分が回答を依頼されたタスクをすべて出します">
+              自分への回答依頼 {waitingForMe.length}（全体）
             </button>
           )}
           {stepStore.error && <span role="alert">{stepStore.error}</span>}

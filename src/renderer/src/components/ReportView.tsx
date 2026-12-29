@@ -72,10 +72,10 @@ import { DiscardDraft, DraftConflict } from './ProgressEditor'
 import { useEditorFocus } from '../hooks/useEditorFocus'
 import { DateInput, stopAtUnfinishedDate } from './DateInput'
 import { mainButtonStyle } from '../lib/buttonStyles'
-import { latestOwnNote } from '../lib/batchReport'
+import { batchPendingScope, latestOwnNote } from '../lib/batchReport'
 import { clearReportReturn, findReportRow, readReportReturn, type ReportReturn } from '../lib/reportReturn'
 import { keepInPlace } from '../lib/taskOpener'
-import { ATTENTION_SECTIONS, attentionSectionOf, groupByAttention, type AttentionSection } from '../lib/reportAttention'
+import { ATTENTION_SECTIONS, attentionSectionOf, groupByAttention, missingInOtherSections, type AttentionSection } from '../lib/reportAttention'
 import { readLocalCheckpoint, type LateOf } from '../lib/meetingChanges'
 import { isAfterPeriodStart, isInPeriod, meetingPeriod, type ReportPeriod } from '../lib/meetingRange'
 import { ReportAttentionRow, type AttentionRowView } from './ReportAttentionRow'
@@ -1376,6 +1376,7 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
       ? { ...section, rows: [...section.rows].sort((a, b) => (a.todo.on_hold_since ?? '9999').localeCompare(b.todo.on_hold_since ?? '9999')) }
       : section)
   }, [effectiveOrder, effectiveQuickFilter, openRows, rows])
+  const missingElsewhere = useMemo(() => missingInOtherSections(attentionSections), [attentionSections])
   const toggleRow = (row: ReportRow): void => {
     setOpenRows((previous) => {
       const next = new Map(previous)
@@ -1476,7 +1477,10 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
       })
       .sort((a, b) => rank(a) - rank(b))
   }, [activity, batchTodos, behindOf, canBatch, changesByTodo, currentUserId, hiddenCategoryKeySet, hiddenTodoIdSet, notesByTodo, range, subTasksByTodo, todos])
-  const batchPendingCount = batchRows.filter((row) => row.pending).length
+  const { total: batchPendingCount, outside: batchOutside } = useMemo(() => batchPendingScope(batchRows, rows), [batchRows, rows])
+  const batchScopeNote = batchOutside > 0
+    ? batchOutside === batchPendingCount ? '（すべて一覧の外）' : `（うち${batchOutside}件は一覧の外）`
+    : ''
   const reminderCount = canBatch ? batchPendingCount : myNeedsReportCount
   const canReopen = canBatch && currentUserId != null && canReopenBatch(batchRows, currentUserId)
   const quickFilterChips: Array<{ value: QuickFilter; label: string; count: number; color: string; title: string }> = [
@@ -2095,7 +2099,7 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
                   title={muted ? `${chip.label}のタスクはありません` : chip.value === 'all' ? (active ? '絞り込まずに表示しています' : '絞り込みを外して、すべて表示します') : `${chip.title}${active ? '（もう一度押すと解除）' : '（押すと絞り込み）'}`}
                   style={quickFilterChipStyle(chip.color, active, muted)}
                 >
-                  {active && <span aria-hidden="true">✓ </span>}{chip.label} <span style={{ fontVariantNumeric: 'tabular-nums' }}>{loaded ? chip.count : '…'}</span>
+                  {active && <span aria-hidden="true">✓ </span>}{chip.value === 'needsReport' && batchOutside > 0 ? 'この一覧の報告なし' : chip.label} <span style={{ fontVariantNumeric: 'tabular-nums' }}>{loaded ? chip.count : '…'}</span>
                 </button>
               )
             })}
@@ -2108,9 +2112,11 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
 
           {loaded && reminderCount > 0 && effectiveQuickFilter !== 'myNeedsReport' && (
             <div role="status" style={myReminderStyle}>
-              <span>あなたが主担当で、この期間まだ報告がないタスクが <strong>{reminderCount}件</strong> あります。</span>
+              <span title={canBatch ? 'まとめて報告には、担当・カテゴリ・検索などで絞り込んだ一覧の外も含みます' : undefined}>
+                この期間に自分が主担当の未報告は <strong>{reminderCount}件</strong> です{batchScopeNote}。
+              </span>
               <span style={{ marginLeft: 'auto', display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                {myNeedsReportCount > 0 && <button title="自分が主担当で、まだ報告がないタスクを表示します" onClick={() => setQuickFilter('myNeedsReport')} style={secondaryButtonStyle}>自分の未報告だけ表示</button>}
+                {myNeedsReportCount > 0 && <button title="自分が主担当で、まだ報告がないタスクを表示します" onClick={() => setQuickFilter('myNeedsReport')} style={secondaryButtonStyle}>自分の未報告だけ表示{batchOutside > 0 && `（${myNeedsReportCount}件）`}</button>}
                 {canBatch && <button data-batch-open="" title="自分が主担当の未報告をまとめて書けます。副担当のタスクは「報告済みも出す」で選べます" onClick={() => setBatchOpen(true)} style={primaryButtonStyle(true)}>まとめて報告{batchPendingCount > 0 && `（${batchPendingCount}件）`}</button>}
               </span>
             </div>
@@ -2129,7 +2135,7 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
           )}
           {effectiveQuickFilter === 'myNeedsReport' && (
             <div role="status" style={myReminderStyle}>
-              <span>自分が主担当で、この期間まだ報告がないタスクだけを表示しています。</span>
+              <span>一覧内で自分が主担当の未報告を表示しています。{loaded && batchScopeNote && `まとめて報告は全${batchPendingCount}件${batchScopeNote}です。`}</span>
               <span style={{ marginLeft: 'auto', display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <button onClick={() => setQuickFilter('all')} style={secondaryButtonStyle}>すべて表示に戻す</button>
                 {(batchPendingCount > 0 || canReopen) && <button data-batch-open="" title="自分が主担当の未報告をまとめて書けます。副担当のタスクは「報告済みも出す」で選べます" onClick={() => setBatchOpen(true)} style={primaryButtonStyle(true)}>まとめて報告{batchPendingCount > 0 && `（${batchPendingCount}件）`}</button>}
@@ -2225,7 +2231,9 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
         )}
 
         {keepRows && attentionSections.map((section) => {
-          const title = section.key === 'filtered' ? quickFilterChips.find((chip) => chip.value === effectiveQuickFilter)?.label ?? '自分の未報告' : section.title
+          const splitMissing = section.key === 'needsReport' && missingElsewhere > 0
+          const title = section.key === 'filtered' ? quickFilterChips.find((chip) => chip.value === effectiveQuickFilter)?.label ?? '自分の未報告'
+            : splitMissing ? 'その他の未報告' : section.title
           const sectionOpen = section.key === 'filtered' || section.folded === toggledSections.has(section.key)
           return (
             <section key={section.key} aria-label={`${title}（${section.rows.length}件）`}>
@@ -2236,6 +2244,7 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
                     <button type="button" onClick={() => toggleSection(section.key as AttentionSection)} aria-expanded={sectionOpen} style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', padding: '6px 4px', border: 'none', background: 'transparent', color: 'inherit', font: 'inherit', cursor: 'pointer', textAlign: 'left' }}>
                       <span aria-hidden="true" style={{ width: 18, textAlign: 'center', color: 'var(--slate-400)' }}>{sectionOpen ? '▾' : '▸'}</span>
                       {title}<span style={{ color: 'var(--slate-400)', fontWeight: 400 }}>{section.rows.length}件</span>
+                      {splitMissing && <span style={{ color: 'var(--text-subtle)', fontWeight: 400, fontSize: 'var(--font-caption)' }}>ほかの区分に未報告 {missingElsewhere}件</span>}
                     </button>
                   )}
               </h2>
