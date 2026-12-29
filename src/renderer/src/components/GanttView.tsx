@@ -2,6 +2,7 @@ import { japanDateTime } from '../../../shared/japanTime'
 import { useUnloadGuard } from '../hooks/useUnloadGuard'
 import { useOffDays } from '../hooks/useOffDays'
 import { Discussions, useGanttFocus } from './GanttFocus'
+import { groupSubTasks } from '../lib/taskFilters'
 import { FlowPanel } from './FlowPanel'
 import { GanttDependencyLines, type DependencyPath } from './GanttDependencyLines'
 import { GanttDayMarkLabels, GanttDayMarkLines, useGanttDayMarks } from './GanttDayMarks'
@@ -1905,15 +1906,8 @@ function GanttViewContent({
     : [],[currentUserId,visibleTodos,openNotes,signalsReady])
   const [inbox,setInbox]=useState(false)
   const discussionTodo=visibleTodos.find(t=>t.id===discussionTask)
+  const subTasksByTodo = useMemo(() => groupSubTasks(subTasks), [subTasks])
   const groups = useMemo(() => {
-    const subTasksByTodo = new Map<string, SubTask[]>()
-
-    for (const subTask of subTasks) {
-      const current = subTasksByTodo.get(subTask.todo_id)
-      if (current) current.push(subTask)
-      else subTasksByTodo.set(subTask.todo_id, [subTask])
-    }
-
     return ganttTodos.map((todo) => {
       const todoSubTasks = (subTasksByTodo.get(todo.id) ?? []).slice().sort((a, b) =>
         (a.sort_order ?? 0) - (b.sort_order ?? 0) || a.created_at.localeCompare(b.created_at)
@@ -1941,7 +1935,7 @@ function GanttViewContent({
         anchorDate: anchorCandidates[0] ?? null
       }
     })
-  }, [ganttTodos, subTasks, todayKey])
+  }, [ganttTodos, subTasksByTodo, todayKey])
 
   const filteredGroups = useMemo(() => {
     return groups.map((group): ChartGroup | null => {
@@ -3982,7 +3976,7 @@ function GanttViewContent({
           >
             {() => (
               <>
-                {focus.fields()}
+                {focus.fields(filters, categories, { subTasksByTodo, selectedTodoIds, showTodoLists, showSubtasks })}
                 <HeaderDisclosure summary={`タスクを選んで出す${selectedTodoIds.length > 0 ? `（${selectedTodoIds.length}件）` : ''}`}>
                   {() => (
                     <div className="hakobi-filter-chips" style={{ marginTop: 6 }}>

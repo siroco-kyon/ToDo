@@ -1,16 +1,17 @@
 import { changeReplyDraft, replyDraftKey, replyStorageKey, useStoredDrafts } from '../hooks/useStoredDrafts'
 import React, { useMemo, useState } from 'react'
-import type { ProgressNote, PublicUser, Todo, TodoDependency } from '../types'
-import { isKnownAssignee, NO_ASSIGNEE, type AssigneeFilterValue } from '../lib/assigneeFilter'
-import { ganttStatesLabel, GANTT_STATE_LABELS, GANTT_STATES, OPEN_STATES, readGanttStates, toggleGanttState, type GanttState } from '../lib/ganttStates'
+import type { Category, ProgressNote, PublicUser, Todo, TodoDependency } from '../types'
+import { keepKnownAssignees, type AssigneeFilterValue } from '../lib/assigneeFilter'
+import { keepKnownCategories } from '../lib/categoryFilter'
+import type { GanttFilters, GanttPreview } from '../lib/savedGanttFilters'
+import { ganttStatesLabel, GANTT_STATE_LABELS, GANTT_STATES, OPEN_STATES, toggleGanttState, type GanttState } from '../lib/ganttStates'
 import { moveBetweenRows } from './AssigneeFilterPicker'
 import { FlowPanel } from './FlowPanel'
-import { HeaderDisclosure } from './HeaderPopover'
+import { SavedGanttFilters } from './SavedGanttFilters'
+import type { TaskFilterParts } from './TaskFilterBar'
 import { ProgressNoteThread } from './ProgressNoteThread'
 import { TaskStateIcon } from './TaskStateIcon'
 
-/** 端末に保存した条件。people は利用者ID（'-' は未割り当て、'*' は全員、空なら担当は変えない） */
-type Saved = { name: string; focus: { people: string[]; states: string[]; flags: string[] } }
 type Options = {
   tasks: Todo[]
   visible: Todo[]
@@ -31,43 +32,12 @@ type Options = {
 /** ガントの「絞り込み」のうち、状態・確認したいこと・保存した条件。担当・カテゴリ・検索は App がほかの画面と共通で持つ */
 export function useGanttFocus({ tasks, visible, viewer, edges, ready, notes, reports, today, signals, states, onStatesChange, users, assigneeFilter, onApplyAssignee }: Options) {
   const [flags, setFlags] = useState<string[]>([])
-  const [name, setName] = useState('')
-  const [message, setMessage] = useState('')
-  const key = 'hakobi-focus:' + (viewer ?? 'local')
-  const [saved, setSaved] = useState<Saved[]>([])
+  const [previous, setPrevious] = useState<GanttFilters | null>(null)
   React.useEffect(() => {
     setFlags([])
-    setName('')
-    try {
-      const rows = JSON.parse(localStorage.getItem(key) || '[]')
-      setSaved(
-        Array.isArray(rows)
-          ? rows.filter((row) => typeof row?.name === 'string' && ['people', 'states', 'flags'].every((k) => Array.isArray(row.focus?.[k])))
-          : []
-      )
-    } catch {
-      setSaved([])
-    }
-  }, [key])
-  function save(next: Saved[]): void {
-    try {
-      localStorage.setItem(key, JSON.stringify(next))
-      setSaved(next)
-      setName('')
-      setMessage('')
-    } catch {
-      setMessage('条件を保存できませんでした')
-    }
-  }
-  function apply({ focus }: Saved): void {
-    // 保存したあとで削除された人は外す。だれも残らなければ、担当は変えない
-    const people = focus.people.map((id) => id === '-' ? NO_ASSIGNEE : id).filter((id) => isKnownAssignee(id, users.map((user) => user.id)))
-    if (focus.people.includes('*')) onApplyAssignee(null)
-    else if (people.length > 0) onApplyAssignee(people)
-    onStatesChange(readGanttStates(focus.states))
-    setFlags(focus.flags)
-  }
-  const index = useMemo(() => {
+    setPrevious(null)
+  }, [viewer])
+  const flagsById = useMemo(() => {
     const waiting = new Set<string>()
     const known = new Map(visible.map((task) => [task.id, task]))
     for (const edge of edges) {
@@ -78,7 +48,7 @@ export function useGanttFocus({ tasks, visible, viewer, edges, ready, notes, rep
     const discussions = new Set(notes.map((n) => n.todo_id))
     const date = Date.parse(today)
     const end = date + ((7 - new Date(date).getUTCDay()) % 7) * 86400000
-    return tasks.map((task) => {
+    return new Map(visible.map((task) => {
       const flags: string[] = []
       const due = Date.parse(task.due_date?.slice(0, 10) ?? '')
       if (task.status !== 'done' && due < date) flags.push('期限超過')
@@ -88,79 +58,66 @@ export function useGanttFocus({ tasks, visible, viewer, edges, ready, notes, rep
       if (signals && mine.has(task.id)) flags.push('自分の回答待ち')
       if (signals && Math.max(Date.parse(task.updated_at), Date.parse(reports.get(task.id) ?? '') || 0) < date - 7 * 86400000)
         flags.push('7日以上更新なし')
-      return { task, flags }
-    })
-  }, [tasks, visible, edges, ready, notes, reports, today, viewer, signals])
+      return [task.id, flags] as const
+    }))
+  }, [visible, edges, ready, notes, reports, today, viewer, signals])
+  const index = useMemo(() => tasks.map((task) => ({ task, flags: flagsById.get(task.id) ?? [] })), [tasks, flagsById])
   const result = useMemo(
     () => (flags.length ? index.filter((row) => flags.every((flag) => row.flags.includes(flag))).map((row) => row.task) : tasks),
     [index, flags, tasks]
   )
   const stateLabel = ganttStatesLabel(states)
-  const fields = (): React.ReactNode => (
-    <>
-      <section aria-label="状態">
-        <h2>状態</h2>
-        <div className="hakobi-pick-columns" onKeyDown={moveBetweenRows}>
-          {GANTT_STATES.map((state) => {
-            const only = states.length === 1 && states[0] === state
-            return (
-              <div key={state} className="hakobi-pick-row">
-                <input type="checkbox" aria-label={`${GANTT_STATE_LABELS[state]}も出す`} title="ほかの状態と一緒に出す" checked={states.includes(state)} onChange={() => onStatesChange(toggleGanttState(states, state))} />
-                <button type="button" data-pick="" title={only ? '未完了のタスクをすべて出す' : `${GANTT_STATE_LABELS[state]}だけを出す`} onClick={() => onStatesChange(only ? [...OPEN_STATES] : [state])}>
-                  <TaskStateIcon decorative status={state} />
-                  <span>{GANTT_STATE_LABELS[state]} {result.filter((task) => task.status === state).length}</span>
-                </button>
-              </div>
-            )
-          })}
-        </div>
-      </section>
-      <section aria-label="確認したいこと">
-        <h2 title="2つ以上選ぶと、すべてに当てはまるタスクだけを出します">確認したいこと</h2>
-        <div className="hakobi-filter-chips">
-          {['期限超過', '今週の残り', '先行未完了', '先行未完了なし', '要相談', ...(viewer ? ['自分の回答待ち'] : []), '7日以上更新なし'].map((flag) => {
-            const selected = flags.includes(flag)
-            const count = index.filter((row) => states.includes(row.task.status as GanttState) && row.flags.includes(flag) && flags.every((other) => row.flags.includes(other))).length
-            return (
-              <button key={flag} type="button" aria-pressed={selected} onClick={() => setFlags(selected ? flags.filter((value) => value !== flag) : [...flags, flag])}>
-                {flag} {count}
-              </button>
-            )
-          })}
-        </div>
-        {!signals && <p>相談と更新情報を確認できません。</p>}
-        {!ready && <p>先行作業を確認できません。</p>}
-      </section>
-      <section aria-label="保存した条件">
-        {saved.length > 0 && <h2>保存した条件</h2>}
-        {saved.map((row, i) => (
-          <div className="hakobi-pick-row" key={i}>
-            <button type="button" data-pick="" onClick={() => apply(row)}><span>{row.name}</span></button>
-            <button type="button" style={{ flex: 'none' }} aria-label={`${row.name}を削除`} onClick={() => save(saved.filter((value) => value !== row))}><span>削除</span></button>
+  const fields = (filters: TaskFilterParts, categories: Category[], view: Pick<GanttPreview, 'subTasksByTodo' | 'selectedTodoIds' | 'showTodoLists' | 'showSubtasks'>): React.ReactNode => {
+    const current = { assignee: assigneeFilter, categoryIds: filters.categoryIds, query: filters.query, states, flags }
+    const apply = (next: GanttFilters): void => {
+      onApplyAssignee(keepKnownAssignees(next.assignee, users.map((user) => user.id)))
+      filters.apply(keepKnownCategories(next.categoryIds, categories.map((item) => item.id)), next.query)
+      onStatesChange(next.states)
+      setFlags(next.flags)
+    }
+    return (
+      <>
+        <section aria-label="状態">
+          <h2>状態</h2>
+          <div className="hakobi-pick-columns" onKeyDown={moveBetweenRows}>
+            {GANTT_STATES.map((state) => {
+              const only = states.length === 1 && states[0] === state
+              return (
+                <div key={state} className="hakobi-pick-row">
+                  <input type="checkbox" aria-label={`${GANTT_STATE_LABELS[state]}も出す`} title="ほかの状態と一緒に出す" checked={states.includes(state)} onChange={() => onStatesChange(toggleGanttState(states, state))} />
+                  <button type="button" data-pick="" title={only ? '未完了のタスクをすべて出す' : `${GANTT_STATE_LABELS[state]}だけを出す`} onClick={() => onStatesChange(only ? [...OPEN_STATES] : [state])}>
+                    <TaskStateIcon decorative status={state} />
+                    <span>{GANTT_STATE_LABELS[state]} {result.filter((task) => task.status === state).length}</span>
+                  </button>
+                </div>
+              )
+            })}
           </div>
-        ))}
-        <HeaderDisclosure summary="今の条件に名前を付けて保存">
-          {() => (
-            <>
-              <form
-                style={{ display: 'flex', gap: 6, margin: '6px 0 4px' }}
-                onSubmit={(event) => {
-                  event.preventDefault()
-                  if (!name.trim() || saved.some((row) => row.name === name.trim())) return
-                  save([...saved, { name: name.trim(), focus: { people: assigneeFilter === null ? ['*'] : assigneeFilter.map((id) => id || '-'), states: [...states], flags } }])
-                }}
-              >
-                <input className="hakobi-filter-search" aria-label="条件の名前" placeholder="例: 朝の確認" value={name} onChange={(event) => setName(event.target.value)} />
-                <button type="submit" className="hakobi-head-button" disabled={!name.trim() || saved.some((row) => row.name === name.trim())}>保存</button>
-              </form>
-              <small>担当・状態・確認したいことを、この端末に保存します。</small>
-            </>
-          )}
-        </HeaderDisclosure>
-        {message && <div role="alert">{message}</div>}
-      </section>
-    </>
-  )
+        </section>
+        <section aria-label="確認したいこと">
+          <h2 title="2つ以上選ぶと、すべてに当てはまるタスクだけを出します">確認したいこと</h2>
+          <div className="hakobi-filter-chips">
+            {['期限超過', '今週の残り', '先行未完了', '先行未完了なし', '要相談', ...(viewer ? ['自分の回答待ち'] : []), '7日以上更新なし'].map((flag) => {
+              const selected = flags.includes(flag)
+              const count = index.filter((row) => states.includes(row.task.status as GanttState) && row.flags.includes(flag) && flags.every((other) => row.flags.includes(other))).length
+              return (
+                <button key={flag} type="button" aria-pressed={selected} onClick={() => setFlags(selected ? flags.filter((value) => value !== flag) : [...flags, flag])}>
+                  {flag} {count}
+                </button>
+              )
+            })}
+          </div>
+          {!signals && <p>相談と更新情報を確認できません。</p>}
+          {!ready && <p>先行作業を確認できません。</p>}
+        </section>
+        <SavedGanttFilters key={viewer ?? 'local'} viewer={viewer} users={users} categories={categories} current={current}
+          preview={{ ...view, visible, flagsById, showArchived: filters.showArchived }} ready={ready}
+          onApply={(next) => { setPrevious(current); apply(next) }}
+          onRestore={previous ? () => { apply(previous); setPrevious(null) } : undefined}
+        />
+      </>
+    )
+  }
   return {
     fields,
     result,

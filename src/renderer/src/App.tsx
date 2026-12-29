@@ -57,7 +57,8 @@ import { conflictMessage } from './lib/ganttNotice'
 import { formatShortDate, shiftDateKey } from './lib/dueDate'
 import { lazyView } from './lib/lazyView'
 import { dueChoices } from './lib/paletteDue'
-import { hasTerms, searchTerms, todoSearchText } from './lib/textSearch'
+import { todoSearchText } from './lib/textSearch'
+import { groupSubTasks, makeTaskMatcher } from './lib/taskFilters'
 import { GANTT_VIEW_EVENT, requestTaskDetailFocus, type GanttViewRequest, type TaskDetailFocusTarget } from './lib/appEvents'
 import type { RecordTarget } from './lib/recordSearch'
 import { CommandPalette, type PaletteCommand } from './components/CommandPalette'
@@ -1026,27 +1027,12 @@ export function App(): React.JSX.Element {
   const searching = q !== ''
   const searchTextByTodo = useMemo(() => {
     if (!searching) return null
-    const subTasksByTodo = new Map<string, SubTask[]>()
-    for (const subTask of allSubTasks) {
-      const list = subTasksByTodo.get(subTask.todo_id)
-      if (list) list.push(subTask)
-      else subTasksByTodo.set(subTask.todo_id, [subTask])
-    }
+    const subTasksByTodo = groupSubTasks(allSubTasks)
     return new Map(todos.map((todo) => [todo.id, todoSearchText(todo, subTasksByTodo.get(todo.id))]))
   }, [allSubTasks, searching, todos])
-  const searchWords = useMemo(() => searchTerms(q), [q])
-
-  // タスク一覧の絞り込み（アーカイブ・カテゴリ・担当・検索）。
-  // 報告タブは独自の担当絞り込みを持つので、ignoreAssignee で一覧の担当絞り込みを外して使う。
-  const matchesListFilters = useCallback((todo: Todo, ignoreAssignee = false): boolean => {
-    if (!showArchived && todo.status === 'archived') return false
-    if (categoryFilter.length > 0 && !categoryFilter.includes(todo.category_id ?? '')) return false
-    if (!ignoreAssignee && !matchesAssigneeFilter(todo, assigneeFilter)) return false
-
-    if (searchTextByTodo && !hasTerms(searchTextByTodo.get(todo.id) ?? '', searchWords)) return false
-
-    return true
-  }, [assigneeFilter, categoryFilter, searchTextByTodo, searchWords, showArchived])
+  const matchesListFilters = useMemo(() => makeTaskMatcher(
+    { assignee: assigneeFilter, categoryIds: categoryFilter, query: q }, showArchived, (todo) => searchTextByTodo?.get(todo.id) ?? ''
+  ), [assigneeFilter, categoryFilter, q, searchTextByTodo, showArchived])
 
   const compareTodos = useCallback((a: Todo, b: Todo): number => {
     if (a.status === 'archived' && b.status !== 'archived') return 1
@@ -1957,6 +1943,8 @@ export function App(): React.JSX.Element {
     setSearchQuery('')
   }, [])
   const taskFilters = useMemo<TaskFilterParts>(() => ({
+    categoryIds: categoryFilter, query: searchQuery, showArchived,
+    apply: (ids, query) => { setCategoryFilter(ids); setSearchQuery(query) },
     assignee: multiUser ? <AssigneeFilterPicker value={assigneeFilter} users={users} currentUserId={currentUser?.id ?? null} onChange={setAssigneeFilter} /> : null,
     fields: <TaskFilterFields query={searchQuery} onQueryChange={setSearchQuery} categories={categories} categoryIds={categoryFilter} onCategoryIdsChange={setCategoryFilter} />,
     labels: [
@@ -1964,7 +1952,7 @@ export function App(): React.JSX.Element {
       ...(q ? [`「${searchQuery.trim()}」`] : [])
     ],
     clear: clearCategoryAndSearch
-  }), [assigneeFilter, categories, categoryFilter, clearCategoryAndSearch, currentUser?.id, multiUser, q, searchQuery, users])
+  }), [assigneeFilter, categories, categoryFilter, clearCategoryAndSearch, currentUser?.id, multiUser, q, searchQuery, showArchived, users])
   // 概要の集計は1人か全員だけなので、2人以上や「自分が頼んだ」を選んでいるあいだは全員として出す
   const overviewAssigneeId = assigneeFilter?.length === 1 && !isRequested(assigneeFilter[0]) ? assigneeFilter[0] : null
   // カテゴリと検索は集計に効かないので、概要には出さず、計測中のタスクを選ぶときにも使わない

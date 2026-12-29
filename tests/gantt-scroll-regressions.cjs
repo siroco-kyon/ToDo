@@ -33,7 +33,7 @@ async function main() {
         todoGetAll: async () => window.rows,
         onDataChanged: (callback) => { window.listeners.add(callback); return () => window.listeners.delete(callback) } }
       window.unhandled = []; window.addEventListener('unhandledrejection', event => { window.unhandled.push(String(event.reason)); event.preventDefault() })
-      const filters = { assignee: null, fields: null, labels: [], clear() {} }
+      const filters = { assignee: null, fields: null, labels: [], categoryIds: [], query: '', showArchived: false, apply() {}, clear() {} }
       let activeRoot
       function Probe() {
         const [rows, setRows] = useState(window.rows)
