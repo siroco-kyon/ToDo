@@ -8,7 +8,7 @@ import { MentionTextarea } from './MentionTextarea'
 
 interface Props {
   avatar: React.ReactNode
-  /** 「@」の候補 */
+  userId: string | null
   users: PublicUser[]
   /** 書きかけを覚えておくキー（人ごと） */
   draftKey: string
@@ -17,7 +17,7 @@ interface Props {
 }
 
 /** 進捗タブのいちばん上の、つぶやく欄。タスクを選ばずに書ける。ふだんは1行で、選ぶと広がる */
-export function TweetComposer({ avatar, users, draftKey, onPosted, onError }: Props): React.JSX.Element {
+export function TweetComposer({ avatar, users, userId, draftKey, onPosted, onError }: Props): React.JSX.Element {
   const [drafts, setDrafts] = useStoredDrafts(draftKey)
   const draft = drafts.body ?? ''
   // いちど選んだら、投稿するまで広げておく。フォーカスが外れたときに縮めると、押そうとした下の行がずれてクリックが届かない
@@ -55,7 +55,7 @@ export function TweetComposer({ avatar, users, draftKey, onPosted, onError }: Pr
           ref={inputRef}
           value={draft}
           onValueChange={(body) => setDrafts(body ? { body } : {})}
-          users={users}
+          users={users} userId={userId}
           // 送信中も入力欄にフォーカスを残す（disabled にすると、続けて書けなくなる）
           readOnly={sending}
           onFocus={() => setOpened(true)}

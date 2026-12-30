@@ -1,6 +1,8 @@
-import React, { forwardRef, useId, useImperativeHandle, useMemo, useRef, useState } from 'react'
+import React, { forwardRef, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { PublicUser } from '../types'
-import { MENTION_BEFORE, matchMentions } from '../lib/progressActivity'
+import { insertMention, mentionQuery, mentionRanges, type MentionQuery, type MentionRange } from '../lib/mentionText'
+import { MentionText, mentionTitle } from './MentionText'
+import { useMentionLayer } from './useMentionLayer'
 
 // 「@」を打つとメンバーの候補を出す入力欄（進捗ログ・返信の入力で共通）。
 // 選ぶと「@表示名 」を差し込む。サーバーは本文中の「@表示名」「@ユーザー名」でメンション通知を送る。
@@ -12,49 +14,32 @@ type TextareaProps = Omit<React.TextareaHTMLAttributes<HTMLTextAreaElement>, 'va
 interface Props extends TextareaProps {
   value: string
   onValueChange: (value: string) => void
-  /** 候補に出すメンバー（無効なメンバーは出さない）。空なら普通の入力欄 */
+  /** 照合は自分を含めた全員。候補からだけ自分を除く。 */
   users?: PublicUser[]
-}
-
-interface MentionQuery {
-  /** 「@」の位置 */
-  start: number
-  query: string
+  userId?: string | null
 }
 
 const MAX_CANDIDATES = 6
 
-function findMentionQuery(value: string, caret: number): MentionQuery | null {
-  const before = value.slice(0, caret).replace(/＠/g, '@')
-  const match = new RegExp(`${MENTION_BEFORE}@([^\\s@]*)$`, 'u').exec(before)
-  if (!match) return null
-  return { start: caret - match[1].length - 1, query: match[1] }
-}
-
-/**
- * 本文の「@〜」のうち、誰にも当てはまらないもの（途中までの名前など）。通知が届かないことを知らせるのに使う
- */
-export function unresolvedMentions(body: string, users: PublicUser[]): string[] {
-  const found: string[] = []
-  for (const { start, userId } of matchMentions(body, users)) {
-    if (userId) continue
-    const word = /^[^\s@＠、。,，]+/u.exec(body.slice(start + 1))?.[0]
-    if (word && !found.includes(word)) found.push(word)
-  }
-  return found
-}
-
-export const MentionTextarea = forwardRef<HTMLTextAreaElement, Props>(function MentionTextarea({ value, onValueChange, users = [], onKeyDown, onBlur, style, ...rest }, ref) {
+export const MentionTextarea = forwardRef<HTMLTextAreaElement, Props>(function MentionTextarea({ value, onValueChange, users = [], userId, onKeyDown, onBlur, style, ...rest }, ref) {
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   useImperativeHandle(ref, () => textareaRef.current!, [])
   const listId = useId()
-  const [mention, setMention] = useState<MentionQuery | null>(null)
+  const listRef = useRef<HTMLSpanElement>(null)
+  const [composing, setComposing] = useState(false)
+  const [hovered, setHovered] = useState<MentionRange>()
+  const [request, setMention] = useState<(MentionQuery & { source: string }) | null>(null)
+  const matches = useMemo(() => mentionRanges(value, users), [value, users])
+  const activeUsers = useMemo(() => users.filter(user => user.is_active && user.id !== userId), [users, userId])
+  // 「@」が実際に宛先の先頭にあるときだけ開く。下書きが切り替わったら古い位置には差し込まない。
+  const editable = !composing && !rest.readOnly && !rest.disabled
+  const mention = editable && request?.source === value && matches.some(range => !range.inLink && range.start === request.start) ? request : null
   const [activeIndex, setActiveIndex] = useState(0)
 
   const candidates = useMemo(() => {
     if (!mention) return []
     const query = mention.query.toLowerCase()
-    const active = users.filter((user) => user.is_active === 1)
+    if (mention.correcting) return activeUsers
     const score = (user: PublicUser): number => {
       const name = user.display_name.toLowerCase()
       const username = user.username.toLowerCase()
@@ -63,46 +48,94 @@ export const MentionTextarea = forwardRef<HTMLTextAreaElement, Props>(function M
       if (name.includes(query) || username.includes(query)) return 2
       return 0
     }
-    return active
+    return activeUsers
       .map((user) => ({ user, score: score(user) }))
       .filter((item) => item.score > 0)
       .sort((a, b) => b.score - a.score)
       .slice(0, MAX_CANDIDATES)
       .map((item) => item.user)
-  }, [mention, users])
+  }, [mention, activeUsers])
 
-  // 投稿して本文が空になったときは、候補も閉じる
-  const open = !rest.readOnly && !rest.disabled && mention !== null && mention.start < value.length && candidates.length > 0
-  // 誰にも当てはまらない「@〜」（入力中の「@」の直後は除く）
-  const unresolved = useMemo(() => (users.length > 0 ? unresolvedMentions(value, users) : []), [users, value])
+  const open = candidates.length > 0
+  const selected = Math.min(activeIndex, candidates.length - 1)
+  const pending = open && !mention?.correcting ? mention?.start : undefined
+  const ranges = useMemo(() => matches.filter(range => range.end > range.start + 1 && (range.user || range.start !== pending)), [matches, pending])
+  const unresolved = new Map<string, MentionRange>()
+  for (const range of ranges) {
+    if (range.inLink || (range.user && range.user.id !== userId)) continue
+    const name = value.slice(range.start, range.end)
+    if (!unresolved.has(name)) unresolved.set(name, range)
+  }
+  const visible = ranges.length > 0 && !composing && !rest.disabled
+  const { layer, syncScroll, rangeAt } = useMentionLayer(textareaRef, ranges, visible)
+  const canCorrect = visible && editable && activeUsers.length > 0
+  const hover = visible && hovered && ranges.includes(hovered) ? hovered : undefined
+
+  // 選び直すときは、最初の6人にいないメンバーにも移れるようにする。
+  useLayoutEffect(() => {
+    if (!open) return
+    const list = listRef.current!
+    const input = textareaRef.current!
+    const place = (): void => {
+      const rect = input.getBoundingClientRect()
+      const below = window.innerHeight - rect.bottom
+      const above = below < Math.min(260, list.scrollHeight) && rect.top > below
+      list.style.top = above ? 'auto' : 'calc(100% + 4px)'
+      list.style.bottom = above ? 'calc(100% + 4px)' : 'auto'
+      list.style.maxHeight = Math.max(72, Math.min(260, (above ? rect.top : below) - 12)) + 'px'
+    }
+    place()
+    const observer = new ResizeObserver(place)
+    observer.observe(input)
+    window.addEventListener('resize', place)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', place)
+    }
+  }, [open, candidates.length])
+  useLayoutEffect(() => {
+    const list = listRef.current
+    const row = list?.querySelector<HTMLElement>('[aria-selected="true"]')
+    if (!list || !row) return
+    if (!selected) list.scrollTop = 0
+    else if (row.offsetTop < list.scrollTop) list.scrollTop = row.offsetTop
+    else if (row.offsetTop + row.offsetHeight > list.scrollTop + list.clientHeight) {
+      list.scrollTop = row.offsetTop + row.offsetHeight - list.clientHeight
+    }
+  }, [selected])
 
   const refreshMention = (element: HTMLTextAreaElement): void => {
-    if (users.length === 0 || element.readOnly) return
-    const next = findMentionQuery(element.value, element.selectionStart ?? element.value.length)
-    setMention(next)
-    if (next?.query !== mention?.query) setActiveIndex(0)
+    if (!users.length || element.readOnly) return
+    const next = element.selectionStart === element.selectionEnd && mentionQuery(element.value, element.selectionStart)
+    setMention(next ? { ...next, source: element.value } : null)
+    if (!next || next.query !== mention?.query) setActiveIndex(0)
+  }
+
+  const correct = ({ start, end, user }: MentionRange): void => {
+    const element = textareaRef.current
+    if (!element || !canCorrect) return
+    element.focus()
+    element.setSelectionRange(start + 1, end)
+    const index = activeUsers.findIndex(member => member.id === user?.id)
+    setActiveIndex(Math.max(0, index))
+    setMention({ start, end, query: '', correcting: true, source: value })
   }
 
   const insert = (user: PublicUser): void => {
     const element = textareaRef.current
     if (!element || !mention || element.readOnly || element.disabled) return
-    const caret = element.selectionStart ?? value.length
-    // 後ろがすでに空白なら空白を足さない（「@佐藤 美咲  確認」と2つ並んでいた）
-    const after = value.slice(caret)
-    const name = matchMentions(`@${user.display_name}`, users)[0]?.userId === user.id ? user.display_name : user.username
-    const inserted = /^\s/.test(after) ? `@${name}` : `@${name} `
-    const next = value.slice(0, mention.start) + inserted + value.slice(caret)
-    onValueChange(next)
+    const next = insertMention(value, mention, user, users)
+    onValueChange(next.value)
     setMention(null)
-    const position = mention.start + inserted.length
     window.requestAnimationFrame(() => {
-      element.focus()
-      element.setSelectionRange(position, position)
+      if (element.isConnected && element.value === next.value && document.activeElement === element) {
+        element.setSelectionRange(next.caret, next.caret)
+      }
     })
   }
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>): void => {
-    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || rest.readOnly) return
+    if (composing || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || rest.readOnly) return
     if (open) {
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
         event.preventDefault()
@@ -112,13 +145,14 @@ export const MentionTextarea = forwardRef<HTMLTextAreaElement, Props>(function M
       }
       if ((event.key === 'Enter' && !event.ctrlKey && !event.metaKey && !event.shiftKey) || event.key === 'Tab') {
         event.preventDefault()
-        insert(candidates[Math.min(activeIndex, candidates.length - 1)])
+        insert(candidates[selected])
         return
       }
       if (event.key === 'Escape') {
         // 候補だけ閉じる（入力欄自体のキャンセルは次の Esc で）
         event.preventDefault()
         event.stopPropagation()
+        if (mention?.correcting) event.currentTarget.setSelectionRange(mention.end, mention.end)
         setMention(null)
         return
       }
@@ -127,12 +161,24 @@ export const MentionTextarea = forwardRef<HTMLTextAreaElement, Props>(function M
   }
 
   return (
-    <span style={{ position: 'relative', display: 'block', width: style?.width ?? '100%', flex: style?.flex, minWidth: 0 }}>
+    <span
+      title={hover?.user ? mentionTitle(hover.user) : hover && canCorrect ? '宛先を選び直す' : undefined}
+      style={{ position: 'relative', display: 'block', width: style?.width ?? '100%', flex: style?.flex, minWidth: 0 }}
+    >
+      {visible && (
+        <span ref={layer} aria-hidden="true" className="hakobi-mention-layer" style={style}>
+          <MentionText text={value} ranges={ranges} userId={userId} />
+          {value.endsWith('\n') && '\u200b'}
+        </span>
+      )}
       <textarea
         {...rest}
         data-writing=""
         ref={textareaRef}
         value={value}
+        onScroll={() => { syncScroll(); setHovered(undefined) }}
+        onCompositionStart={() => { setComposing(true); setMention(null) }}
+        onCompositionEnd={(event) => { setComposing(false); refreshMention(event.currentTarget) }}
         onChange={(event) => {
           onValueChange(event.target.value)
           refreshMention(event.target)
@@ -141,7 +187,15 @@ export const MentionTextarea = forwardRef<HTMLTextAreaElement, Props>(function M
         onKeyUp={(event) => {
           if (event.key === 'ArrowLeft' || event.key === 'ArrowRight' || event.key === 'Home' || event.key === 'End') refreshMention(event.currentTarget)
         }}
-        onClick={(event) => refreshMention(event.currentTarget)}
+        onMouseMove={(event) => setHovered(rangeAt(event.clientX, event.clientY))}
+        onMouseLeave={() => setHovered(undefined)}
+        onClick={(event) => {
+          const field = event.currentTarget
+          if (composing || field.selectionStart !== field.selectionEnd) return
+          const hit = rangeAt(event.clientX, event.clientY)
+          if (hit && !hit.inLink) correct(hit)
+          else refreshMention(field)
+        }}
         onBlur={(event) => {
           setMention(null)
           onBlur?.(event)
@@ -149,24 +203,24 @@ export const MentionTextarea = forwardRef<HTMLTextAreaElement, Props>(function M
         aria-autocomplete={users.length > 0 ? 'list' : undefined}
         aria-expanded={users.length > 0 ? open : undefined}
         aria-controls={open ? listId : undefined}
-        aria-activedescendant={open ? `${listId}-option-${Math.min(activeIndex, candidates.length - 1)}` : undefined}
-        style={{ ...style, width: '100%', flex: undefined }}
+        aria-activedescendant={open ? `${listId}-option-${selected}` : undefined}
+        style={{ ...style, cursor: hover && !hover.inLink && canCorrect ? 'pointer' : style?.cursor, width: '100%', flex: undefined }}
       />
       {open && (
-        <span id={listId} role="listbox" aria-label="メンションする人" style={listStyle}>
+        <span ref={listRef} id={listId} role="listbox" aria-label="メンションする人" style={listStyle}>
           <span style={{ display: 'block', padding: '3px 8px 4px', fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>
-            メンションすると相手に通知が届きます（↑↓で選んで Enter）
+            {mention?.correcting ? '宛先を選び直す' : 'メンションすると相手に通知が届きます'}（↑↓で選んで Enter）
           </span>
           {candidates.map((user, index) => (
             <span
               key={user.id}
               id={`${listId}-option-${index}`}
               role="option"
-              aria-selected={index === activeIndex}
+              aria-selected={index === selected}
               // 入力欄のフォーカスを外さずに選べるよう、押した時点で確定する
               onMouseDown={(event) => { event.preventDefault(); insert(user) }}
               onMouseEnter={() => setActiveIndex(index)}
-              style={optionStyle(index === activeIndex)}
+              style={optionStyle(index === selected)}
             >
               <span style={{ width: 9, height: 9, borderRadius: '50%', background: user.color, flexShrink: 0 }} />
               <span style={{ fontWeight: 700, color: 'var(--slate-200)' }}>{user.display_name}</span>
@@ -175,9 +229,17 @@ export const MentionTextarea = forwardRef<HTMLTextAreaElement, Props>(function M
           ))}
         </span>
       )}
-      {!open && unresolved.length > 0 && (
-        <span role="status" style={{ display: 'block', marginTop: 4, fontSize: 'var(--font-caption)', color: 'var(--amber-200)' }}>
-          {unresolved.map((word) => `「@${word}」`).join('・')}は、だれにも当てはまらないので通知が届きません。「@」を打って候補から選んでください
+      {editable && !open && unresolved.size > 0 && (
+        <span className="hakobi-mention-warning" role="status">
+          {Array.from(unresolved, ([name, range]) => (
+            <span key={range.start}>
+              {canCorrect
+                ? <button type="button" onClick={() => correct(range)} aria-label={name + ' の宛先を選び直す'}>{name}</button>
+                : name}
+              {range.user ? '（自分）には通知されません。' : 'に該当する人がいません。'}
+            </span>
+          ))}
+          {canCorrect && '名前を押すと選び直せます。'}
         </span>
       )}
     </span>
@@ -189,7 +251,10 @@ const listStyle: React.CSSProperties = {
   left: 0,
   top: 'calc(100% + 4px)',
   zIndex: 40,
-  minWidth: 220,
+  overflowY: 'auto',
+  overscrollBehavior: 'contain',
+  maxHeight: 260,
+  width: 'min(100%, 23rem)',
   maxWidth: '100%',
   padding: 4,
   borderRadius: 10,
@@ -205,6 +270,8 @@ function optionStyle(active: boolean): React.CSSProperties {
     display: 'flex',
     alignItems: 'center',
     gap: 7,
+    flexShrink: 0,
+    overflowWrap: 'anywhere',
     padding: '6px 8px',
     borderRadius: 7,
     cursor: 'pointer',

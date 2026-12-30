@@ -373,6 +373,23 @@ async function runElectron() {
     await js(tweetBox+'.dispatchEvent(new FocusEvent("focusout",{bubbles:true}));void 0')
     await delay(100)
     assert.equal(await js(tweetBox+'.rows'),3,'Leaving the box must not move the rows below it')
+    // 同じつぶやき欄で誤字を直す。IME の確定では候補を選ばず、確定後の Enter で宛先だけ替える。
+    await js(`(() => {
+      const input = ${tweetBox}
+      input.focus()
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, 'ご連絡。＠UX同亮さんへ、確認のお願いです。')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })()`)
+    await until('document.querySelector(".hakobi-mention-warning button")?.textContent==="＠UX同亮"', '敬称を除いた宛先を選び直せる')
+    await js('document.querySelector(".hakobi-mention-warning button").click()')
+    await until('document.querySelector("[aria-label=メンションする人] [aria-selected=true]")?.textContent.includes("@ux_member")', '候補から自分を除く')
+    const confirmMention = composing => js(tweetBox + '.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",isComposing:'+composing+',bubbles:true,cancelable:true}))')
+    await confirmMention(true)
+    assert.equal(await js(tweetBox+'.value'), 'ご連絡。＠UX同亮さんへ、確認のお願いです。')
+    await confirmMention(false)
+    await until(tweetBox + '.value==="ご連絡。＠UX同僚さんへ、確認のお願いです。"', '宛先の前後の本文が残る')
+    assert.equal(await js('document.querySelector(".hakobi-mention-layer [data-mention=recipient]")?.title'), 'UX同僚（@ux_member）')
+    assert.equal(await js('document.querySelector(".hakobi-mention-layer").textContent === ' + tweetBox + '.value'), true)
     // 送信中に別のタブへ移っても、送り終えた文は書きかけとして残らない
     await js('window.originalTweet=window.api.tweetCreate;window.api.tweetCreate=async(body)=>{await new Promise(r=>setTimeout(r,400));return window.originalTweet(body)};(()=>{const i='+tweetBox+';Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(i,"離れる前に送る");i.dispatchEvent(new Event("input",{bubbles:true}));})();void 0')
     await delay(50)

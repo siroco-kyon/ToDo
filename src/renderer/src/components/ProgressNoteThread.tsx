@@ -1,5 +1,5 @@
 import { LineIcon, type LineIconName } from './LineIcon'
-import { LinkedText } from './LinkedText'
+import { ProgressText } from './MentionText'
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ReactionBar, countReactions } from './LikeButton'
@@ -23,7 +23,7 @@ interface Props {
   /** リアクション（👍 🎉 👀 🙏）の付け外し */
   onToggleReaction?: (noteId: string, emoji: string) => void
   onToggleCommentReaction?: (commentId: string, emoji: string) => void
-  /** 返信で「@」を打ったときの候補（デスクトップ版は空） */
+  /** メンションの照合に使う全員（個人用は空） */
   mentionUsers?: PublicUser[]
   /** 返信を投稿する。parentCommentId が null のときは進捗ログへの返信。成功したら true */
   onReply?: (noteId: string, body: string, parentCommentId: string | null) => Promise<boolean>
@@ -88,7 +88,7 @@ function ReplyComposer({
         value={draft}
         readOnly={sending}
         onValueChange={(value) => setDrafts((previous) => changeReplyDraft(previous, draftKey, value))}
-        users={users}
+        users={users} userId={userId}
         onKeyDown={(event) => {
           if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
             event.preventDefault()
@@ -112,6 +112,8 @@ function ReplyComposer({
 
 function CommentItem({
   comment,
+  users,
+  userId,
   depth,
   onToggleReaction,
   replyingToId,
@@ -119,6 +121,8 @@ function CommentItem({
   renderReplyComposer
 }: {
   comment: ProgressNoteComment
+  users: PublicUser[]
+  userId: string | null
   depth: number
   onToggleReaction?: (commentId: string, emoji: string) => void
   replyingToId: string | null
@@ -137,7 +141,7 @@ function CommentItem({
           {comment.updated_at !== comment.created_at && <span style={{ color: 'var(--text-subtle)' }}>編集済み</span>}
         </div>
         <div style={{ marginTop: 2, fontSize: 'var(--font-note)', color: 'var(--slate-300)', whiteSpace: 'pre-wrap', wordBreak: 'break-word', lineHeight: 1.55 }}>
-          <LinkedText text={comment.body} />
+          <ProgressText item={comment} users={users} userId={userId} />
         </div>
         {/* リアクションと「返信」は本文のあと（読み上げで、本文より先に操作が読まれないように） */}
         <div style={{ marginTop: 3, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', fontSize: 'var(--font-caption)' }}>
@@ -157,6 +161,7 @@ function CommentItem({
             <CommentItem
               key={reply.id}
               comment={reply}
+              users={users} userId={userId}
               depth={depth + 1}
               onToggleReaction={onToggleReaction}
               replyingToId={replyingToId}
@@ -254,7 +259,7 @@ export function ProgressNoteThread({
         />
       ) : (
         <div style={{ marginTop: 5, fontSize: 'var(--font-note)', color: 'var(--slate-200)', whiteSpace: 'pre-wrap', wordBreak: 'break-word', lineHeight: 1.6 }}>
-          <LinkedText text={note.body} />
+          <ProgressText item={note} users={mentionUsers} userId={userId} />
         </div>
       )}
 
@@ -283,6 +288,7 @@ export function ProgressNoteThread({
             <CommentItem
               key={comment.id}
               comment={comment}
+              users={mentionUsers} userId={userId}
               depth={0}
               onToggleReaction={onToggleCommentReaction}
               replyingToId={replyingTo}
@@ -296,7 +302,7 @@ export function ProgressNoteThread({
       {replyingTo === 'note' && (
         <ReplyComposer
           userId={userId} draftKey={replyDraftKey(note.id, null)}
-          placeholder={mentionUsers.length > 0 ? 'この進捗ログに返信（@で名前を呼ぶと通知・Ctrl+Enterで送信）' : 'この進捗ログに返信（Ctrl+Enterで送信）'}
+          placeholder={mentionUsers.some(user => user.is_active && user.id !== userId) ? 'この進捗ログに返信（@で名前を呼ぶと通知・Ctrl+Enterで送信）' : 'この進捗ログに返信（Ctrl+Enterで送信）'}
           users={mentionUsers}
           onSubmit={(body) => submitReply(body, null)}
           onCancel={() => setReplyingTo(null)}

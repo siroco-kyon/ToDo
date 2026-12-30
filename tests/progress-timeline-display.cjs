@@ -10,12 +10,42 @@ try {
   const output = path.join(dir, 'timeline.cjs')
   buildSync({
     stdin: {
-      contents: fs.readFileSync(sourcePath, 'utf8') + '\nexport { sortNotes, isUnseen, noteHasUnseen }; export { countUnseenActivity } from "../lib/progressActivity";',
+      contents: fs.readFileSync(sourcePath, 'utf8') + `
+        export { sortNotes, isUnseen, noteHasUnseen, ProgressText }
+        export { countUnseenActivity } from "../lib/progressActivity"
+        export { mentionRanges, insertMention } from "../lib/mentionText"
+      `,
       resolveDir: path.dirname(sourcePath), loader: 'tsx', sourcefile: sourcePath
     },
     outfile: output, bundle: true, platform: 'node', format: 'cjs', packages: 'external'
   })
   const { sortNotes, isUnseen, noteHasUnseen, countUnseenActivity } = require(output)
+  const { ProgressText, mentionRanges, insertMention } = require(output)
+  const members = ['佐藤', '田中', '佐藤', '高橋 美咲', '無効'].map((display_name, i) => ({
+    id: String(i), username: 'user' + i, display_name, is_active: Number(i !== 4)
+  }))
+  const body = '＠佐藤さんは金額を、@田仲さんは納期を確認。@user2@高橋 美咲へ。@無効'
+  const ranges = mentionRanges(body, members)
+  assert.deepEqual(ranges.map(r => [body.slice(r.start, r.end), r.user?.id]), [
+    ['＠佐藤', '0'], ['@田仲', undefined], ['@user2', '2'], ['@高橋 美咲', '3'], ['@無効', undefined]
+  ])
+  const fixed = insertMention(body, { ...ranges[1], correcting: true }, members[1], members)
+  assert.equal(fixed.value, body.replace('田仲', '田中'), '選んだ名前だけを直す')
+  assert.equal(fixed.value.slice(fixed.caret, fixed.caret + 2), 'さん')
+  assert.equal(insertMention('@ 確認', { start: 0, end: 1 }, members[2], members).value, '@user2 確認', '同名の人はIDで指定し、空白を重ねない')
+  const links = 'foo@user1 https://example.com/@user2 C:\\資料\\@user0 https://example.org/@unknown'
+  assert.deepEqual(mentionRanges(links, members).map(r => [r.user?.id, r.inLink]), [['2', true], ['0', true]],
+    'リンク内でも通知対象の名前は表示し、メールアドレスや不明なIDには反応しない')
+  const render = (text, users) => require('react-dom/server').renderToStaticMarkup(
+    require('react').createElement(ProgressText, { item: { body: text, user_id: '1' }, users, userId: '0' }))
+  const html = render(body + ' ' + links, members)
+  assert.match(html, /data-mention="mine" title="佐藤（@user0）">＠佐藤<\/mark>さん/)
+  assert.match(html, /data-mention="recipient" title="佐藤（@user2）">@user2<\/mark>/)
+  assert.equal((html.match(/<mark /g) || []).length, 5, '投稿後は有効な宛先だけを強調する')
+  assert.match(html, /href="https:\/\/example\.com\/@user2"[^>]*>https:\/\/example\.com\/<mark [^>]*>@user2<\/mark><\/a>/)
+  assert.match(html, /role="button"[^>]*>C:\\資料\\<mark data-mention="mine"[^>]*>@user0<\/mark><\/span>/, '共有フォルダのコピー操作を残す')
+  assert.equal(html.replace(/<[^>]+>/g, ''), body + ' ' + links, 'リンクを含む原文を保つ')
+  assert.equal(render(body, []), body, '個人用では原文を表示する')
   const seen = { since: '2026-10-01T00:00:00.000Z', items: new Map() }
   const other = { id: 'p1', todo_id: 'task1', user_id: 'peer', created_at: '2026-10-02T10:00:00.000Z' }
   const reply = { ...other, id: 'reply' }

@@ -1689,9 +1689,7 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
     onSelectTodo,
     onHideTodo: (todo) => setTodoHidden(todo, true),
     onShowToast,
-    users,
-    // 「@」の候補（自分を呼んでも通知は届かないので外す）
-    mentionUsers: users.filter((user) => user.id !== currentUser?.id)
+    users
   }), [canModifyNote, createNote, createSubTask, currentUser, deleteNote, onSelectTodo, onShowToast, replyNote, setTodoHidden, toggleDiscussion, toggleReaction, updateNote, updateSubTask, updateTask, users])
 
   const settleNote = useCallback(async (note: ProgressNote, settled: boolean): Promise<void> => {
@@ -1947,7 +1945,7 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
               rows={batchRows}
               startAt={batchStartRef.current}
               userId={currentUserId}
-              mentionUsers={actions.mentionUsers}
+              mentionUsers={actions.users}
               periodFrom={range.from}
               periodText={`${formatShortDate(range.from)}（${weekdayLabel(range.from)}）～ ${formatShortDate(range.to)}（${weekdayLabel(range.to)}）`}
               onUpdateTask={updateTask}
@@ -2345,8 +2343,6 @@ interface ReportCardActions {
   onShowToast: ShowToast
   /** サブタスクの担当の選択肢（デスクトップ版は空） */
   users: PublicUser[]
-  /** 進捗ログ・返信で「@」を打ったときの候補（自分を除く） */
-  mentionUsers: PublicUser[]
 }
 
 /** 報告タブ用に操作をすべて有効にした進捗ログ表示 */
@@ -2359,7 +2355,7 @@ function InteractiveNote({ note, actions, showTask = false, extraAction }: { not
       onSelectTodo={actions.onSelectTodo}
       onToggleReaction={actions.onToggleNoteReaction}
       onToggleCommentReaction={actions.onToggleCommentReaction}
-      mentionUsers={actions.mentionUsers}
+      mentionUsers={actions.users}
       onReply={actions.onReply}
       onToggleDiscussion={actions.onToggleDiscussion}
       canModify={actions.canModifyNote(note)}
@@ -3063,7 +3059,7 @@ function ReportTaskCard({
               readOnly={posting}
               value={draft}
               onValueChange={setDraft}
-              users={actions.mentionUsers}
+              users={actions.users} userId={actions.userId}
               onKeyDown={(event) => {
                 if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
                   event.preventDefault()

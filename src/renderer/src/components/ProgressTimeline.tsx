@@ -1,4 +1,4 @@
-import { LinkedText } from './LinkedText'
+import { ProgressText } from './MentionText'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ProgressNoteComment, PublicUser, Todo } from '../types'
 import { ReactionBar, countReactions } from './LikeButton'
@@ -638,8 +638,6 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
       document.removeEventListener('visibilitychange', observe)
     }
   }, [userId, loading, visibleNotes, effectiveFilter, myTaskIds, currentUser])
-  // 「@」の候補（自分を呼んでも通知は届かないので外す）
-  const mentionCandidates = useMemo(() => users.filter((user) => user.id !== userId), [userId, users])
   const currentAuthorName = currentUser?.display_name ?? '自分'
   const currentAuthorColor = currentUser?.color ?? 'var(--indigo-500)'
 
@@ -659,7 +657,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
             value={value}
             readOnly={sending}
             onValueChange={(next) => setCommentDrafts((previous) => changeReplyDraft(previous, key, next))}
-            users={mentionCandidates}
+            users={users} userId={userId}
             onKeyDown={(event) => {
               if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
                 event.preventDefault()
@@ -726,12 +724,12 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
           {editingThisComment && canModifyComment(comment) ? (
             <ProgressEditor
               userId={userId} kind={isTweet(note) ? 'tweet-reply' : 'comment'} id={comment.id}
-              original={comment.body} users={mentionCandidates} label="返信を編集"
+              original={comment.body} users={users} label="返信を編集"
               onSave={(body) => handleUpdateComment(note, comment.id, body)}
               onClose={() => setEditingCommentId((id) => id === comment.id ? null : id)}
             />
           ) : (
-            <div data-unread={userId && isUnseen(comment, userId, seenBefore) ? comment.id : undefined} data-posted={comment.created_at} style={commentBodyStyle}><LinkedText text={comment.body} /></div>
+            <div data-unread={userId && isUnseen(comment, userId, seenBefore) ? comment.id : undefined} data-posted={comment.created_at} style={commentBodyStyle}><ProgressText item={comment} users={users} userId={userId} /></div>
           )}
 
           {!editingThisComment && (
@@ -826,7 +824,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
           {showTweets && (
             <TweetComposer
               avatar={<Avatar name={currentAuthorName} color={currentAuthorColor} size={42} />}
-              users={mentionCandidates}
+              users={users} userId={userId}
               draftKey={tweetDraftKey(currentUser?.id)}
               onPosted={(tweet) => {
                 // 知らせ（onDataChanged）の読み直しが先に済んでいても、2つ並べない
@@ -872,7 +870,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
                 disabled={!selectedTodoId}
                 readOnly={savingNote}
                 onValueChange={(value) => { setComposerOpen(true); setNoteDraft(value) }}
-                users={mentionCandidates}
+                users={users} userId={userId}
                 onKeyDown={(event) => {
                   if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
                     event.preventDefault()
@@ -956,12 +954,12 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
                   {editingNote && canModifyNote(note) ? (
                     <ProgressEditor
                       userId={userId} kind={isTweet(note) ? 'tweet' : 'note'} id={note.id}
-                      original={note.body} users={mentionCandidates} label={kindLabel(note) + 'を編集'}
+                      original={note.body} users={users} label={kindLabel(note) + 'を編集'}
                       onSave={(body) => handleUpdateNote(note, body)}
                       onClose={() => setEditingNoteId((id) => id === note.id ? null : id)}
                     />
                   ) : (
-                    <div data-unread={noteIsNew ? note.id : undefined} data-posted={note.created_at} style={postBodyStyle}><LinkedText text={note.body} /></div>
+                    <div data-unread={noteIsNew ? note.id : undefined} data-posted={note.created_at} style={postBodyStyle}><ProgressText item={note} users={users} userId={userId} /></div>
                   )}
 
                   {!editingNote && (

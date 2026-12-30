@@ -5,12 +5,8 @@ import { showNotice } from '../lib/notice'
 
 const linkStyle: React.CSSProperties = { color: 'var(--blue-400)', textDecoration: 'underline', overflowWrap: 'anywhere' }
 
-function Link({ url }: { url: string }): React.JSX.Element {
-  return <a href={url} target="_blank" rel="noopener noreferrer" onClick={(event) => event.stopPropagation()} style={linkStyle}>{url}</a>
-}
-
 /** 共有フォルダなどの場所。ブラウザからは開けないので、押すとコピーする。長い場所が文の中で折り返すよう、button にしない */
-function PathLink({ path }: { path: string }): React.JSX.Element {
+function PathLink({ path, children }: { path: string; children: React.ReactNode }): React.JSX.Element {
   const copy = async (): Promise<void> => {
     try {
       await copyTextToClipboard(path)
@@ -32,14 +28,19 @@ function PathLink({ path }: { path: string }): React.JSX.Element {
         event.preventDefault()
         event.stopPropagation()
         if (!event.repeat) void copy()
-      }}>{path}</span>
+      }}>{children}</span>
   )
 }
 
-const Part = ({ part }: { part: TextPart }): React.JSX.Element => part.url ? <Link url={part.url} /> : part.path ? <PathLink path={part.path} /> : <>{part.text}</>
+/** 表示に色を付けても、開くURL・コピーする場所は原文のままにする。 */
+export function LinkedPart({ part, children = part.text }: React.PropsWithChildren<{ part: TextPart }>): React.JSX.Element {
+  if (part.url) return <a href={part.url} target="_blank" rel="noopener noreferrer" onClick={(event) => event.stopPropagation()} style={linkStyle}>{children}</a>
+  if (part.path) return <PathLink path={part.path}>{children}</PathLink>
+  return <>{children}</>
+}
 
 export function LinkedText({ text }: { text: string }): React.JSX.Element {
-  return <>{splitLinks(text).map((part, index) => <Part key={index} part={part} />)}</>
+  return <>{splitLinks(text).map((part, index) => <LinkedPart key={index} part={part} />)}</>
 }
 
 /** これより多いときは畳む */
@@ -53,7 +54,7 @@ export function TextLinks({ text }: { text: string }): React.JSX.Element | null 
   const more = links.length - SHOWN_LINKS
   return (
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 4, fontSize: 'var(--font-note)' }} aria-label="本文のリンク">
-      {(all ? links : links.slice(0, SHOWN_LINKS)).map((part) => <Part key={part.text} part={part} />)}
+      {(all ? links : links.slice(0, SHOWN_LINKS)).map((part) => <LinkedPart key={part.text} part={part} />)}
       {more > 0 && <button type="button" aria-expanded={all} onClick={() => setAll(!all)} style={{ padding: 0, border: 'none', background: 'none', color: 'var(--slate-400)', cursor: 'pointer', fontSize: 'var(--font-note)' }}>{all ? '畳む' : `ほか${more}件を表示`}</button>}
     </div>
   )
