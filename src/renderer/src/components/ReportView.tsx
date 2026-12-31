@@ -1189,9 +1189,9 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
       // ToDoリストの項目のチェックは実施状況だけを取り直す
       if (scope === 'subtask' && range.from <= range.to) {
         void window.api.subtaskCheckSummaryGetByRange(range.from, range.to).then(setCheckSummaries).catch(() => { /* 次の読み込みで取り直す */ })
-        if (wideFrom != null) {
-          void window.api.subtaskCheckSummaryGetByRange(wideFrom, range.to)
-            .then((next) => setWideData((previous) => previous?.from === wideFrom ? { ...previous, checkSummaries: next } : previous)).catch(() => { /* 次の読み込みで取り直す */ })
+        if (wideFrom != null && wideTo != null) {
+          void window.api.subtaskCheckSummaryGetByRange(wideFrom, wideTo)
+            .then((next) => setWideData((previous) => previous?.from === wideFrom && previous.to === wideTo ? { ...previous, checkSummaries: next } : previous)).catch(() => { /* 次の読み込みで取り直す */ })
         }
       }
     })

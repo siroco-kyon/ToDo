@@ -32,6 +32,19 @@ async function runElectron() {
   try {
     await app.whenReady()
     main = new BrowserWindow({ show: false, width: 1024, height: 768, webPreferences: { offscreen: true, backgroundThrottling: false, sandbox: true, contextIsolation: true } })
+    // 開いた直後は、利用者や設定が届くたびに画面が描き直される。通信が落ち着くまで待ってから操作する
+    const load = main.loadURL.bind(main)
+    main.loadURL = async url => {
+      await load(url)
+      const deadline = Date.now() + 5000
+      let count = -1
+      let quietSince = Date.now()
+      while (Date.now() < deadline && Date.now() - quietSince < 200) {
+        const next = await js('performance.getEntriesByType("resource").length')
+        if (next !== count) { count = next; quietSince = Date.now() }
+        await delay(25)
+      }
+    }
     await main.loadURL(fixture.origin)
     await js('(async()=>{const r=await fetch("/api/auth/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(' + JSON.stringify({username:fixture.username,password:fixture.password}) + ')});if(!r.ok)throw new Error("Fixture login");})()')
     await main.loadURL(fixture.origin+'/?view=gantt')

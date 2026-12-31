@@ -152,3 +152,15 @@ export function changeGantt(db: Db, owner: string, action: GanttChange, ops: Act
     return null
   })()
 }
+
+/** 日程の「元に戻す」と、同じ操作で変えた項目の保存を、1つのトランザクションで行う。
+ *  保存を断られて日程も巻き戻ったときは、控えも残してもう一度戻せるようにする */
+export function undoScheduleAnd<T>(db: Db, id: string, undo: () => unknown, save: () => T): T {
+  const entry = history.get(db)?.get(id)
+  try {
+    return db.transaction(() => { undo(); return save() })()
+  } catch (error) {
+    if (entry) history.get(db)?.set(id, entry)
+    throw error
+  }
+}

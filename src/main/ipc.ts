@@ -1,5 +1,5 @@
 import { movePlanTimes, type PlanMove } from '../../server/src/shared/plan-time'
-import { changeGantt, moveGanttChild, type GanttChange } from '../../server/src/shared/gantt-undo'
+import { changeGantt, moveGanttChild, undoScheduleAnd, type GanttChange } from '../../server/src/shared/gantt-undo'
 import { batchTodos, getDb as stepDb } from './db'
 import { steps, editSteps, type StepEdit } from '../../server/src/shared/steps'
 import { searchRecords } from '../../server/src/shared/record-search'
@@ -151,7 +151,7 @@ export function registerIpcHandlers(
   ipcMain.handle('todo:update', (_, id: string, data: Parameters<typeof updateTodo>[1]) => {
     const { undo_schedule, ...patch } = data
     const updated = undo_schedule
-      ? stepDb().transaction(() => { applyGanttChange({ kind: 'undo', id: undo_schedule }); return updateTodo(id, patch) })()
+      ? undoScheduleAnd(stepDb(), undo_schedule, () => applyGanttChange({ kind: 'undo', id: undo_schedule }), () => updateTodo(id, patch))
       : updateTodo(id, patch)
     broadcastDataChange('todo')
     // 日程が動くと後続の子も動き、繰り返しの次回分は子を引き継ぐ
