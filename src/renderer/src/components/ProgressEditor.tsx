@@ -60,7 +60,7 @@ export function ProgressEditor({ userId, kind, id, original, users, label, onSav
         autoFocus
         rows={3}
         value={draft.text}
-        users={users}
+        users={users} userId={userId}
         readOnly={saving}
         onValueChange={draft.change}
         onKeyDown={(event) => {

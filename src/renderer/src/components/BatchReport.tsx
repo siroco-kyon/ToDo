@@ -372,7 +372,7 @@ export function BatchReport({ rows, startAt, userId, mentionUsers, periodFrom, p
                   <>
                     <MentionTextarea
                       value={draft}
-                      users={mentionUsers}
+                      users={mentionUsers} userId={userId}
                       onValueChange={(value) => changeDraft(id, value)}
                       disabled={locked}
                       rows={Math.min(8, Math.max(2, draft.split('\n').length))}

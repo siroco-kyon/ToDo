@@ -34,6 +34,8 @@ const pairs = [
   ...['slate-100', 'slate-200', 'slate-300', 'slate-400', 'red-300', 'blue-300'].map((text) => [text, 'surface-overlay-hover', 4.5]),
   ['blue-200', 'blue-950', 4.5],
   ['blue-100', 'blue-950', 4.5],
+  ['mention-ink', 'mention-bg', 4.5],
+  ['mention-self-ink', 'mention-self-bg', 4.5],
   // 通知から開いた投稿の面
   ...['slate-200', 'slate-300', 'slate-400', 'text-subtle'].map((text) => [text, 'blue-950', 4.5]),
   // 入力欄の枠は、これより薄くしない

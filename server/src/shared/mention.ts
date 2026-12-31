@@ -6,17 +6,18 @@ export const MENTION_BEFORE = '(?:^|[^A-Za-z0-9Ａ-Ｚａ-ｚ０-９_.+\\-])'
 const MENTION_AFTER = '(?=$|[\\s.,!?、。！？:：;；()（）「」『』・]|[@＠]|から|さん|さま|様|くん|君|ちゃん|氏|殿|へ|に|が|は|の|と|も|や)'
 
 type Member = { id: string; username: string; display_name: string; is_active: number }
+type MentionMatch = { start: number; end: number; userId?: string }
 const before = new RegExp(`${MENTION_BEFORE}$`, 'u')
 const after = new RegExp(`^${MENTION_AFTER}`, 'u')
 
 // 同じ長さならログインIDを優先し、同名の表示名は一覧の順番によらず1人に決める。
-export function matchMentions(body: string, users: readonly Member[]): Array<{ start: number; userId?: string }> {
+export function matchMentions(body: string, users: readonly Member[]): MentionMatch[] {
   if (!/[@＠]/.test(body)) return []
   const names = users.filter(user => user.is_active).flatMap(user =>
     [user.username, user.display_name].map((name, priority) => ({ name: name.trim(), priority, id: user.id }))
   ).filter(entry => entry.name).sort((a, b) =>
     b.name.length - a.name.length || a.priority - b.priority || a.id.localeCompare(b.id))
-  const result: Array<{ start: number; userId?: string }> = []
+  const result: MentionMatch[] = []
   let lastEnd = -1
   for (const match of body.matchAll(/[@＠]/gu)) {
     const start = match.index!
@@ -25,8 +26,10 @@ export function matchMentions(body: string, users: readonly Member[]): Array<{ s
       const end = start + 1 + name.length
       return body.slice(start + 1, end).toLowerCase() === name.toLowerCase() && after.test(body.slice(end, end + 4))
     })
-    result.push({ start, userId: hit?.id })
-    if (hit) lastEnd = start + 1 + hit.name.length
+    // end は「@名前」の直後。画面の色付けでも、敬称・助詞を含めず同じ範囲を使う。
+    const end = start + 1 + (hit?.name.length ?? 0)
+    result.push({ start, end, userId: hit?.id })
+    if (hit) lastEnd = end
   }
   return result
 }

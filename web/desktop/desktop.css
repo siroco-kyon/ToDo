@@ -53,8 +53,8 @@
 .hakobi-desktop .mode-switch button[aria-pressed=true] { position: relative; }
 .hakobi-desktop .hint { color: var(--c-9ab1c5); font-size: var(--font-caption); margin-bottom: 8px; }
 .hakobi-desktop label { display: block; font-size: var(--font-caption); color: var(--c-b9cbdb); margin: 14px 0 7px; }
-.hakobi-desktop select, .hakobi-desktop textarea { width: 100%; color: var(--c-e9f1f7); background: var(--c-0b1829); border: 1px solid var(--c-36516a); border-radius: 8px; font: inherit; padding: 10px; }
-.hakobi-desktop textarea { height: 145px; min-height: 110px; resize: vertical; line-height: 1.7; }
+.hakobi-desktop select, .hakobi-desktop textarea, .hakobi-desktop .hakobi-mention-layer { width: 100%; color: var(--c-e9f1f7); background: var(--c-0b1829); border: 1px solid var(--c-36516a); border-radius: 8px; font: inherit; padding: 10px; }
+.hakobi-desktop textarea, .hakobi-desktop .hakobi-mention-layer { height: 145px; min-height: 110px; resize: vertical; line-height: 1.7; }
 .hakobi-desktop .submission-info { display: flex; justify-content: space-between; gap: 8px; color: var(--c-9ab1c5); font-size: var(--font-widget-small); margin: 8px 0 18px; }
 .hakobi-desktop .draft-tools { display: flex; gap: 7px; flex-wrap: wrap; }
 .hakobi-desktop .draft-tools button { font-size: var(--font-widget-small); padding: 5px 8px; }

@@ -1,6 +1,8 @@
 import { useUnloadGuard } from '@renderer/hooks/useUnloadGuard'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useCurrentUser } from '../auth/UserContext'
+import { MentionTextarea } from '@renderer/components/MentionTextarea'
+import type { PublicUser } from '@renderer/types'
 import { copyTextToClipboard } from '@renderer/lib/clipboard'
 import { HttpError, postQuickProgress, type QuickProgressRequest } from '../lib/client'
 import { elapsedTime, useDesktopContext, useDesktopTask } from './useDesktopTask'
@@ -22,6 +24,18 @@ export function ProgressWindow(): React.JSX.Element {
   // 「進捗」と「つぶやき」の切り替え。切り替えても、それぞれの書きかけは残る
   const [mode, setMode] = useState(() => readQuickTarget(location.hash).write ?? 'progress')
   const tweet = useTweet(user.id, connected)
+  // 「進捗」と「つぶやき」で同じ宛先を使う。一覧を読み込めないときも下書きは書ける。
+  const [users, setUsers] = useState<PublicUser[]>([])
+  useEffect(() => {
+    if (!connected) return
+    let disposed = false
+    const load = (): void => {
+      void window.api.userList().then((list) => { if (!disposed) setUsers(list) }).catch(() => undefined)
+    }
+    load()
+    const unsubscribe = window.api.onDataChanged((scope) => { if (scope === 'user') load() })
+    return () => { disposed = true; unsubscribe() }
+  }, [connected, user.id])
   const writingTweet = mode === 'tweet' && Boolean(tweet.body.trim())
   const [selectedId, setSelectedId] = useState(() => readQuickTarget(location.hash).todoId)
   const selectedRef = useRef(selectedId)
@@ -194,7 +208,7 @@ export function ProgressWindow(): React.JSX.Element {
         <button aria-pressed={mode === 'progress'} disabled={busy} onClick={() => setMode('progress')}>進捗</button>
         <button aria-pressed={mode === 'tweet'} disabled={busy} onClick={() => setMode('tweet')}>つぶやき</button>
       </div></div>
-    {mode === 'tweet' ? <TweetPanel tweet={tweet} userId={user.id} connected={connected} /> : <>
+    {mode === 'tweet' ? <TweetPanel tweet={tweet} users={users} userId={user.id} connected={connected} /> : <>
     <p className="hint">{user.display_name} として投稿 · 下書きはこのPCに保存</p>
     <div className="draft-tools"><button aria-expanded={showDrafts} aria-controls="quick-progress-drafts" onClick={() => { reloadDrafts(); setShowDrafts(!showDrafts) }}>保存した下書き（{savedDrafts.length}）</button>
       <button disabled={!body || pending} onClick={() => void copyBody()}>本文をコピー</button></div>
@@ -216,9 +230,16 @@ export function ProgressWindow(): React.JSX.Element {
     {(missingTask || task?.status === 'archived') && <p className="draft-warning">{missingTask ? 'このタスクは見つかりません。本文は残っています。コピーするか、送信結果を確認した後で別のタスクへ移せます。' : 'このタスクはアーカイブ済みです。下書きはそのまま残っています。'}</p>}
     {canRetry && <p className="draft-warning">送信結果が未確認です。同じ投稿を再試行して結果を確認してください。本文と投稿先は変更されません。</p>}
     <label htmlFor="quick-progress-body">進んだこと・困っていること</label>
-    <textarea ref={textareaRef} id="quick-progress-body" value={body} maxLength={10000} disabled={pending} readOnly={canRetry}
-      placeholder="例: 画面の修正が終わりました。明日は動作確認を進めます。" onChange={(event) => editBody(event.target.value)}
-      onKeyDown={(event) => { if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) { event.preventDefault(); if (canSubmit) void submit(false) } }} />
+    <MentionTextarea ref={textareaRef} id="quick-progress-body" value={body} maxLength={10000} disabled={pending} readOnly={canRetry}
+      users={users} userId={user.id} onValueChange={editBody}
+      placeholder="例: 画面の修正が終わりました。明日は動作確認を進めます。"
+      // 送信結果が未確認のときは本文が読み取り専用でも、同じ内容を Ctrl+Enter で再試行できる。
+      onKeyDownCapture={(event) => {
+        if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
+          event.preventDefault()
+          if (canSubmit) void submit(false)
+        }
+      }} />
     <div className="submission-info"><span>{running?.todo_id === selectedId ? `計測中 ${elapsedTime(running.start_time, now)}` : '投稿だけでもOK'}</span><span>Ctrl + Enter で投稿</span></div>
     <div className="primary-actions"><button className="primary" disabled={!canSubmit} onClick={() => void submit(false)}>{pending ? '送信中…' : canRetry ? '同じ投稿を再試行' : '投稿する'}</button>
       <button disabled={!canStop || canRetry} onClick={() => void submit(true)}>投稿して計測を停止</button>

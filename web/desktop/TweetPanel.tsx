@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useRef, useState } from 'react'
 import type { PublicUser } from '@renderer/types'
 import { MentionTextarea } from '@renderer/components/MentionTextarea'
 import { tweetDraftKey, useStoredDrafts } from '@renderer/hooks/useStoredDrafts'
@@ -47,21 +47,8 @@ export function useTweet(userId: string, connected: boolean): TweetEntry {
 }
 
 /** すぐ書く小さな画面の、つぶやく欄 */
-export function TweetPanel({ tweet, userId, connected }: { tweet: TweetEntry; userId: string; connected: boolean }): React.JSX.Element {
-  const [users, setUsers] = useState<PublicUser[]>([])
+export function TweetPanel({ tweet, users, userId, connected }: { tweet: TweetEntry; users: PublicUser[]; userId: string; connected: boolean }): React.JSX.Element {
   const { body, sending, result } = tweet
-
-  // 「@」の候補（自分を呼んでも通知は届かないので外す）。候補が出ないだけなので、読めなくても書ける
-  useEffect(() => {
-    if (!connected) return
-    let disposed = false
-    const load = (): void => {
-      void window.api.userList().then((list) => { if (!disposed) setUsers(list.filter((user) => user.id !== userId)) }).catch(() => undefined)
-    }
-    load()
-    const unsubscribe = window.api.onDataChanged((scope) => { if (scope === 'user') load() })
-    return () => { disposed = true; unsubscribe() }
-  }, [connected, userId])
 
   return <>
     <p className="hint">タスクを選ばずに書けます。進捗タブに出て、報告には入りません。</p>
@@ -70,7 +57,7 @@ export function TweetPanel({ tweet, userId, connected }: { tweet: TweetEntry; us
       id="quick-tweet-body"
       value={body}
       onValueChange={tweet.setBody}
-      users={users}
+      users={users} userId={userId}
       maxLength={10000}
       readOnly={sending}
       placeholder="いま思ったことをつぶやく"

@@ -1,4 +1,5 @@
 @import '../components/flow.css';
+@import './mentions.css';
 /*
  * 色のトークン（⑦）。画面の部品は色を直書きせず、var(--slate-500) などのトークンを使う。
  * 名前は Tailwind の色の名前（slate-500 など）。Tailwind にない色は --c-<16進> にしている。
@@ -159,6 +160,10 @@ input[type="date"]:user-invalid:focus-visible { outline-color: var(--red-500) !i
   --orange-600: #ea580c;
   --orange-900: #7c2d12;
   --pink-300: #f9a8d4;
+  --mention-ink: #5eead4;
+  --mention-bg: #153431;
+  --mention-self-ink: #f9a8d4;
+  --mention-self-bg: #452539;
   --purple-50: #faf5ff;
   --purple-200: #e9d5ff;
   --purple-300: #d8b4fe;
@@ -352,6 +357,10 @@ input[type="date"]:user-invalid:focus-visible { outline-color: var(--red-500) !i
   --orange-600: #c2410c;
   --orange-900: #ffedd5;
   --pink-300: #db2777;
+  --mention-ink: #0b6962;
+  --mention-bg: #dcf4ef;
+  --mention-self-ink: #a01855;
+  --mention-self-bg: #fde6f1;
   --purple-50: #3b0764;
   --purple-200: #6b21a8;
   --purple-300: #9333ea;

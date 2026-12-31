@@ -272,10 +272,12 @@ async function run() {
   await timer.webContents.executeJavaScript("document.querySelector('button[aria-label=展開]').click()")
   await until(timer, "Boolean(document.querySelector('.timer-window:not(.compact)'))", 'Timer did not recover after a resize failure')
 
+  const member = { username: 'hakobi_smoke_member', password: 'hakobi-smoke-member-password', display_name: '動作確認メンバー' }
+  await main.webContents.executeJavaScript('window.api.userCreate(' + JSON.stringify(member) + ')')
   const progress = createWindow('desktop.js', 'persist:hakobi-smoke-group-a', 520, 560)
   await progress.loadURL(fixture.origin + '/#hakobi-progress?todo=' + encodeURIComponent(todo.id))
   await until(progress, "document.querySelector('#quick-progress-task')?.value === " + JSON.stringify(todo.id) + " && document.querySelector('button.primary')?.disabled === true && document.body.innerText.includes('チームの進捗ログに投稿されます')", 'Progress form did not render')
-  const firstBody = '進捗のクイック投稿を確認しました。'
+  const firstBody = '@動作確認メンバーさん、進捗のクイック投稿を確認しました。'
   const setBody = async (value) => {
     // 再読み込みの確認が実際の入力と同じ条件で発生するよう、ユーザー操作として扱う。
     await progress.webContents.executeJavaScript('(() => { const textarea = document.querySelector("#quick-progress-body"); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(textarea, ' + JSON.stringify(value) + '); textarea.dispatchEvent(new Event("input", { bubbles: true })); })()', true)
@@ -297,6 +299,7 @@ async function run() {
   })
   await new Promise((resolve) => { progress.webContents.once('did-finish-load', resolve); progress.reload() })
   await until(progress, "document.querySelector('#quick-progress-body')?.value === " + JSON.stringify(firstBody) + " && document.querySelector('button.primary')?.disabled === false", 'Progress draft did not survive reload')
+  await until(progress, "document.querySelector('.hakobi-mention-layer [data-mention=recipient]')?.textContent === '@動作確認メンバー'", '下書きから復元した進捗でも敬称の手前まで宛先を色分けする')
   assert.equal(confirmedDraftReload, true, 'The unsaved progress draft must ask before reloading')
   assert.equal(await progress.webContents.executeJavaScript("document.querySelector('.primary-actions').getBoundingClientRect().bottom <= innerHeight"), true, 'Progress footer controls fall outside the window')
   await capture(progress, 'progress')
@@ -422,8 +425,6 @@ async function run() {
 
   // A teammate's change becomes one OS notification; opening it behaves like the in-app list.
   assert.equal(osNotifications.length, 0, 'Notifications that existed before the app started must not be replayed')
-  const member = { username: 'hakobi_smoke_member', password: 'hakobi-smoke-member-password', display_name: '動作確認メンバー' }
-  await main.webContents.executeJavaScript('window.api.userCreate(' + JSON.stringify(member) + ')')
   const memberLogin = await fetch(fixture.origin + '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ username: member.username, password: member.password }) })
   assert.ok(memberLogin.ok, 'Member login failed')
@@ -560,7 +561,8 @@ async function run() {
   assert.equal(await progress.webContents.executeJavaScript("document.querySelector('#quick-progress-task').value"), todo.id, 'Unconfirmed send switched its target')
   await progress.webContents.executeJavaScript('window.fetch = window.fixtureFetch; window.dispatchEvent(new Event("focus"))')
   await until(progress, "document.querySelector('button.primary')?.disabled === false", 'Bounded refresh did not recover')
-  await progress.webContents.executeJavaScript("document.querySelector('button.primary').click()")
+  assert.equal(await progress.webContents.executeJavaScript("document.querySelector('#quick-progress-body').readOnly"), true)
+  await progress.webContents.executeJavaScript("document.querySelector('#quick-progress-body').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }))")
   await until(progress, "document.body.innerText.includes('進捗を投稿しました')", 'Frozen request could not be safely retried')
   assert.equal((await main.webContents.executeJavaScript('window.api.progressNoteGetByTodo(' + JSON.stringify(todo.id) + ')')).filter((note) => note.body === '通信失敗しても残す文章').length, 1)
 
