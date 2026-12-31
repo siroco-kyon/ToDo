@@ -13,6 +13,16 @@ vm.runInNewContext(bundle, sandbox)
 const lib = sandbox.module.exports
 const plain = (value) => JSON.parse(JSON.stringify(value))
 
+// 件数が同じでも、一覧とまとめて報告のタスクが違うことがある。副担当・報告済みは数えない。
+{
+  const row = (id, pending = true) => ({ todo: { id }, pending })
+  const batch = [row('a'), row('b'), row('c', false)]
+  assert.deepEqual(plain(lib.batchPendingScope(batch, [row('d'), row('e')])), { total: 2, outside: 2 })
+  assert.deepEqual(plain(lib.batchPendingScope(batch, [row('b'), row('c')])), { total: 2, outside: 1 })
+  assert.deepEqual(plain(lib.batchPendingScope(batch, [row('b'), row('a')])), { total: 2, outside: 0 })
+  assert.deepEqual(plain(lib.batchPendingScope([row('c', false)], [])), { total: 0, outside: 0 })
+}
+
 // 前回の自分の報告
 const note = (id, user_id, created_at, body = '') => ({ id, user_id, created_at, body })
 assert.equal(lib.latestOwnNote([note('a', 'me', '2026-12-10T01:00:00Z'), note('b', 'you', '2026-12-20T01:00:00Z'), note('c', 'me', '2026-12-17T01:00:00Z')], 'me').id, 'c')

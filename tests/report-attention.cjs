@@ -45,4 +45,16 @@ assert.equal(due, 'dueToday')
 assert.equal(lib.ATTENTION_SECTIONS.some(section => section.key === due && !section.folded), true)
 assert.equal(of({ status: 'not_started', isNotStarted: true, isDueToday: true, hasOpenDiscussion: true }), 'discussion')
 
+// 「報告なし」全13件のうち、5件はほかの区分、8件は「その他の未報告」
+const missing = (count) => Array.from({ length: count }, () => ({ needsReport: true }))
+const sections = [
+  { key: 'discussion', rows: missing(1) },
+  { key: 'overdue', rows: [...missing(2), { needsReport: false }] },
+  { key: 'behind', rows: missing(2) },
+  { key: 'needsReport', rows: missing(8) }
+]
+assert.equal(lib.missingInOtherSections(sections), 5)
+assert.equal(lib.missingInOtherSections(sections.slice(-1)), 0)
+assert.equal(lib.missingInOtherSections([{ key: 'filtered', rows: missing(13) }]), 0)
+
 console.log('report-attention: ok')

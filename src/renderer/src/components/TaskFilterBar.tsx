@@ -6,6 +6,11 @@ import { moveBetweenRows } from './AssigneeFilterPicker'
 
 /** ガントとカンバンの上の段に出す、共通の絞り込み（担当・カテゴリ・検索）。App が持つ状態を部品にして渡す */
 export interface TaskFilterParts {
+  /** ガントで条件を保存・復元するための値。アーカイブの表示設定は件数にだけ使う */
+  categoryIds: string[]
+  query: string
+  showArchived: boolean
+  apply: (categoryIds: string[], query: string) => void
   /** 担当の選択。個人用では null */
   assignee: React.ReactNode
   /** 「絞り込み」の枠の中の、検索とカテゴリの欄 */

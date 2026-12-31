@@ -2,6 +2,7 @@ import { japanDateTime } from '../../../shared/japanTime'
 import { useUnloadGuard } from '../hooks/useUnloadGuard'
 import { useOffDays } from '../hooks/useOffDays'
 import { Discussions, useGanttFocus } from './GanttFocus'
+import { groupSubTasks } from '../lib/taskFilters'
 import { FlowPanel } from './FlowPanel'
 import { GanttDependencyLines, type DependencyPath } from './GanttDependencyLines'
 import { GanttDayMarkLabels, GanttDayMarkLines, useGanttDayMarks } from './GanttDayMarks'
@@ -9,6 +10,7 @@ import { BatchPanel } from './BatchPanel'
 import { isStepsCancelled, withSteps } from '../lib/stepCompletion'
 import { createSubtaskQueue, useSubtaskQueue } from '../hooks/useSubtaskQueue'
 import { FailedAdds } from './FailedAdds'
+import { focusGanttTitle, GanttRowActions } from './GanttRowActions'
 import { StepButton, useSteps } from './WorkSteps'
 import { LineIcon } from './LineIcon'
 import { TaskStateIcon, taskStateColor } from './TaskStateIcon'
@@ -1904,15 +1906,8 @@ function GanttViewContent({
     : [],[currentUserId,visibleTodos,openNotes,signalsReady])
   const [inbox,setInbox]=useState(false)
   const discussionTodo=visibleTodos.find(t=>t.id===discussionTask)
+  const subTasksByTodo = useMemo(() => groupSubTasks(subTasks), [subTasks])
   const groups = useMemo(() => {
-    const subTasksByTodo = new Map<string, SubTask[]>()
-
-    for (const subTask of subTasks) {
-      const current = subTasksByTodo.get(subTask.todo_id)
-      if (current) current.push(subTask)
-      else subTasksByTodo.set(subTask.todo_id, [subTask])
-    }
-
     return ganttTodos.map((todo) => {
       const todoSubTasks = (subTasksByTodo.get(todo.id) ?? []).slice().sort((a, b) =>
         (a.sort_order ?? 0) - (b.sort_order ?? 0) || a.created_at.localeCompare(b.created_at)
@@ -1940,7 +1935,7 @@ function GanttViewContent({
         anchorDate: anchorCandidates[0] ?? null
       }
     })
-  }, [ganttTodos, subTasks, todayKey])
+  }, [ganttTodos, subTasksByTodo, todayKey])
 
   const filteredGroups = useMemo(() => {
     return groups.map((group): ChartGroup | null => {
@@ -3091,7 +3086,8 @@ function GanttViewContent({
 
   const cancelAddSubTask = (): void => {
     if (creatingSubTask || failures.length) return
-    addOpener.current?.focus()
+    if (addOpener.current?.isConnected) addOpener.current.focus()
+    else if (addingSubTaskTodoId) focusGanttTitle(addingSubTaskTodoId)
     setAddingSubTaskTodoId(null)
     setNewSubTaskDraft({ title: '', startDate: '', dueDate: '' })
   }
@@ -3343,6 +3339,24 @@ function GanttViewContent({
   const visibleDependencies = useMemo(() => (
     dependencies.filter((dependency) => rowTodoIds.has(dependency.predecessor_todo_id) && rowTodoIds.has(dependency.successor_todo_id))
   ), [dependencies, rowTodoIds])
+
+  const toggleHold = (todo: Todo): void => {
+    const nextStatus = todo.status === 'on_hold' ? 'active' : 'on_hold'
+    void onUpdateTodo(todo.id, { status: nextStatus, expected_values: { status: todo.status } }).then((saved) => {
+      const message = nextStatus === 'on_hold' ? `「${todo.title}」を保留にしました` : `「${todo.title}」を進行中に戻しました`
+      announceUndoable(message + scheduleMovedNote(saved), {
+        label: (nextStatus === 'on_hold' ? '保留　' : '再開　') + todo.title,
+        toastKey: `status:${todo.id}`,
+        run: async () => {
+          await undoTodoUpdate(saved, guardedUndo(restoredStatus(todo), saved), (data) => onUpdateTodo(todo.id, data))
+          if (saved.gantt_undo_id) await loadGanttData()
+        }
+      })
+    }, () => {
+      if (onShowToast) onShowToast('状態を変更できませんでした', 'error')
+      else window.alert('状態を変更できませんでした')
+    })
+  }
 
   const [reviewId, setReviewId] = useState<string | null>(null)
   const reviewDialog = useRef<HTMLDialogElement>(null)
@@ -3963,7 +3977,7 @@ function GanttViewContent({
           >
             {() => (
               <>
-                {focus.fields()}
+                {focus.fields(filters, categories, { subTasksByTodo, selectedTodoIds, showTodoLists, showSubtasks })}
                 <HeaderDisclosure summary={`タスクを選んで出す${selectedTodoIds.length > 0 ? `（${selectedTodoIds.length}件）` : ''}`}>
                   {() => (
                     <div className="hakobi-filter-chips" style={{ marginTop: 6 }}>
@@ -4026,8 +4040,8 @@ function GanttViewContent({
             </button>
           )}
           {waitingForMe.length > 0 && (
-            <button type="button" className="hakobi-head-count" onClick={() => setInbox(true)} aria-label={`自分の回答待ち ${waitingForMe.length}`} title="回答を依頼されたタスクを出します">
-              回答待ち {waitingForMe.length}
+            <button type="button" className="hakobi-head-count" onClick={() => setInbox(true)} title="絞り込みの外も含め、自分が回答を依頼されたタスクをすべて出します">
+              自分への回答依頼 {waitingForMe.length}（全体）
             </button>
           )}
           {stepStore.error && <span role="alert">{stepStore.error}</span>}
@@ -4451,59 +4465,15 @@ function GanttViewContent({
                               </span>
                               {checklistCount && checklistSummary && <span className="gantt-list-count" title={checklistBadgeTitle(checklistSummary)}>{checklistCount}</span>}
                             </button>
-                            <StepButton store={stepStore} todo={group.todo} childrenList={subTasks} viewer={currentUserId} compact />
-                            {group.todo.status !== 'done' && group.todo.status !== 'archived' && (
-                              // 保留中のタスクだけ紫の「再開」ボタンを常に出す。
-                              // 保留していないタスクの「保留する」ボタンは、行にマウスを乗せたときだけ控えめに出す
-                              <button
-                                className={group.todo.status === 'on_hold' ? 'gantt-ghost' : 'gantt-ghost tarbo-gantt-row-tool'}
-                                onClick={() => {
-                                  const todo = group.todo
-                                  const nextStatus = todo.status === 'on_hold' ? 'active' : 'on_hold'
-                                  void onUpdateTodo(todo.id, { status: nextStatus }).then((saved) => {
-                                    // 保留・再開も知らせる（バーの「保留中・」の文字だけでは気付きにくい）
-                                    announceUndoable((nextStatus === 'on_hold' ? `「${todo.title}」を保留にしました` : `「${todo.title}」を進行中に戻しました`) + scheduleMovedNote(saved), {
-                                      label: (nextStatus === 'on_hold' ? '保留　' : '再開　') + todo.title,
-                                      toastKey: `status:${todo.id}`,
-                                      run: async () => {
-                                        await undoTodoUpdate(saved, guardedUndo(restoredStatus(todo), saved), (data) => onUpdateTodo(todo.id, data))
-                                        if (saved.gantt_undo_id) await loadGanttData()
-                                      }
-                                    })
-                                  }, () => {
-                                    if (onShowToast) onShowToast('状態を変更できませんでした', 'error')
-                                    else window.alert('状態を変更できませんでした')
-                                  })
-                                }}
-                                title={group.todo.status === 'on_hold' ? '保留中です。押すと進行中に戻します' : 'タスクを保留する'}
-                                aria-label={group.todo.status === 'on_hold' ? `「${group.todo.title}」を進行中に戻す` : `「${group.todo.title}」を保留する`}
-                                tabIndex={rowTabbable ? 0 : -1}
-                                style={group.todo.status === 'on_hold' ? { color: 'var(--purple-300)' } : undefined}
-                              ><LineIcon name={group.todo.status === 'on_hold' ? 'play' : 'pause'} /></button>
-                            )}
-                            {canReviewHold(group.todo, currentUserId) && (
-                              <button type="button" className="gantt-ghost tarbo-gantt-row-tool"
-                                onClick={() => setReviewId(group.todo.id)} tabIndex={rowTabbable ? 0 : -1}
-                                aria-label={`「${group.todo.title}」の再確認日を設定`} title="再確認日を設定"
-                                style={{ color: 'var(--purple-300)' }}>
-                                <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
-                                  <rect x="2" y="3" width="12" height="11" rx="2" /><path d="M2 7H14M5 1V5M11 1V5M6 10L8 12L11 9" />
-                                </svg>
-                              </button>
-                            )}
-                            <button
-                              onClick={(event) => {
-                                event.stopPropagation()
-                                beginAddSubTask(group.todo, displayedTodoBar ?? todoBar)
-                              }}
-                              disabled={creatingSubTask || isReorderMode}
-                              title="サブタスクを追加"
-                              aria-label={`「${group.todo.title}」にサブタスクを追加`}
+                            <GanttRowActions
+                              todo={group.todo} viewer={currentUserId} store={stepStore} childrenList={subTasks}
+                              width={displayedLeftColumnWidths.title / leftColumnScale - (isReorderMode ? 20 : 0)}
                               tabIndex={rowTabbable ? 0 : -1}
-                              className="gantt-ghost tarbo-gantt-row-tool"
-                            >
-                              <LineIcon name="plus" />
-                            </button>
+                              addingDisabled={creatingSubTask || isReorderMode} reviewing={reviewId === group.todo.id}
+                              onAdd={() => beginAddSubTask(group.todo, displayedTodoBar ?? todoBar)}
+                              onToggleHold={() => toggleHold(group.todo)}
+                              onReview={() => setReviewId(group.todo.id)}
+                            />
                           </div>
                           {editingTodoCell?.todoId === group.todo.id && editingTodoCell.field === 'start_date' ? (
                             <DateInput

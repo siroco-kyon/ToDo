@@ -113,4 +113,69 @@ function load(file) {
   assert.deepEqual([open, all, ['done'], ['on_hold'], ['active']].map(subTasks), [[true, false], [true, true], [false, true], [true, true], [true, false]])
 }
 
+// ---- 名前を付けた条件。旧形式は今のカテゴリ・検索を維持し、新しく保存したものは未選択も復元する
+{
+  const { parseSavedGanttFilters, resolveGanttFilter, saveGanttFilter } = load('savedGanttFilters.ts')
+  const current = { assignee: ['me', '', 'requested:me'], states: ['active'], flags: ['今週の残り'], categoryIds: ['talk', ''], query: '資料' }
+  const other = { assignee: ['ito'], categoryIds: ['other'], query: '今の語' }
+  const restore = (row, categories = ['talk', 'other']) => resolveGanttFilter(row, other, ['me', 'ito'], categories)
+  const all = saveGanttFilter('  今週  ', current, true, true)
+  const noSearch = saveGanttFilter('カテゴリのみ', current, true, false)
+  const neither = saveGanttFilter('共通', { ...current, assignee: null }, false, false)
+  assert.equal(all.name, '今週')
+  assert.deepEqual(all.focus.people, ['me', '-', 'requested:me'])
+  assert.deepEqual(restore(all), current)
+  assert.equal(JSON.stringify(noSearch).includes('資料'), false)
+  assert.deepEqual(restore(noSearch), { ...current, query: '' })
+  assert.deepEqual(restore(neither), { ...current, assignee: null, categoryIds: [], query: '' })
+  assert.deepEqual(restore(all, []).categoryIds, [''])
+  assert.equal(restore({ ...all, focus: { ...all.focus, categoryIds: ['removed'] } }), null)
+  const old = { name: '以前', focus: { people: ['removed'], states: ['done'], flags: [] } }
+  assert.deepEqual(restore(old), { ...other, states: ['done'], flags: [] })
+  assert.deepEqual(parseSavedGanttFilters('{'), [])
+  assert.deepEqual(parseSavedGanttFilters(JSON.stringify([
+    all, null, { name: '壊れた条件' }, { ...old, focus: { ...old.focus, people: [5] } },
+    { ...old, focus: { ...old.focus, query: [] } }, old, noSearch
+  ])), [all, old, noSearch])
+}
+
+// ---- 条件の件数。日程なしの親、日程がある子、ToDoリスト、表示設定、一覧の検索を合わせる
+{
+  const { makeGanttCounter } = load('savedGanttFilters.ts')
+  const { groupSubTasks, makeTaskMatcher } = load('taskFilters.ts')
+  const task = (id, props) => ({ id, title: '説明会', status: 'active', category_id: 'talk', assignee_id: 'ito', ...props })
+  const visible = [
+    task('a', { start_date: '2026-02-10', memo: '資料Ａ', co_assignees: [{ user_id: 'me', display_name: '山田' }] }),
+    task('b', { title: '資料A', assignee_id: 'me' }),
+    task('c', { status: 'done', assignee_id: 'me' }),
+    task('d', { list_mode: 1 }),
+    task('e', { due_date: '2026-02-20', status: 'archived' }),
+    task('f', { due_date: '2026-02-21', status: 'done', category_id: null })
+  ]
+  const subTasksByTodo = groupSubTasks([
+    { todo_id: 'c', title: '資料a', due_date: '2026-02-13', done: 0 },
+    { todo_id: 'c', title: '準備', start_date: '2026-02-14', done: 0 },
+    { todo_id: 'b', title: '片付け', start_date: '2026-02-15', done: 1 }
+  ])
+  const flagsById = new Map([['a', ['今週の残り', '要相談']], ['c', ['要相談']]])
+  const view = { visible, subTasksByTodo, flagsById, showTodoLists: true, showArchived: false, showSubtasks: true, selectedTodoIds: [] }
+  const count = makeGanttCounter(view)
+  const open = { assignee: null, states: ['not_started', 'active', 'on_hold'], flags: [], categoryIds: [], query: '' }
+  const search = { ...open, assignee: ['me'], categoryIds: ['talk'], query: '説明会　資料a' }
+  assert.equal(count(open), 3) // a、c（子が2件あっても1行）、d
+  assert.equal(count(search), 2)
+  assert.equal(count({ ...search, flags: ['今週の残り', '要相談'] }), 1)
+  assert.equal(count({ ...search, query: '山田' }), 1)
+  assert.equal(count({ ...open, states: ['done'] }), 2) // b の子、f
+  assert.equal(count({ ...open, states: ['done'], categoryIds: [''] }), 1)
+  assert.equal(makeGanttCounter({ ...view, showSubtasks: false })(search), 1)
+  assert.equal(makeGanttCounter({ ...view, showTodoLists: false })(open), 2)
+  assert.equal(makeGanttCounter({ ...view, showArchived: true })(open), 4)
+  assert.equal(makeGanttCounter({ ...view, selectedTodoIds: ['d'] })(search), 0)
+  const match = makeTaskMatcher({ ...search, query: '' }, false, () => '')
+  assert.equal(match(visible[3]), false)
+  assert.equal(match(visible[3], true), true) // 報告は一覧の担当を使わない
+  assert.equal(match(visible[5], true), false) // カテゴリは報告にも効く
+}
+
 console.log('list-filters: ok')

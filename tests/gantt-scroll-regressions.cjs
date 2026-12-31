@@ -31,9 +31,10 @@ async function main() {
         todoDependencyGetAll: async () => window.edges ?? [], progressNoteGetByRange: async () => [],
         progressNoteGetOpenDiscussions: async () => [], progressNoteGetLastActivity: async () => [],
         todoGetAll: async () => window.rows,
+        settingsGet: async () => null, // チェックリストのひな形はまだ保存していない
         onDataChanged: (callback) => { window.listeners.add(callback); return () => window.listeners.delete(callback) } }
       window.unhandled = []; window.addEventListener('unhandledrejection', event => { window.unhandled.push(String(event.reason)); event.preventDefault() })
-      const filters = { assignee: null, fields: null, labels: [], clear() {} }
+      const filters = { assignee: null, fields: null, labels: [], categoryIds: [], query: '', showArchived: false, apply() {}, clear() {} }
       let activeRoot
       function Probe() {
         const [rows, setRows] = useState(window.rows)
@@ -161,11 +162,14 @@ async function main() {
       assert.equal(await js('document.querySelectorAll("[data-gantt-list-line]").length'),1)
       // 行のボタンは選んだ行だけに出す。隠している間もフォーカスは受け取れる（手順の画面を閉じたときに戻れる）
       win.webContents.focus()
+      const titleBox=()=>js('(()=>{const name=document.querySelector("[data-gantt-todo-id=A] .gantt-name-text").getBoundingClientRect();return [name.left,name.width]})()')
+      const idleTitle=await titleBox()
       const toolOpacity='Array.from(document.querySelectorAll(".tarbo-gantt-row-tool,.flow-step-empty")).filter(e=>e.closest("[data-gantt-todo-id=A]")).map(e=>getComputedStyle(e).opacity)'
       assert.deepEqual(await js(toolOpacity),['0','0','0'])
       await js('document.querySelector("[data-gantt-todo-id=A] .flow-step-empty").focus()');await settle()
       assert.equal(await js('document.activeElement.classList.contains("flow-step-empty")'),true,'A hidden row button must accept focus')
       assert.deepEqual(await js(toolOpacity),['1','1','1'])
+      assert.deepEqual(await titleBox(),idleTitle,'Revealing controls must not replace the end of the title with a hold button')
       await js('document.activeElement.blur()');await settle()
       await js('window.childrenForTest=[{id:"child",todo_id:"B",title:"日次点検",start_date:"2026-10-09",done:0}];window.listeners.forEach(cb=>cb("subtask"))')
       await until('document.body.innerText.includes("日次点検")','List child missing before hiding')
@@ -679,6 +683,42 @@ async function main() {
       await click('年')
       await js('window.resizeBar("end",0)');await settle();await release(1)
       assert.equal(await js('window.rows[0].due_date'),'2029-02-28')
+      // 詳細を開いたときなど、名前の列が最小幅の行。メニューからも同じ操作と取り消しを使う。
+      win.setContentSize(520,760)
+      await js('window.update("A",{status:"active",title:"端をクリックしても保留にならない長いタスク名"})')
+      const more='document.querySelector("[data-gantt-todo-id=A] .gantt-row-more")'
+      await until('!!'+more,'Expected compact row actions')
+      await settle()
+      const narrowTitle=await titleBox()
+      assert.ok(narrowTitle[1]>=64,'Keep enough space to read the name: '+narrowTitle)
+      const openActions=async()=>{
+        await js(more+'.focus();'+more+'.click()')
+        await until('!!document.querySelector("[data-gantt-todo-id=A] :popover-open button")','Row actions missing')
+      }
+      await openActions()
+      assert.deepEqual(await titleBox(),narrowTitle)
+      await js('window.closePanel()');await settle()
+      assert.equal(await js('document.activeElement==='+more),true,'Escape must return to the row')
+      await openActions()
+      await js('Array.from(document.querySelectorAll(":popover-open button")).find(e=>e.innerText.trim()==="チェックリスト").click()')
+      await until('!!document.querySelector("dialog[open] textarea")','Opening the checklist must keep it mounted')
+      await js('document.querySelector("dialog[open] header button").click()');await settle()
+      assert.equal(await js('document.activeElement==='+more),true,'Closing the checklist must return to the row')
+      await openActions()
+      await js('Array.from(document.querySelectorAll(":popover-open button")).find(e=>e.innerText.trim()==="チェックリスト").click()')
+      await until('!!document.querySelector("dialog[open] textarea")','Checklist unavailable before resizing')
+      win.setContentSize(1400,760)
+      await until('!'+more,'Resizing must switch to individual controls')
+      await js('document.querySelector("dialog[open] header button").click()');await settle()
+      assert.equal(await js('document.activeElement===document.querySelector("[data-gantt-todo-id=A] [data-gantt-row-title]")'),true,'A removed opener must return focus to the same task')
+      win.setContentSize(520,760)
+      await until('!!'+more,'Expected compact row actions again')
+      await openActions()
+      await js('Array.from(document.querySelectorAll(":popover-open button")).find(e=>e.innerText==="保留する").click()')
+      await until('window.rows[0].status==="on_hold"','Menu did not hold the task')
+      assert.equal(await js('!!document.querySelector("[data-gantt-todo-id=A] button[aria-label$=進行中に戻す]")'),true)
+      await js('window.toast.undo()')
+      await until('window.rows[0].status==="active"','Menu hold could not be undone')
       assert.deepEqual(await js('window.unhandled'),[])
       await js('window.unmount()')
       console.log('Gantt scroll regressions passed: column resize, forced colors, real bar resize, range shifts, refresh, window resize, zoom, display units, explicit today and saved viewport')
