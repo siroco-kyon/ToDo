@@ -262,11 +262,9 @@ test('checklists, dependency-aware batches, response assignments and access boun
     await post('/todos/' + back.id, { status: 'on_hold' }, 'PUT')
     assert.equal((await call('owner', '/todos/' + back.id, 'PUT', undoing)).status, 400)
     assert.deepEqual([row(back.id).status, row(back.id).start_date], ['on_hold', '2026-12-11'])
-    await post('/todos/' + back.id, { status: 'done', restore_completed_at: finished.completed_at }, 'PUT')
-    getDb().prepare('UPDATE Todos SET start_date=?, due_date=? WHERE id=?').run(finished.start_date, finished.due_date, back.id)
-    await post('/todos/' + back.id, { status: 'done', restore_completed_at: finished.completed_at }, 'PUT')
-    const third = await (await call('owner', '/todos/' + back.id, 'PUT', { status: 'not_started' })).json()
-    await post('/todos/' + back.id, { ...undoing, undo_schedule: third.gantt_undo_id }, 'PUT')
+    // 断られたあとも控えは残り、相手が状態を戻せば同じ「元に戻す」をやり直せる
+    await post('/todos/' + back.id, { status: 'not_started' }, 'PUT')
+    await post('/todos/' + back.id, undoing, 'PUT')
     assert.deepEqual(row(back.id), finished)
 
     // アーカイブで止めた計測の時間を返す。一括で担当を替えたら、外れた人のまだ読んでいない知らせは消す

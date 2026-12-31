@@ -1,5 +1,5 @@
 import { movePlanTimes } from '../shared/plan-time'
-import { changeGantt, moveGanttChild, type GanttChange } from '../shared/gantt-undo'
+import { changeGantt, moveGanttChild, undoScheduleAnd, type GanttChange } from '../shared/gantt-undo'
 import { steps, editSteps } from '../shared/steps'
 import { searchRecords } from '../shared/record-search'
 import { createTweet, deleteTweet, getTweet, toggleTweetReaction, tweetTimeline, updateTweet } from '../shared/tweets'
@@ -391,7 +391,7 @@ dataRouter.put('/todos/:id', (req, res) =>
     const { undo_schedule, ...data } = req.body
     const save = (): Todo => updateTodo(req.params.id, data, req.user!.id)
     const updated = undo_schedule
-      ? getDb().transaction(() => { applyGanttChange(req.user!, { kind: 'undo', id: String(undo_schedule) }); return save() })()
+      ? undoScheduleAnd(getDb(), String(undo_schedule), () => applyGanttChange(req.user!, { kind: 'undo', id: String(undo_schedule) }), save)
       : save()
     retractAssignments(req.user!.id, before, updated)
     notifyNewAssignments(req.user!.id, before, updated)
