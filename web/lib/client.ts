@@ -439,6 +439,7 @@ export const api: Api = {
   categoryUpdate: (id, name, color, description, isPrivate) =>
     put<Category>(`/categories/${id}`, { name, color, description, isPrivate }),
   categoryDelete: (id) => del<void>(`/categories/${id}`),
+  categoryRestore: (id) => post<void>(`/categories/${id}/restore`, {}),
   categoryReorder: (orderedIds) => post<void>('/categories/reorder', { orderedIds }),
 
   // Todos

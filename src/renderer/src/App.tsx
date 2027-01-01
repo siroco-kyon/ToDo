@@ -1784,17 +1784,26 @@ export function App(): React.JSX.Element {
     await reloadCategories()
   }, [reloadCategories])
 
-  const handleCategoryDelete = useCallback(async (id: string) => {
+  const handleCategoryDelete = useCallback(async ({ id, name }: Category) => {
+    const count = todos.filter((todo) => todo.category_id === id).length
+    const effect = count ? `付いているタスク${count}件は消えず、「未分類」になります。` : '付いているタスクがあれば、消えずに「未分類」になります。'
+    if (!(await confirmAction(`「${name}」を削除しますか？\n${effect}`, { confirmLabel: '削除する', danger: true }))) return
+    const failed = (error: unknown, message: string): void => showToast(error instanceof Error ? error.message : message, 'error')
     try {
       await window.api.categoryDelete(id)
-    } catch (error) {
-      showToast(error instanceof Error ? error.message : 'カテゴリを削除できませんでした', 'error')
-      return
+    } catch (error) { return failed(error, 'カテゴリを削除できませんでした') }
+    const restore = async (): Promise<void> => {
+      try {
+        await window.api.categoryRestore(id)
+      } catch (error) { return failed(error, 'カテゴリを元に戻せませんでした') }
+      await Promise.all([reloadCategories(), loadTodos()])
+      showToast(`「${name}」を元に戻しました`)
     }
+    showToast(`「${name}」を削除しました`, 'success', { label: '元に戻す', run: () => void restore() })
     await reloadCategories()
     setCategoryFilter((previous) => previous.includes(id) ? previous.filter((value) => value !== id) : previous)
     await loadTodos()
-  }, [loadTodos, reloadCategories, showToast])
+  }, [loadTodos, reloadCategories, showToast, todos])
 
   const handleCategoryReorder = useCallback(async (orderedIds: string[]) => {
     try {
@@ -2312,7 +2321,7 @@ export function App(): React.JSX.Element {
       />
 
       <div style={{ display: 'flex', flex: 1, overflow: 'hidden', minWidth: 0 }}>
-        <nav aria-label="カテゴリ" style={{ width: paneWidths.category, flexShrink: 0, background: 'var(--c-0a0f1a)', borderRight: '1px solid var(--slate-800)', overflow: 'hidden', display: categoryPaneVisible ? 'block' : 'none' }}>
+        <nav data-focus-region tabIndex={-1} aria-label="カテゴリ" style={{ width: paneWidths.category, flexShrink: 0, background: 'var(--c-0a0f1a)', borderRight: '1px solid var(--slate-800)', overflow: 'hidden', display: categoryPaneVisible ? 'block' : 'none' }}>
           <CategoryList
             categories={categories}
             selectedIds={categoryFilter}

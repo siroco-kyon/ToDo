@@ -121,8 +121,16 @@ export function requireAdmin(req: Request, res: Response, next: NextFunction): v
   next()
 }
 
+/** 大文字と小文字・全角と半角・前後の空白の違いは、打ち間違いとして同じIDとみなす。ぴったり同じIDがあれば、そちらを使う */
+function findLoginUser(username: string): UserRecord | undefined {
+  const exact = getDb().prepare('SELECT * FROM Users WHERE username = ? AND deleted_at IS NULL').get(username) as UserRecord | undefined
+  if (exact) return exact
+  const near = getDb().prepare('SELECT * FROM Users WHERE username = ? COLLATE NOCASE AND deleted_at IS NULL').all(username.normalize('NFKC').trim()) as UserRecord[]
+  return near.length === 1 ? near[0] : undefined
+}
+
 export function verifyCredentials(username: string, password: string): UserRecord | null {
-  const user = getDb().prepare('SELECT * FROM Users WHERE username = ? AND deleted_at IS NULL').get(username) as UserRecord | undefined
+  const user = findLoginUser(username)
   if (!user || user.is_active !== 1) return null
   if (!verifyPassword(password, user.password_hash)) return null
   return user

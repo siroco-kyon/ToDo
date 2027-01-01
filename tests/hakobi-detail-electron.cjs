@@ -402,6 +402,12 @@ async function runElectron() {
       assert.equal(await runDOM(() => document.activeElement.value), tasks.b.title)
       await runDOM(() => document.activeElement.form.requestSubmit())
     }
+    // テンプレートには、サブタスクの担当とチェックリストも入る
+    await runDOM(async () => {
+      const { b, cb } = window.tasks
+      window.templateSteps = await window.api.stepsEdit({ todo: b.id, sub: cb.id, expected: '[]', action: { kind: 'add', titles: ['採寸', '発注'] } })
+      await window.api.subtaskUpdate(cb.id, { assignee_id: (await window.api.authGetCurrentUser()).id })
+    })
     await openTemplateDialog()
     await untilDOM(() => !document.querySelector('input[aria-label="テンプレート名"]'), 'Template not saved')
     const getTemplates = () => runDOM(async () => JSON.parse(localStorage.getItem('todo-templates:' + (await window.api.authGetCurrentUser()).id)))
@@ -411,10 +417,93 @@ async function runElectron() {
     assert.equal(storedTemplates[0].todo.status, 'not_started')
     assert.equal(storedTemplates[0].todo.progress, 0)
     assert.equal(storedTemplates[0].subTasks[0].title, tasks.cb.title)
+    assert.deepEqual(storedTemplates[0].subTasks[0].steps, ['採寸', '発注'])
     await openTemplateDialog()
     await untilDOM(() => document.querySelector('dialog[open]')?.innerText.includes('上書きする'), 'Duplicate name was not detected')
     await runDOM(() => document.querySelector('dialog[open] header button').click())
     assert.deepEqual(await getTemplates(), storedTemplates)
+    await runDOM(async () => {
+      for (const { id } of window.templateSteps) {
+        await window.api.stepsEdit({ todo: window.tasks.b.id, sub: window.tasks.cb.id, expected: JSON.stringify(await window.api.stepsGet(window.tasks.b.id)), action: { kind: 'remove', id } })
+      }
+    })
+    // 先に書いたタスク名は、テンプレートを選んでも残る。空の欄にだけ、テンプレートの文が入る
+    const withText = (fn, text) => js('(' + fn.toString() + ')(' + JSON.stringify(text) + ')')
+    const typeTitle = (text) => withText((value) => {
+      const input = document.querySelector('#quick-add-input')
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value').set.call(input, value)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    }, text)
+    const pickTemplate = (name) => withText((value) => {
+      const select = document.querySelector('#quick-add-template')
+      select.value = value
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    }, name)
+    const titleAndTemplate = () => runDOM(() => [document.querySelector('#quick-add-input').value, document.querySelector('#quick-add-template').selectedOptions[0].text])
+    await openQuickAdd()
+    await untilDOM(() => !!document.querySelector('#quick-add-template'), 'Template picker missing')
+    await typeTitle('先に書いた名前')
+    await pickTemplate(tasks.b.title)
+    await untilDOM(() => document.querySelector('#quick-add-template-note')?.textContent === 'サブタスク1件・チェック項目2件も一緒に作ります', 'Template contents are not explained')
+    assert.deepEqual(await titleAndTemplate(), ['先に書いた名前', tasks.b.title])
+    await typeTitle('')
+    await pickTemplate('')
+    await pickTemplate(tasks.b.title)
+    assert.deepEqual(await titleAndTemplate(), [tasks.b.title, tasks.b.title])
+    // 整理の小窓で名前を変える・削除して元に戻す。選んであるものは選んだままにする。サブタスク・担当・チェックリストごと作る
+    await runDOM(() => document.querySelector('button[aria-label="テンプレートの整理"]').click())
+    await untilDOM(() => !!document.querySelector('dialog[open] li input'), 'Template organizer missing')
+    await runDOM(() => {
+      const input = document.querySelector('dialog[open] li input')
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '新しい名前')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await runDOM(() => document.querySelector('dialog[open] li input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
+    await untilDOM(() => !!document.querySelector('button[aria-label="テンプレート「新しい名前」を削除"]'), 'Template was not renamed')
+    await runDOM(() => document.querySelector('button[aria-label="テンプレート「新しい名前」を削除"]').click())
+    await untilDOM(() => document.querySelector('dialog[open]').innerText.includes('「新しい名前」を削除しました') && document.activeElement.textContent === '元に戻す', 'Template deletion cannot be undone')
+    assert.deepEqual(await getTemplates(), [])
+    assert.deepEqual(await titleAndTemplate(), [tasks.b.title, '新しい名前（削除済み）'])
+    await runDOM(() => document.activeElement.click())
+    await untilDOM(() => !!document.querySelector('dialog[open] li input'), 'Template was not restored')
+    assert.deepEqual(await getTemplates(), [{ ...storedTemplates[0], name: '新しい名前' }])
+    await runDOM(() => document.querySelector('dialog[open] header button').click())
+    await untilDOM(() => !document.querySelector('dialog[open]') && !!document.querySelector('#quick-add-template'), 'Organizer did not close')
+    assert.deepEqual(await titleAndTemplate(), [tasks.b.title, '新しい名前'])
+    // 「続けて入力」で選んだままにすると、2件目にも説明・メモ・子が付く。付いただけの文は書きかけに数えず、閉じるときに聞かない
+    const toggleKeepAdding = () => runDOM(() => Array.from(document.querySelectorAll('label')).find(label => label.textContent.includes('続けて入力')).querySelector('input').click())
+    await toggleKeepAdding()
+    await runDOM(() => { window.api.todoCreate = () => Promise.reject(new Error('つながりません')) })
+    await runDOM(() => document.querySelector('#quick-add-input').form.requestSubmit())
+    await untilDOM(() => document.querySelector('#quick-add-input').value === '', 'Title was not cleared for the next task')
+    await typeTitle('型の2件目')
+    await runDOM(() => document.querySelector('#quick-add-input').form.requestSubmit())
+    // 追加できなかった2件の下書きに、同じ説明とメモを2回書かない
+    await untilDOM(() => document.querySelector('#quick-add-failed')?.textContent.includes('ほか1件を追加できませんでした'), 'Failed names were not kept')
+    assert.deepEqual(await runDOM(async () => JSON.parse(localStorage.getItem('quick-add-draft:' + (await window.api.authGetCurrentUser()).id))),
+      { title: tasks.b.title + '\n型の2件目', description: tasks.b.description, memo: tasks.b.memo, personal: false })
+    await runDOM(() => { window.api.todoCreate = window.realCreate })
+    await click('もう一度追加')
+    const madeBy = (title) => js('(' + (async (name) => {
+      for (let i = 0; i < 100; i++) {
+        const todo = (await window.api.todoGetAll()).find(item => item.title === name && item.id !== window.tasks.b.id)
+        const children = todo ? await window.api.subtaskGetByTodo(todo.id) : []
+        const steps = todo ? await window.api.stepsGet(todo.id) : []
+        if (steps.length === 2) {
+          const me = (await window.api.authGetCurrentUser()).id
+          await window.api.todoDelete(todo.id)
+          return [todo.description, todo.memo, children.map(child => [child.title, child.assignee_id === me]), steps.map(step => [step.title, step.subtask_id === children[0].id, Boolean(step.done)])]
+        }
+        await new Promise(resolve => setTimeout(resolve, 50))
+      }
+    }).toString() + ')(' + JSON.stringify(title) + ')')
+    const contents = [tasks.b.description, tasks.b.memo, [[tasks.cb.title, true]], [['採寸', true, false], ['発注', true, false]]]
+    assert.deepEqual(await madeBy(tasks.b.title), contents)
+    assert.deepEqual(await madeBy('型の2件目'), contents)
+    await toggleKeepAdding()
+    await runDOM(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+    await untilDOM(() => !document.querySelector('#quick-add-input'), 'Add window asked about text that only came from the template')
+    await currentTask(tasks.b.id, tasks.b.title)
     await js('(async()=>{window.deletionNote=await window.api.progressNoteCreate(window.tasks.b.id,"削除確認用の進捗ログ");await window.api.progressNoteCommentCreate(window.deletionNote.id,"一緒に削除する返信",null);await window.api.progressNoteReactionToggle(window.deletionNote.id,"👍");})()')
     await until('Array.from(document.querySelectorAll("article")).some(e=>e.textContent.includes("削除確認用の進捗ログ")&&e.textContent.includes("一緒に削除する返信"))', 'Progress deletion fixture did not render')
     async function openProgressMenu() {
@@ -541,6 +630,19 @@ async function runElectron() {
 
     // Preserve a second member's unrelated changes during a title-only edit.
     await editTitle('詳細テストB改')
+    // タスク追加で選んでいた担当が無効になったら、空に戻して知らせる
+    await js('window.api.userCreate(' + JSON.stringify({ username: 'leaving_member', password: fixture.password, display_name: '抜ける人', role: 'member' }) + ').then(user=>{window.leaving=user.id})')
+    await openQuickAdd()
+    await untilDOM(() => !!document.querySelector(`[role=dialog] select[aria-label="担当者"] option[value="${window.leaving}"]`), 'New member is not offered')
+    await runDOM(() => {
+      const select = document.querySelector('[role=dialog] select[aria-label="担当者"]')
+      select.value = window.leaving
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await js('window.api.userUpdate(window.leaving,{is_active:false})')
+    await untilDOM(() => document.querySelector('[role=dialog] select[aria-label="担当者"]').value === '' && Array.from(document.querySelectorAll('[role=status]')).some(e => e.textContent === '選んでいた担当者は今は使えないため、空に戻しました。'), 'Inactive member stayed selected')
+    await runDOM(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+    await untilDOM(() => !document.querySelector('#quick-add-input'), 'Add window did not close')
     await js('window.api.userCreate(' + JSON.stringify({ username: 'detail_member', password: fixture.password, display_name: '別のメンバー', role: 'member' }) + ')')
     const login = await fetch(fixture.origin + '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'detail_member', password: fixture.password }) })
     assert.equal(login.status, 200)
@@ -1211,6 +1313,24 @@ async function runElectron() {
     await runDOM(() => document.querySelector('button[aria-label="計測を止める"]').click())
     await until('window.api.timerGetRunning().then(running=>!running)', 'Timer did not stop')
     await js('window.api.todoDelete(' + JSON.stringify(timed[0].id) + ')')
+
+    // カテゴリの編集中に別のカテゴリの「編集」を押すと、その名前の欄へ移る
+    const toggleCategories = async () => {
+      // 印を切り替えても、メニューは開いたまま
+      await runDOM(() => { if (!document.querySelector('[role=menuitemcheckbox]')) document.querySelector('button[aria-label="表示"]').click() })
+      await untilDOM(() => Array.from(document.querySelectorAll('[role=menuitemcheckbox]')).some(e => e.textContent.includes('カテゴリ一覧')), 'Category pane menu missing')
+      await runDOM(() => Array.from(document.querySelectorAll('[role=menuitemcheckbox]')).find(e => e.textContent.includes('カテゴリ一覧')).click())
+    }
+    await js('(async()=>{window.editCategories=[];for(const name of ["編集の分類1","編集の分類2"])window.editCategories.push(await window.api.categoryCreate(name,"#123456",false))})()')
+    await toggleCategories()
+    for (const name of ['編集の分類1', '編集の分類2']) {
+      const button = 'document.querySelector("button[aria-label=' + name + 'を編集]")'
+      await until('Boolean(' + button + ')', 'Category edit button missing')
+      await js(button + '.click()')
+      await until('document.activeElement?.value===' + JSON.stringify(name), 'Category name is not focused')
+    }
+    await toggleCategories()
+    await js('Promise.all(window.editCategories.map(({id})=>window.api.categoryDelete(id)))')
 
     // Background category/plan refresh failures must be visible and handled too.
     await js('window.fetch=async(...args)=>{if(String(args[0])==="/api/categories"&&args[1]?.method==="GET")return new Response(JSON.stringify({error:"カテゴリ同期テスト失敗"}),{status:500,headers:{"Content-Type":"application/json"}});return window.originalFetch(...args);};void 0;')

@@ -50,8 +50,8 @@ assert.deepEqual(notice(sent({ recurrence: 'weekly' }), base, { ...base, recurre
 assert.equal(changedScheduleText(sent({ due_date: `${year}-03-10` }), base, { ...base, start_date: `${year}-03-02`, due_date: `${year}-03-23` }), '期限 3/23')
 assert.equal(changedScheduleText(sent({ due_date: `${year}-03-10` }), base, base), '')
 
-// 複製はサブ担当・サブタスク・チェック項目を写し、途中で失敗したらできた所までを返す
-const { duplicateTask } = load('duplicateTask.ts')
+// 複製はサブ担当・サブタスク・チェック項目を写し、途中で失敗したら足りない分を返す
+const { addChildren, duplicateTask } = load('duplicateTask.ts')
 const step = (subtask_id, title) => ({ subtask_id, title, done: 1 })
 const users = [{ id: 'a', is_active: 1 }, { id: 'b', is_active: 0 }]
 const source = { id: 'src', title: '元', recurrence: 'weekly', co_assignees: [{ user_id: 'a' }, { user_id: 'b' }] }
@@ -75,7 +75,17 @@ async function main() {
   assert.deepEqual((await duplicate({ ...source, list_mode: 1 }, [step(null, '残った手順'), step('1', '手順')])).calls.at(-1), ['step', 'copy-子1', 1])
   const partial = await duplicate(source, steps, '子2')
   assert.equal(partial.created.id, 'new')
-  assert.equal(partial.failure, 'サブタスクは2件のうち1件、チェック項目は202件のうち0件まで写しました。つながりません')
+  assert.equal(partial.failure, 'サブタスクは2件のうち1件、チェック項目は202件のうち0件しか作れませんでした。つながりません')
+
+  // テンプレートも同じ部品で子を足す。全部できた分は、足りない分の文に入れない
+  const added = []
+  const api = {
+    subtaskCreate: async (id, data) => { added.push([id, data]); return { id: 'sub' + added.length } },
+    stepsEdit: async ({ sub, action }) => { if (sub) throw new Error('つながりません'); added.push([sub, action.titles]); return action.titles }
+  }
+  const missing = await addChildren(api, { id: 'new', list_mode: 0 }, ['親1', '親2'], [{ title: '子', assignee_id: 'a', steps: ['子1'] }, { title: '手順なし' }])
+  assert.deepEqual(added, [['new', { title: '子', assignee_id: 'a' }], ['new', { title: '手順なし' }], [null, ['親1', '親2']]])
+  assert.equal(missing, 'チェック項目は3件のうち2件しか作れませんでした。つながりません')
   console.log('Detail edit patch checks passed: changed fields, original expectations, no-op, null and co-assignee normalization; dependency lag, saved schedule notices and task duplication')
 }
 main().catch((error) => { console.error(error); process.exitCode = 1 })
