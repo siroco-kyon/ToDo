@@ -1,5 +1,6 @@
 import React, { useLayoutEffect, useRef } from 'react'
 import type { SubTask, Todo } from '../types'
+import { isFocusLost } from '../lib/focusKeeper'
 import { canReviewHold } from '../lib/holdReview'
 import { moveBetweenRows } from './AssigneeFilterPicker'
 import { HeaderPopover } from './HeaderPopover'
@@ -31,10 +32,7 @@ export function GanttRowActions({ todo, viewer, store, childrenList, width, tabI
   const dialogOpen = reviewing || Boolean(steps?.panel)
   const wasOpen = useRef(false)
   useLayoutEffect(() => {
-    if (wasOpen.current && !dialogOpen) {
-      const active = document.activeElement
-      if (!active || active === document.body || active.id === 'hakobi-main') focusGanttTitle(todo.id)
-    }
+    if (wasOpen.current && !dialogOpen && isFocusLost()) focusGanttTitle(todo.id)
     wasOpen.current = dialogOpen
   }, [dialogOpen, todo.id])
   if (todo.personal_owner_id && todo.personal_owner_id !== viewer) return null
@@ -49,17 +47,26 @@ export function GanttRowActions({ todo, viewer, store, childrenList, width, tabI
     </svg>
   )
 
-  // 従来の標準幅（220px）以上では1クリックのまま。狭いときは追加などをまとめ、再開は常に右端に残す。
+  // 名前の列に場所を取るボタンは2つまでにして、タスク名を長く出す。ふだんは「＋」と「…」、保留中は「…」と「再開」。
+  // 220px 未満では「＋」もメニューに入れる。進み具合のある「☑ 1/4」と「再開」はいつも見せる
   const compact = width < 220
+  const addInMenu = compact || held
   const progress = steps?.progress
+  const menu = [addInMenu && addLabel, steps && 'チェックリスト' + (compact && progress ? ' ' + progress : ''), review && '再確認日', canHold && '保留'].filter(Boolean).join('・')
   return (
     <>
-      {compact ? (
+      {!compact && progress && steps?.button}
+      {!addInMenu && (
+        <button type="button" className="gantt-ghost tarbo-gantt-row-tool" tabIndex={tabIndex}
+          disabled={addingDisabled} onClick={(event) => { event.stopPropagation(); onAdd() }}
+          title={addLabel} aria-label={`「${todo.title}」に${addLabel}`}><LineIcon name="plus" /></button>
+      )}
+      {menu && (
         <HeaderPopover
-          bare width={15} tabIndex={tabIndex} buttonClassName="gantt-ghost gantt-row-more"
+          bare width={15} tabIndex={tabIndex} buttonClassName={'gantt-ghost gantt-row-more' + (compact && progress ? '' : ' tarbo-gantt-row-tool')}
           name={`「${todo.title}」の操作`}
-          title={progress ? `タスクの操作（チェックリスト ${progress}）` : 'タスクの操作'}
-          label={<>{progress && width >= (held ? 174 : 148) && <span>{progress}</span>}<LineIcon name="more" /></>}
+          title={menu}
+          label={<>{compact && progress && width >= (held ? 174 : 148) && <span>{progress}</span>}<LineIcon name="more" /></>}
         >
           {(close, trigger) => {
             // 追加欄・小窓を閉じたとき、消えるメニュー項目ではなく「…」へ戻す。
@@ -70,11 +77,13 @@ export function GanttRowActions({ todo, viewer, store, childrenList, width, tabI
             }
             return (
               <div onKeyDown={moveBetweenRows}>
-                <div className="hakobi-pick-row">
-                  <button type="button" data-pick="" disabled={addingDisabled} onClick={() => run(onAdd)}>
-                    <LineIcon name="plus" />{addLabel}
-                  </button>
-                </div>
+                {addInMenu && (
+                  <div className="hakobi-pick-row">
+                    <button type="button" data-pick="" disabled={addingDisabled} onClick={() => run(onAdd)}>
+                      <LineIcon name="plus" />{addLabel}
+                    </button>
+                  </div>
+                )}
                 {steps && (
                   <div className="hakobi-pick-row">
                     <button type="button" data-pick="" onClick={() => run(steps.show)}>
@@ -96,26 +105,11 @@ export function GanttRowActions({ todo, viewer, store, childrenList, width, tabI
             )
           }}
         </HeaderPopover>
-      ) : (
-        <>
-          {steps?.button}
-          {canHold && (
-            <button type="button" className="gantt-ghost tarbo-gantt-row-tool" tabIndex={tabIndex} onClick={onToggleHold}
-              title="タスクを保留する" aria-label={`「${todo.title}」を保留する`}><LineIcon name="pause" /></button>
-          )}
-          {review && (
-            <button type="button" className="gantt-ghost tarbo-gantt-row-tool" tabIndex={tabIndex} onClick={onReview}
-              title="再確認日を設定" aria-label={`「${todo.title}」の再確認日を設定`} style={{ color: 'var(--purple-300)' }}>
-              {reviewIcon}
-            </button>
-          )}
-          <button type="button" className="gantt-ghost tarbo-gantt-row-tool" tabIndex={tabIndex}
-            disabled={addingDisabled} onClick={(event) => { event.stopPropagation(); onAdd() }}
-            title={addLabel} aria-label={`「${todo.title}」に${addLabel}`}><LineIcon name="plus" /></button>
-        </>
       )}
       {held && (
-        <button type="button" className="gantt-ghost" tabIndex={tabIndex} onClick={onToggleHold}
+        <button type="button" className="gantt-ghost" tabIndex={tabIndex}
+          // 再開するとこのボタンは消える。フォーカスが画面全体へ飛ばないよう、先にタスク名へ移す
+          onClick={() => { focusGanttTitle(todo.id); onToggleHold() }}
           title="保留中です。押すと進行中に戻します" aria-label={`「${todo.title}」を進行中に戻す`}
           style={{ color: 'var(--purple-300)' }}><LineIcon name="play" /></button>
       )}

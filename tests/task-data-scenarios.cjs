@@ -348,6 +348,15 @@ function checkGanttUndo(api) {
   const remove = edit({kind:'remove',id:link.id,previous:2})
   undo(remove)
   assert.equal(api.getAllTodoDependencies().find(row=>row.successor_todo_id===next.id).lag_days,2)
+  // 足す→待機を増やす→外す、を新しい順に全部戻せる
+  const [from, to] = ['戻す先行', '戻す後続'].map((title, index) => api.createTodo({ title, start_date: `2027-05-0${index * 3 + 1}`, due_date: `2027-05-0${index * 3 + 3}` }))
+  const edgeOf = () => api.getAllTodoDependencies().find(row => row.successor_todo_id === to.id)
+  const spans = [spanOf(api, to.id)]
+  const added = edit({ kind: 'create', from: from.id, to: to.id, lag: 0 }); spans.push(spanOf(api, to.id))
+  const waited = edit({ kind: 'lag', id: edgeOf().id, previous: 0, lag: 2 }); spans.push(spanOf(api, to.id))
+  const removed = edit({ kind: 'remove', id: edgeOf().id, previous: 2 })
+  for (const [key, expected] of [[removed, spans[2]], [waited, spans[1]], [added, spans[0]]]) { undo(key); assert.deepEqual(spanOf(api, to.id), expected) }
+  assert.equal(edgeOf(), undefined)
 
   // 一括変更は、後続とサブタスクまで元の日程に戻せる
   const batch = (request) => api.batchTodos(request, null, () => {})

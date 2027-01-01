@@ -27,12 +27,16 @@ assert.deepEqual(ids(progressTargetOptions(todos, null)), ['ほかの人', '主�
 assert.equal(todos[0].id, '終わった', '元の並びは変えない')
 
 const options = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((id) => task(id)).concat(task('完了', { status: 'done' }))
-const targets = (runningTodoId, planIds, recentIds) => shown(progressTargets({ options, runningTodoId, planIds, recentIds }))
+const targets = (runningTodoId, planIds, recentIds, addedIds = []) => shown(progressTargets({ options, runningTodoId, planIds, recentIds, addedIds }))
 assert.deepEqual(targets(null, [], []), [])
 assert.deepEqual(targets('b', ['a', 'b', 'a'], ['b', 'a', 'c']), ['計測中:b', '今日の予定:a', '最近:c'], '同じタスクは1回だけ')
 assert.deepEqual(targets('完了', ['完了', '見えないタスク'], ['完了', 'a']), ['最近:a'], '完了したタスクと、選べないタスクは出さない')
 assert.deepEqual(targets('a', ['b', 'c', 'd', 'e'], ['f', 'g']), ['計測中:a', '今日の予定:b', '今日の予定:c', '最近:f', '最近:g'], '予定が多くても最近のタスクを残す')
 assert.deepEqual(targets(null, ['a', 'b', 'c', 'd', 'e', 'f'], []), ['a', 'b', 'c', 'd', 'e'].map((id) => `今日の予定:${id}`), '5つまで')
 assert.deepEqual(targets(null, ['a'], ['b', 'c', 'd', 'e', 'f']), ['今日の予定:a', '最近:b', '最近:c', '最近:d', '最近:e'])
+// 開いてから投稿したタスクは、空いている所にだけ足す。出ている候補は、減りも動きもしない
+assert.deepEqual(targets(null, ['a', 'b'], ['c'], ['d', 'c', 'a']), ['今日の予定:a', '今日の予定:b', '最近:c', '最近:d'])
+assert.deepEqual(targets(null, ['a', 'b', 'c', 'd', 'e'], [], ['f']), targets(null, ['a', 'b', 'c', 'd', 'e'], []), '予定の候補を押し出さない')
+assert.deepEqual(targets(null, ['a', 'b', 'c', 'd'], ['e'], ['f']), targets(null, ['a', 'b', 'c', 'd'], ['e']), '最近の候補の場所を変えない')
 
 console.log('progress target checks passed')

@@ -14,7 +14,9 @@ const RETYPE_PAUSE_MS = 1200
 /** 打ちかけの日付があれば、その欄へ移って知らせる。true なら、保存や追加を続けない */
 export function stopAtUnfinishedDate(scope: Element | null | undefined): boolean {
   const inputs = scope instanceof HTMLInputElement ? [scope] : [...(scope?.querySelectorAll<HTMLInputElement>('input[type="date"]') ?? [])]
-  const input = inputs.find((item) => !item.validity.valid)
+  const input = inputs.find((item) => !item.validity.valid && !item.closest('[data-not-saved]'))
+  // 下に留めた追加欄などの裏に隠れたままだと、どこを直すのか分からない
+  input?.scrollIntoView({ block: 'center' })
   input?.reportValidity()
   return input !== undefined
 }
@@ -32,11 +34,13 @@ interface Props extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'type'
   clearable?: boolean
   /** 期限欄だけで指定する。開始日がなければ null または空文字。 */
   dueFrom?: string | null
+  /** 「なし」「明日」などのボタンを押した回数。選んだ日付が前と同じでも、打ちかけの数字を消す */
+  resetKey?: number
 }
 
 /** 日付の欄（すべての画面で共通）。打っている途中の値は欄の中だけに持ち、日付が決まったときにだけ知らせる */
 export const DateInput = React.forwardRef<HTMLInputElement, Props>(function DateInput(props, ref) {
-  const { value, onDateChange, dueFrom, draft = false, clearable = draft, onKeyDown, onKeyUp, onPointerDown, onPaste, ...rest } = props
+  const { value, onDateChange, dueFrom, resetKey, draft = false, clearable = draft, onKeyDown, onKeyUp, onPointerDown, onPaste, ...rest } = props
   const parseTyped = (input: string): string | null => readTypedDate(input, value, dueFrom === undefined ? undefined : { start: dueFrom })
   const element = useRef<HTMLInputElement>(null)
   useImperativeHandle(ref, () => element.current!, [])
@@ -60,18 +64,21 @@ export const DateInput = React.forwardRef<HTMLInputElement, Props>(function Date
     setTyping(null)
     if (next !== value) onDateChange(next)
   }
-  /** 年を下2桁だけ打った日付（0026-12-30）を、20xx 年に読み替える。1桁（0002 年）は打ちかけのまま */
+  /** 年を下2桁だけ打った日付（0026-12-30）を、20xx 年に読み替える。1桁（0002 年）と、「2027」の途中の 0020 年は打ちかけのまま */
   const withCentury = (input: HTMLInputElement): string | null => {
     if (input.validity.customError || input.validity.badInput) return null
-    const next = /^00[1-9]\d-/.test(input.value) ? `20${input.value.slice(2)}` : null
+    const next = /^00(?!20)[1-9]\d-/.test(input.value) ? `20${input.value.slice(2)}` : null
     return isPeriodDate(next) ? next : null
   }
 
-  // 外から日付が変わったら、打ちかけのエラーは持ち越さない
+  // 外から日付が変わったら、打ちかけの数字とエラーは持ち越さない
   useLayoutEffect(() => {
-    element.current?.setCustomValidity('')
+    const input = element.current
+    input?.setCustomValidity('')
+    // 日付なしのままだと値が変わらず、打ちかけの数字が欄に残る
+    if (input && value === '') input.value = ''
     setTyping(null)
-  }, [value])
+  }, [value, resetKey])
 
   const applyTyped = (input: HTMLInputElement, next: string): void => {
     input.setCustomValidity('')

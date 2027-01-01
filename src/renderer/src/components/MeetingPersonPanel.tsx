@@ -46,6 +46,7 @@ export function MeetingDecisions({ users, categories, initial, draft, onDraftCha
   onOpenTodo: (id: string) => void
 }): React.JSX.Element {
   const [creating, setCreating] = useState(false)
+  const [duePicks, setDuePicks] = useState(0)
   const { assigneeId, categoryId } = { ...initial, ...draft }
   const ready = draft.title.trim() !== '' && !creating
   const draftRef = useRef(draft)
@@ -77,11 +78,11 @@ export function MeetingDecisions({ users, categories, initial, draft, onDraftCha
       <div role="group" aria-label="期限" style={{ display: 'flex', gap: 2, flexWrap: 'wrap', alignItems: 'center' }}>
         <span style={{ ...meetingDetailStyle, marginRight: 4 }}>期限</span>
         {choices.map((choice) => (
-          <button key={choice.label} type="button" aria-pressed={draft.due === choice.value} onClick={() => onDraftChange({ ...draft, due: choice.value })} style={{ ...segmentButtonStyle(draft.due === choice.value), padding: '3px 8px', fontSize: 'var(--font-note)' }}>
+          <button key={choice.label} type="button" aria-pressed={draft.due === choice.value} onClick={() => { onDraftChange({ ...draft, due: choice.value }); setDuePicks((count) => count + 1) }} style={{ ...segmentButtonStyle(draft.due === choice.value), padding: '3px 8px', fontSize: 'var(--font-note)' }}>
             {choice.label}
           </button>
         ))}
-        <DateInput draft dueFrom={null} aria-label="期限の日付" value={draft.due ?? ''} onDateChange={(due) => onDraftChange({ ...draft, due: due || null })} style={{ ...fieldStyle, padding: '3px 6px', fontSize: 'var(--font-note)' }} />
+        <DateInput draft dueFrom={null} aria-label="期限の日付" resetKey={duePicks} value={draft.due ?? ''} onDateChange={(due) => onDraftChange({ ...draft, due: due || null })} style={{ ...fieldStyle, padding: '3px 6px', fontSize: 'var(--font-note)' }} />
       </div>
       <div style={{ display: 'flex', gap: 10 }}>
         {users.length > 0 && (

@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react'
+import { plainButtonStyle } from '../lib/buttonStyles'
 
 interface Props {
   onComplete: () => void
@@ -8,6 +9,7 @@ export function SetupWizardModal({ onComplete }: Props): React.JSX.Element {
   const [defaultDir, setDefaultDir] = useState('')
   const [selectedDir, setSelectedDir] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
 
   useEffect(() => {
     window.api.appGetDefaultDataDir().then((dir) => {
@@ -17,12 +19,21 @@ export function SetupWizardModal({ onComplete }: Props): React.JSX.Element {
 
   const handlePickDir = async (): Promise<void> => {
     const picked = await window.api.dataPickDir()
-    if (picked) setSelectedDir(picked)
+    if (!picked) return
+    setSelectedDir(picked)
+    setError('')
   }
 
   const handleComplete = async (): Promise<void> => {
     setLoading(true)
-    await window.api.appCompleteSetup(selectedDir)
+    setError('')
+    try {
+      await window.api.appCompleteSetup(selectedDir)
+    } catch {
+      setError('この場所にはデータを保存できませんでした。書き込める別のフォルダを選んでから、もう一度「セットアップ完了」を押してください。')
+      setLoading(false)
+      return
+    }
     onComplete()
   }
 
@@ -78,14 +89,11 @@ export function SetupWizardModal({ onComplete }: Props): React.JSX.Element {
 
           <button
             onClick={handlePickDir}
-            style={{
-              padding: '8px 16px', background: 'var(--slate-700)', border: 'none',
-              borderRadius: 8, color: 'var(--slate-400)', cursor: 'pointer',
-              fontSize: 'var(--font-control)', whiteSpace: 'nowrap'
-            }}
+            style={{ ...plainButtonStyle, padding: '8px 16px' }}
           >
             📁 別のフォルダを選択…
           </button>
+          {error && <p role="alert" style={{ marginTop: 10, fontSize: 'var(--font-control)', color: 'var(--red-300)', lineHeight: 1.6 }}>{error}</p>}
         </div>
 
         {/* 完了ボタン */}

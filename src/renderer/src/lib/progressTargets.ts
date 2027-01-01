@@ -17,12 +17,13 @@ export function progressTargetOptions(todos: Todo[], userId: string | null): Tod
   return todos.filter((todo) => todo.status !== 'archived').sort((a, b) => rank(a) - rank(b))
 }
 
-/** 1回押すだけで選べる候補。同じタスクは、計測中・今日の予定・最近の順で先に当てはまるものとして1回だけ出す */
-export function progressTargets({ options, runningTodoId, planIds, recentIds }: {
+/** 1回押すだけで選べる候補。同じタスクは、計測中・今日の予定・最近の順で先に当てはまるものとして1回だけ出す。addedIds は、開いてから投稿した分 */
+export function progressTargets({ options, runningTodoId, planIds, recentIds, addedIds }: {
   options: Todo[]
   runningTodoId: string | null
   planIds: string[]
   recentIds: string[]
+  addedIds: string[]
 }): ProgressTarget[] {
   const byId = new Map(options.filter((todo) => !isFinished(todo)).map((todo) => [todo.id, todo]))
   const take = (ids: string[], reason: ProgressTarget['reason']): ProgressTarget[] => ids.flatMap((id) => {
@@ -35,5 +36,6 @@ export function progressTargets({ options, runningTodoId, planIds, recentIds }: 
   const recent = take(recentIds, '最近')
   const room = MAX_TARGETS - running.length
   const shownPlans = planned.slice(0, room - Math.min(recent.length, KEPT_FOR_RECENT))
-  return [...running, ...shownPlans, ...recent.slice(0, room - shownPlans.length)]
+  // 開いてから投稿した分は、空いている所にだけ足す（ほかの候補を押し出すと、続けて書くときに、ねらったのと違うタスクを押してしまう）
+  return [...running, ...shownPlans, ...[...recent, ...take(addedIds, '最近')].slice(0, room - shownPlans.length)]
 }

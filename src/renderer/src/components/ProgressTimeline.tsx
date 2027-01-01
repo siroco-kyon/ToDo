@@ -1,5 +1,5 @@
 import { ProgressText } from './MentionText'
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import type { DailyPlanItem, ProgressNoteComment, PublicUser, Todo } from '../types'
 import { ReactionBar, countReactions } from './LikeButton'
@@ -12,6 +12,7 @@ import { keepTyping, useComposerFocus } from '../hooks/useComposerFocus'
 import { isAddressedToUser, isUnseen, noteHasUnseen, markProgressSeen, readProgressSeen } from '../lib/progressActivity'
 import { useTodayKey } from '../hooks/useTodayKey'
 import { useRecentNoteTasks } from '../hooks/useRecentNoteTasks'
+import { pinHeld, useWritingHold } from '../hooks/useWritingHold'
 import { progressTargetOptions, progressTargets } from '../lib/progressTargets'
 import { isDialogOpen } from '../lib/openDialog'
 import { NoteMenu, discussionBadgeStyle } from './ProgressNoteThread'
@@ -20,13 +21,14 @@ import { ProgressEditor } from './ProgressEditor'
 import { changeReplyDraft, replyDraftKey, replyStorageKey, readStoredDrafts, tweetDraftKey, useStoredDrafts } from '../hooks/useStoredDrafts'
 import { dataInk, inkOnData } from '../lib/theme'
 import { taskOptionLabel } from '../lib/taskLabel'
+import { keepInPlace } from '../lib/taskOpener'
 import { AssigneeFilterPicker } from './AssigneeFilterPicker'
 import { HeaderPopover } from './HeaderPopover'
 import { PeriodPicker } from './PeriodPicker'
 import { ViewHeader } from './ViewHeader'
 
 import { confirmAction } from '../lib/confirm'
-import { mainButtonStyle } from '../lib/buttonStyles'
+import { mainButtonStyle, plainButtonStyle } from '../lib/buttonStyles'
 export interface ProgressTimelineFocusTarget {
   date?: string | null
   todoId?: string | null
@@ -43,9 +45,13 @@ interface Props {
   currentUser?: PublicUser | null
   focusTarget?: ProgressTimelineFocusTarget | null
   onSelectTodo: (id: string) => void
-  onShowToast: (message: string, type?: 'success' | 'error', action?: { label: string; run: () => void }) => void
+  onShowToast: (message: string, type?: 'success' | 'error', action?: { label?: string; run?: () => void; key?: string; about?: string }) => void
   /** 全体レンズ時に隠す（プライベートカテゴリの）タスクID。既定は空＝全部表示 */
   hiddenTodoIds?: Set<string>
+  /** ほかの人が「自分だけ」にしていて、投稿できないタスク */
+  lockedTodoIds?: Set<string>
+  /** 自分だけのタスクを隠しているか */
+  hidePersonal?: boolean
   /** 計測中のタスク */
   runningTodoId?: string | null
   /** 今日の予定（計測中のタスクと合わせて、投稿先の候補に出す） */
@@ -220,11 +226,17 @@ function commentElementId(id: string): string {
   return `progress-comment-${id}`
 }
 
-export function ProgressTimeline({ todos, users = [], currentUser = null, focusTarget = null, onSelectTodo, onShowToast, hiddenTodoIds = NO_HIDDEN_TODOS, runningTodoId = null, todayPlanItems = NO_PLAN_ITEMS }: Props): React.JSX.Element {
+export function ProgressTimeline({ todos, users = [], currentUser = null, focusTarget = null, onSelectTodo, onShowToast, hiddenTodoIds = NO_HIDDEN_TODOS, lockedTodoIds = NO_HIDDEN_TODOS, hidePersonal = false, runningTodoId = null, todayPlanItems = NO_PLAN_ITEMS }: Props): React.JSX.Element {
   const today = useTodayKey()
+  // 返信や編集を書いている途中の投稿は、反応が付いて条件から外れても、日付が変わっても、フォーカスが外へ移るまで今の場所に留める
+  const [writing, listedRef] = useWritingHold<TimelineItem>('data-hold')
+  const withTargetRef = useRef<TimelineItem>()
+  const dayRef = useRef(today)
+  if (!writing) dayRef.current = today
+  const day = dayRef.current
   const [period, setPeriod] = useState<'today' | 'week' | TimelineRange>('week')
-  const range = useMemo(() => period === 'today' ? { from: today, to: today }
-    : period === 'week' ? getWeekRange(today) : period, [today, period])
+  const range = useMemo(() => period === 'today' ? { from: day, to: day }
+    : period === 'week' ? getWeekRange(day) : period, [day, period])
   const [notes, setNotes] = useState<TimelineItem[]>([])
   const [sortMode, setSortMode] = useState<SortMode>(loadSortMode)
   const [selectedAuthorId, setSelectedAuthorId] = useState('')
@@ -258,7 +270,11 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
   const noteDraftsKey = `progress-timeline-note-drafts${draftSuffix}`
   const [noteDrafts, setNoteDrafts] = useStoredDrafts(noteDraftsKey)
   const [composerOpen, setComposerOpen] = useState<boolean | null>(null)
-  const [savingNote, setSavingNote] = useState(false)
+  /** 書きかけがあって開いていた欄を、投稿して空になっても閉じない */
+  const holdComposerOpen = (): void => setComposerOpen((open) => open ?? true)
+  // 送っているタスク。応答を待つあいだも、次のタスクを選んで書ける
+  const [savingNoteTo, setSavingNoteTo] = useState<string | null>(null)
+  const savingNote = savingNoteTo !== null
   const noteComposer = useComposerFocus()
   const savingNoteRef = useRef(false)
   const pendingRepliesRef = useRef(new Set<string>())
@@ -268,6 +284,8 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
   // 自分の返信で読んでいる投稿が先頭へ動かないよう、更新・並べ替えまでは返信前の時刻で並べる
   const [replyOrder, setReplyOrder] = useState<ReadonlyMap<string, string>>(() => new Map())
   useEffect(() => { setReplyOrder(new Map()) }, [sortMode, selectedAuthorId, range.from, range.to, timelineFilter, userId])
+  /** 並べるときに使う時刻 */
+  const placedAt = (note: TimelineItem): string => replyOrder.get(note.id) ?? (writing?.item.id === note.id ? writing.item : note).last_activity_at
   const [commentingOnNoteId, setCommentingOnNoteId] = useState<string | null>(null)
   const [replyingToCommentId, setReplyingToCommentId] = useState<string | null>(null)
   const [editingCommentId, setEditingCommentId] = useState<string | null>(null)
@@ -275,41 +293,94 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
   const setNoteDraft = (value: string, todoId = selectedTodoId): void => {
     if (!todoId) return
     setNoteDrafts((previous) => {
-      const next = { ...previous }
+      // 最後に書いた文をいちばん後ろに置く（タブを移って戻ったとき、その続きから始める）
+      const { [todoId]: _written, ...next } = previous
       if (value) next[todoId] = value
-      else delete next[todoId]
       return next
     })
   }
 
   const taskOptions = useMemo(
-    () => progressTargetOptions(todos.filter((todo) => !hiddenTodoIds.has(todo.id)), userId),
-    [hiddenTodoIds, todos, userId]
+    () => progressTargetOptions(todos.filter((todo) => !hiddenTodoIds.has(todo.id) && !lockedTodoIds.has(todo.id)), userId),
+    [hiddenTodoIds, lockedTodoIds, todos, userId]
   )
-  const [recentNoteTasks, rememberNoteTask] = useRecentNoteTasks(userId, today)
+  const [recentNoteTasks, addedNoteTasks, rememberNoteTask] = useRecentNoteTasks(userId, today)
   const targets = useMemo(() => progressTargets({
-    options: taskOptions, runningTodoId, recentIds: recentNoteTasks,
+    options: taskOptions, runningTodoId, recentIds: recentNoteTasks, addedIds: addedNoteTasks,
     planIds: todayPlanItems.filter((item) => item.plan_date === today).map((item) => item.todo_id)
-  }), [recentNoteTasks, runningTodoId, taskOptions, today, todayPlanItems])
+  }), [addedNoteTasks, recentNoteTasks, runningTodoId, taskOptions, today, todayPlanItems])
+
+  // 書いている途中に、選んだタスクへ投稿できなくなったら（アーカイブ・削除・ほかの人の「自分だけ」）、書いた文を残して選び直してもらう。
+  // ほかに出す所がないので、通知を開いても、タブを移って戻っても、別のタスクを選ぶまで出しておく。自分で隠しているタスクの文は出さない
+  const postable = new Set(taskOptions.map((todo) => todo.id))
+  // ひな形を入れただけの文は、どのタスクでも同じに見えるので、書きかけに数えない
+  const isWritten = (id: string, drafts = noteDrafts): boolean => Boolean(cleanProgressNote(drafts[id] ?? ''))
+  const isGoneDraft = (id: string, drafts = noteDrafts): boolean => postable.size > 0 && !postable.has(id) && isWritten(id, drafts)
+    && (!hiddenTodoIds.has(id) || lockedTodoIds.has(id))
+  // 一覧から消えたタスクは、「自分だけ」だったかが分からない。隠しているあいだは、押すまで文を出さない（画面共有中に見えると困る）
+  const sharedIds = useRef(new Set<string>())
+  for (const todo of todos) if (!todo.is_personal) sharedIds.current.add(todo.id)
+  const [showsUnknown, setShowsUnknown] = useState(false)
+  const mayBePersonal = (id: string): boolean => hidePersonal && !showsUnknown && !sharedIds.current.has(id) && !lockedTodoIds.has(id)
+  const isLostDraft = (id: string, drafts = noteDrafts): boolean => isGoneDraft(id, drafts) && !mayBePersonal(id)
+  // いま欄に出していない分。「自分だけ」かもしれないものは、そう断って隠しておく
+  const otherGoneDraft = Object.keys(noteDrafts).find((id) => id !== selectedTodoId && isGoneDraft(id))
+  const isLostDraftRef = useRef(isLostDraft)
+  isLostDraftRef.current = isLostDraft
+  const taskGone = Boolean(selectedTodoId) && postable.size > 0 && !postable.has(selectedTodoId)
+  const keepGoneDraft = isLostDraft(selectedTodoId)
+  const tasksLoaded = postable.size > 0
+  const hasDraft = (id: string, drafts = noteDrafts): boolean => postable.has(id) && isWritten(id, drafts)
+  const hasDraftRef = useRef(hasDraft)
+  hasDraftRef.current = hasDraft
+  const startedKeyRef = useRef<string>()
+  useEffect(() => {
+    // タスクと利用者のどちらが先に届いても、その人の書きかけから始める
+    if (!tasksLoaded || startedKeyRef.current === noteDraftsKey) return
+    startedKeyRef.current = noteDraftsKey
+    // 前回投稿したタスクから始めると、ほかのタスクに書いていた文が消えたように見える
+    const drafts = readStoredDrafts(noteDraftsKey)
+    const ids = Object.keys(drafts)
+    const resume = ids.find((id) => isLostDraft(id, drafts)) ?? ids.filter((id) => hasDraft(id, drafts)).at(-1)
+    if (resume) setSelectedTodoId(resume)
+  }, [noteDraftsKey, tasksLoaded])
+  const dropGoneTask = (): void => {
+    // 文を消して書き直しているあいだは、欄を止めない（欄を離れたら、選び直してもらう）
+    if (!taskGone || keepGoneDraft || (!isWritten(selectedTodoId) && document.activeElement === noteComposer.inputRef.current)) return
+    // 始まりの選び直しで、もう書きかけのあるタスクを選んでいたら、そちらを残す
+    setSelectedTodoId((current) => current === selectedTodoId ? '' : current)
+  }
+  useEffect(dropGoneTask, [keepGoneDraft, taskGone, noteDraft])
   /** 選んだら、そのまま書けるように入力欄へ移る。書きかけは文の終わりから続ける */
   const writeNote = (): void => {
     const input = noteComposer.inputRef.current
     input?.focus({ preventScroll: true })
     input?.setSelectionRange(input.value.length, input.value.length)
   }
+  // 投稿できなくなった文を移した先。打たずに選び直したら、文も次の先へ移す
+  const carriedRef = useRef<{ id: string; before?: string; text: string; joined: string } | null>(null)
   const pickTask = (id: string): void => {
+    const carried = carriedRef.current
+    const moving = !keepGoneDraft && carried?.id === selectedTodoId && noteDrafts[carried.id] === carried.joined ? carried : null
+    // 送っている文は移さない（投稿できたあとも移した先に残り、二重に投稿してしまう）
+    const text = savingNoteTo === selectedTodoId ? undefined : keepGoneDraft ? noteDrafts[selectedTodoId] : moving?.text
     // 入力欄はタスクを選ぶまで使えないので、移る前に描き直す
     flushSync(() => {
+      if (text && id !== selectedTodoId) {
+        const before = noteDrafts[id]
+        const joined = [before, text].filter((part) => part?.trim()).join('\n')
+        carriedRef.current = { id, before, text, joined }
+        setNoteDrafts((previous) => {
+          const { [id]: _before, [selectedTodoId]: _moved, ...next } = previous
+          if (moving?.before) next[selectedTodoId] = moving.before
+          return { ...next, [id]: joined }
+        })
+      }
       setSelectedTodoId(id)
       // 書きかけがあって開いていた欄が、書きかけのないタスクに替えたときに閉じないようにする
       setComposerOpen(true)
     })
   }
-
-  useEffect(() => {
-    if (!selectedTodoId || taskOptions.some((todo) => todo.id === selectedTodoId)) return
-    setSelectedTodoId('')
-  }, [selectedTodoId, taskOptions])
 
   useEffect(() => {
     try {
@@ -321,6 +392,14 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
 
   // リロードの世代番号。古いレスポンスが新しい表示を上書きしないようにする
   const loadSeqRef = useRef(0)
+  const feedRef = useRef<HTMLDivElement>(null)
+  // ほかの人の投稿が上に入っても、書いている欄の高さを変えない（いちばん上を見ているときは、ブラウザの位置合わせが働かない）
+  const heldFieldRef = useRef<{ field: HTMLElement; top: number } | null>(null)
+  useLayoutEffect(() => {
+    const held = heldFieldRef.current
+    heldFieldRef.current = null
+    if (held?.field.isConnected) keepInPlace(held.field, held.top)
+  }, [notes])
 
   // mode: 'initial' は期間変更などリスト全体を作り直す時だけ使う。
   // 'refresh' はリストを表示したまま裏で差し替える(スクロール位置を保つため)
@@ -330,6 +409,9 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
     try {
       const loaded = await loadTimeline(range.from, range.to, showTweets)
       if (seq !== loadSeqRef.current) return
+      const field = document.activeElement
+      heldFieldRef.current = field instanceof HTMLElement && field.matches('textarea') && feedRef.current?.contains(field)
+        ? { field, top: field.getBoundingClientRect().top } : null
       setNotes(loaded.map(normalizeNote))
     } catch (error) {
       if (seq !== loadSeqRef.current) return
@@ -379,7 +461,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
       }
       if (cancelled) return
       if (date) setPeriod({ from: date, to: date })
-      if (focusTarget.todoId) setSelectedTodoId(focusTarget.todoId)
+      if (focusTarget.todoId) setSelectedTodoId((current) => isLostDraftRef.current(current) || hasDraftRef.current(current) ? current : focusTarget.todoId!)
       setSelectedAuthorId('')
       // 通知から開いた投稿が件数チップで隠れないようにする
       setTimelineFilter('all')
@@ -428,7 +510,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
   // bodyOverride を渡すと（「予定どおり」）、入力中の文には触らずにその文を投稿する。
   // 知らせの「再試行」は、失敗したあとに書き直した文を送れるように、いま残っている書きかけを読む
   const handleCreateNote = async (bodyOverride?: string, todoId = selectedTodoId): Promise<void> => {
-    if (!todoId || savingNoteRef.current) return
+    if (!todoId || savingNoteRef.current || (taskGone && todoId === selectedTodoId)) return
     const written = readStoredDrafts(noteDraftsKey)[todoId] ?? ''
     const body = cleanProgressNote(bodyOverride ?? written)
     if (!body) {
@@ -437,9 +519,13 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
     }
 
     noteComposer.focusForSend()
+    holdComposerOpen()
+    // 送った文は、投稿できなくても送った先に残す（次に選んだタスクへ移すと、「再試行」で送れない）
+    if (bodyOverride === undefined && carriedRef.current?.id === todoId) carriedRef.current = null
+    const about = `progress-note:${todoId}`
     try {
       savingNoteRef.current = true
-      setSavingNote(true)
+      setSavingNoteTo(todoId)
       const created = await window.api.progressNoteCreate(todoId, body)
       if (bodyOverride === undefined && readStoredDrafts(noteDraftsKey)[todoId] === written) setNoteDraft('', todoId)
       try { window.localStorage.setItem(lastTodoKey, todoId) } catch { /* 記憶できなくても投稿は済んでいる */ }
@@ -447,12 +533,15 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
       if (isInRange(getDateKeyFromIso(created.created_at), range)) {
         setNotes((previous) => [normalizeNote(created), ...previous.filter((note) => note.id !== created.id)])
       }
-      onShowToast('進捗ログを投稿しました')
+      onShowToast('進捗ログを投稿しました', 'success', { key: 'progress-note-posted', about })
     } catch (error) {
-      onShowToast(error instanceof Error ? error.message : '進捗ログを追加できませんでした', 'error', { label: '再試行', run: () => void handleCreateNote(bodyOverride, todoId) })
+      // 次のタスクを書いているあいだに届くので、どのタスクの分かを書く。ほかのタスクに投稿できても消さない
+      const title = todos.find((todo) => todo.id === todoId)?.title
+      onShowToast(`${title ? `「${title}」に` : ''}進捗ログを投稿できませんでした。${error instanceof Error ? error.message : ''}`, 'error',
+        { label: '再試行', run: () => void handleCreateNote(bodyOverride, todoId), about })
     } finally {
       savingNoteRef.current = false
-      setSavingNote(false)
+      setSavingNoteTo(null)
     }
   }
 
@@ -517,7 +606,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
 
     const editor = document.getElementById('reply-editor-' + key)
     editor?.querySelector('textarea')?.focus({ preventScroll: true })
-    setReplyOrder((order) => order.has(note.id) ? order : new Map(order).set(note.id, note.last_activity_at))
+    setReplyOrder((order) => order.has(note.id) ? order : new Map(order).set(note.id, placedAt(note)))
     pendingRepliesRef.current.add(key)
     setPendingReplies(new Set(pendingRepliesRef.current))
     try {
@@ -610,16 +699,24 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
     ...(userId ? [{ value: 'noReaction' as const, label: 'まだ反応なし', title: 'ほかの人の投稿で、まだ返信もリアクションもないもの。ひとこと反応してみましょう', color: 'var(--amber-200)' }] : [])
   ]
   const effectiveFilter: TimelineFilter = filterChips.some((chip) => chip.value === timelineFilter) ? timelineFilter : 'all'
-  const shownNotes = visibleNotes.filter((note) => matchesTimelineFilter(note, effectiveFilter))
+  const matchedNotes = visibleNotes.filter((note) => matchesTimelineFilter(note, effectiveFilter))
+  listedRef.current = matchedNotes
+  // 書いている相手の投稿や返信が消されたときも、書き終えるまでは消される前の中身を出す（文ごと黙って消えないように。送ると理由が出る）
+  const writingNow = writing ? notes.find((note) => note.id === writing.item.id) : undefined
+  const holdsTarget = (note: TimelineItem | undefined): boolean => replyingToCommentId != null
+    && flattenReplies(note?.comments).some((comment) => comment.id === replyingToCommentId)
+  // 返信している相手の返信がまだあったときの中身（書き始めたあとに付いた返信へ書いていることもある）
+  if (writingNow && holdsTarget(writingNow)) withTargetRef.current = writingNow
+  const withTarget = withTargetRef.current?.id === writing?.item.id && holdsTarget(withTargetRef.current) ? withTargetRef.current : undefined
+  const shownNotes = pinHeld(matchedNotes, writing, withTarget ?? writingNow)
   // 並び順に合わせた区切りの見出し（時間順なら日付、それ以外はタスク・カテゴリ・投稿者）
   const groupHeadingOf = (note: TimelineItem): string => {
-    if (sortMode === 'newest' || sortMode === 'oldest') return dayHeading(getDateKeyFromIso(replyOrder.get(note.id) ?? note.last_activity_at))
+    if (sortMode === 'newest' || sortMode === 'oldest') return dayHeading(getDateKeyFromIso(placedAt(note)))
     if (sortMode === 'todo') return note.todo_title ?? 'つぶやき'
     if (sortMode === 'category') return isTweet(note) ? 'つぶやき' : note.category_name ?? '未分類'
     return getAuthorName(note.author_name)
   }
   // 本文と返信を個別に見る。記事全体を監視すると、下に隠れている返信まで既読になってしまう
-  const feedRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!userId || loading || !feedRef.current) return
     const targets = feedRef.current.querySelectorAll<HTMLElement>('[data-unread]')
@@ -850,6 +947,16 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
               onError={(message) => onShowToast(message, 'error')}
             />
           )}
+          {otherGoneDraft && (
+            <div role="status" style={{ ...newPostStyle, alignItems: 'center', flexWrap: 'wrap', color: 'var(--slate-400)', fontSize: 'var(--font-note)' }}>
+              投稿できなくなったタスクに、書きかけの文があります{mayBePersonal(otherGoneDraft) && '。「自分だけ」のタスクかもしれないので、隠しています'}
+              <button type="button" onClick={() => {
+                if (mayBePersonal(otherGoneDraft)) setShowsUnknown(true)
+                setComposerOpen(true)
+                setSelectedTodoId(otherGoneDraft)
+              }} style={{ ...plainButtonStyle, padding: '4px 10px', fontSize: 'var(--font-caption)' }}>表示する</button>
+            </div>
+          )}
           <details open={composerOpen ?? Boolean(noteDraft.trim())} style={{ ...newPostStyle, display: 'block' }}>
           <summary onClick={(event) => {
             event.preventDefault()
@@ -857,12 +964,12 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
           }} style={{ cursor: 'pointer', color: 'var(--slate-100)', fontWeight: 700, padding: '4px 0' }}>進捗ログを書く{noteDraft.trim() ? '（書きかけがあります）' : ''}</summary>
           <div style={{ display: 'flex', gap: 12, marginTop: 12 }}>
             <Avatar name={currentAuthorName} color={currentAuthorColor} size={42} />
-            <div ref={noteComposer.boxRef} style={{ flex: 1, minWidth: 0 }}>
+            <div ref={noteComposer.boxRef} onFocus={holdComposerOpen} style={{ flex: 1, minWidth: 0 }}>
               {targets.length > 0 && (
                 <div role="group" aria-label="候補のタスク" className="hakobi-filter-chips progress-targets">
                   {targets.map(({ todo, reason }) => (
                     <button
-                      key={todo.id} type="button" aria-pressed={selectedTodoId === todo.id} disabled={savingNote}
+                      key={todo.id} type="button" aria-pressed={selectedTodoId === todo.id}
                       title={`${reason}：${taskOptionLabel(todo)}`}
                       onClick={() => { pickTask(todo.id); writeNote() }}
                     >
@@ -873,16 +980,23 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
               )}
               <DependencyPicker
                 label="進捗を書くタスク"
-                placeholder={taskOptions.length === 0 ? 'タスクがありません' : '進捗を書くタスクを選ぶ・検索する'}
+                placeholder={taskOptions.length === 0 ? 'タスクがありません' : keepGoneDraft ? '別のタスクを選ぶ・検索する' : '進捗を書くタスクを選ぶ・検索する'}
                 tasks={taskOptions} value={selectedTodoId} onChange={pickTask} afterPick={writeNote}
-                clearable={false} doneOnSearch disabled={savingNote || taskOptions.length === 0}
+                clearable={false} doneOnSearch disabled={taskOptions.length === 0}
               />
+              {keepGoneDraft && (
+                <div id="progress-task-gone" role="alert" style={{ margin: '0 0 8px', color: 'var(--amber-300)', fontSize: 'var(--font-control)' }}>
+                  書いていたタスクには、投稿できなくなりました（アーカイブ・削除されたか、「自分だけ」に変わりました）。別のタスクを選ぶと、書いた文をそのまま投稿できます。要らない文なら、消してください。
+                </div>
+              )}
               <MentionTextarea
                 ref={noteComposer.inputRef}
+                aria-describedby={keepGoneDraft ? 'progress-task-gone' : undefined}
                 value={noteDraft}
                 disabled={!selectedTodoId}
-                readOnly={savingNote}
+                readOnly={savingNoteTo === selectedTodoId}
                 onValueChange={(value) => { setComposerOpen(true); setNoteDraft(value) }}
+                onBlur={dropGoneTask}
                 users={users} userId={userId}
                 onKeyDown={(event) => {
                   if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
@@ -898,13 +1012,13 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                   <ProgressNoteHelpers
                     draft={noteDraft}
-                    disabled={!selectedTodoId || savingNote}
+                    disabled={!selectedTodoId || taskGone || savingNote}
                     inputRef={noteComposer.inputRef}
                     onInsert={(value) => { setComposerOpen(true); setNoteDraft(value) }}
                   />
                   <span style={{ color: 'var(--slate-400)', fontSize: 'var(--font-caption)' }}>{noteDraft.length}文字</span>
                 </span>
-                <button onMouseDown={keepTyping} onClick={() => void handleCreateNote()} disabled={!selectedTodoId || !noteDraft.trim() || savingNote} style={primaryPostButtonStyle(Boolean(selectedTodoId && noteDraft.trim() && !savingNote))}>
+                <button onMouseDown={keepTyping} onClick={() => void handleCreateNote()} disabled={!selectedTodoId || taskGone || !noteDraft.trim() || savingNote} style={primaryPostButtonStyle(Boolean(selectedTodoId && !taskGone && noteDraft.trim() && !savingNote))}>
                   {savingNote ? '投稿中' : '投稿'}
                 </button>
               </div>
@@ -913,7 +1027,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
           </details>
 
           {loading && <div style={emptyStyle}>読み込み中...</div>}
-          {!loading && visibleNotes.length === 0 && <div style={emptyStyle}>選択した期間・投稿者の投稿はまだありません。</div>}
+          {!loading && visibleNotes.length === 0 && shownNotes.length === 0 && <div style={emptyStyle}>選択した期間・投稿者の投稿はまだありません。</div>}
           {!loading && visibleNotes.length > 0 && shownNotes.length === 0 && (
             <div style={emptyStyle}>
               条件に合う投稿はありません。
@@ -935,7 +1049,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
             return (
               <React.Fragment key={note.id}>
               {showHeading && <div style={groupHeadingStyle}>{heading}</div>}
-              <article id={noteElementId(note.id)} tabIndex={-1} style={{ ...postStyle, boxShadow: noteIsNew || hasNewReply ? 'inset 3px 0 0 var(--blue-500)' : undefined, ...arrivedStyle(arrivedId === noteElementId(note.id)) }}>
+              <article id={noteElementId(note.id)} data-hold={note.id} tabIndex={-1} style={{ ...postStyle, boxShadow: noteIsNew || hasNewReply ? 'inset 3px 0 0 var(--blue-500)' : undefined, ...arrivedStyle(arrivedId === noteElementId(note.id)) }}>
                 <div style={{ position: 'relative', width: 52, display: 'flex', justifyContent: 'center' }}>
                   {comments.length > 0 && <div style={{ ...verticalLineStyle, top: 48 }} />}
                   <Avatar name={authorName} color={authorColor} size={42} />

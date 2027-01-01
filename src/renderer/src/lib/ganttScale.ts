@@ -10,6 +10,13 @@ export function formatDateKey(date: Date): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 }
 
+/** 開始を期限より後ろにしたときの、期限の行き先。バーごと動かしたときと同じに、期間の日数を保つ。後ろにしていなければ null */
+export function dueAfterStart(start: string, before: { start: string | null; due: string | null }): string | null {
+  if (!before.due || start <= before.due) return null
+  const from = before.start && before.start < before.due ? before.start : before.due
+  return addDays(before.due, diffCalendarDays(start, from))
+}
+
 export function addDays(dateStr: string, days: number): string {
   const date = parseDateKey(dateStr)
   date.setDate(date.getDate() + days)

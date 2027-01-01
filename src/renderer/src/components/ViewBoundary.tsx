@@ -87,7 +87,7 @@ function LoadFailure({ canRetry, onRetry, onDismiss }: { canRetry: boolean; onRe
   return onDismiss ? <></> : <ViewLoading />
 }
 
-function Failure({ problem, onDismiss }: { problem: Problem; onDismiss?: () => void }): React.JSX.Element {
+export function Failure({ problem, onDismiss }: { problem: Problem; onDismiss?: () => void }): React.JSX.Element {
   const [title, detail] = MESSAGES[problem]
   const placement: React.CSSProperties = onDismiss
     ? { position: 'fixed', left: '50%', bottom: 24, transform: 'translateX(-50%)', zIndex: 1200, width: 'min(440px, calc(100vw - 32px))', boxShadow: 'var(--shadow-overlay)' }

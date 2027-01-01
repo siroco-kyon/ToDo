@@ -19,12 +19,12 @@ export interface ConfirmRequest {
   resolve: (value: boolean) => void
 }
 
-let host: ((request: ConfirmRequest) => void) | null = null
+let host: ((request: ConfirmRequest | null) => void) | null = null
 let nextId = 0
 let cancelPrevious: () => void = () => undefined
 
 /** ConfirmHost が自分を登録する。外すための関数を返す */
-export function registerConfirmHost(show: (request: ConfirmRequest) => void): () => void {
+export function registerConfirmHost(show: (request: ConfirmRequest | null) => void): () => void {
   host = show
   return () => { if (host === show) host = null }
 }
@@ -45,4 +45,10 @@ export function confirmAction(message: string, options: ConfirmOptions = {}): Pr
       resolve
     })
   })
+}
+
+/** 確かめなくてよくなったので閉じる（待っていた応答が来て、確かめを出した小窓を閉じたときなど）。答えは「やめる」にする */
+export function dismissConfirm(): void {
+  cancelPrevious()
+  host?.(null)
 }

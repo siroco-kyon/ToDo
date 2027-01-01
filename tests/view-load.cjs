@@ -17,10 +17,16 @@ async function main() {
     import { createRoot } from 'react-dom/client'
     import { ViewBoundary } from ${component('components/ViewBoundary')}
     import { ServerModeContext } from ${component('components/ReloadButton')}
+    import { RootErrorBoundary, useErrorNotices } from ${component('components/RootErrorBoundary')}
     import { lazyView } from ${component('lib/lazyView')}
+    import { registerNoticeHost } from ${component('lib/notice')}
     const views = { One: lazyView(() => import('./One'), (module) => module.One), Two: lazyView(() => import('./Two'), (module) => module.Two) }
     const root = createRoot(document.getElementById('root'))
     window.show = (name) => { const View = views[name]; root.render(<ServerModeContext.Provider value={true}><ViewBoundary key={name}><View /></ViewBoundary></ServerModeContext.Provider>) }
+    window.notices = []
+    registerNoticeHost((message) => window.notices.push(message))
+    function Personal({ broken }) { useErrorNotices(); if (broken) throw new Error('broken view'); return <p>個人用の画面</p> }
+    window.personal = (broken) => root.render(<RootErrorBoundary key={String(broken)}><Personal broken={broken} /></RootErrorBoundary>)
   `)
   await build({ entryPoints: [path.join(temporary, 'main.tsx')], outdir: path.join(temporary, 'assets'), bundle: true, splitting: true, format: 'esm', platform: 'browser', jsx: 'transform', define: { 'process.env.NODE_ENV': '"development"' }, logLevel: 'silent' })
   const runner = path.join(temporary, 'run.cjs')
@@ -61,6 +67,20 @@ async function main() {
       for (const file of fs.readdirSync(assets)) if (file.startsWith('Two')) fs.unlinkSync(path.join(assets, file))
       await js('window.show("Two")')
       await until('アプリが更新されました')
+      // 個人用: 1つの操作が失敗しても、画面は消さずに知らせる
+      await js('window.personal(false)')
+      await until('個人用の画面')
+      await js('window.dispatchEvent(new ErrorEvent("error",{message:"ResizeObserver loop completed with undelivered notifications."}));Promise.reject(new Error("保存できませんでした"));void 0')
+      await js('setTimeout(()=>{throw new TypeError("x is not a function")},0);new Promise(resolve=>setTimeout(resolve,100))')
+      const notices = await js('window.notices')
+      assert.equal(notices.length, 2, notices.join(' / '))
+      assert.equal(notices[0], '保存できませんでした')
+      assert.match(notices[1], /^処理の途中でエラーが起きました/, '英語のエラー文は出さない')
+      assert.match(await js('document.body.innerText'), /個人用の画面/)
+      // 画面を描けないときだけ、読み直すボタンのある表示に替える
+      await js('window.personal(true)')
+      await until('この画面を表示できませんでした')
+      assert.equal(await js('[...document.querySelectorAll("button")].map(b=>b.textContent).join()'), '再読み込み')
       console.log('view-load passed')
       app.exit(0)
     }).catch((error) => { console.error(error.stack || error); app.exit(1) })

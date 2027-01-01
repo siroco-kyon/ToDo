@@ -4,6 +4,7 @@ import type { SubTask, Todo } from '../types'
 import { toDateKey } from '../lib/dueDate'
 import { isPlannable } from '../lib/planAgenda'
 import { revealAboveAddBar } from '../lib/addBar'
+import { isFocusLost } from '../lib/focusKeeper'
 import { useDraftGuard } from '../hooks/useDraftGuard'
 import { FlowPanel } from './FlowPanel'
 
@@ -51,7 +52,36 @@ export function useSteps(todo?: string) {
     setRows((previous) => [...previous.filter((s) => s.todo_id !== todoId), ...updated])
     refresh((n) => n + 1)
   }
-  return { byTodo, error, accept, reload: () => refresh((n) => n + 1) }
+  // 操作は押した順に1つずつ送り、前の結果を次の「今の中身」に使う。応答を待たずに続けてチェックしても、2つ目が断られない
+  const latest = useRef(byTodo)
+  useEffect(() => { latest.current = byTodo }, [byTodo])
+  const queue = useRef<Promise<unknown>>(Promise.resolve())
+  const edit = (todoId: string, sub: string | null, action: StepAction | StepShift): Promise<Step[]> => {
+    const apply = (updated: Step[]): Step[] => {
+      latest.current = new Map(latest.current).set(todoId, updated)
+      accept(todoId, updated)
+      return updated
+    }
+    const saved = queue.current.then(async () => {
+      const now = latest.current.get(todoId) ?? []
+      const next = 'by' in action ? shifted(now.filter((row) => row.subtask_id === sub), action) : action
+      return next ? apply(await window.api.stepsEdit({ todo: todoId, sub, expected: JSON.stringify(now), action: next })) : now
+    })
+    // 断られたら、次の操作のために今の中身を取り直す
+    queue.current = saved.catch(async () => {
+      try { apply(await window.api.stepsGet(todoId)) } catch { refresh((n) => n + 1) }
+    })
+    return saved
+  }
+  return { byTodo, error, edit, reload: () => refresh((n) => n + 1) }
+}
+
+/** となりの項目と入れ替える。続けて押したときに同じ相手と2回入れ替えて元へ戻らないよう、相手は送るときの並びから決める */
+type StepShift = { kind: 'order'; id: string; by: -1 | 1 }
+function shifted(rows: Step[], { id, by }: StepShift): StepAction | null {
+  const index = rows.findIndex((row) => row.id === id)
+  const to = index < 0 ? undefined : rows[index + by]
+  return to ? { kind: 'order', id, to: to.id } : null
 }
 
 type Display = {
@@ -114,18 +144,24 @@ function StepPanel({ todo, sub, childrenList, store, close }: Display & { close:
   const recovered = !!todo.list_mode && !sub
   const child = children.find((s) => s.id === sub)
   const [draft, setDraft] = useState('')
-  const [busy, setBusy] = useState(false)
+  // 送っている操作の数。待つあいだも、ほかの操作や入力を止めない
+  const [waiting, setWaiting] = useState(0)
+  const busy = waiting > 0
+  // 押したチェック。応答を待たずに見せる
+  const [checks, setChecks] = useState<Array<{ id: string; done: boolean }>>([])
   const [error, setError] = useState('')
-  const [editing, setEditing] = useState<Step | null>(null)
+  // 「•••」を開いている項目。from は打ち始める前の名前、title は打った名前
+  const [editing, setEditing] = useState<{ id: string; from: string; title: string } | null>(null)
+  const editingRef = useRef(editing)
+  editingRef.current = editing
   const [templates, setTemplates] = useState<Template[]>([])
+  const [savingTemplate, setSavingTemplate] = useState(false)
   const [name, setName] = useState('')
   const [ready, setReady] = useState(false)
   const addRef = useRef<HTMLTextAreaElement>(null)
   const barRef = useRef<HTMLDivElement>(null)
   const lastRef = useRef<HTMLDivElement>(null)
   const additions = useRef<string[][]>([])
-  const [adding, setAdding] = useState(false)
-  const locked = busy || adding || !!store.error
   const today = toDateKey(new Date())
   const [remove, setRemove] = useState('')
   const completed = items.filter((s) => s.done).length
@@ -136,8 +172,16 @@ function StepPanel({ todo, sub, childrenList, store, close }: Display & { close:
     shownCount.current = items.length
   }, [items.length])
   const [confirmClose, setConfirmClose] = useState(false)
-  const dirty = Boolean(draft.trim() || name.trim()) || (editing !== null && editing.title !== items.find((s) => s.id === editing.id)?.title)
-  useDraftGuard(adding || dirty)
+  // 打っていないあいだは、ほかの人が直した名前をそのまま見せる（開いたときの名前で上書きしない）
+  const renamed = editing !== null && editing.title !== editing.from && items.some((s) => s.id === editing.id && s.title !== editing.title)
+  const dirty = Boolean(draft.trim() || name.trim()) || renamed
+  const menuButtons = useRef(new Map<string, HTMLButtonElement>())
+  useDraftGuard(busy || dirty)
+  useEffect(() => {
+    if (!editing || items.some((s) => s.id === editing.id)) return
+    setEditing(null)
+    if (editing.title !== editing.from) setError(`名前を直していた項目は、ほかの人が削除したか移しました。書いていた名前:「${editing.title}」`)
+  }, [items])
   useEffect(() => {
     window.api
       .settingsGet(templateKey)
@@ -153,7 +197,7 @@ function StepPanel({ todo, sub, childrenList, store, close }: Display & { close:
       .catch(() => setError('テンプレートを読み込めませんでした'))
   }, [])
   async function saveTemplates(next: Template[]): Promise<void> {
-    setBusy(true)
+    setSavingTemplate(true)
     try {
       await window.api.settingsSet(templateKey, JSON.stringify(next))
       setTemplates(next)
@@ -161,64 +205,102 @@ function StepPanel({ todo, sub, childrenList, store, close }: Display & { close:
     } catch {
       setError('テンプレートを保存できませんでした')
     } finally {
-      setBusy(false)
+      setSavingTemplate(false)
     }
   }
-  async function send(action: StepAction, expected: Step[]): Promise<Step[]> {
-    const updated = await window.api.stepsEdit({ todo: todo.id, sub: sub ?? null, expected: JSON.stringify(expected), action })
-    store.accept(todo.id, updated)
-    return updated
-  }
-  async function run(action: StepAction): Promise<void> {
-    if (locked) return
-    setBusy(true)
+  const send = (action: StepAction | StepShift): Promise<Step[]> => store.edit(todo.id, sub ?? null, action)
+  /** この一覧からなくなる操作を送っている項目。応答を待つあいだに続けて押しても、二度送らない */
+  const leaving = useRef(new Set<string>())
+  async function run(action: StepAction | StepShift): Promise<boolean> {
+    if (store.error) return false
+    const leaves = action.kind === 'remove' || action.kind === 'promote' || action.kind === 'move' ? action.id : action.kind === 'demote' ? sub : null
+    if (leaves && leaving.current.has(leaves)) return false
+    if (leaves) leaving.current.add(leaves)
+    const pressed = editing
+    // 名前を打ちかけたままほかの操作をしたら、打った名前を捨てずに先に保存する
+    const typed = pressed && renamed && pressed.title.trim() && !(action.kind === 'remove' && action.id === pressed.id) ? pressed : null
+    const check = action.kind === 'check' ? { id: action.id, done: action.done } : null
+    if (check) setChecks((before) => [...before, check])
+    setWaiting((count) => count + 1)
     setError('')
     try {
-      await send(action, all)
+      const saves = [...(typed && action.kind !== 'rename' ? [send({ kind: 'rename', id: typed.id, title: typed.title })] : []), send(action)]
+      const updated = (await Promise.all(saves)).pop()!
       if (action.kind === 'demote') close()
-      setEditing(null)
+      setEditing((now) => {
+        // 待つあいだに開いた別の項目の欄は閉じない
+        if (!now || now.id !== pressed?.id) return now
+        const row = updated.find((s) => s.id === now.id)
+        if (row && now.title !== pressed.title) return { ...now, from: row.title }
+        // 続けて何段でも動かせるよう、並べ替えでは閉じない
+        return row && action.kind === 'order' ? { id: row.id, from: row.title, title: row.title } : null
+      })
       setRemove('')
+      return true
     } catch (e) {
-      store.reload()
-      setError(e instanceof Error ? e.message : '保存できませんでした')
+      const lost = typed && editingRef.current?.id !== typed.id ? `　書いていた名前:「${typed.title}」` : ''
+      setError((e instanceof Error ? e.message : '保存できませんでした') + lost)
+      return false
     } finally {
-      setBusy(false)
+      if (leaves) leaving.current.delete(leaves)
+      if (check) setChecks((before) => before.filter((item) => item !== check))
+      setWaiting((count) => count - 1)
     }
   }
-  // 追加は応答を待たずに次を入力できる。競合の確認には直前の保存結果を使う
+  /** 名前を保存して閉じる。欄が消えるので、フォーカスはその項目の「•••」へ戻す */
+  async function saveName(): Promise<void> {
+    if (!editing) return
+    const { id, title } = editing
+    if (!renamed) setEditing(null)
+    else if (!title.trim() || !(await run({ kind: 'rename', id, title }))) return
+    if (isFocusLost()) menuButtons.current.get(id)?.focus()
+  }
+  /** 「•••」を開く・閉じる。別の項目を開くときも、打ちかけた名前は保存する */
+  function toggleMenu(s: Step): void {
+    setRemove('')
+    if (editing && renamed && editing.title.trim()) void run({ kind: 'rename', id: editing.id, title: editing.title })
+    setEditing(editing?.id === s.id ? null : { id: s.id, from: s.title, title: s.title })
+  }
+  // 追加は応答を待たずに次を入力できる。失敗したら、まだの分をまとめて欄へ戻す
   async function add(): Promise<void> {
     const titles = draft.split(/\r?\n/).map((t) => t.trim()).filter(Boolean)
-    if (!titles.length || busy || store.error) return
+    if (!titles.length || store.error) return
     setDraft('')
     addRef.current?.focus({ preventScroll: true })
-    additions.current.push(titles)
-    if (additions.current.length > 1) return
-    setAdding(true)
     setError('')
     setRemove('')
-    let expected = all
+    additions.current.push(titles)
+    if (additions.current.length > 1) return
+    setWaiting((count) => count + 1)
     try {
       while (additions.current.length) {
-        expected = await send({ kind: 'add', titles: additions.current[0] }, expected)
+        await send({ kind: 'add', titles: additions.current[0] })
         additions.current.shift()
       }
     } catch (e) {
       const unsaved = additions.current.splice(0).flat()
       setDraft((next) => [...unsaved, next].filter(Boolean).join('\n'))
-      store.reload()
       setError(e instanceof Error ? e.message : '保存できませんでした')
     } finally {
-      setAdding(false)
+      setWaiting((count) => count - 1)
     }
   }
+  // 保存の途中で閉じようとしたら、終わってから閉じる。失敗したら、理由を見せるために閉じない
+  const closeWhenSaved = useRef(false)
+  const requestClose = (): void => {
+    if (busy) closeWhenSaved.current = true
+    else if (dirty) setConfirmClose(true)
+    else close()
+  }
+  useEffect(() => {
+    if (busy || !closeWhenSaved.current) return
+    closeWhenSaved.current = false
+    if (!error) requestClose()
+  }, [busy])
   return (
     <FlowPanel
       title={'チェックリスト　' + (child?.title ?? todo.title)}
-      close={() => {
-        if (busy || adding) return
-        if (dirty) setConfirmClose(true)
-        else close()
-      }}
+      close={requestClose}
     >
       {/* 親の dialog より手前に表示し、Esc で確認だけを取り消せるようにする。 */}
       {confirmClose && (
@@ -230,7 +312,7 @@ function StepPanel({ todo, sub, childrenList, store, close }: Display & { close:
         </FlowPanel>
       )}
       {recovered && (error || store.error) && <p role="alert">{error || store.error}</p>}
-      <fieldset className="hakobi-add-area" aria-busy={busy || adding} disabled={locked}>
+      <fieldset className="hakobi-add-area" aria-busy={busy} disabled={!!store.error}>
         <div className="flow-row">
           <strong>
             {completed}/{items.length} 完了
@@ -288,7 +370,7 @@ function StepPanel({ todo, sub, childrenList, store, close }: Display & { close:
               <label style={{ flex: 1, minWidth: 90 }}>
                 <input
                   type="checkbox"
-                  checked={!!s.done}
+                  checked={checks.filter((check) => check.id === s.id).pop()?.done ?? !!s.done}
                   onChange={(e) => void run({ kind: 'check', id: s.id, done: e.target.checked })}
                 />
                 <span style={{ textDecoration: s.done ? 'line-through' : 'none' }}>{s.title}</span>
@@ -300,11 +382,10 @@ function StepPanel({ todo, sub, childrenList, store, close }: Display & { close:
                 今日やる
               </button>
               <button
+                ref={(element) => { if (element) menuButtons.current.set(s.id, element); else menuButtons.current.delete(s.id) }}
                 aria-label={s.title + 'の操作'}
-                onClick={() => {
-                  setRemove('')
-                  setEditing(editing?.id === s.id ? null : s)
-                }}
+                aria-expanded={editing?.id === s.id}
+                onClick={() => toggleMenu(s)}
               >
                 •••
               </button>
@@ -313,20 +394,26 @@ function StepPanel({ todo, sub, childrenList, store, close }: Display & { close:
               <div className="flow-row">
                 <input
                   aria-label="項目名"
-                  value={editing.title}
-                  onChange={(e) => setEditing({ ...editing, title: e.target.value })}
+                  value={renamed ? editing.title : s.title}
+                  onChange={(e) => setEditing({ id: s.id, from: renamed ? editing.from : s.title, title: e.target.value })}
+                  onKeyDown={(e) => {
+                    if (e.key !== 'Enter' || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
+                    e.preventDefault()
+                    if (!e.repeat) void saveName()
+                  }}
                 />
                 <button
-                  disabled={!editing.title.trim()}
-                  onClick={() => void run({ kind: 'rename', id: s.id, title: editing.title })}
+                  disabled={renamed && !editing.title.trim()}
+                  onClick={() => void saveName()}
                 >
                   名前を保存
                 </button>
                 {([-1, 1] as const).map((delta) => (
                   <button
                     key={delta}
-                    disabled={!items[i + delta]}
-                    onClick={() => void run({ kind: 'order', id: s.id, to: items[i + delta].id })}
+                    // 前の並べ替えの返事を待つあいだは、画面の並びがまだ古いので、端の項目も押せるようにする
+                    disabled={!busy && !items[i + delta]}
+                    onClick={() => void run({ kind: 'order', id: s.id, by: delta })}
                   >
                     {delta < 0 ? '↑' : '↓'}
                   </button>
@@ -370,7 +457,7 @@ function StepPanel({ todo, sub, childrenList, store, close }: Display & { close:
               rows={Math.min(5, draft.split('\n').length)}
               placeholder="＋ チェック項目を追加"
               title="Enterで追加・Shift+Enterで改行（複数行は1行ずつ追加します）"
-              disabled={busy || !!store.error}
+              disabled={!!store.error}
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {
@@ -380,13 +467,13 @@ function StepPanel({ todo, sub, childrenList, store, close }: Display & { close:
                 }
               }}
             />
-            <button className="primary" disabled={busy || !!store.error || !draft.trim()} aria-busy={adding} onClick={() => void add()}>
+            <button className="primary" disabled={!!store.error || !draft.trim()} aria-busy={busy} onClick={() => void add()}>
               追加
             </button>
           </div>
         </div>
       )}
-      <fieldset aria-busy={busy || adding} disabled={locked}>
+      <fieldset aria-busy={busy} disabled={!!store.error}>
         {!recovered && (
           <>
             {completed < items.length && <button onClick={() => void run({ kind: 'finish' })}>まとめて完了</button>}
@@ -397,7 +484,7 @@ function StepPanel({ todo, sub, childrenList, store, close }: Display & { close:
                   <button onClick={() => setDraft([draft, ...t.titles].filter(Boolean).join('\n'))}>
                     {t.name}（{t.titles.length}件）を入力
                   </button>
-                  <button onClick={() => void saveTemplates(templates.filter((x) => x !== t))}>削除</button>
+                  <button disabled={savingTemplate} onClick={() => void saveTemplates(templates.filter((x) => x !== t))}>削除</button>
                 </div>
               ))}
               <div className="flow-row">
@@ -408,7 +495,7 @@ function StepPanel({ todo, sub, childrenList, store, close }: Display & { close:
                   onChange={(e) => setName(e.target.value)}
                 />
                 <button
-                  disabled={!ready || !name.trim() || !items.length || templates.some((t) => t.name === name.trim())}
+                  disabled={savingTemplate || !ready || !name.trim() || !items.length || templates.some((t) => t.name === name.trim())}
                   onClick={() => void saveTemplates([...templates, { name: name.trim(), titles: items.map((s) => s.title) }])}
                 >
                   項目名を保存
@@ -451,7 +538,7 @@ export function TodaySteps({
   /** 計画の「今日のToDo」の中に、ToDoリストの項目と同じ大きさで続ける。読み込みの失敗は計画側で知らせる */
   compact?: boolean
 }): React.JSX.Element | null {
-  const { byTodo, error, accept, reload } = store
+  const { error, edit } = store
   const shownError = compact ? '' : error
   if (!rows.length && !shownError) return null
   return (
@@ -465,18 +552,8 @@ export function TodaySteps({
               type="checkbox"
               checked={!!item.done}
               onChange={(e) => {
-                void window.api
-                  .stepsEdit({
-                    todo: todo.id,
-                    sub: item.subtask_id,
-                    expected: JSON.stringify(byTodo.get(todo.id)),
-                    action: { kind: 'check', id: item.id, done: e.target.checked }
-                  })
-                  .then((updated) => accept(todo.id, updated))
-                  .catch((err) => {
-                    reload()
-                    onError(err.message)
-                  })
+                void edit(todo.id, item.subtask_id, { kind: 'check', id: item.id, done: e.target.checked })
+                  .catch((err) => onError(err.message))
               }}
             />
             {item.title}

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react'
+import { plainButtonStyle } from '../lib/buttonStyles'
 import { copyMarkdownToClipboard } from '../lib/clipboard'
 import type { Todo } from '../types'
 import { readTaskReportSnapshot, taskReportSnapshotKey, type TaskReportSnapshot } from '../lib/taskReportSnapshot'
@@ -103,11 +104,7 @@ export function TaskReportWindow({ userId, todos }: { userId: string | null; tod
   )
 }
 
-const copyBtn: React.CSSProperties = {
-  padding: '8px 16px', background: 'var(--slate-700)', border: 'none',
-  borderRadius: 8, color: 'var(--slate-300)', cursor: 'pointer', fontSize: 'var(--font-control)',
-  fontWeight: 'bold', whiteSpace: 'nowrap'
-}
+const copyBtn: React.CSSProperties = { ...plainButtonStyle, padding: '8px 16px' }
 
 const emptyStateStyle: React.CSSProperties = {
   minHeight: '100vh', background: 'var(--slate-900)', color: 'var(--slate-400)',

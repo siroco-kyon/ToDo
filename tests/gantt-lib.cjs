@@ -54,6 +54,13 @@ assert.equal(drag('resizeEnd', '2026-12-18', '2026-12-31', 'month', 2), '2026-12
 assert.equal(drag('resizeEnd', '2026-12-18', '2027-01-02', 'month', -2), '2026-12-18〜2026-12-18', '期限は開始日より前にしない')
 assert.equal(drag('resizeStart', '2026-12-18', '2027-01-02', 'month', 3), '2027-01-02〜2027-01-02')
 
+// 表で開始を期限より後ろにしたら、期間の日数を保って期限も送る
+const { dueAfterStart } = load('ganttScale.ts')
+assert.equal(dueAfterStart('2027-01-08', { start: '2026-12-30', due: '2027-01-02' }), '2027-01-11')
+assert.equal(dueAfterStart('2027-01-02', { start: '2026-12-30', due: '2027-01-02' }), null, '期限と同じ日なら動かさない')
+assert.equal(dueAfterStart('2027-01-08', { start: null, due: '2027-01-02' }), '2027-01-08', '期限だけのタスクは1日のバーになる')
+assert.equal(dueAfterStart('2027-01-08', { start: '2026-12-30', due: null }), null)
+
 const { scheduleNotice, batchNotice, batchUndoNotice, movedTasks, cascadeNotice, shortRange, conflictMessage } = load('ganttNotice.ts')
 const notice = (start_date, due_date, rest = {}) => scheduleNotice({ title: '更新', dates: { start_date, due_date }, ...rest }, '2026-12-28')
 assert.equal(notice('2026-12-30', '2027-01-07', { followers: 1 }), '「更新」を 12/30〜1/7 にしました。後続1件も移動')
@@ -64,9 +71,10 @@ assert.equal(notice(null, null), '「更新」の日程を外しました')
 assert.equal(notice('2026-12-30', '2027-12-07'), '「更新」を 12/30〜2027/12/7 にしました', '遠い日付には年を付ける')
 assert.equal(batchNotice('shift', [{ direct: true }, { direct: true }, { direct: false }, { direct: false, child: true }]), '2件の日程を変えました。後続1件・サブタスク1件も移動')
 assert.equal(batchNotice('assign', [{ direct: true }]), '1件の担当を変えました')
-assert.equal(batchUndoNotice(3, 0), null)
-assert.equal(batchUndoNotice(3, 1), '元に戻しました。あとから変わった日程に合わせたため、1件は元の日付になっていません')
-assert.equal(batchUndoNotice(0, 2), 'あとから変わっていたため、戻したものはありません')
+assert.equal(batchUndoNotice('shift', 3, 0), null)
+assert.equal(batchUndoNotice('shift', 3, 1), '元に戻しました。あとから変わった日程に合わせたため、1件は元の日付になっていません')
+assert.equal(batchUndoNotice('assign', 2, 1), '元に戻しました。あとから変わっていた1件の担当は、そのままにしています')
+assert.equal(batchUndoNotice('category', 0, 2), 'あとから変わっていたため、戻したものはありません')
 
 // 依存関係・サブタスクで日程が動いたときの知らせ
 const task = (id, start_date, due_date, assignee) => ({ id, title: id.toUpperCase(), start_date, due_date, assignee_id: assignee ?? null, assignee_name: assignee ? `${assignee}さん` : null, status: 'active', list_mode: 0 })

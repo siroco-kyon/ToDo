@@ -22,7 +22,9 @@ type Actions = {
   /** 計算し直さずに、渡した日付をそのまま書く */
   restore: (impact: ScheduleImpact) => void
 }
-type Reverse = { kind: 'child'; id: string; dates: Dates } | Exclude<GanttChange, { kind: 'undo' }>
+type EdgeChange = Exclude<GanttChange, { kind: 'undo' }>
+// 外した依存関係は、元の ID で戻す（ID が変わると、その前の操作を「元に戻す」が断られる）
+type Reverse = { kind: 'child'; id: string; dates: Dates } | Exclude<EdgeChange, { kind: 'create' }> | (Extract<EdgeChange, { kind: 'create' }> & { id: string })
 
 const conflict = '日程または依存関係が変更されたため元に戻せません。最新の予定を確認してください。'
 
@@ -94,7 +96,7 @@ export function moveGanttChild<T extends object>(db: Db, owner: string, id: stri
   })()
 }
 
-function changeEdge(db: Db, action: Exclude<GanttChange, { kind: 'undo' }>, ops: Actions): Reverse {
+function changeEdge(db: Db, action: EdgeChange, ops: Actions): Exclude<Reverse, { kind: 'child' }> {
   if (action.kind === 'create') {
     ops.access(action.from)
     ops.access(action.to)
@@ -111,7 +113,7 @@ function changeEdge(db: Db, action: Exclude<GanttChange, { kind: 'undo' }>, ops:
   }
   if (action.kind !== 'remove') throw new Error('不正な操作です')
   ops.remove(edge.id)
-  return { kind: 'create', from: edge.predecessor_todo_id, to: edge.successor_todo_id, lag: edge.lag_days }
+  return { kind: 'create', id: edge.id, from: edge.predecessor_todo_id, to: edge.successor_todo_id, lag: edge.lag_days }
 }
 
 export function changeGantt(db: Db, owner: string, action: GanttChange, ops: Actions): string | null {
@@ -143,7 +145,10 @@ export function changeGantt(db: Db, owner: string, action: GanttChange, ops: Act
 
     // 逆操作でも連鎖する。まだ元と異なる日程は、後続・サブタスクとも控えの日付をそのまま書く。
     if (reverse.kind === 'child') ops.child(reverse.id, reverse.dates)
-    else changeEdge(db, reverse, ops)
+    else {
+      const { id } = changeEdge(db, reverse, ops)
+      if (reverse.kind === 'create') db.prepare('UPDATE TodoDependencies SET id = ? WHERE id = ?').run(reverse.id, id)
+    }
     ops.restore(changesBetween(snapshot(db, root), before))
     const restored = snapshot(db, root)
     if (JSON.stringify(restored.tasks) !== JSON.stringify(before.tasks) ||

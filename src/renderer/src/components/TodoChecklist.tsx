@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from 'react'
 import { DuePicker, StartPicker } from './DatePresets'
 import { StepButton, type useSteps } from './WorkSteps'
+import { isFocusLost } from '../lib/focusKeeper'
 import { isStepsCancelled, withSteps } from '../lib/stepCompletion'
 import type { CreateSubTaskInput, PublicUser, SubTask, Todo, UpdateSubTaskInput } from '../types'
 import { getDueDateColor, toDateKey } from '../lib/dueDate'
@@ -70,9 +71,9 @@ function formatCheckedAt(iso: string | null): string | null {
   return `${date.getMonth() + 1}/${date.getDate()} ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
 }
 
-function completedKeyOf(item: SubTask): string | null {
-  if (!item.completed_at) return null
-  const date = new Date(item.completed_at)
+function completedKeyOf(iso: string | null | undefined): string | null {
+  if (!iso) return null
+  const date = new Date(iso)
   return Number.isNaN(date.getTime()) ? null : toDateKey(date)
 }
 
@@ -85,7 +86,7 @@ function orderOpenItems(items: SubTask[], todayKey: string): SubTask[] {
   return [...overdue, ...items.filter((item) => !overdueIds.has(item.id))]
 }
 
-export function TodoChecklist({ addQueue, stepStore, viewer, todo, items, users, disabled = false, compact = false, addInputRef, onItemsChange, onDelete, onShowToast }: Props): React.JSX.Element {
+export function TodoChecklist({ addQueue, stepStore, viewer, todo, items: savedItems, users, disabled = false, compact = false, addInputRef, onItemsChange, onDelete, onShowToast }: Props): React.JSX.Element {
   const [title, setTitle] = useState('')
   const [repeat, setRepeat] = useState<ItemRepeatChoice>('')
   const [repeatDay, setRepeatDay] = useState<number | null>(null)
@@ -95,11 +96,41 @@ export function TodoChecklist({ addQueue, stepStore, viewer, todo, items, users,
   const lastSelection = useRef({ repeat, repeatDay, assigneeId })
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editorDirty, setEditorDirty] = useState(false)
+  // 編集中の項目を、ほかの人がチェックしたり、繰り返しを変えたり、消したりしても、書いた文が消えないように、閉じるまで元の場所に残す
+  const edited = useRef<{ item: SubTask; index: number; group: Group; doneAt: string | null | undefined } | null>(null)
+  if (edited.current?.item.id !== editingId) edited.current = null
+  const editedIndex = savedItems.findIndex((item) => item.id === editingId)
+  if (editedIndex >= 0) {
+    const item = savedItems[editedIndex]
+    edited.current = { group: groupOf(item), doneAt: item.completed_at, ...edited.current, item, index: editedIndex }
+  }
+  const latestItems = useRef(savedItems)
+  latestItems.current = savedItems
+  const removed = editedIndex < 0 ? edited.current : null
+  const items = removed ? [...savedItems.slice(0, removed.index), removed.item, ...savedItems.slice(removed.index)] : savedItems
+  const shownGroupOf = (item: SubTask): Group => item.id === editingId && edited.current ? edited.current.group : groupOf(item)
+  const shownDoneAt = (item: SubTask): string | null | undefined => item.id === editingId && edited.current ? edited.current.doneAt : item.completed_at
+  useEffect(() => {
+    if (removed) onShowToast(`編集中の項目「${removed.item.title}」は、ほかの人が削除しました。入力は、編集を閉じるまで残しています`, 'error')
+  }, [Boolean(removed)])
+  const sectionRef = useRef<HTMLElement>(null)
+  // 行が作り直されたり別のまとまりへ移ったりしたあと、キーの位置を戻す所
+  const [returnTo, setReturnTo] = useState<{ id: string; selector: string } | null>(null)
+  useEffect(() => {
+    if (!returnTo) return
+    if (isFocusLost()) sectionRef.current?.querySelector<HTMLElement>(`[data-item-row="${CSS.escape(returnTo.id)}"] ${returnTo.selector}`)?.focus({ preventScroll: true })
+    setReturnTo(null)
+  }, [returnTo])
+  const closeEditor = (id: string): void => {
+    setEditingId((current) => current === id ? null : current)
+    setReturnTo({ id, selector: 'button' })
+  }
   const changeEditor = async (id: string | null): Promise<void> => {
     if (editorDirty && !(await confirmAction('編集中の項目の変更を破棄しますか？', {
       confirmLabel: '破棄する', cancelLabel: '編集を続ける', danger: true
     }))) return
-    setEditingId(id)
+    if (id === null && editingId) closeEditor(editingId)
+    else setEditingId(id)
   }
   const [pendingIds, setPendingIds] = useState<Set<string>>(() => new Set())
   const [reordering, setReordering] = useState(false)
@@ -129,14 +160,15 @@ export function TodoChecklist({ addQueue, stepStore, viewer, todo, items, users,
   recentLimit.setDate(recentLimit.getDate() - RECENT_DONE_DAYS)
   const recentLimitKey = toDateKey(recentLimit)
 
-  const summary = summarizeChecklist(items, todayKey)
-  const repeatItems = items.filter((item) => groupOf(item) === 'repeat')
-  const openItems = orderOpenItems(items.filter((item) => groupOf(item) === 'open'), todayKey)
+  const summary = summarizeChecklist(savedItems, todayKey)
+  const repeatItems = items.filter((item) => shownGroupOf(item) === 'repeat')
+  const openItems = orderOpenItems(items.filter((item) => shownGroupOf(item) === 'open'), todayKey)
   // 済みは新しく済んだものから。しばらく前に済んだものは畳んでおく
-  const doneItems = items.filter((item) => groupOf(item) === 'done')
-    .sort((a, b) => (b.completed_at ?? '').localeCompare(a.completed_at ?? ''))
-  const recentDone = doneItems.filter((item) => (completedKeyOf(item) ?? '') >= recentLimitKey)
-  const oldDone = doneItems.filter((item) => (completedKeyOf(item) ?? '') < recentLimitKey)
+  const doneItems = items.filter((item) => shownGroupOf(item) === 'done')
+    .sort((a, b) => (shownDoneAt(b) ?? '').localeCompare(shownDoneAt(a) ?? ''))
+  const isRecent = (item: SubTask): boolean => (completedKeyOf(shownDoneAt(item)) ?? '') >= recentLimitKey
+  const recentDone = doneItems.filter(isRecent)
+  const oldDone = doneItems.filter((item) => !isRecent(item))
 
   const replaceItem = (updated: SubTask): void => {
     onItemsChange((previous) => previous.map((item) => item.id === updated.id ? updated : item))
@@ -160,21 +192,29 @@ export function TodoChecklist({ addQueue, stepStore, viewer, todo, items, users,
     }
   }
 
-  const toggle = (item: SubTask): void => {
-    void update(item, { done: !item.done, expected_values: { done: Boolean(item.done) } }, '項目を更新できませんでした')
+  const toggle = async (item: SubTask): Promise<void> => {
+    // チェックした項目は「済み」へ移るので、続けてチェックできるように次の項目へ進む
+    const group = displayedOf(groupOf(item)).filter((candidate) => candidate.id !== editingId)
+    const index = group.findIndex((candidate) => candidate.id === item.id)
+    const next = groupOf(item) === 'open' ? group[index + 1] ?? group[index - 1] : undefined
+    if (await update(item, { done: !item.done, expected_values: { done: Boolean(item.done) } }, '項目を更新できませんでした')) {
+      setReturnTo({ id: (next ?? item).id, selector: 'input[type="checkbox"]' })
+    }
   }
 
   const displayedOf = (group: Group): SubTask[] => group === 'repeat' ? repeatItems : group === 'open' ? openItems : doneItems
 
   /** あるまとまりの並びを変える。ほかのまとまりの項目の位置はそのまま */
-  const reorderGroup = async (group: Group, groupIds: string[]): Promise<void> => {
+  const reorderGroup = async (groupIds: string[]): Promise<void> => {
     if (reordering) return
-    const ordered = items.map((item) => item.id)
-    const positions = items.map((item, index) => groupOf(item) === group ? index : -1).filter((index) => index >= 0)
-    positions.forEach((position, index) => { ordered[position] = groupIds[index] })
-    if (ordered.every((id, index) => id === items[index].id)) return
-    const previous = items
-    const byId = new Map(items.map((item) => [item.id, item]))
+    // 編集中で残しているだけの、もう消された項目は送らない
+    const byId = new Map(savedItems.map((item) => [item.id, item]))
+    const ids = groupIds.filter((id) => byId.has(id))
+    const ordered = savedItems.map((item) => item.id)
+    const positions = ordered.flatMap((id, index) => ids.includes(id) ? [index] : [])
+    positions.forEach((position, index) => { ordered[position] = ids[index] })
+    if (ordered.every((id, index) => id === savedItems[index].id)) return
+    const previous = savedItems
     onItemsChange(() => ordered.map((id, index) => ({ ...byId.get(id)!, sort_order: index })))
     setReordering(true)
     try {
@@ -189,13 +229,12 @@ export function TodoChecklist({ addQueue, stepStore, viewer, todo, items, users,
 
   // 同じまとまりの中で、となりの項目と入れ替える（編集欄の ↑↓）
   const move = (item: SubTask, direction: -1 | 1): void => {
-    const group = groupOf(item)
-    const ids = displayedOf(group).map((candidate) => candidate.id)
+    const ids = displayedOf(groupOf(item)).map((candidate) => candidate.id)
     const from = ids.indexOf(item.id)
     const to = from + direction
     if (from < 0 || to < 0 || to >= ids.length) return
     ;[ids[from], ids[to]] = [ids[to], ids[from]]
-    void reorderGroup(group, ids)
+    void reorderGroup(ids)
   }
 
   // ドラッグした項目を、落とした項目の前か後ろへ動かしたときの並び（同じまとまりの中だけ）。並びが変わらないときは null
@@ -206,7 +245,7 @@ export function TodoChecklist({ addQueue, stepStore, viewer, todo, items, users,
 
   const dropOn = (target: SubTask, position: DropPosition): void => {
     const ids = droppedIds(target, position)
-    if (ids && dragging) void reorderGroup(dragging.group, ids)
+    if (ids) void reorderGroup(ids)
   }
 
   const add = (): void => {
@@ -254,16 +293,22 @@ export function TodoChecklist({ addQueue, stepStore, viewer, todo, items, users,
   }, [addedId])
 
   const clearOldDone = async (): Promise<void> => {
-    if (oldDone.length === 0 || clearing) return
-    if (!(await confirmAction(`${RECENT_DONE_DAYS}日より前に済んだやること ${oldDone.length}件を削除しますか？\n報告タブの「期間中に済んだやること」にも出なくなります。チェックリストの手順はリスト直下に残ります。元には戻せません。`, { confirmLabel: '削除する', danger: true }))) return
+    // 編集中の項目（ほかの人がチェックを外したり削除したりして、「済み」に残しているだけのものもある）は消さない
+    const old = oldDone.filter((item) => item.done && item.id !== editingId)
+    if (clearing) return
+    if (old.length === 0) { onShowToast('編集中の項目のほかに、削除するものはありません', 'error'); return }
+    if (!(await confirmAction(`${RECENT_DONE_DAYS}日より前に済んだやること ${old.length}件を削除しますか？\n報告タブの「期間中に済んだやること」にも出なくなります。チェックリストの手順はリスト直下に残ります。元には戻せません。`, { confirmLabel: '削除する', danger: true }))) return
     setClearing(true)
     const removed: string[] = []
     try {
-      for (const item of oldDone) {
+      for (const item of old) {
+        // 確かめているあいだに、ほかの人が「やること」へ戻した項目や、消した項目は飛ばす
+        const now = latestItems.current.find((candidate) => candidate.id === item.id)
+        if (!now?.done || now.completed_at !== item.completed_at) continue
         await window.api.subtaskDelete(item.id)
         removed.push(item.id)
       }
-      onShowToast(`済んだやること ${removed.length}件を削除しました`)
+      onShowToast(`済んだやること ${removed.length}件を削除しました${removed.length < old.length ? `。ほかの人が変えた${old.length - removed.length}件は、そのままです` : ''}`)
     } catch (error) {
       onShowToast(error instanceof Error ? error.message : '済んだやることを削除できませんでした', 'error')
     } finally {
@@ -274,20 +319,21 @@ export function TodoChecklist({ addQueue, stepStore, viewer, todo, items, users,
 
   const renderItem = (item: SubTask, index: number, groupItems: SubTask[]): React.JSX.Element => {
     if (editingId === item.id) {
+      // ほかの人の変更で別のまとまりへ移った項目は、編集を閉じるまで動かさない
+      const movable = !removed && groupOf(item) !== 'done' && shownGroupOf(item) === groupOf(item)
       return (
         <ItemEditor
           key={item.id}
           item={item}
           users={users}
-          canMoveUp={groupOf(item) !== 'done' && index > 0}
-          canMoveDown={groupOf(item) !== 'done' && index < groupItems.length - 1}
+          canMoveUp={movable && index > 0}
+          canMoveDown={movable && index < groupItems.length - 1}
           onMove={(direction) => move(item, direction)}
           onDirtyChange={setEditorDirty}
           onCancel={() => void changeEditor(null)}
-          onSave={async (data) => {
-            if (await update(item, data, '項目を保存できませんでした')) setEditingId((id) => id === item.id ? null : id)
-          }}
-          onDelete={() => { setEditingId(null); onDelete(item.id) }}
+          onSave={(data) => update(item, data, '項目を保存できませんでした')}
+          onSaved={() => closeEditor(item.id)}
+          onDelete={() => { setEditingId(null); if (!removed) onDelete(item.id) }}
           onShowToast={onShowToast}
         />
       )
@@ -341,8 +387,9 @@ export function TodoChecklist({ addQueue, stepStore, viewer, todo, items, users,
           todayKey={todayKey}
           steps={<StepButton store={stepStore} todo={todo} childrenList={items} sub={item.id} viewer={viewer} compact />}
           draggable={draggable}
-          disabled={disabled || pendingIds.has(item.id)}
-          onToggle={() => toggle(item)}
+          disabled={disabled}
+          pending={pendingIds.has(item.id)}
+          onToggle={() => void toggle(item)}
           onEdit={() => void changeEditor(item.id)}
         />
       </div>
@@ -350,7 +397,7 @@ export function TodoChecklist({ addQueue, stepStore, viewer, todo, items, users,
   }
 
   return (
-    <section>
+    <section ref={sectionRef}>
       {stepStore.byTodo.get(todo.id)?.some(step => !step.subtask_id) && (
         <div className="flow-row">
           削除した項目の手順
@@ -556,7 +603,7 @@ function ItemGroup({ label, note, children }: { label: string; note?: string; ch
   )
 }
 
-function ItemRow({ steps, item, listAssigneeId, todayKey, draggable, disabled, onToggle, onEdit }: {
+function ItemRow({ steps, item, listAssigneeId, todayKey, draggable, disabled, pending, onToggle, onEdit }: {
   item: SubTask
   /** リストの担当。項目の担当が同じなら名前を出さない */
   listAssigneeId: string | null
@@ -564,6 +611,8 @@ function ItemRow({ steps, item, listAssigneeId, todayKey, draggable, disabled, o
   steps: React.ReactNode
   draggable: boolean
   disabled: boolean
+  /** 保存中。無効にはしない（フォーカスが外れ、続けてチェックできない） */
+  pending: boolean
   onToggle: () => void
   onEdit: () => void
 }): React.JSX.Element {
@@ -587,9 +636,11 @@ function ItemRow({ steps, item, listAssigneeId, todayKey, draggable, disabled, o
         type="checkbox"
         checked={done}
         disabled={disabled}
-        onChange={onToggle}
+        aria-disabled={pending || undefined}
+        aria-busy={pending || undefined}
+        onChange={() => { if (!pending) onToggle() }}
         aria-label={`${item.title}を${done ? '未チェックに戻す' : 'チェックする'}`}
-        style={{ width: 18, height: 18, accentColor: 'var(--green-500)', cursor: disabled ? 'default' : 'pointer', flexShrink: 0, margin: 3 }}
+        style={{ width: 18, height: 18, accentColor: 'var(--green-500)', cursor: disabled ? 'default' : pending ? 'progress' : 'pointer', opacity: pending ? 0.6 : 1, flexShrink: 0, margin: 3 }}
       />
       <button
         onClick={onEdit}
@@ -612,7 +663,7 @@ function ItemRow({ steps, item, listAssigneeId, todayKey, draggable, disabled, o
           onClick={onEdit}
           className="hakobi-checklist-edit"
           aria-label={`${item.title}を編集`}
-          title="編集（名前・繰り返し・開始日・期限・担当・メモ・並べ替え・削除）"
+          title="編集（名前・繰り返し・期限・メモ・並べ替え・削除など）"
           style={{ background: 'none', border: 'none', padding: '2px 4px', minWidth: 26, minHeight: 26, borderRadius: 6, color: 'var(--text-subtle)', cursor: 'pointer', fontSize: 'var(--font-control)' }}
         >
           ✎
@@ -659,7 +710,7 @@ export function QuickCheckItem({ steps, item, pending, todayKey, listTitle, onTo
           onToggle()
           // 並びが変わって行が作り直されても、同じ項目のチェックボックスへフォーカスを戻す
           window.requestAnimationFrame(() => {
-            if (document.activeElement && document.activeElement !== document.body && !document.activeElement.hasAttribute('data-focus-region')) return
+            if (!isFocusLost()) return
             document.querySelector<HTMLElement>(`[data-quick-check-id="${CSS.escape(item.id)}"]`)?.focus({ preventScroll: true })
           })
         }}
@@ -687,7 +738,7 @@ export function QuickCheckItem({ steps, item, pending, todayKey, listTitle, onTo
   )
 }
 
-function ItemEditor({ item, users, canMoveUp, canMoveDown, onMove, onDirtyChange, onCancel, onSave, onDelete, onShowToast }: {
+function ItemEditor({ item, users, canMoveUp, canMoveDown, onMove, onDirtyChange, onCancel, onSave, onSaved, onDelete, onShowToast }: {
   onDirtyChange: (value: boolean) => void
   item: SubTask
   users: PublicUser[]
@@ -695,7 +746,9 @@ function ItemEditor({ item, users, canMoveUp, canMoveDown, onMove, onDirtyChange
   canMoveDown: boolean
   onMove: (direction: -1 | 1) => void
   onCancel: () => void
-  onSave: (data: UpdateSubTaskInput) => Promise<void>
+  /** 保存できたら true */
+  onSave: (data: UpdateSubTaskInput) => Promise<boolean>
+  onSaved: () => void
   onDelete: () => void
   onShowToast: (message: string, type?: 'success' | 'error') => void
 }): React.JSX.Element {
@@ -708,7 +761,7 @@ function ItemEditor({ item, users, canMoveUp, canMoveDown, onMove, onDirtyChange
   const [description, setDescription] = useState(item.description ?? '')
   const [saving, setSaving] = useState(false)
   // 編集を始めたときの値。ほかの人が同時に変えていたら、保存時にサーバーが気づけるように送る
-  const [base] = useState(() => ({
+  const [base, setBase] = useState(() => ({
     title: item.title,
     description: item.description ?? '',
     recurrence: item.recurrence ?? null,
@@ -719,13 +772,19 @@ function ItemEditor({ item, users, canMoveUp, canMoveDown, onMove, onDirtyChange
     assignee_id: item.assignee_id ?? null
   }))
 
-  const dirty = title !== base.title || description !== base.description || startDate !== (base.start_date ?? '') || dueDate !== (base.due_date ?? '')
+  // 繰り返す項目は開始日と期限を持たない。欄には前の日付が残っているので、比べない
+  const dirty = title !== base.title || description !== base.description
+    || (repeat === '' && (startDate !== (base.start_date ?? '') || dueDate !== (base.due_date ?? '')))
     || assigneeId !== (base.assignee_id ?? '') || repeat !== repeatChoiceOf(base) || repeatDay !== repeatDayOf(repeatChoiceOf(base), base.recurrence_day)
   useDraftGuard(dirty)
   useEffect(() => {
     onDirtyChange(dirty)
     return () => onDirtyChange(false)
   }, [dirty, onDirtyChange])
+
+  const written = JSON.stringify([title, description, startDate, dueDate, assigneeId, repeat, repeatDay])
+  const latest = useRef(written)
+  latest.current = written
 
   const save = async (): Promise<void> => {
     if (!title.trim()) {
@@ -761,8 +820,12 @@ function ItemEditor({ item, users, canMoveUp, canMoveDown, onMove, onDirtyChange
       return
     }
     setSaving(true)
-    await onSave({ ...data, expected_values: expected })
+    const saved = await onSave({ ...data, expected_values: expected })
     setSaving(false)
+    if (!saved) return
+    // 応答を待つあいだに書き足していたら、閉じずに続きを書いてもらう
+    if (latest.current === written) onSaved()
+    else setBase({ ...base, ...data } as typeof base)
   }
 
   return (
