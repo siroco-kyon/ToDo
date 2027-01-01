@@ -39,7 +39,7 @@ export function MoveToNoteDialog({ body, targets, options, team, onMove, onClose
           label="移す先のタスク"
           placeholder={options.length === 0 ? 'タスクがありません' : 'タスクを選ぶ・検索する'}
           tasks={options} value={todoId} onChange={setTodoId}
-          clearable={false} doneOnSearch disabled={moving || options.length === 0}
+          clearable={false} oldDoneOnSearch disabled={moving || options.length === 0}
         />
       </div>
       <p className="move-post-text">

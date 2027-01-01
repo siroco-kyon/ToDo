@@ -395,7 +395,7 @@ async function runElectron() {
       await until(dateLabel+'==='+JSON.stringify(before), 'Period returns to today')
     }
     await checkDay('表示期間')
-    // 投稿先: 候補は1回押すだけで書け、ほかは検索で選ぶ。完了したタスクは検索したときだけ出す
+    // 投稿先: 候補は1回押すだけで書け、ほかは検索で選ぶ。完了したタスクは、最近2週間の分だけ一覧の下に出し、それより前は検索したときだけ出す
     const noteBox = 'document.querySelector(".post-composer textarea")'
     const targets = 'document.querySelector("[aria-label=候補のタスク]")'
     const targetButton = title => 'Array.from('+targets+'?.querySelectorAll("button")??[]).find(b=>b.querySelector("span").textContent==='+JSON.stringify(title)+')'
@@ -406,7 +406,7 @@ async function runElectron() {
     await js('document.querySelector(".post-start").click();void 0')
     assert.equal(await js(picker+'.textContent'),'進捗を書くタスクを選ぶ・検索する','No task is chosen without asking')
     assert.equal(await js(noteBox+'.disabled'),true)
-    await js('(async()=>{const me=(await window.api.authGetCurrentUser()).id;const d=new Date();const today=d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");for(const [title,data] of [["UX候補の予定",{}],["UX検索だけの作業",{}],["UX終わった作業",{status:"done"}]]){const t=await window.api.todoCreate({title,assignee_id:me});if(data.status)await window.api.todoUpdate(t.id,data);if(title==="UX候補の予定")await window.api.dailyPlanAdd(today,t.id)}})()')
+    await js('(async()=>{const me=(await window.api.authGetCurrentUser()).id;const d=new Date();const today=d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");for(const [title,data] of [["UX候補の予定",{}],["UX検索だけの作業",{}],["UX終わった昔の作業",{status:"done",restore_completed_at:new Date(Date.now()-20*86400000).toISOString()}],["UX終わった先週の作業",{status:"done",restore_completed_at:new Date(Date.now()-6*86400000).toISOString()}],["UX終わったばかりの作業",{status:"done"}]]){const t=await window.api.todoCreate({title,assignee_id:me});if(data.status)await window.api.todoUpdate(t.id,data);if(title==="UX候補の予定")await window.api.dailyPlanAdd(today,t.id)}})()')
     await until('Boolean('+targetButton('UX候補の予定')+')',"Today's plan is offered")
     assert.equal(await js(targets+'.querySelector("[aria-pressed=true]")===null&&'+noteBox+'.disabled'),true,'Candidates are only offered, not chosen')
     await js(targetButton('UX候補の予定')+'.click();void 0')
@@ -414,9 +414,11 @@ async function runElectron() {
     await typeNote('予定の書きかけ')
     await js(picker+'.click();void 0')
     await until('Boolean(document.querySelector("input[aria-label=進捗を書くタスクを検索]"))','Task search opens')
-    assert.equal(await js(taskNames+'.includes("UX終わった作業")'),false,'Finished tasks wait for a search')
+    assert.deepEqual((await js(taskNames)).slice(-2),['UX終わったばかりの作業','UX終わった先週の作業'],'Recently finished tasks come last, newest first')
+    assert.equal(await js(taskNames+'.includes("UX終わった昔の作業")'),false,'Older finished tasks wait for a search')
+    assert.equal(await js('document.querySelector(".hakobi-head-popover:popover-open").textContent.includes("2週間より前に完了したタスクは、検索すると出ます")'),true,'The list says how to find older ones')
     await searchTask('UX 終わった')
-    await until('JSON.stringify('+taskNames+')==='+JSON.stringify(JSON.stringify(['UX終わった作業'])),'A search finds finished tasks')
+    await until('JSON.stringify('+taskNames+')==='+JSON.stringify(JSON.stringify(['UX終わったばかりの作業','UX終わった先週の作業','UX終わった昔の作業'])),'A search finds all finished tasks')
     await searchTask('検索だけ')
     await until('JSON.stringify('+taskNames+')==='+JSON.stringify(JSON.stringify(['UX検索だけの作業'])),'Search by a part of the title')
     await js('document.querySelector("input[aria-label=進捗を書くタスクを検索]").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true}));void 0')

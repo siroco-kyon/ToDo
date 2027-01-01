@@ -25,6 +25,10 @@ const todos = [
 assert.deepEqual(ids(progressTargetOptions(todos, 'me')), ['主担当', '副担当', 'ほかの人', '終わった'])
 assert.deepEqual(ids(progressTargetOptions(todos, null)), ['ほかの人', '主担当', '副担当', '終わった'], '個人用は完了だけを後ろにする')
 assert.equal(todos[0].id, '終わった', '元の並びは変えない')
+const closed = (id, completed_at, assignee_id = 'me') => task(id, { status: 'done', completed_at, assignee_id })
+assert.deepEqual(ids(progressTargetOptions([
+  closed('記録なし', null), closed('先週', '2026-12-25T03:00:00.000Z'), task('残り', { assignee_id: 'peer' }), closed('さっき', '2027-01-01T05:00:00.000Z', 'peer'), closed('昨日', '2026-12-31T05:00:00.000Z')
+], 'me')), ['残り', 'さっき', '昨日', '先週', '記録なし'], '完了したタスクは、担当によらず完了の新しい順')
 
 const options = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((id) => task(id)).concat(task('完了', { status: 'done' }))
 const targets = (runningTodoId, planIds, recentIds, addedIds = []) => shown(progressTargets({ options, runningTodoId, planIds, recentIds, addedIds }))
