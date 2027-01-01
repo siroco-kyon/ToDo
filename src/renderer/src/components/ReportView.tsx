@@ -67,6 +67,7 @@ import type {
 import { dataInk } from '../lib/theme'
 import { confirmAction } from '../lib/confirm'
 import { useTodayKey } from '../hooks/useTodayKey'
+import { pinHeld, useWritingHold } from '../hooks/useWritingHold'
 import { useSessionDraft } from '../hooks/useSessionDraft'
 import { DiscardDraft, DraftConflict } from './ProgressEditor'
 import { useEditorFocus } from '../hooks/useEditorFocus'
@@ -152,6 +153,8 @@ type Freshness = 'onHold' | 'fresh' | 'quiet' | 'stale' | 'none' | 'done' | 'not
 
 interface ReportRow extends ChangeSummary {
   todo: Todo
+  /** どのまとまり（担当・カテゴリ）に出すか。ふだんは todo と同じ。書いている途中は、書き始めたときの中身 */
+  place: Todo
   subTasks: SubTask[]
   /** 期間内の進捗ログ（新しい順） */
   notes: ProgressNote[]
@@ -523,7 +526,7 @@ function buildRow(
   }]))
 
   const missing = needsReport(freshness) && (primaryId == null || todo.assignee_id === primaryId)
-  return { todo, subTasks, notes, lastReportAt, lastMemoAt, freshness, needsReport: missing, reportedInPeriod: memberNotes.length > 0 || memoUpdatedInPeriod, ...summary, subTaskSummaries, discussions, checkSummaries, behind }
+  return { todo, place: todo, subTasks, notes, lastReportAt, lastMemoAt, freshness, needsReport: missing, reportedInPeriod: memberNotes.length > 0 || memoUpdatedInPeriod, ...summary, subTaskSummaries, discussions, checkSummaries, behind }
 }
 
 function summarizeChanges(changes: TodoChangeEntry[]): ChangeSummary {
@@ -538,20 +541,20 @@ function summarizeChanges(changes: TodoChangeEntry[]): ChangeSummary {
 function groupRows(rows: ReportRow[], mode: GroupMode, users: PublicUser[], currentUserId: string | null, selectedUserId: string | null = null): ReportGroup[] {
   const groups = new Map<string, ReportGroup>()
   for (const row of rows) {
-    const { todo } = row
-    const key = mode === 'assignee' ? (selectedUserId ?? todo.assignee_id ?? '') : (todo.category_id ?? '')
+    const { place } = row
+    const key = mode === 'assignee' ? (selectedUserId ?? place.assignee_id ?? '') : (place.category_id ?? '')
     const selectedUser = selectedUserId == null ? undefined : users.find((user) => user.id === selectedUserId)
     let group = groups.get(key)
     if (!group) {
       group = mode === 'assignee'
         ? {
             key,
-            label: selectedUser?.display_name ?? todo.assignee_name ?? '未割り当て',
-            color: selectedUser?.color ?? todo.assignee_color,
+            label: selectedUser?.display_name ?? place.assignee_name ?? '未割り当て',
+            color: selectedUser?.color ?? place.assignee_color,
             isMe: key !== '' && key === currentUserId,
             rows: []
           }
-        : { key, label: todo.category_name ?? '未分類', color: todo.category_color, isMe: false, rows: [] }
+        : { key, label: place.category_name ?? '未分類', color: place.category_color, isMe: false, rows: [] }
       groups.set(key, group)
     }
     group.rows.push(row)
@@ -572,14 +575,14 @@ function groupRows(rows: ReportRow[], mode: GroupMode, users: PublicUser[], curr
 function subGroupRows(rows: ReportRow[], mode: SubGroupMode, categories: Category[], users: PublicUser[]): ReportSubGroup[] {
   const subGroups = new Map<string, ReportSubGroup & { id: string }>()
   for (const row of rows) {
-    const { todo } = row
-    const id = (mode === 'category' ? todo.category_id : todo.assignee_id) ?? ''
+    const { place } = row
+    const id = (mode === 'category' ? place.category_id : place.assignee_id) ?? ''
     const key = `${mode}:${id}`
     let subGroup = subGroups.get(key)
     if (!subGroup) {
       subGroup = mode === 'category'
-        ? { key, id, label: todo.category_name ?? '未分類', color: todo.category_color, rows: [] }
-        : { key, id, label: todo.assignee_name ?? '未割り当て', color: todo.assignee_color, rows: [] }
+        ? { key, id, label: place.category_name ?? '未分類', color: place.category_color, rows: [] }
+        : { key, id, label: place.assignee_name ?? '未割り当て', color: place.assignee_color, rows: [] }
       subGroups.set(key, subGroup)
     }
     subGroup.rows.push(row)
@@ -998,9 +1001,17 @@ function reportToCsv(groups: ReportGroup[], subTaskMode: ReportSubTaskMode, peri
 
 // ─── 画面 ─────────────────────────────────────────────────────
 
-export function ReportView({ viewSwitch, todos, subTasks, categories, users, currentUser, onSelectTodo, onOpenTodoFull, onUpdateTodo, onUpdateSubTask, onCreateSubTask, onShowToast, listFilters, onCreateTodo, initialUnreportedAssigneeId = null, batchTodos, openBatchRequest = null, openMeetingRecord = null, meetingOpenRef }: Props): React.JSX.Element {
+export function ReportView({ viewSwitch, todos: listedTodos, subTasks, categories, users, currentUser, onSelectTodo, onOpenTodoFull, onUpdateTodo, onUpdateSubTask, onCreateSubTask, onShowToast, listFilters, onCreateTodo, initialUnreportedAssigneeId = null, batchTodos, openBatchRequest = null, openMeetingRecord = null, meetingOpenRef }: Props): React.JSX.Element {
   const multiUser = users.length > 0
   const settingsUserId = currentUser?.id ?? null
+  // 書いている途中のタスクは、ほかの人が担当やカテゴリを変えても、フォーカスが外へ移るまで今の場所に留める
+  const [writing, listedTodosRef] = useWritingHold<Todo>('data-hold')
+  listedTodosRef.current = listedTodos
+  const writingId = writing?.item.id
+  const todos = useMemo(
+    () => pinHeld(listedTodos, writing, (batchTodos ?? listedTodos).find((todo) => todo.id === writingId)),
+    [batchTodos, listedTodos, writing, writingId]
+  )
   // リマインドの通知から「まとめて報告」を開くときは、続きではなく先頭から出す
   const [returningView] = useState(() => openBatchRequest != null || initialUnreportedAssigneeId ? null : loadReturningView(settingsUserId))
   useEffect(() => clearReportReturn(), [])
@@ -1262,7 +1273,12 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
     }))
   }
 
-  const notesByTodo = useMemo(() => groupNotes(notes), [notes])
+  // 返信を書いている途中に、ほかの人がその進捗ログを消しても、書き終えるまで残す
+  const [writingNote, listedNotesRef] = useWritingHold<ProgressNote>('data-hold-note')
+  const notesByTodo = useMemo(
+    () => groupNotes(pinHeld(notes, writingNote, notes.find((note) => note.id === writingNote?.item.id))),
+    [notes, writingNote]
+  )
 
   const subTasksByTodo = useMemo(() => {
     const map = new Map<string, SubTask[]>()
@@ -1276,7 +1292,13 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
   }, [subTasks])
 
   const changesByTodo = useMemo(() => groupByTodo(changes), [changes])
-  const discussionsByTodo = useMemo(() => groupByTodo(discussions), [discussions])
+  // 要相談の欄で返信を書いている途中に、ほかの人が印を外しても、書き終えるまで残す
+  const [writingTopic, listedTopicsRef] = useWritingHold<ProgressNote>('data-hold-topic')
+  listedTopicsRef.current = discussions
+  const discussionsByTodo = useMemo(
+    () => groupByTodo(pinHeld(discussions, writingTopic, [...discussions, ...notes].find((note) => note.id === writingTopic?.item.id))),
+    [discussions, notes, writingTopic]
+  )
   const checkSummariesByTodo = useMemo(() => groupCheckSummaries(checkSummaries), [checkSummaries])
 
   // 進捗の遅れ（ガントの表示設定の「遅れとみなす日数」「土日・祝日を数えない」に合わせる）
@@ -1296,14 +1318,14 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
 
   const rowsIn = useCallback((period: ReportPeriod, source: PeriodSource, inMeeting: boolean): ReportRow[] => todos
     .filter((todo) => !hiddenTodoIdSet.has(todo.id))
-    .filter((todo) => !hiddenCategoryKeySet.has(todo.category_id ?? ''))
+    .filter((todo) => todo.id === writingId || !hiddenCategoryKeySet.has(todo.category_id ?? ''))
     // 既定では、期間より前に完了したタスクは隠す（期間中・期間後に完了したものは報告対象）。
     // 定例では、要相談が付いたままのものは完了した日に関係なく出す（「決めたいこと」に出続けるのに、話すページがなかった）
-    .filter((todo) => matchesStatusSetting(todo, settings.statuses, period)
+    .filter((todo) => todo.id === writingId || matchesStatusSetting(todo, settings.statuses, period)
       || (inMeeting && todo.status === 'done' && (discussionsByTodo.has(todo.id) || settledTodoIds.has(todo.id))))
-    .filter((todo) => selectedUserId == null || isMyTask(todo,
+    .filter((todo) => todo.id === writingId || selectedUserId == null || isMyTask(todo,
       effectiveAssigneeFilter === 'mineWithSubTasks' ? subTasksByTodo.get(todo.id) ?? [] : [], selectedUserId))
-    .filter((todo) => selectedUserId == null || !excludeCoAssigned || todo.assignee_id === selectedUserId)
+    .filter((todo) => todo.id === writingId || selectedUserId == null || !excludeCoAssigned || todo.assignee_id === selectedUserId)
     .map((todo) => buildRow(
       todo,
       subTasksByTodo.get(todo.id) ?? [],
@@ -1316,18 +1338,22 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
       behindOf(todo),
       selectedUserId
     ))
-    .filter((row) => matchesScopeSetting(row, settings.scope, period) || settledTodoIds.has(row.todo.id)),
-  [activity, behindOf, discussionsByTodo, effectiveAssigneeFilter, excludeCoAssigned, hiddenCategoryKeySet, hiddenTodoIdSet, selectedUserId, settings.scope, settings.statuses, settledTodoIds, subTasksByTodo, todos])
+    .map((row) => writing && row.todo.id === writingId ? { ...row, place: writing.item } : row)
+    .filter((row) => row.todo.id === writingId || matchesScopeSetting(row, settings.scope, period) || settledTodoIds.has(row.todo.id)),
+  [activity, behindOf, discussionsByTodo, effectiveAssigneeFilter, excludeCoAssigned, hiddenCategoryKeySet, hiddenTodoIdSet, selectedUserId, settings.scope, settings.statuses, settledTodoIds, subTasksByTodo, todos, writing, writingId])
   const periodSource = useMemo<PeriodSource>(() => ({ notesByTodo, changesByTodo, checkSummariesByTodo }), [changesByTodo, checkSummariesByTodo, notesByTodo])
   const baseRows = useMemo(() => rowsIn(range, periodSource, false), [periodSource, range, rowsIn])
   // 定例モードで使う期間と中身。前から読んだ分がまだなければ（読めなかったときも）、報告タブと同じもの
   const wideReady = widePeriod != null && wideData?.from === widePeriod.from && wideData.to === widePeriod.to
   const meetingRange: ReportPeriod = wideReady ? widePeriod : range
+  listedNotesRef.current = wideReady ? wideData!.notes : notes
   const meetingSource = useMemo<PeriodSource>(() => wideReady ? {
-    notesByTodo: groupNotes(wideData!.notes.filter((note) => isAfterPeriodStart(note.created_at, widePeriod))),
+    notesByTodo: groupNotes(pinHeld(
+      wideData!.notes.filter((note) => isAfterPeriodStart(note.created_at, widePeriod)), writingNote, wideData!.notes.find((note) => note.id === writingNote?.item.id)
+    )),
     changesByTodo: groupByTodo(wideData!.changes.filter((change) => isAfterPeriodStart(change.created_at, widePeriod))),
     checkSummariesByTodo: groupCheckSummaries(wideData!.checkSummaries)
-  } : periodSource, [periodSource, wideData, widePeriod, wideReady])
+  } : periodSource, [periodSource, wideData, widePeriod, wideReady, writingNote])
   const meetingDataReady = (!multiUser || overview != null || meetingOverview.failed) && (widePeriod == null || wideReady || loadError != null)
 
   // 表示設定のカテゴリの選択肢。検索などで今は出ていないカテゴリも選べるよう、カテゴリ一覧のすべてを並べる（未分類は最後）
@@ -1353,13 +1379,14 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
   const pickRows = useCallback((source: ReportRow[]): ReportRow[] => source
     // 「報告なし」で絞っているあいだに書いたタスクは、すぐに消さず残す（書いた内容を確かめ・直せるように）
     .filter((row) => matchesQuickFilter(row, effectiveQuickFilter, currentUserId)
+      || row.todo.id === writingId
       || (effectiveQuickFilter === 'discussion' && settledTodoIds.has(row.todo.id))
       || (reportedNowIds.has(row.todo.id) && (
         (effectiveQuickFilter === 'needsReport' && (selectedUserId == null || row.todo.assignee_id === selectedUserId))
         || (effectiveQuickFilter === 'myNeedsReport' && row.todo.assignee_id === currentUserId))))
     // 保留中だけを見るときは、保留が長いものから並べる
     .sort((a, b) => effectiveQuickFilter === 'onHold' ? (a.todo.on_hold_since ?? '9999').localeCompare(b.todo.on_hold_since ?? '9999') : 0),
-  [currentUserId, effectiveQuickFilter, reportedNowIds, selectedUserId, settledTodoIds])
+  [currentUserId, effectiveQuickFilter, reportedNowIds, selectedUserId, settledTodoIds, writingId])
   const rows = useMemo(() => pickRows(baseRows), [baseRows, pickRows])
   const meetingRows = useMemo(() => meetingOpen ? pickRows(rowsIn(meetingRange, meetingSource, true)) : [], [meetingOpen, meetingRange, meetingSource, pickRows, rowsIn])
 
@@ -1400,7 +1427,7 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
       : multiUser && selectedUserId == null ? 'assignee' : null
   const collapsedSubGroupSet = useMemo(() => new Set(settings.collapsedSubGroupKeys), [settings.collapsedSubGroupKeys])
   const visibleSubGroupKeys = useMemo(
-    () => subGroupMode ? [...new Set(rows.map((row) => subGroupKeyOf(row.todo, subGroupMode)))] : [],
+    () => subGroupMode ? [...new Set(rows.map((row) => subGroupKeyOf(row.place, subGroupMode)))] : [],
     [rows, subGroupMode]
   )
   const anySubGroupCollapsed = visibleSubGroupKeys.some((key) => collapsedSubGroupSet.has(key))
@@ -1453,7 +1480,7 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
   }, [showingBatch])
   const batchRows = useMemo<BatchReportRow[]>(() => {
     if (!canBatch || currentUserId == null) return []
-    const rank = (row: BatchReportRow & { overdue: boolean }): number => row.overdue ? 0 : row.lateReasons.length > 0 ? 1 : 2
+    const rank = (row: BatchReportRow): number => row.overdue ? 0 : row.lateReasons.length > 0 ? 1 : 2
     return (batchTodos ?? todos)
       .filter((todo) => !todo.list_mode && isMyTask(todo, [], currentUserId) && !hiddenTodoIdSet.has(todo.id) && !hiddenCategoryKeySet.has(todo.category_id ?? ''))
       .map((todo) => {
@@ -1486,7 +1513,7 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
   const canReopen = canBatch && currentUserId != null && canReopenBatch(batchRows, currentUserId)
   const quickFilterChips: Array<{ value: QuickFilter; label: string; count: number; color: string; title: string }> = [
     { value: 'all', label: 'すべて', count: baseRows.length, color: 'var(--slate-300)', title: '絞り込まずに表示' },
-    { value: 'needsReport', label: '報告なし', count: countOf('needsReport'), color: 'var(--amber-200)', title: '進行中、または開始日を過ぎた未着手で、主担当・副担当の進捗ログもメモの更新もないタスクです。担当で絞ると主担当の分だけ、すべてでは各タスクを1回数えます' },
+    { value: 'needsReport', label: '報告なし', count: countOf('needsReport'), color: 'var(--amber-200)', title: multiUser ? '進行中、または開始日を過ぎた未着手で、主担当・副担当の進捗ログもメモの更新もないタスクです。担当で絞ると主担当の分だけ、すべてでは各タスクを1回数えます' : '進行中、または開始日を過ぎた未着手で、期間中に進捗ログもメモの更新もないタスクです' },
     { value: 'discussion', label: '要相談', count: countOf('discussion'), color: 'var(--c-d6b38a)', title: '「要相談」が付いた進捗ログがあるタスク（期間に関係なく）' },
     { value: 'onHold', label: '保留中', count: countOf('onHold'), color: 'var(--purple-300)', title: '保留中のタスク（保留が長い順）' },
     { value: 'overdue', label: '期限超過', count: countOf('overdue'), color: 'var(--red-300)', title: '期限を過ぎて完了していないタスク' },
@@ -1794,6 +1821,8 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
   const renderCardOrRow = (row: ReportRow): React.JSX.Element => {
     const section = openRows.get(row.todo.id) ?? sectionOfRow(row)
     const quietSection = section === 'done' || section === 'upcoming' || (section === 'undated' && !row.todo.list_mode)
+    // 開いたカードに書いている途中で、ほかの人が完了にしたときなども、1行に畳まない
+    if (row.todo.id === writingId && !openRows.has(row.todo.id)) return renderCard(row)
     // 1行から開いた行は、中で報告を書いても閉じるまで1行の形に留める（入力が消えないように）
     return quietSection && (openRows.has(row.todo.id) || (row.notes.length === 0 && row.dueChanges.length === 0))
       ? renderRow(row, effectiveGroupMode === 'category')
@@ -1871,7 +1900,11 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
         {discussions.length > 0 && (
           <div style={discussionBoxStyle}>
             <div style={{ fontSize: 'var(--font-control)', color: 'var(--slate-300)', fontWeight: 700 }}>要相談（{openCount}件{openCount < discussions.length ? `・相談済み ${discussions.length - openCount}件` : ''}）</div>
-            {discussions.map((note) => <InteractiveNote key={`meeting-discussion-${note.id}`} note={note} actions={meetingActions} showTask extraAction={<SettleButton note={note} onSettle={settleNote} />} />)}
+            {discussions.map((note) => (
+              <div key={`meeting-discussion-${note.id}`} data-hold={note.todo_id} data-hold-topic={note.id}>
+                <InteractiveNote note={note} actions={meetingActions} showTask extraAction={<SettleButton note={note} onSettle={settleNote} />} />
+              </div>
+            ))}
           </div>
         )}
         {talk.map((row) => renderCard(row, true))}
@@ -2291,7 +2324,9 @@ export function ReportView({ viewSwitch, todos, subTasks, categories, users, cur
                     <span style={{ marginLeft: 8, fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', fontWeight: 400 }}>相談が済んだら ⋯ から外します</span>
                   </div>
                   {groupDiscussions.map((note) => (
-                    <InteractiveNote key={`discussion-${note.id}`} note={note} actions={actions} showTask />
+                    <div key={`discussion-${note.id}`} data-hold={note.todo_id} data-hold-topic={note.id}>
+                      <InteractiveNote note={note} actions={actions} showTask />
+                    </div>
                   ))}
                 </div>
               )}
@@ -2867,6 +2902,7 @@ function ReportTaskCard({
 
   return (
     <article
+      data-hold={todo.id}
       style={{
         display: 'flex',
         flexWrap: 'wrap',
@@ -3152,7 +3188,7 @@ function ReportTaskCard({
           <div style={{ fontSize: 'var(--font-control)', color: 'var(--text-subtle)', padding: '4px 2px' }}>この期間の進捗ログはありません。</div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {notes.map((note) => <InteractiveNote key={note.id} note={note} actions={actions} />)}
+            {notes.map((note) => <div key={note.id} data-hold-note={note.id}><InteractiveNote note={note} actions={actions} /></div>)}
           </div>
         )}
       </div>

@@ -3,7 +3,7 @@
   --nm-text: var(--c-edf2f7);
   --nm-line: color-mix(in srgb, var(--c-a3b1c6) 22%, transparent);
   font-family: var(--font-family, "Noto Sans JP", "Yu Gothic UI", "Meiryo", system-ui, sans-serif);
-  scrollbar-color: var(--c-545b78) var(--c-242839);
+  scrollbar-color: var(--scrollbar-thumb) transparent;
 }
 
 .tarbo-gantt *,
@@ -86,8 +86,8 @@
   box-shadow: inset 3px 0 0 var(--gantt-dependency-related);
 }
 
-/* ボタンを隠している間も場所を取る。タスク名の末尾を狙ったときに「保留」へ入れ替わらないようにする。
-   フォーカスを戻せるよう、display: none にはしない。狭い列の「…」と保留中の「再開」は常に表示。 */
+/* ボタンを隠している間も場所を取る。タスク名の末尾を押そうとしたときに、ボタンに入れ替わらないようにする。
+   フォーカスを戻せるよう、display: none にはしない。「☑ 1/4」と、保留中の「再開」はいつも表示。 */
 @media (hover: hover) {
   .tarbo-gantt .tarbo-gantt-row:not(:hover):not(:focus-within) :is(.tarbo-gantt-row-tool, .flow-step-empty) {
     opacity: 0;

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
+import { isFocusLost } from '../lib/focusKeeper'
 
 export interface ToastMessage {
   id: number
@@ -11,6 +12,8 @@ export interface ToastMessage {
   also?: { label: string; run: () => void }
   /** 同じ key の知らせは新しいもので置き換える */
   key?: string
+  /** 何を変えようとしたか。失敗の知らせに付けると、同じものを変えられたときだけ片付ける（続けて保存した別の変更の成功では消さない） */
+  about?: string
   /** 時間では消さず、押すか閉じるまで残す */
   stay?: boolean
   /** × か Esc で閉じたとき */
@@ -27,9 +30,11 @@ interface Props {
 
 export function Toast({ toasts, onRemove }: Props): React.JSX.Element {
   // 知らせは右下に出す。右に詳細などのパネルが開いているときは、そのパネルの左に出す（変えた結果を確かめたい所を隠さないように）。
-  // 操作中の部品（フォーカスのある進捗バーなど）や小窓の下のボタンが知らせの位置にあって隠れるときは、上に出す
-  const [placeTop, setPlaceTop] = useState(false)
+  // 操作中の部品（フォーカスのある進捗バーなど）、小窓の下のボタン、本文の下に留めたボタン（data-toast-avoid）が知らせの位置にあって隠れるときは、上に出す。
+  // 上も小窓の「閉じる」などを隠すとき（文字を大きくしているときなど）は、左下に出す（小窓の「追加」は右下にある）
+  const [place, setPlace] = useState<'bottom' | 'top' | 'left'>('bottom')
   const [rightOffset, setRightOffset] = useState(20)
+  const boxRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (toasts.length === 0) return
     const update = (): void => {
@@ -42,9 +47,11 @@ export function Toast({ toasts, onRemove }: Props): React.JSX.Element {
       // パネルの左に出すと狭すぎる（知らせが 280px 入らない）ときは、これまでどおり右下に出す
       const offset = sideWidth > 0 && window.innerWidth - sideWidth - 40 >= 280 ? sideWidth + 20 : 20
       setRightOffset(offset)
-      const toastTop = window.innerHeight - 20 - toasts.length * 64
+      // 文の長さと文字の大きさで行数が変わるので、出ている知らせの大きさをそのまま使う
+      const { width: toastsWidth, height: toastsHeight } = boxRef.current!.getBoundingClientRect()
+      const toastTop = window.innerHeight - 20 - toastsHeight
       const toastRight = window.innerWidth - offset
-      const toastLeft = toastRight - 460
+      const toastLeft = toastRight - toastsWidth
       const covers = (element: Element): boolean => {
         const rect = element.getBoundingClientRect()
         return rect.width > 0 && rect.bottom > toastTop && rect.right > toastLeft && rect.left < toastRight
@@ -59,13 +66,15 @@ export function Toast({ toasts, onRemove }: Props): React.JSX.Element {
           const { bottom } = button.getBoundingClientRect()
           return bottom > dialogRect!.bottom - 80 && bottom <= dialogRect!.bottom && covers(button)
         })
-      // 上に出すと小窓の「閉じる」などを隠すときは、下のままにする
+      // 本文の下に留めたボタン（まとめて報告の「n件を投稿」）も隠さない
+      const barCovered = Array.from(document.querySelectorAll('[data-toast-avoid] button')).some(covers)
+      // 上に出すと小窓の「閉じる」などを隠すときは、左下に出す
       const topBlocked = footerCovered && Array.from(dialog!.querySelectorAll('button')).some((button) => {
         const rect = button.getBoundingClientRect()
-        return rect.width > 0 && rect.top < 72 + toasts.length * 64 && rect.bottom > 72 && rect.right > toastLeft && rect.left < toastRight
+        return rect.width > 0 && rect.top < 72 + toastsHeight && rect.bottom > 72 && rect.right > toastLeft && rect.left < toastRight
       })
       const activeCovered = active instanceof HTMLElement && active.matches(CONTROLS) && !active.closest('[data-toast]') && covers(active)
-      setPlaceTop(popupCovered || (footerCovered && !topBlocked) || activeCovered)
+      setPlace(topBlocked ? 'left' : popupCovered || footerCovered || barCovered || activeCovered ? 'top' : 'bottom')
     }
     update()
     // メニューが開いた・閉じたことは DOM の変化で拾う（知らせが出ているあいだだけ見る）。
@@ -86,9 +95,9 @@ export function Toast({ toasts, onRemove }: Props): React.JSX.Element {
     }
   }, [toasts.length])
   return (
-    <div style={{
-      position: 'fixed', ...(placeTop ? { top: 72 } : { bottom: 20 }), right: rightOffset,
-      display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 8, zIndex: 9999,
+    <div ref={boxRef} style={{
+      position: 'fixed', ...(place === 'top' ? { top: 72 } : { bottom: 20 }), ...(place === 'left' ? { left: 20 } : { right: rightOffset }),
+      display: 'flex', flexDirection: 'column', alignItems: place === 'left' ? 'flex-start' : 'flex-end', gap: 8, zIndex: 9999,
       pointerEvents: 'none'
     }} aria-live="polite" aria-atomic="false">
       {toasts.map((t) => (
@@ -110,7 +119,7 @@ function ToastItem({ toast, onRemove }: { toast: ToastMessage; onRemove: (id: nu
     onRemove(toast.id)
     window.setTimeout(() => {
       // 知らせのボタンで開いた小窓などへ、もう移っていれば動かさない
-      if (document.activeElement && document.activeElement !== document.body) return
+      if (!isFocusLost()) return
       if (target && target.isConnected) target.focus({ preventScroll: true })
       else document.getElementById('hakobi-main')?.focus({ preventScroll: true })
     }, 0)

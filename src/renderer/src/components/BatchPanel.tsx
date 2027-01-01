@@ -133,6 +133,7 @@ export function BatchPanel({
                     max={365}
                     style={{ width: 78 }}
                     value={days}
+                    onClick={(e) => e.currentTarget.select()}
                     onChange={(e) => setDays(e.target.value)}
                   />
                   日（負の値で前倒し）

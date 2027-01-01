@@ -247,6 +247,17 @@ test('checklists, dependency-aware batches, response assignments and access boun
     const refused = await call('owner', '/todos', 'POST', { title: '消えたカテゴリ', category_id: 'gone' })
     assert.equal(refused.status, 400)
     assert.match((await refused.json()).error, /^選んだカテゴリやメンバーなどが見つかりません/)
+    // 先に消された投稿・サブタスク・予定への操作は、タスクではなく、なくなったものの名前で断る
+    const errorOf = async (response: Response) => (await response.json()).error as string
+    const answered = await create('/progress-notes/' + plain.id + '/comments', { body: '確認します' })
+    assert.equal((await call('owner', '/progress-note-comments/' + answered.comments[0].id, 'DELETE')).status, 200)
+    assert.equal(await errorOf(await call('member', '/progress-notes/' + plain.id + '/comments', 'POST', { body: '返信', parentCommentId: answered.comments[0].id })), '返信先の投稿は削除されています')
+    assert.equal((await call('owner', '/progress-notes/' + plain.id, 'DELETE')).status, 200)
+    for (const [route, name] of [['/progress-notes/' + plain.id + '/comments', '進捗ログ'], ['/progress-note-comments/gone', '返信'], ['/subtasks/gone', 'サブタスク'], ['/plan/gone', '予定'], ['/todos/gone', 'タスク']]) {
+      const gone = await call('member', route, route.endsWith('comments') ? 'POST' : 'PUT', { body: '返信' })
+      assert.equal(gone.status, 404, route)
+      assert.match(await errorOf(gone), new RegExp(`^${name}が見つかりません`), route)
+    }
 
     // 日程と状態の「元に戻す」は1つの保存で行う。状態を断るときは日程も動かさない
     const front = await create('/todos', { title: '先行', start_date: '2026-12-01', due_date: '2026-12-05' })

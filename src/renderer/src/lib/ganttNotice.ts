@@ -32,22 +32,25 @@ export function scheduleNotice({ title, dates, followers = 0, children = 0, adju
   return [changed, moved && `${moved}も移動`, adjusted && '先行やサブタスクの日程に合わせました'].filter(Boolean).join('。')
 }
 
+type BatchKind = 'shift' | 'category' | 'assign'
+const BATCH_SUBJECT: Record<BatchKind, string> = { shift: '日程', category: 'カテゴリ', assign: '担当' }
+
 /** 一括変更の知らせ。direct は選んだタスク、followers と children は一緒に動いた分 */
-export function batchNotice(kind: 'shift' | 'category' | 'assign', changes: ReadonlyArray<{ direct: boolean; child?: boolean }>): string {
+export function batchNotice(kind: BatchKind, changes: ReadonlyArray<{ direct: boolean; child?: boolean }>): string {
   const direct = changes.filter((row) => row.direct).length
   const children = changes.filter((row) => row.child).length
   const followers = changes.length - direct - children
   const moved = [followers > 0 && `後続${followers}件`, children > 0 && `サブタスク${children}件`].filter(Boolean).join('・')
-  const subject = kind === 'shift' ? '日程' : kind === 'assign' ? '担当' : 'カテゴリ'
-  return [`${direct}件の${subject}を変えました`, moved && `${moved}も移動`].filter(Boolean).join('。')
+  return [`${direct}件の${BATCH_SUBJECT[kind]}を変えました`, moved && `${moved}も移動`].filter(Boolean).join('。')
 }
 
 /** 一括変更を戻したときの知らせ。すべて戻せたときは null */
-export function batchUndoNotice(restored: number, skipped: number): string | null {
+export function batchUndoNotice(kind: BatchKind, restored: number, skipped: number): string | null {
   if (skipped === 0) return null
-  return restored > 0
+  if (restored === 0) return 'あとから変わっていたため、戻したものはありません'
+  return kind === 'shift'
     ? `元に戻しました。あとから変わった日程に合わせたため、${skipped}件は元の日付になっていません`
-    : 'あとから変わっていたため、戻したものはありません'
+    : `元に戻しました。あとから変わっていた${skipped}件の${BATCH_SUBJECT[kind]}は、そのままにしています`
 }
 
 const sameDates = (a: Dates, b: Dates): boolean =>

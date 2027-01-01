@@ -33,6 +33,12 @@ try {
   assert.equal(fixed.value, body.replace('田仲', '田中'), '選んだ名前だけを直す')
   assert.equal(fixed.value.slice(fixed.caret, fixed.caret + 2), 'さん')
   assert.equal(insertMention('@ 確認', { start: 0, end: 1 }, members[2], members).value, '@user2 確認', '同名の人はIDで指定し、空白を重ねない')
+  // 名前の途中を消して選び直す。残っている続きも置き換え、別の言葉は消さない
+  const retype = (text, query, member) => insertMention(text, { start: 0, end: 1 + query.length, query }, members[member], members).value
+  assert.equal(retype('@高 美咲 確認', '高', 3), '@高橋 美咲 確認')
+  assert.equal(retype('@高橋 美さんへ', '高橋', 3), '@高橋 美咲 美さんへ', '似ているだけの続きは残す')
+  assert.equal(retype('@us1 確認', 'us', 1), '@田中 確認', 'IDの続きも残さない')
+  assert.equal(retype('@田中央区の件', '田', 1), '@田中 中央区の件', '名前の一部と同じ字で始まる言葉は残す')
   const links = 'foo@user1 https://example.com/@user2 C:\\資料\\@user0 https://example.org/@unknown'
   assert.deepEqual(mentionRanges(links, members).map(r => [r.user?.id, r.inLink]), [['2', true], ['0', true]],
     'リンク内でも通知対象の名前は表示し、メールアドレスや不明なIDには反応しない')

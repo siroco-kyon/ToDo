@@ -177,6 +177,11 @@ export function ProgressWindow(): React.JSX.Element {
       }
     }
   }
+  const submitByKey = (event: React.KeyboardEvent): void => {
+    if (event.key !== 'Enter' || !(event.ctrlKey || event.metaKey) || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+    event.preventDefault()
+    if (canSubmit) void submit(false)
+  }
   const copyBody = async (): Promise<void> => {
     try { await copyTextToClipboard(body); setMessage('下書きをコピーしました'); setFailed(false) }
     catch (err) { setMessage(err instanceof Error ? err.message : 'コピーできませんでした'); setFailed(true) }
@@ -233,13 +238,10 @@ export function ProgressWindow(): React.JSX.Element {
     <MentionTextarea ref={textareaRef} id="quick-progress-body" value={body} maxLength={10000} disabled={pending} readOnly={canRetry}
       users={users} userId={user.id} onValueChange={editBody}
       placeholder="例: 画面の修正が終わりました。明日は動作確認を進めます。"
+      // 宛先の候補が出ているあいだの Ctrl+Enter は、欄が先に受け取って宛先を決める。
+      onKeyDown={submitByKey}
       // 送信結果が未確認のときは本文が読み取り専用でも、同じ内容を Ctrl+Enter で再試行できる。
-      onKeyDownCapture={(event) => {
-        if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
-          event.preventDefault()
-          if (canSubmit) void submit(false)
-        }
-      }} />
+      onKeyDownCapture={canRetry ? submitByKey : undefined} />
     <div className="submission-info"><span>{running?.todo_id === selectedId ? `計測中 ${elapsedTime(running.start_time, now)}` : '投稿だけでもOK'}</span><span>Ctrl + Enter で投稿</span></div>
     <div className="primary-actions"><button className="primary" disabled={!canSubmit} onClick={() => void submit(false)}>{pending ? '送信中…' : canRetry ? '同じ投稿を再試行' : '投稿する'}</button>
       <button disabled={!canStop || canRetry} onClick={() => void submit(true)}>投稿して計測を停止</button>

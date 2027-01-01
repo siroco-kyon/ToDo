@@ -39,7 +39,9 @@ const pairs = [
   // 通知から開いた投稿の面
   ...['slate-200', 'slate-300', 'slate-400', 'text-subtle'].map((text) => [text, 'blue-950', 4.5]),
   // 入力欄の枠は、これより薄くしない
-  ['slate-700', 'slate-900', 1.35]
+  ['slate-700', 'slate-900', 1.35],
+  // スクロールバーのつまみ。溝は透明なので、地の色と比べる
+  ['scrollbar-thumb', 'slate-900', 2.6]
 ]
 const failures = []
 for (const [theme, tokens] of [['dark', dark], ['light', light]]) {

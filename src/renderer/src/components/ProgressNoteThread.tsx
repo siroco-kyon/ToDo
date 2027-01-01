@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom'
 import { ReactionBar, countReactions } from './LikeButton'
 import { MentionTextarea } from './MentionTextarea'
 import type { ProgressNote, ProgressNoteComment, PublicUser } from '../types'
+import { flattenComments } from '../lib/progressActivity'
 import { dataInk } from '../lib/theme'
 import { changeReplyDraft, replyDraftKey, replyStorageKey, useStoredDrafts } from '../hooks/useStoredDrafts'
 import { ProgressEditor } from './ProgressEditor'
@@ -177,7 +178,7 @@ function CommentItem({
 
 export function ProgressNoteThread({
   userId = null,
-  note,
+  note: latestNote,
   showTask = false,
   onSelectTodo,
   onToggleReaction,
@@ -193,6 +194,10 @@ export function ProgressNoteThread({
   const [editing, setEditing] = useState(false)
   // 返信先: 'note' は進捗ログ本体、それ以外はコメントID
   const [replyingTo, setReplyingTo] = useState<string | null>(null)
+  // 返信している相手の返信が消されても、欄を閉じるまでは消される前の中身を出す（書いた文ごと黙って消えないように。送ると理由が出る）
+  const noteRef = useRef(latestNote)
+  if (replyingTo == null || replyingTo === 'note' || flattenComments(latestNote.comments).some((comment) => comment.id === replyingTo)) noteRef.current = latestNote
+  const note = noteRef.current
   const authorColor = note.author_color ?? 'var(--blue-300)'
   const comments = note.comments ?? []
   const needsDiscussion = note.needs_discussion === 1

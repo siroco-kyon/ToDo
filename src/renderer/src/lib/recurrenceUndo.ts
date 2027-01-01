@@ -44,7 +44,10 @@ export async function notifyReopenedRecurrence(
           await reload()
           showToast('次回分をアーカイブしました', 'success', {
             label: '元に戻す',
-            run: () => { void window.api.todoUnarchive(next.id, next.status === 'archived' ? 'not_started' : next.status).then(() => reload()) }
+            run: () => {
+              void window.api.todoUnarchive(next.id, next.status === 'archived' ? 'not_started' : next.status).then(() => reload())
+                .catch((error: unknown) => showToast(error instanceof Error ? error.message : '次回分を元に戻せませんでした', 'error'))
+            }
           })
         },
         (error: unknown) => showToast(error instanceof Error ? error.message : '次回分をアーカイブできませんでした', 'error')

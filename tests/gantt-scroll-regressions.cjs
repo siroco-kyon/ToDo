@@ -27,7 +27,7 @@ async function main() {
       window.makeTodo = makeTodo
       window.rows = [makeTodo('A','バー検査','2026-01-01','2027-12-31',0), makeTodo('B','他の予定','2026-10-01','2026-10-10',1)]
       window.listeners = new Set(); window.updates = []; window.held = []; window.holdSubtasks = false
-      window.api = { stepsGet: async () => [], companyDayList: async () => window.companyDays ?? [], subtaskGetAll: () => window.holdSubtasks ? new Promise(resolve => window.held.push(resolve)) : Promise.resolve(window.childrenForTest ?? []),
+      window.api = { stepsGet: async () => window.stepsForTest ?? [], companyDayList: async () => window.companyDays ?? [], subtaskGetAll: () => window.holdSubtasks ? new Promise(resolve => window.held.push(resolve)) : Promise.resolve(window.childrenForTest ?? []),
         todoDependencyGetAll: async () => window.edges ?? [], progressNoteGetByRange: async () => [],
         progressNoteGetOpenDiscussions: async () => [], progressNoteGetLastActivity: async () => [],
         todoGetAll: async () => window.rows,
@@ -45,15 +45,19 @@ async function main() {
           for (const [field, value] of Object.entries(notify && expected_values || {})) if ((old[field] ?? null) !== (value ?? null)) throw new Error('ほかの人が変えています')
           if (values.progress === 100 && !values.status) values.status = 'done'
           window.rows = before.map(todo => todo.id === id ? {...todo,...values} : todo)
+          window.afterUpdate?.(id) // 先行を動かしたときに、後続も一緒に動く分
           window.updates.push({id,data}); flushSync(() => setRows(window.rows))
           if (notify) for (const callback of window.listeners) callback('todo')
           const saved = {...window.rows.find(todo => todo.id === id)}
           if ('start_date' in values || 'due_date' in values) {
             saved.gantt_undo_id = 'undo-' + window.updates.length
-            window.api.ganttChange = async ({ kind, id: undoId }) => {
-              if (kind !== 'undo' || undoId !== saved.gantt_undo_id) throw new Error('控えがありません')
+            window.undoDates = { ...window.undoDates, [saved.gantt_undo_id]: () => {
               window.rows = window.rows.map(todo => todo.id === id ? {...todo,start_date:old.start_date,due_date:old.due_date} : todo)
               flushSync(() => setRows(window.rows))
+            } }
+            window.api.ganttChange = async ({ kind, id: undoId }) => {
+              if (kind !== 'undo' || !window.undoDates[undoId]) throw new Error('控えがありません')
+              window.undoDates[undoId]()
             }
           }
           if (saved.status === 'done' && old.status !== 'done' && old.recurrence && !before.some(todo => todo.recurrence_source_id === id)) {
@@ -129,7 +133,8 @@ async function main() {
     app.setPath('userData',path.join(temporary,'user-data'))
     app.commandLine.appendSwitch('disable-gpu'); app.on('window-all-closed',()=>{})
     let win
-    const js = code => win.webContents.executeJavaScript(code)
+    // 失敗したときに、どの式で失敗したかを出す
+    const js = code => win.webContents.executeJavaScript(code).catch(error => { throw new Error('JS failed: '+String(code).slice(0,160)+' / '+error.message) })
     const delay = ms => new Promise(resolve=>setTimeout(resolve,ms))
     const settle = async () => { await delay(80);await js('window.flush()');await delay(80) }
     const until = async (expression, label) => {
@@ -165,15 +170,28 @@ async function main() {
       const barText='Array.from(document.querySelectorAll("div")).find(e=>e.title.startsWith("バー検査")&&e.style.position==="absolute").textContent'
       assert.match(await js(barText),/^[0-9]+日遅れ$/)
       assert.equal(await js('document.querySelectorAll("[data-gantt-list-line]").length'),1)
-      // 行のボタンは選んだ行だけに出す。隠している間もフォーカスは受け取れる（手順の画面を閉じたときに戻れる）
+      // 行の「＋」と「…」は選んだ行だけに出す。隠している間もフォーカスは受け取れる（メニューや小窓を閉じたときに戻れる）
       win.webContents.focus()
       const titleBox=()=>js('(()=>{const name=document.querySelector("[data-gantt-todo-id=A] .gantt-name-text").getBoundingClientRect();return [name.left,name.width]})()')
+      win.setContentSize(1440,900);await settle()
+      const wideName=(await titleBox())[1]
+      assert.ok(wideName>=200,'The default column must fit a name of about 15 characters: '+wideName)
+      win.setContentSize(920,800);await settle()
       const idleTitle=await titleBox()
-      const toolOpacity='Array.from(document.querySelectorAll(".tarbo-gantt-row-tool,.flow-step-empty")).filter(e=>e.closest("[data-gantt-todo-id=A]")).map(e=>getComputedStyle(e).opacity)'
-      assert.deepEqual(await js(toolOpacity),['0','0','0'])
-      await js('document.querySelector("[data-gantt-todo-id=A] .flow-step-empty").focus()');await settle()
-      assert.equal(await js('document.activeElement.classList.contains("flow-step-empty")'),true,'A hidden row button must accept focus')
-      assert.deepEqual(await js(toolOpacity),['1','1','1'])
+      const toolOpacity='Array.from(document.querySelectorAll("[data-gantt-todo-id=A] .tarbo-gantt-row-tool")).map(e=>getComputedStyle(e).opacity)'
+      assert.deepEqual(await js(toolOpacity),['0','0'])
+      const more='document.querySelector("[data-gantt-todo-id=A] .gantt-row-more")'
+      const openActions=async()=>{
+        await js(more+'.focus();'+more+'.click()')
+        await until('!!document.querySelector("[data-gantt-todo-id=A] :popover-open button")','Row actions missing')
+      }
+      const chooseAction=async label=>{
+        await openActions()
+        await js('Array.from(document.querySelectorAll(":popover-open button")).find(e=>e.innerText.trim()==='+JSON.stringify(label)+').click()')
+      }
+      await js(more+'.focus()');await settle()
+      assert.equal(await js('document.activeElement==='+more),true,'A hidden row button must accept focus')
+      assert.deepEqual(await js(toolOpacity),['1','1'])
       assert.deepEqual(await titleBox(),idleTitle,'Revealing controls must not replace the end of the title with a hold button')
       await js('document.activeElement.blur()');await settle()
       await js('window.childrenForTest=[{id:"child",todo_id:"B",title:"日次点検",start_date:"2026-10-09",done:0}];window.listeners.forEach(cb=>cb("subtask"))')
@@ -399,12 +417,13 @@ async function main() {
       assert.equal(await js('window.updates.length'),beforeCancel)
       assert.equal(await js('document.querySelectorAll("[data-previous-schedule]").length'),0)
       await js('window.update("A",{status:"on_hold",on_hold_since:"2026-10-09T00:00:00Z"})')
-      await until('!!document.querySelector("button[title=再確認日を設定]")','Missing hold review action')
-      await js('document.querySelector("button[title=再確認日を設定]").click()')
+      await until('!!document.querySelector("[data-gantt-todo-id=A] button[aria-label$=進行中に戻す]")','Missing resume action')
+      await chooseAction('再確認日を設定')
       await until('!!document.querySelector("dialog[open]")','Hold review dialog not visible')
       await js('Array.from(document.querySelectorAll("dialog button")).find(e=>e.innerText==="明日").click()')
       await until('document.querySelector("dialog input").value==="2026-10-10"','Reminder date was not saved')
-      await js('document.querySelector("dialog").close()')
+      await js('document.querySelector("dialog[open] header button").click()')
+      await until('!document.querySelector("dialog[open]")','Hold review dialog closed')
       assert.equal(await js('window.rows.find(row=>row.id==="A").status'),'on_hold')
       // いつも出ている「再開」は、行を選んでほかのボタンが出ても同じ場所に留まる（ずれると、隣の「＋」を押してしまう）
       const resumeLeft=()=>js('(()=>{const row=document.querySelector("[data-gantt-todo-id=A]"),resume=row.querySelector("button[aria-label$=進行中に戻す]").getBoundingClientRect();return [Math.round(resume.left),Array.from(row.querySelectorAll(".tarbo-gantt-row-tool")).every(e=>e.getBoundingClientRect().right<=resume.left+1)]})()')
@@ -524,46 +543,271 @@ async function main() {
       assert.equal((await rangeFields())[0], '2026-06-05')
       await js('window.closePanel()');await settle()
 
-      // 期限を越えた開始日は保存せず、入力をそのまま直せる。
-      await js(\`Array.from(document.querySelectorAll('[data-gantt-todo-id=A] button')).find(e=>e.textContent==='1/30').click()\`)
-      await settle()
-      await js(\`(() => {
-        const field = window.badDate = document.querySelector('[data-gantt-todo-id=A] input[type=date]')
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field, '2027-02-01')
-        field.dispatchEvent(new Event('input',{bubbles:true}))
-      })()\`)
-      await settle()
-      await js('window.badDate.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true}))');await settle()
-      assert.equal(await js('window.badDate.isConnected && window.badDate.value'), '2027-02-01')
-      assert.equal(await js('window.rows[0].start_date'),'2027-01-30')
-      await js('window.badDate.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}))');await settle()
-      // 表の期限と進捗も、変えたら同じ形で知らせて戻せる。進捗は数字の欄だけで直す
-      const typeCell = async (find, value) => {
-        await js('Array.from(document.querySelectorAll("[data-gantt-todo-id=A] button")).find(e=>'+find+').click()');await settle()
+      const fillCell = async (find, value, row = 'A') => {
+        await js('Array.from(document.querySelectorAll("[data-gantt-todo-id='+row+'] button")).find(e=>'+find+').click()');await settle()
         await js(\`(() => {
-          const field = document.querySelector('[data-gantt-todo-id=A] input')
+          const field = document.querySelector('[data-gantt-todo-id=\${row}] input')
           Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field, \${JSON.stringify(value)})
           field.dispatchEvent(new Event('input',{bubbles:true}))
         })()\`);await settle()
-        await js('document.querySelector("[data-gantt-todo-id=A] input").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true}))');await settle()
       }
+      const pressInCell = async (key, row = 'A') => { await js('document.querySelector("[data-gantt-todo-id='+row+'] input").dispatchEvent(new KeyboardEvent("keydown",{key:'+JSON.stringify(key)+',bubbles:true,cancelable:true}))');await settle() }
+      const typeCell = async (find, value, key = 'Enter', row = 'A') => { await fillCell(find, value, row);await pressInCell(key, row) }
+      const pressUndo = async () => { await js('window.dispatchEvent(new KeyboardEvent("keydown",{key:"z",ctrlKey:true,bubbles:true}))');await settle() }
+      const rowDates = () => js('[window.rows[0].start_date,window.rows[0].due_date]')
+      // 本物のマウスで別のセルを押す・開いている欄に打つ・保存の応答を待たせる
+      const pressCell = async (row, text) => {
+        const at=await js('(()=>{const box=Array.from(document.querySelectorAll("[data-gantt-todo-id='+row+'] button")).find(e=>e.textContent.includes('+JSON.stringify(text)+')).getBoundingClientRect();return {x:Math.round(box.left+box.width/2),y:Math.round(box.top+box.height/2)}})()')
+        for (const type of ['mouseDown','mouseUp']) win.webContents.sendInputEvent({type,...at,button:'left',clickCount:1})
+        await settle()
+      }
+      const setActive = async value => { await js('(()=>{const field=document.activeElement;Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(field,'+JSON.stringify(value)+');field.dispatchEvent(new Event("input",{bubbles:true}))})()');await settle() }
+      const pressActive = async key => { await js('document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:'+JSON.stringify(key)+',bubbles:true,cancelable:true}));void 0');await settle() }
+      const holdSave = () => js('window.saving=new Promise(resolve=>{window.finishSave=resolve});void 0')
+      const letSave = async () => { await js('window.finishSave();window.saving=null;void 0');await settle();await settle() }
+      // 開始を期限より後ろにしたら、期間の日数を保って期限も動かす
+      await typeCell('e.textContent==="1/30"','2027-02-03')
+      assert.deepEqual(await rowDates(),['2027-02-03','2027-02-04'])
+      assert.match(await js('window.toast.message'),/^「バー検査」を 2\\/3〜2\\/4 にしました。.*期限も一緒に動かしました$/)
+      assert.deepEqual(await js('window.updates.at(-1).data.expected_values'),{start_date:'2027-01-30',due_date:'2027-01-31'})
+      await pressUndo()
+      assert.deepEqual(await rowDates(),['2027-01-30','2027-01-31'])
+      // 保存を待たずに Tab で期限へ移ると、動いたあとの期限から直せて、打ったとおりに入る
+      await js('window.saving=new Promise(resolve=>{window.finishSave=resolve});void 0')
+      await typeCell('e.textContent==="1/30"','2027-02-03','Tab')
+      assert.equal(await js('document.activeElement.value'),'2027-02-04','The due date cell opens with the moved date')
+      await js(\`(() => {
+        const field = document.activeElement
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field, '2027-02-20')
+        field.dispatchEvent(new Event('input',{bubbles:true}))
+      })()\`);await settle()
+      await js('document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true}));window.finishSave();window.saving=null');await settle();await settle()
+      assert.deepEqual(await rowDates(),['2027-02-03','2027-02-20'])
+      await js('window.update("A",{start_date:"2027-01-30",due_date:"2027-01-31"})');await settle()
+      // 先行の期限を直して、そのまま後続の期限を押しても、一緒に動いたあとの日程と比べて、打ったとおりに入る
+      const editPredecessor = async () => {
+        await js('window.edges=[{id:"BA",predecessor_todo_id:"B",successor_todo_id:"A",lag_days:0}];window.afterUpdate=id=>{if(id==="B")window.rows=window.rows.map(todo=>todo.id==="A"?{...todo,start_date:"2027-02-03",due_date:"2027-02-04"}:todo)};for(const callback of window.listeners)callback("todo");void 0');await settle()
+        await holdSave();await fillCell('e.textContent.includes("6/11")','2026-06-12','B');await pressCell('A','1/31')
+        assert.deepEqual(await js('[document.activeElement.type,document.activeElement.value]'),['date','2027-01-31'])
+      }
+      const resetDates = async () => { await js('window.edges=[];window.afterUpdate=null;window.update("B",{due_date:"2026-06-11"});window.update("A",{start_date:"2027-01-30",due_date:"2027-01-31"},true);void 0');await settle() }
+      await editPredecessor();await setActive('2027-02-20');await pressActive('Enter');await letSave()
+      assert.deepEqual([await js('window.rows[1].due_date'),...await rowDates()],['2026-06-12','2027-02-03','2027-02-20'],'The successor keeps the typed due date')
+      await resetDates()
+      // 打たずに閉じるときは、動いたあとの開始より前の日付が出ていても止めない
+      await editPredecessor();await letSave();await pressActive('Enter')
+      assert.deepEqual([await js('document.activeElement.tagName'),...await rowDates()],['BUTTON','2027-02-03','2027-02-04'],'A cell that was only opened must close')
+      await resetDates()
+      // ほかの行の保存を待っているあいだでも、つながりのない行の期限では、ほかの人の変更を上書きしない
+      await holdSave();await fillCell('e.textContent.includes("6/11")','2026-06-12','B');await pressCell('A','1/31')
+      await js('window.update("A",{due_date:"2027-02-10"});void 0');await settle()
+      await setActive('2027-02-20');await pressActive('Enter');await letSave()
+      assert.deepEqual(await js('[window.rows[1].due_date,window.rows[0].due_date,window.toast.type]'),['2026-06-12','2027-02-10','error'],'A due date changed by someone else is kept')
+      await resetDates()
+      // 期限を開始より前にしたら保存しない。ほかのセルを押しても理由を知らせて欄に残り、Esc で戻せる
+      await typeCell('e.textContent==="1/31"','2027-01-20')
+      await js('Array.from(document.querySelectorAll("[data-gantt-todo-id=A] button")).find(e=>e.textContent==="1/30").click()');await settle()
+      assert.equal(await js('window.toast.message'),'期限は開始日（1/30）以降にしてください。Esc で元の期限に戻せます')
+      assert.deepEqual(await js('[document.activeElement.type,document.activeElement.value]'),['date','2027-01-20'])
+      assert.deepEqual(await rowDates(),['2027-01-30','2027-01-31'])
+      await js('document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true,cancelable:true}))');await settle()
+      // 表の期限と進捗も、変えたら同じ形で知らせて戻せる。進捗は数字の欄だけで直す
       await typeCell('e.textContent==="1/31"','2027-02-03')
       assert.equal(await js('window.toast.message'),'「バー検査」を 1/30〜2/3 にしました')
       assert.deepEqual(await js('window.updates.at(-1).data.expected_values'),{due_date:'2027-01-31'})
       await js('window.dispatchEvent(new KeyboardEvent("keydown",{key:"z",ctrlKey:true,bubbles:true}))');await settle()
       assert.equal(await js('window.rows[0].due_date'),'2027-01-31')
+      // 直した直後の Ctrl+Z は、送り終えるのを待って、最後に直したものだけを戻す。それが保存できなければ、前の変更を代わりに戻さない
+      await typeCell('e.textContent==="1/31"','2027-02-01')
+      await js('window.saving=new Promise((resolve,reject)=>{window.failSave=()=>reject(new Error("つながりません"))});void 0')
+      await typeCell('e.textContent==="1/30"','2027-01-28');await pressUndo()
+      await js('window.failSave();window.saving=null;void 0');await settle();await settle()
+      assert.deepEqual([...await rowDates(),await js('window.toast.type')],['2027-01-30','2027-02-01','error'])
+      await js('window.saving=new Promise(resolve=>{window.finishSave=resolve});void 0')
+      await typeCell('e.textContent==="1/30"','2027-01-29');await pressUndo()
+      assert.deepEqual(await rowDates(),['2027-01-30','2027-02-01'],'Undo must wait for the pending change')
+      await js('window.finishSave();window.saving=null;void 0');await settle();await settle()
+      assert.equal(await js('window.updates.at(-1).data.start_date'),'2027-01-29')
+      assert.deepEqual(await rowDates(),['2027-01-30','2027-02-01'])
+      assert.match(await js('window.toast.message'),/^元に戻しました/)
+      // 戻すのは、押した時点でいちばん新しい変更だけ。送り終えるのを待つあいだに別の行を直しても、そちらは戻さない
+      await js('window.saving=new Promise(resolve=>{window.finishSave=resolve});void 0')
+      await typeCell('e.textContent==="1/30"','2027-01-28');await pressUndo()
+      await typeCell('e.textContent.includes("6/11")','2026-06-12','Enter','B')
+      await js('window.finishSave();window.saving=null;void 0');await settle();await settle()
+      assert.deepEqual([...await rowDates(),await js('window.rows[1].due_date')],['2027-01-30','2027-02-01','2026-06-12'])
+      // バーを動かした直後に戻しても、その前に直した別の行は戻さない
+      await js('window.saving=new Promise(resolve=>{window.finishSave=resolve});window.resizeBar("end",0)');await settle()
+      await js('window.dispatchEvent(new PointerEvent("pointerup",{clientX:100+window.snapshot().unitWidth}))');await settle();await pressUndo()
+      await js('window.finishSave();window.saving=null;void 0');await settle();await settle()
+      assert.deepEqual([await js('window.updates.at(-1).id'),...await rowDates(),await js('window.rows[1].due_date')],['A','2027-01-30','2027-02-01','2026-06-12'])
+      // Alt+→ は押すたびに予告だけを動かし、Alt を離したときに1回で保存する。Ctrl+Z も1回で元へ戻る
+      const altArrow=(key,{row='A',shiftKey=false}={})=>js('(()=>{const title=document.querySelector("[data-gantt-todo-id='+row+'] [data-gantt-row-title]");title.focus();title.dispatchEvent(new KeyboardEvent("keydown",{key:'+JSON.stringify(key)+',altKey:true,shiftKey:'+shiftKey+',bubbles:true,cancelable:true}))})()')
+      const releaseAlt=async()=>{await js('window.dispatchEvent(new KeyboardEvent("keyup",{key:"Alt",bubbles:true}))');await settle()}
+      const sent=await js('window.updates.length')
+      for(let times=0;times<5;times++) await altArrow('ArrowRight')
+      await settle()
+      assert.deepEqual([await js('window.updates.length'),...await rowDates()],[sent,'2027-01-30','2027-02-01'],'Nothing is sent while Alt is held')
+      await releaseAlt()
+      assert.deepEqual([await js('window.updates.length'),...await rowDates()],[sent+1,'2027-01-30','2027-02-06'],'Five presses are one change of five days')
+      await pressUndo()
+      assert.deepEqual(await rowDates(),['2027-01-30','2027-02-01'],'One undo takes back all five days')
+      for(const key of ['ArrowRight','ArrowRight','ArrowLeft','ArrowLeft']) await altArrow(key)
+      await releaseAlt()
+      assert.equal(await js('window.updates.length'),sent+1,'Coming back to the same date sends nothing')
+      // 押しているあいだにほかの人が変えた日程は、黙って上書きしない
+      await altArrow('ArrowRight');await altArrow('ArrowRight')
+      await js('window.update("A",{due_date:"2027-02-10"})');await settle();await releaseAlt()
+      assert.deepEqual([...await rowDates(),await js('window.toast.type')],['2027-01-30','2027-02-10','error'])
+      await js('window.update("A",{due_date:"2027-02-01"})');await settle()
+      // つながりのない行の保存を待っているあいだに動かしたときも同じ
+      await holdSave();await altArrow('ArrowRight',{row:'B'});await altArrow('ArrowRight')
+      await js('window.update("A",{due_date:"2027-02-10"});void 0');await settle();await releaseAlt();await letSave();await settle()
+      assert.deepEqual([...await rowDates(),await js('window.rows[1].due_date'),await js('window.toast.type')],['2027-01-30','2027-02-10','2026-06-13','error'])
+      await js('window.update("A",{due_date:"2027-02-01"});window.update("B",{due_date:"2026-06-12"});void 0');await settle()
+      // 期限だけ動かし、Alt を離さずに日程ごと動かすあいだに変えられていたときも、続けて動かした分で上書きしない
+      await altArrow('ArrowRight')
+      await js('window.update("A",{due_date:"2027-02-10"});void 0');await settle()
+      await altArrow('ArrowRight',{shiftKey:true});await releaseAlt();await settle()
+      assert.deepEqual([...await rowDates(),await js('window.toast.type')],['2027-01-30','2027-02-10','error'],'A refused move takes the next one with it')
+      await js('window.update("A",{due_date:"2027-02-01"});void 0');await settle()
+      // 押してから戻すまでに行が動いていても（先行の変更で一緒に動いたときなど）、戻したら何も送らない
+      await altArrow('ArrowRight')
+      await js('window.update("A",{start_date:"2027-02-02",due_date:"2027-02-04"});void 0');await settle()
+      const beforeReturn=await js('window.updates.length')
+      await altArrow('ArrowLeft');await releaseAlt()
+      assert.deepEqual([await js('window.updates.length'),...await rowDates()],[beforeReturn,'2027-02-02','2027-02-04'],'Coming back sends nothing even when the row has moved')
+      await js('window.update("A",{start_date:"2027-01-30",due_date:"2027-02-01"});void 0');await settle()
+      // 前の分の応答を待つあいだに続けて動かしても、自分の変更とぶつからず、押した回数だけ動く（期限だけ3日、全体を1日）
+      await holdSave()
+      await altArrow('ArrowRight');await altArrow('ArrowRight');await releaseAlt()
+      await altArrow('ArrowRight');await altArrow('ArrowRight',{shiftKey:true});await releaseAlt()
+      await letSave();await settle()
+      assert.deepEqual(await rowDates(),['2027-01-31','2027-02-05'],'Presses while saving are all kept')
+      await js('window.update("A",{start_date:"2027-01-30",due_date:"2027-02-01"})');await settle()
+      // 先行を動かした直後の後続も、一緒に動いたあとの日程から、押した回数だけ動く
+      await js('window.edges=[{id:"BA",predecessor_todo_id:"B",successor_todo_id:"A",lag_days:0}];window.update("B",{due_date:"2027-01-29"},true);window.afterUpdate=id=>{if(id==="B")window.rows=window.rows.map(todo=>todo.id==="A"?{...todo,start_date:"2027-01-31",due_date:"2027-02-02"}:todo)};void 0');await settle()
+      await holdSave()
+      await altArrow('ArrowRight',{row:'B'});await js('document.querySelector("[data-gantt-todo-id=A] [data-gantt-row-title]").focus()');await settle()
+      await altArrow('ArrowRight');await altArrow('ArrowRight');await releaseAlt()
+      await letSave();await settle()
+      assert.deepEqual([await js('window.rows[1].due_date'),...await rowDates()],['2027-01-30','2027-01-31','2027-02-04'],'The successor moves as many days as it was pressed')
+      await js('window.edges=[];window.afterUpdate=null;window.update("B",{due_date:"2026-06-12"});window.update("A",{start_date:"2027-01-30",due_date:"2027-02-01"},true);void 0');await settle()
+      // ToDoリストの期限も、Alt を離す前から表に出す
+      await altArrow('ArrowRight',{row:'B'});await settle()
+      assert.equal(await js('window.rows[1].due_date+Array.from(document.querySelectorAll("[data-gantt-todo-id=B] button")).some(e=>e.textContent==="6/13")'),'2026-06-12true','The list shows the date before Alt is released')
+      await releaseAlt()
+      assert.equal(await js('window.rows[1].due_date'),'2026-06-13')
+      await js('window.update("B",{due_date:"2026-06-12"})');await settle()
+      // 「期限超過」で絞り込んで上から順に直せる。期限を延ばした行は、次の行を押して離すまで動かさない（先に消えると、押した欄が開かない）
+      await js('window.update("A",{start_date:"2026-10-01",due_date:"2026-10-08"})');await settle()
+      const overdueChip='Array.from(document.querySelectorAll("button")).find(e=>e.textContent.startsWith("期限超過"))'
+      await js(overdueChip+'.click()');await settle()
+      const dueCell=row=>'Array.from(document.querySelectorAll("[data-gantt-todo-id='+row+'] button")).find(e=>e.textContent.includes("'+(row==='A'?'10/8':'6/12')+'"))'
+      await js(dueCell('A')+'.click()');await settle()
+      await js('(()=>{const field=document.activeElement;Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(field,"2027-01-31");field.dispatchEvent(new Event("input",{bubbles:true}))})()');await settle()
+      const nextCell=await js('(()=>{const box='+dueCell('B')+'.getBoundingClientRect();return {x:Math.round(box.left+box.width/2),y:Math.round(box.top+box.height/2)}})()')
+      win.webContents.sendInputEvent({type:'mouseDown',...nextCell,button:'left',clickCount:1});await settle()
+      assert.deepEqual(await js('[window.rows[0].due_date,Boolean(document.querySelector("[data-gantt-todo-id=A]"))]'),['2027-01-31',true],'The edited row must stay until the mouse is released')
+      win.webContents.sendInputEvent({type:'mouseUp',...nextCell,button:'left',clickCount:1});await settle()
+      assert.deepEqual(await js('[document.activeElement.type,document.activeElement.value,Boolean(document.querySelector("[data-gantt-todo-id=A]"))]'),['date','2026-06-12',false],'The pressed cell of the next row must open')
+      await js('document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true,cancelable:true}))');await settle()
+      await js(overdueChip+'.click();window.update("B",{due_date:"2026-06-11"});window.update("A",{start_date:"2027-01-30",due_date:"2027-01-31"})');await settle()
       await js('localStorage.setItem("gantt-left-visible-columns",JSON.stringify(["start","due","progress"]));window.unmount();window.mount(null)')
       await until('!!document.querySelector("[data-gantt-row-title]")','No row after showing the progress column');await settle()
       assert.equal(await js('document.querySelectorAll("[data-gantt-todo-id] input[type=range],[data-gantt-todo-id] [role=slider]").length'),0,'The table must not change progress on a single press')
       await typeCell('e.textContent==="0%"','30')
       assert.equal(await js('window.toast.message'),'「バー検査」の進捗を30%にしました（0%から）')
-      await js('window.toast.undo()');await settle()
+      // Enter でも Esc でも、閉じたあとのフォーカスは同じセルに残る
+      assert.equal(await js('document.activeElement.textContent'),'30%','Enter returns to the same cell')
+      await js('document.activeElement.click()');await settle()
+      assert.equal(await js('document.activeElement.getAttribute("aria-label")'),'進捗（%）')
+      // 開いたら前の数字を選んでおき、続けて打つと置き換わる（30 に 50 と打って 3050、つまり完了にならない）
+      await js('document.execCommand("insertText",false,"50");void 0');await settle()
+      assert.equal(await js('document.activeElement.value'),'50')
+      await js('document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true,cancelable:true}))');await settle()
+      assert.equal(await js('document.activeElement.textContent'),'30%','Escape returns to the same cell')
+        await js('window.toast.undo()');await settle()
       assert.equal(await js('window.rows[0].progress'),0)
-      // 数字を消して離れても 0% にしない
+      // 打ったまま列の幅を変えても、打った値を保存する
+      await fillCell('e.textContent==="0%"','45')
+      await js('document.querySelector(".hakobi-column-resize").dispatchEvent(new PointerEvent("pointerdown",{bubbles:true,clientX:300}));window.dispatchEvent(new PointerEvent("pointerup"));void 0');await settle()
+      assert.equal(await js('window.rows[0].progress'),45,'Resizing a column must not throw away the typed value')
+      // 戻している途中に同じ欄を直しても、あとから打った値を残す
+      await js('window.saving=new Promise(resolve=>{window.finishSave=resolve});void 0');await pressUndo()
+      await typeCell('e.textContent==="45%"||e.textContent==="0%"','35')
+      await js('window.finishSave();window.saving=null;void 0');await settle();await settle()
+      assert.equal(await js('window.rows[0].progress'),35,'A value typed during an undo must be saved')
+      await js('window.update("A",{progress:0})');await settle()
+      // 開始と期限を続けて消しても、進捗を直し終わるまで、行を「日付なし」へ移さない
+      const datesOfB=await js('(({start_date,due_date})=>({start_date,due_date}))(window.rows[1])')
+      const focusedCell=()=>js('document.activeElement.closest("[data-gantt-todo-id]")?.dataset.ganttTodoId+":"+document.activeElement.getAttribute("aria-label")')
+      await typeCell('e.textContent.includes("6/10")','','Tab','B')
+      await js('(()=>{const field=document.activeElement;Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(field,"");field.dispatchEvent(new Event("input",{bubbles:true}))})()');await settle();await pressInCell('Tab','B')
+      assert.deepEqual([await js('window.rows[1].start_date'),await js('window.rows[1].due_date'),await focusedCell()],[null,null,'B:進捗（%）'],'The row without dates must stay while its next cell is open')
+      await js('document.execCommand("insertText",false,"50");void 0');await settle();await pressInCell('Enter','B')
+      assert.equal(await js('window.rows[1].progress'),50)
+      await js('window.update("B",'+JSON.stringify({...datesOfB,progress:0})+')');await settle()
+      // 「確認したいこと」で絞っているときも、期限を延ばして条件から外れた行を、続けて打つ進捗が終わるまで残す
+      await js('window.update("A",{start_date:"2026-10-01",due_date:"2026-10-08"});window.openPanel("絞り込み")');await settle()
+      await js('Array.from(document.querySelectorAll("section[aria-label=確認したいこと] button")).find(e=>e.textContent.startsWith("期限超過")).click()');await settle()
+      await js('window.closePanel()');await settle()
+      await typeCell('e.textContent==="10/8"','2027-01-31','Tab')
+      assert.deepEqual([await js('window.rows[0].due_date'),await focusedCell()],['2027-01-31','A:進捗（%）'],'The row must stay while its next cell is open')
+      await js('document.execCommand("insertText",false,"50");void 0');await settle();await pressActive('Enter')
+      assert.deepEqual(await js('[window.rows[0].progress,Boolean(document.querySelector("[data-gantt-todo-id=A]"))]'),[50,false],'The row leaves after the last edit')
+      await js('document.querySelector("[aria-label=絞り込みを外す]").click();window.update("A",{start_date:"2027-01-30",due_date:"2027-01-31",progress:0})');await settle()
+      // 期限の保存を待つあいだに移った進捗の欄でも、ほかの人が変えた進捗を上書きしない
+      await holdSave();await typeCell('e.textContent==="1/31"','2027-02-01','Tab')
+      await js('window.update("A",{progress:80});void 0');await settle()
+      await js('document.execCommand("insertText",false,"50");void 0');await settle();await pressActive('Enter');await letSave()
+      assert.deepEqual(await js('[window.rows[0].due_date,window.rows[0].progress,window.toast.type]'),['2027-02-01',80,'error'],'Progress changed by someone else is kept')
+      await js('window.update("A",{due_date:"2027-01-31",progress:0});void 0');await settle()
+      // サブタスクの日付を両方消したときも同じ
+      await js('window.childBefore=window.childrenForTest;window.plainSubtaskUpdate=window.api.subtaskUpdate;window.api.subtaskUpdate=async(id,data)=>{const {expected_values,gantt_move,...values}=data;window.childrenForTest=window.childrenForTest.map(child=>child.id===id?{...child,...values}:child);return window.childrenForTest.find(child=>child.id===id)};void 0')
+      const childRow='Array.from(document.querySelectorAll(".tarbo-gantt-row")).find(e=>e.textContent.includes("子の予定")&&!e.querySelector(".tarbo-gantt-row"))'
+      assert.equal(await js('Boolean('+childRow+')'),true,'The subtask row is shown')
+      await js('Array.from('+childRow+'.querySelectorAll("button")).find(e=>e.textContent==="10/8").click()');await settle()
+      for(const field of ['start_date','due_date']){
+        await js('(()=>{const field=document.activeElement;Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(field,"");field.dispatchEvent(new Event("input",{bubbles:true}))})()');await settle()
+        await js('document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"Tab",bubbles:true,cancelable:true}))');await settle()
+        assert.equal(await js('window.childrenForTest[0].'+field),null)
+      }
+      assert.equal(await js('Boolean('+childRow+'?.contains(document.activeElement))&&document.activeElement.tagName'),'INPUT','The subtask without dates must stay while its next cell is open')
+      await js('document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true,cancelable:true}));void 0');await settle()
+      // 表示中の期間の外へ動かしたサブタスクも、続けて期限を直し終わるまで残す
+      const childCell=async text=>{await js('Array.from('+childRow+'.querySelectorAll("button")).find(e=>e.textContent==='+JSON.stringify(text)+').click()');await settle()}
+      await js('window.childrenForTest=window.childBefore;window.unmount();localStorage.setItem("gantt-view-settings",JSON.stringify({zoom:"detail",timeScale:"day",statusFilter:"all",rangeMode:"manual",manualStart:"2026-10-01",manualEnd:"2026-10-20",showOutOfRange:false}));window.mount(null,true)')
+      await until('Boolean('+childRow+')','No subtask in the chosen period');await settle()
+      await childCell('10/8');await setActive('2026-11-10');await pressActive('Tab')
+      assert.deepEqual([await js('window.childrenForTest[0].start_date'),await js('document.activeElement.value'),await js('Boolean('+childRow+'?.contains(document.activeElement))')],['2026-11-10','2026-11-11',true],'The moved subtask must stay while its due date is open')
+      await setActive('2026-11-20');await pressActive('Enter')
+      assert.deepEqual([await js('window.childrenForTest[0].due_date'),await js('Boolean('+childRow+')')],['2026-11-20',false])
+      await js('window.unmount();window.childrenForTest=window.childBefore;window.mount(null)')
+      await until('!!document.querySelector("[data-gantt-row-title]")','No row after restoring the period');await settle()
+      await js('window.api.subtaskUpdate=window.plainSubtaskUpdate;window.childrenForTest=window.childBefore;for(const callback of window.listeners)callback("subtask");void 0');await settle()
+      // 保存を待つ欄を開き直しているあいだに、ほかの人が変えた値は、黙って上書きしない
+      await js('window.saving=new Promise(resolve=>{window.finishSave=resolve});void 0')
+      await typeCell('e.textContent==="0%"','30')
+      await js('document.activeElement.click()');await settle()
+      assert.equal(await js('document.activeElement.value'),'30')
+      await js('window.finishSave();window.saving=null;void 0');await settle();await settle()
+      await js('window.update("A",{progress:70})');await settle()
+      await js('document.execCommand("insertText",false,"50");document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true}));void 0');await settle()
+      assert.deepEqual(await js('[window.rows[0].progress,window.toast.type]'),[70,'error'])
+      // 数字を消して離れても 0% にしない。0〜100 の外は、丸めて完了や 0% にせず、変えなかったことを知らせる
       await js('window.update("A",{progress:20})');await settle()
       const updatesBefore=await js('window.updates.length')
       await typeCell('e.textContent==="20%"','')
       assert.deepEqual(await js('[window.updates.length,window.rows[0].progress]'),[updatesBefore,20])
+      for (const outside of ['500','-5','abc']) {
+        await typeCell('e.textContent==="20%"',outside)
+        assert.deepEqual(await js('[window.updates.length,window.rows[0].progress,window.toast.message]'),[updatesBefore,20,'進捗は0〜100で入力してください（20%のまま変えていません）'])
+      }
+      // 日本語入力のまま打った全角の数字も読む
+      await typeCell('e.textContent==="20%"','４０')
+      assert.equal(await js('window.rows[0].progress'),40)
+      await js('window.toast.undo()');await settle()
       // 繰り返しのタスクを100%にして戻すと、作った次回分が残っていることと、片付ける操作を知らせる。「1つ戻る」は残さない
       await js('window.api.todoArchive=async id=>{window.rows=window.rows.map(t=>t.id===id?{...t,status:"archived"}:t)};window.update("A",{recurrence:"weekly"})');await settle()
       await typeCell('e.textContent==="20%"','100')
@@ -578,11 +822,18 @@ async function main() {
       await js('window.rows=window.rows.filter(t=>t.id!=="A-next");window.update("A",{recurrence:null,progress:0})');await settle()
       // 保留・担当の変更も、知らせと Ctrl+Z で戻せる。あとからほかの人が変えた状態は消さない
       const undoKey=()=>js('window.dispatchEvent(new KeyboardEvent("keydown",{key:"z",ctrlKey:true,bubbles:true}))')
-      const hold=()=>js('document.querySelector("[data-gantt-todo-id=A] [aria-label*=保留する]").click()')
+      const hold=()=>chooseAction('保留する')
       await hold();await settle()
       assert.deepEqual(await js('[window.rows[0].status,window.toast.message]'),['on_hold','「バー検査」を保留にしました'])
       await undoKey();await settle()
       assert.deepEqual(await js('[window.rows[0].status,window.toast.message]'),['active','元に戻しました（保留　バー検査）'])
+      // 保留の返事が届く前の Ctrl+Z も、その保留を戻す。前に直した進捗を代わりに戻さない
+      await typeCell('e.textContent==="0%"','10')
+      await js('window.saving=new Promise(resolve=>{window.finishSave=resolve});void 0')
+      await hold();await undoKey();await settle()
+      await js('window.finishSave();window.saving=null;void 0');await settle();await settle()
+      assert.deepEqual(await js('[window.rows[0].status,window.rows[0].progress]'),['active',10])
+      await js('window.update("A",{progress:0})');await settle()
       await hold();await settle()
       await js('window.update("A",{status:"done"})');await settle()
       await js('window.toast.undo()');await settle()
@@ -604,6 +855,14 @@ async function main() {
       assert.equal(await barWidthNow(),widthBefore+unitWidth*2)
       await undoKey();await settle()
       assert.equal(await barWidthNow(),widthBefore)
+      // 離した直後にその行の期限を押して打っても、自分の変更とぶつからない
+      await holdSave();await js('window.resizeBar("end",0)');await settle()
+      await js('window.dispatchEvent(new PointerEvent("pointerup",{clientX:100+window.snapshot().unitWidth*2}))');await settle()
+      await pressCell('A','2/2')
+      assert.deepEqual([await js('window.rows[0].due_date'),await js('document.activeElement.value')],[dueBefore,'2027-02-02'],'The cell opens with the date the bar was dropped on')
+      await setActive('2027-02-10');await pressActive('Enter');await letSave()
+      assert.equal(await js('window.rows[0].due_date'),'2027-02-10','The typed date is kept')
+      await js('window.update("A",'+JSON.stringify({due_date:dueBefore})+')');await settle()
       // ドラッグ中にほかの人が日程を変えたら、上書きせずに知らせる
       await js('window.resizeBar("end",0)');await settle()
       await js('window.dispatchEvent(new PointerEvent("pointermove",{clientX:100+window.snapshot().unitWidth}));window.flush()');await settle()
@@ -619,6 +878,20 @@ async function main() {
       assert.deepEqual(await js('[window.selected,window.rows[0].due_date]'),[null,'2027-01-31'])
       await js('Array.from(document.querySelectorAll("div")).find(e=>e.title.includes("バー検査")&&e.style.cursor==="grab").click()');await settle()
       assert.equal(await js('window.selected'),'A')
+      // 本物のマウスで、1日のバーを続けて動かす。文字の選択が残ると、2回目は文字のドラッグが始まって動かない
+      const other=await js('(({start_date,due_date,list_mode})=>({start_date,due_date,list_mode}))(window.rows.find(row=>row.id==="B"))')
+      const nearby=new Date(Date.parse((await snapshot()).leftDate)+4*86400000).toISOString().slice(0,10)
+      await js('window.update("B",'+JSON.stringify({start_date:nearby,due_date:nearby,list_mode:0})+',true)');await settle()
+      const mouse=(type,x,y,held)=>win.webContents.sendInputEvent({type,x:Math.round(x),y:Math.round(y),button:'left',clickCount:1,...(held?{modifiers:['leftButtonDown']}:{})})
+      for(let round=1;round<=3;round++){
+        const from=await js('window.rows.find(row=>row.id==="B").due_date')
+        const [x,y]=await js('(()=>{const box=Array.from(document.querySelectorAll("[data-gantt-todo-id=B] div")).find(e=>e.title&&e.style.cursor==="grab").getBoundingClientRect();return [box.left+box.width/2,box.top+box.height/2]})()')
+        mouse('mouseMove',x,y);mouse('mouseDown',x,y);await delay(40)
+        for(let step=1;step<=5;step++){mouse('mouseMove',x+unitWidth*1.4*step/5,y+step,true);await delay(20)}
+        mouse('mouseUp',x+unitWidth*1.4,y+5);await settle()
+        assert.notEqual(await js('window.rows.find(row=>row.id==="B").due_date'),from,'Drag '+round+' of the same bar must move it')
+      }
+      await js('window.update("B",'+JSON.stringify(other)+',true)');await settle()
       // 窓を狭めたら、開き直さなくても左の表の幅が縮む
       await js('localStorage.removeItem("gantt-left-visible-columns");window.unmount();window.mount(null)')
       await until('!!document.querySelector("[data-gantt-row-title]")','No row after remount')
@@ -691,35 +964,37 @@ async function main() {
       // 詳細を開いたときなど、名前の列が最小幅の行。メニューからも同じ操作と取り消しを使う。
       win.setContentSize(520,760)
       await js('window.update("A",{status:"active",title:"端をクリックしても保留にならない長いタスク名"})')
-      const more='document.querySelector("[data-gantt-todo-id=A] .gantt-row-more")'
-      await until('!!'+more,'Expected compact row actions')
+      const addButton='document.querySelector("[data-gantt-todo-id=A] [aria-label$=にサブタスクを追加]")'
+      await until('!'+addButton,'A narrow column must keep only one button')
       await settle()
       const narrowTitle=await titleBox()
       assert.ok(narrowTitle[1]>=64,'Keep enough space to read the name: '+narrowTitle)
-      const openActions=async()=>{
-        await js(more+'.focus();'+more+'.click()')
-        await until('!!document.querySelector("[data-gantt-todo-id=A] :popover-open button")','Row actions missing')
-      }
       await openActions()
       assert.deepEqual(await titleBox(),narrowTitle)
       await js('window.closePanel()');await settle()
       assert.equal(await js('document.activeElement==='+more),true,'Escape must return to the row')
-      await openActions()
-      await js('Array.from(document.querySelectorAll(":popover-open button")).find(e=>e.innerText.trim()==="チェックリスト").click()')
+      await chooseAction('チェックリスト')
       await until('!!document.querySelector("dialog[open] textarea")','Opening the checklist must keep it mounted')
       await js('document.querySelector("dialog[open] header button").click()');await settle()
       assert.equal(await js('document.activeElement==='+more),true,'Closing the checklist must return to the row')
-      await openActions()
-      await js('Array.from(document.querySelectorAll(":popover-open button")).find(e=>e.innerText.trim()==="チェックリスト").click()')
+      await chooseAction('チェックリスト')
       await until('!!document.querySelector("dialog[open] textarea")','Checklist unavailable before resizing')
       win.setContentSize(1400,760)
-      await until('!'+more,'Resizing must switch to individual controls')
+      await until('!!'+addButton,'A wide column must bring back the add button')
+      await js('document.querySelector("dialog[open] header button").click()');await settle()
+      assert.equal(await js('document.activeElement==='+more),true,'Resizing must keep the opener')
+      // 進み具合のある「☑ 1/2」から開いたまま列が狭くなり、そのボタンが消えても、同じ行へ戻る
+      await js('window.stepsForTest=[1,0].map((done,i)=>({id:"s"+i,todo_id:"A",subtask_id:null,title:"確認"+i,done,sort_order:i}));window.listeners.forEach(cb=>cb("todo"))')
+      const chip='document.querySelector("[data-gantt-todo-id=A] .flow-chip.steps")'
+      await until(chip+'?.innerText.includes("1/2")','Checklist progress missing')
+      await js(chip+'.focus();'+chip+'.click()')
+      await until('!!document.querySelector("dialog[open] textarea")','The progress button must open the checklist')
+      win.setContentSize(520,760)
+      await until('!'+chip,'A narrow column must fold the progress button')
       await js('document.querySelector("dialog[open] header button").click()');await settle()
       assert.equal(await js('document.activeElement===document.querySelector("[data-gantt-todo-id=A] [data-gantt-row-title]")'),true,'A removed opener must return focus to the same task')
-      win.setContentSize(520,760)
-      await until('!!'+more,'Expected compact row actions again')
-      await openActions()
-      await js('Array.from(document.querySelectorAll(":popover-open button")).find(e=>e.innerText==="保留する").click()')
+      assert.equal(await js(more+'.innerText.trim()'),'1/2')
+      await chooseAction('保留する')
       await until('window.rows[0].status==="on_hold"','Menu did not hold the task')
       assert.equal(await js('!!document.querySelector("[data-gantt-todo-id=A] button[aria-label$=進行中に戻す]")'),true)
       await js('window.toast.undo()')
@@ -732,6 +1007,8 @@ async function main() {
       await until('!!document.querySelector("dialog[open] .hakobi-share")','Share panel did not open')
       assert.deepEqual(await js('Array.from(document.querySelectorAll(".hakobi-share [role=group]")).map(e=>e.getAttribute("aria-label"))'),['状態','期間','載せるもの'],'Personal mode must not offer assignees')
       assert.match(await js('document.querySelector(".hakobi-share footer").innerText'),/^タスク[0-9]+件/)
+      // 本物の保存の窓は開かない（開きかけのまま画面を閉じると、Windows では Electron が異常終了する）
+      win.webContents.session.once('will-download',event=>event.preventDefault())
       await js('window.realObjectURL=URL.createObjectURL;URL.createObjectURL=blob=>{window.sharedFile=blob.text();return "#shared"};Array.from(document.querySelectorAll(".hakobi-share button")).find(e=>e.textContent==="保存する").click()')
       const shared=await js('window.sharedFile')
       assert.ok(shared.startsWith('<!DOCTYPE html>')&&shared.includes(await js('window.rows[0].title')),'The saved file must hold the visible tasks')
@@ -751,7 +1028,7 @@ async function main() {
   let output = ''
   child.stdout.on('data', chunk => { output += chunk })
   child.stderr.on('data', chunk => { output += chunk })
-  const timeout = setTimeout(() => child.kill(), 90000)
+  const timeout = setTimeout(() => child.kill(), 150000)
   const result = await new Promise((resolve,reject) => { child.once('error',reject);child.once('exit',(code,signal)=>resolve({code,signal})) })
   clearTimeout(timeout)
   process.stdout.write(output)

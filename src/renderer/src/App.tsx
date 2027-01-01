@@ -23,7 +23,9 @@ import type { ToastMessage } from './components/Toast'
 import { FONT_SCALE_DEFAULT, resolveFontFamily } from './lib/fontSettings'
 import './styles/theme.css'
 import { installButtonFeedback } from './lib/buttonFeedback'
-import { keepFocusInPlace } from './lib/focusKeeper'
+import { isFocusLost, keepFocusInPlace } from './lib/focusKeeper'
+import { finishSaveQueues } from './hooks/useSaveQueue'
+import type { KanbanAddDraft } from './components/KanbanView'
 import type { ProgressTimelineFocusTarget } from './components/ProgressTimeline'
 import type { MeetingRecordRequest } from './components/ReportMeeting'
 import { createGanttAddSession, GanttView } from './components/GanttView'
@@ -67,6 +69,7 @@ import { findPreviousPlans } from './lib/planCarryOver'
 import { parseRecentTasks, pushRecentTask, recentTasksKey } from './lib/recentTasks'
 import { isDialogOpen } from './lib/openDialog'
 import { planUndoHistory } from './lib/planOrder'
+import { joinLatest } from './lib/joinLatest'
 import { ConfirmHost } from './components/ConfirmDialog'
 
 interface QuickAddDefaults {
@@ -350,6 +353,7 @@ export function App(): React.JSX.Element {
   const toastIdRef = useRef(0)
   const selectedPlanRequestRef = useRef(0)
   const resourceRequestsRef = useRef<Record<string, number>>({})
+  const resourceLoadsRef = useRef<Record<string, { current?: Promise<void> }>>({})
   const resourcesMountedRef = useRef(true)
   const selectedPlanDateRef = useRef(planDate)
   selectedPlanDateRef.current = planDate
@@ -369,17 +373,18 @@ export function App(): React.JSX.Element {
 
   // action.key が同じ知らせは、新しいもので置き換える（進捗を続けて変えたときに知らせが積み重ならないように）
   // ボタンのない知らせにも key を付けられる（「元に戻しました」で、前の知らせを置き換えるときなど）
-  const showToast = useCallback((message: string, type: 'success' | 'error' | 'info' = 'success', action?: { label?: string; run?: () => void } & Pick<ToastMessage, 'key' | 'also' | 'stay' | 'onClose'>) => {
+  const showToast = useCallback((message: string, type: 'success' | 'error' | 'info' = 'success', action?: { label?: string; run?: () => void } & Pick<ToastMessage, 'key' | 'about' | 'also' | 'stay' | 'onClose'>) => {
     const id = ++toastIdRef.current
     setToasts((prev) => [
       // 成功したら、前に出ていた失敗の知らせは片付ける（再試行して成功したのに「✗」が残り、まだ失敗しているように見えていた）
+      // about を付けた失敗は、同じもの（about か key）を変えられたときだけ片付ける
       // 同じ文の失敗が続いたときは1枚にまとめる（通信が切れているあいだに何度も操作すると、同じ知らせが重なっていた）
       ...(action?.key ? prev.filter((toast) => toast.key !== action.key) : prev)
-        .filter((toast) => type !== 'success' || toast.type !== 'error')
+        .filter((toast) => type !== 'success' || toast.type !== 'error' || Boolean(toast.about && toast.about !== (action?.about ?? action?.key)))
         .filter((toast) => type !== 'error' || toast.type !== 'error' || toast.message !== message)
         // 続けて書くとき、同じ完了通知を積み重ねない。元に戻す等の操作はそれぞれ残す
         .filter((toast) => type !== 'success' || action || toast.type !== type || toast.actionLabel || toast.key || toast.message !== message),
-      { id, message, type, actionLabel: action?.label && action.run ? action.label : undefined, onAction: action?.label ? action.run : undefined, also: action?.also, key: action?.key, stay: action?.stay, onClose: action?.onClose }
+      { id, message, type, actionLabel: action?.label && action.run ? action.label : undefined, onAction: action?.label ? action.run : undefined, also: action?.also, key: action?.key, about: action?.about, stay: action?.stay, onClose: action?.onClose }
     ])
   }, [])
 
@@ -395,11 +400,12 @@ export function App(): React.JSX.Element {
     const request = ++leaveRequestRef.current
     // サーバーの応答が遅いと、押しても何も起きないように見える。少し待っても終わらなければ、待っている理由を知らせる
     const notice = window.setTimeout(() => showToast('書いた内容を保存しています。終わったら続けます', 'info', { key: LEAVE_TOAST_KEY }), 700)
-    const discard = await detailLeaveGuardRef.current?.()
+    const [discard, saved] = await Promise.all([detailLeaveGuardRef.current?.(), finishSaveQueues()])
     window.clearTimeout(notice)
     setToasts((prev) => prev.some((toast) => toast.key === LEAVE_TOAST_KEY) ? prev.filter((toast) => toast.key !== LEAVE_TOAST_KEY) : prev)
     // 待っているあいだに別の所を押したら、あとの移動だけに従う（アーカイブなど、移動でない操作は取り消さない）
     if (latestOnly && request !== leaveRequestRef.current) return false
+    if (!saved) showToast('ガントで直した分の保存に時間がかかっています。保存できなかったときは、あとで知らせます', 'info', { key: LEAVE_TOAST_KEY })
     if (!discard) return true
     const confirmed = await confirmAction(`未保存の変更があります。${question}\n${confirmLabel}と、詳細で入力中の変更は消えます。`, { confirmLabel, cancelLabel: '詳細に戻る', danger: true })
     if (!confirmed || (latestOnly && request !== leaveRequestRef.current)) return false
@@ -407,12 +413,15 @@ export function App(): React.JSX.Element {
     return true
   }, [showToast])
 
-  const loadResource = useCallback(async <T,>(resource: string, get: () => Promise<T>, apply: (value: T) => void): Promise<void> => {
-    const request = (resourceRequestsRef.current[resource] ?? 0) + 1
-    resourceRequestsRef.current[resource] = request
-    const current = (): boolean => resourcesMountedRef.current && resourceRequestsRef.current[resource] === request
-    try { const result = await get(); if (current()) apply(result) }
-    catch (error) { if (current()) throw error }
+  const loadResource = useCallback(<T,>(resource: string, get: () => Promise<T>, apply: (value: T) => void): Promise<void> => {
+    const latest = resourceLoadsRef.current[resource] ??= {}
+    return joinLatest(latest, async () => {
+      const request = (resourceRequestsRef.current[resource] ?? 0) + 1
+      resourceRequestsRef.current[resource] = request
+      const current = (): boolean => resourcesMountedRef.current && resourceRequestsRef.current[resource] === request
+      try { const result = await get(); if (current()) apply(result) }
+      catch (error) { if (current()) throw error }
+    })
   }, [])
 
   // 接続時の再取得が初回の読み込みを追い越す場合も、実データの反映前にリンク先の有無を判定しない。
@@ -994,6 +1003,9 @@ export function App(): React.JSX.Element {
     if (otherOwner && !showMembersPersonal) return true
     return scopeLens === 'team' && Boolean(todo.is_personal || todo.legacy_excluded)
   }).map((todo) => todo.id)), [currentUser?.id, scopeLens, showMembersPersonal, todos])
+  const lockedTodoIds = useMemo(() => new Set(
+    todos.filter((todo) => todo.personal_owner_id && todo.personal_owner_id !== currentUser?.id).map((todo) => todo.id)
+  ), [currentUser?.id, todos])
   // 上部の「進捗」タブに出す新着の件数（サーバー版のみ。進捗タブを開いている間は 0）
   const progressUnseenCount = useProgressUnseenCount(users.length > 0 ? currentUser?.id ?? null : null, activeView === 'progress', hiddenPrivateTodoIds)
   // リンク先が表示範囲にないときは、画面共有中の表示設定を変えずに知らせる。
@@ -1416,7 +1428,9 @@ export function App(): React.JSX.Element {
 
   const handleAdd = useCallback(async (data: CreateTodoInput) => {
     const created = await window.api.todoCreate(data)
-    await loadTodos()
+    // 保存は済んでいる。一覧の読み直しの失敗まで「追加できなかった」と出すと、押し直して2つできる
+    try { await loadTodos() }
+    catch { setTodos((rows) => rows.some((row) => row.id === created.id) ? rows : [...rows, created]) }
     return created
   }, [loadTodos])
 
@@ -1604,8 +1618,7 @@ export function App(): React.JSX.Element {
       }
       // 詳細が消えるので、フォーカスを一覧の行（なければ本文）へ移す（「⋯」から操作するとページの先頭へ落ちていた）
       window.requestAnimationFrame(() => {
-        const active = document.activeElement
-        if (active && active !== document.body && active.isConnected && !active.hasAttribute('data-focus-region')) return
+        if (!isFocusLost()) return
         ;(document.querySelector<HTMLElement>('[data-todo-row][tabindex="0"]') ?? document.getElementById('hakobi-main'))?.focus()
       })
     }
@@ -1799,6 +1812,11 @@ export function App(): React.JSX.Element {
   }, [showToast])
 
   const ganttAdd = useMemo(createGanttAddSession, [currentUser?.id])
+  const kanbanDraftRef = useRef<KanbanAddDraft>({ open: null, titles: {}, unsent: [] })
+  useUnloadGuard(() => {
+    const { titles, unsent } = kanbanDraftRef.current
+    return unsent.length > 0 || Object.values(titles).some((title) => Boolean(title?.trim()))
+  })
   useUnloadGuard(() => {
     const { failures, pending } = ganttAdd.queue.snapshot()
     return pending || failures.length > 0 || Boolean(ganttAdd.draft.title.trim())
@@ -1970,11 +1988,11 @@ export function App(): React.JSX.Element {
   }, [categories, categoryFilter, q, searchQuery])
 
   if (isFirstLaunch === null) {
-    return <div style={{ height: '100vh', background: 'var(--c-0a0f1a)' }} />
+    return <div style={{ height: '100vh', background: 'var(--c-0a0f1a)' }}><Toast toasts={toasts} onRemove={removeToast} /></div>
   }
 
   if (isFirstLaunch) {
-    return <ViewBoundary fallback={<div style={{ height: '100vh', background: 'var(--c-0a0f1a)' }} />}><SetupWizardModal onComplete={handleSetupComplete} /></ViewBoundary>
+    return <><ViewBoundary fallback={<div style={{ height: '100vh', background: 'var(--c-0a0f1a)' }} />}><SetupWizardModal onComplete={handleSetupComplete} /></ViewBoundary><Toast toasts={toasts} onRemove={removeToast} /></>
   }
 
   if (isStandaloneGanttWindow) {
@@ -2471,6 +2489,7 @@ export function App(): React.JSX.Element {
               categories={categories}
               runningTodoId={runningTodoId}
               filters={taskFilters}
+              addDraft={kanbanDraftRef}
               onSelectTodo={openTodoDetail}
               onChangeStatus={handleKanbanMove}
               onCreateInColumn={handleKanbanCreate}
@@ -2535,6 +2554,8 @@ export function App(): React.JSX.Element {
               onSelectTodo={openTodoDetail}
               onShowToast={showToast}
               hiddenTodoIds={hiddenPrivateTodoIds}
+              lockedTodoIds={lockedTodoIds}
+              hidePersonal={users.length > 0 && scopeLens === 'team'}
               runningTodoId={runningTodoId}
               todayPlanItems={todayPlanItems}
             />

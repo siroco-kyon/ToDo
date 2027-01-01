@@ -29,6 +29,8 @@ export function FlowPanel({
       aria-label={title}
       onCancel={(e) => {
         e.preventDefault()
+        // 小窓の中で開いた小窓の Esc を、外側の小窓に届けない（外側の close が確認をまた開く）
+        e.stopPropagation()
         close()
       }}
       onKeyDown={(e) => e.stopPropagation()}

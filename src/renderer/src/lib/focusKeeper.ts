@@ -1,6 +1,15 @@
 const REGION = '[role="dialog"], [data-focus-region]'
 
 /**
+ * 操作していた部品が消えて、フォーカスの行き先が決まっていないか。
+ * keepFocusInPlace が先に区分けへ移すので、body かどうかだけで見ると、元の場所へ戻す処理が働かない
+ */
+export function isFocusLost(): boolean {
+  const active = document.activeElement
+  return !active || active === document.body || active.hasAttribute('data-focus-region')
+}
+
+/**
  * フォーカスしていた部品が消えたり、保存のあいだだけ押せなくなったりしても、キーの位置をページの先頭（body）に落とさない。
  * - 押せなくなった部品（保存中の選択欄や入力欄など）は、また押せるようになったら同じ部品へ戻す。そのまま続けて選んだり書いたりできる
  * - 消えた部品（閉じた小窓、送り終えた返信の欄など）は、いた区分け（一覧・本文・右のパネル・小窓）へ戻す。次の Tab がそこから続く

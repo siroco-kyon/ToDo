@@ -44,7 +44,7 @@ export function HoldReviewDate({ todo, currentUserId, onSaved }: {
     <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6, fontSize: 'var(--font-control)', color: 'var(--slate-200)' }}>
       <label style={{ display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
         再確認日
-        <DateInput clearable value={date ?? ''} onDateChange={(next) => save(next || null)} style={{ ...control, maxWidth: '100%', minWidth: 0 }} />
+        <DateInput clearable data-first-focus="" value={date ?? ''} onDateChange={(next) => save(next || null)} style={{ ...control, maxWidth: '100%', minWidth: 0 }} />
       </label>
       <button type="button" onClick={() => save(shiftDateKey(toDateKey(new Date()), 1))} style={control}>明日</button>
       {date && <button type="button" aria-label="再確認日を解除" onClick={() => save(null)} style={control}>解除</button>}

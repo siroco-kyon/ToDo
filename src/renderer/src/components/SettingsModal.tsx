@@ -10,7 +10,7 @@ import { FONT_PRESETS, FONT_SCALE_PRESETS } from '../lib/fontSettings'
 import { todoRecurrenceLabel } from '../lib/recurrence'
 import { handleTablistKeyDown } from '../lib/tablistKeys'
 import { parseStartView, START_VIEW_KEY, START_VIEWS, VIEW_LABELS, type StartView } from '../lib/viewTabs'
-import { plainButtonStyle } from '../lib/buttonStyles'
+import { mainButtonStyle, plainButtonStyle } from '../lib/buttonStyles'
 import { WorkHoursSettings } from './WorkHoursSettings'
 import { CompanyDaysSettings } from './CompanyDaysSettings'
 
@@ -1001,12 +1001,7 @@ const primaryBtn: React.CSSProperties = {
 const secondaryBtn = plainButtonStyle
 
 /** 並んだ中から1つを選ぶボタン */
-const choiceBtn = (selected: boolean): React.CSSProperties => ({
-  ...secondaryBtn,
-  border: '1px solid transparent',
-  background: selected ? 'var(--blue-700)' : 'var(--slate-700)',
-  color: selected ? 'var(--on-fill-blue-50)' : 'var(--slate-300)'
-})
+const choiceBtn = (selected: boolean): React.CSSProperties => ({ ...(selected ? mainButtonStyle() : secondaryBtn), padding: '6px 12px' })
 
 /** 起動したときに開く画面。URL に画面の指定がないときに使う */
 function StartViewSetting(): React.JSX.Element {

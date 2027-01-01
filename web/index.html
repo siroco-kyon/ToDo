@@ -41,7 +41,7 @@
       .hakobi-chip-strip > * { flex-shrink: 0; white-space: nowrap; }
       @media (max-width: 1180px) { .hakobi-hide-narrow { display: none !important; } .hakobi-show-narrow { display: inline; } }
       /* スクロールバーの色をテーマに合わせる（色を書いていない所だけ、ダークの中に明るいスクロールバーが出ていた） */
-      html { scrollbar-color: var(--slate-600, #475569) transparent; }
+      html { scrollbar-color: var(--scrollbar-thumb, #5b5c62) transparent; }
       [data-focus-region]:focus-visible { outline: 3px solid var(--blue-400, #8c9af5) !important; outline-offset: -3px !important; }
       @media (prefers-reduced-motion: reduce) {
         /* transition は短くするのではなく、なくす（0.01ms でも、幅や余白を変えた直後に測ると、変わる前の値になる） */
