@@ -326,7 +326,7 @@ async function run() {
 
   // 同じ画面で「つぶやき」に切り替えると、タスクを選ばずに書ける。進捗の書きかけは残る
   await setBody('あとで送る進捗')
-  const pressMode = (label) => progress.webContents.executeJavaScript("Array.from(document.querySelectorAll('.mode-switch button')).find((button) => button.textContent === " + JSON.stringify(label) + ").click()")
+  const pressMode = (label) => progress.webContents.executeJavaScript("Array.from(document.querySelectorAll('[aria-label=書くもの] button')).find((button) => button.textContent === " + JSON.stringify(label) + ").click()")
   await pressMode('つぶやき')
   await until(progress, "document.activeElement?.id === 'quick-tweet-body' && !document.querySelector('#quick-progress-task')", 'The quick window did not switch to casual posts')
   await progress.webContents.executeJavaScript('(() => { const textarea = document.querySelector("#quick-tweet-body"); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(textarea, "小さな画面からつぶやく"); textarea.dispatchEvent(new Event("input", { bubbles: true })) })()')
@@ -348,7 +348,7 @@ async function run() {
   // 送信中は、結果を見ないまま切り替えたり閉じたりできない
   await progress.webContents.executeJavaScript("window.fixtureFetch = window.fetch; window.fetch = (input, options = {}) => String(input).includes('/tweets') && options.method === 'POST' ? new Promise((resolve) => { window.releaseTweet = () => resolve(window.fixtureFetch(input, options)) }) : window.fixtureFetch(input, options); undefined")
   await progress.webContents.executeJavaScript("document.querySelector('#quick-tweet-body').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', ctrlKey: true, bubbles: true }))")
-  await until(progress, "document.querySelector('button[aria-label=閉じる]').disabled && Array.from(document.querySelectorAll('.mode-switch button')).every((button) => button.disabled)", 'A casual post being sent could be left behind')
+  await until(progress, "document.querySelector('button[aria-label=閉じる]').disabled && Array.from(document.querySelectorAll('[aria-label=書くもの] button')).every((button) => button.disabled)", 'A casual post being sent could be left behind')
   await progress.webContents.executeJavaScript('window.fetch = window.fixtureFetch; window.releaseTweet(); undefined')
   await until(progress, "document.body.innerText.includes('つぶやきました') && document.querySelector('#quick-tweet-body').value === '' && document.activeElement?.id === 'quick-tweet-body'", 'The casual post was not sent')
   assert.deepEqual((await main.webContents.executeJavaScript('window.api.tweetGetTimeline("2000-01-01", "2099-12-31")')).map((tweet) => tweet.body), ['小さな画面からつぶやく'])

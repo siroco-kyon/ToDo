@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { useCurrentUser } from '../auth/UserContext'
+import { LineIcon } from '@renderer/components/LineIcon'
 import { serverClockOffset } from '@renderer/lib/serverClock'
 import { stopDesktopTimer } from '../lib/client'
 import { AwayQuestion } from './AwayQuestion'
@@ -59,10 +60,10 @@ export function TimerWindow(): React.JSX.Element {
     <header>
       <span className="brand">HAKOBI <span className="group">{context?.groupName}</span></span>
       <div className="window-actions">
-        <button title="最前面に固定" aria-label="最前面に固定" aria-pressed={context?.preferences.alwaysOnTop ?? false}
-          onClick={() => { if (context) void window.desktop?.setPreferences({ alwaysOnTop: !context.preferences.alwaysOnTop }) }}>⌖</button>
-        <button title={compact ? '展開' : 'コンパクト表示'} aria-label={compact ? '展開' : 'コンパクト表示'} disabled={!context || resizing} onClick={() => void toggleCompact()}>{compact ? '↗' : '−'}</button>
-        <button title="タイマーを隠す" aria-label="タイマーを隠す" onClick={() => void window.desktop?.hideWindow()}>×</button>
+        <button className="icon-button" title="最前面に固定" aria-label="最前面に固定" aria-pressed={context?.preferences.alwaysOnTop ?? false}
+          onClick={() => { if (context) void window.desktop?.setPreferences({ alwaysOnTop: !context.preferences.alwaysOnTop }) }}><LineIcon name="pin" /></button>
+        <button className="icon-button" title={compact ? '展開' : 'コンパクト表示'} aria-label={compact ? '展開' : 'コンパクト表示'} disabled={!context || resizing} onClick={() => void toggleCompact()}><LineIcon name={compact ? 'expand' : 'shrink'} /></button>
+        <button className="icon-button" title="タイマーを隠す" aria-label="タイマーを隠す" onClick={() => void window.desktop?.hideWindow()}><LineIcon name="close" /></button>
       </div>
     </header>
     {away && running ? <>
@@ -76,7 +77,7 @@ export function TimerWindow(): React.JSX.Element {
         <strong className="elapsed">{elapsedTime(running?.start_time ?? null, now)}</strong>
         <button disabled={!running} onClick={() => void window.desktop?.openQuickProgress(running?.todo_id)}>進捗を書く</button>
         {/* 小さくしていても、その場で計測を止められるようにする */}
-        <button className="stop" title="計測を停止" aria-label="計測を停止" disabled={!running || pending || !connected} onClick={() => void stop()}>{pending ? '停止中…' : '■ 停止'}</button>
+        <button className="stop" title="計測を停止" aria-label="計測を停止" disabled={!running || pending || !connected} onClick={() => void stop()}>{pending ? '停止中…' : <><LineIcon name="stop" />停止</>}</button>
       </div>
       {(actionError || error) && <div className="message error" role="alert">{actionError || error}</div>}
     </> : <>
@@ -88,7 +89,7 @@ export function TimerWindow(): React.JSX.Element {
         <button disabled={!running || pending || !connected} onClick={() => void stop()}>{pending ? '停止中…' : '停止'}</button>
         <button onClick={() => void window.desktop?.openMain(running?.todo_id)}>タスクを開く</button>
       </div>
-      <div className="message" role="status">{actionError || error || notice || (!running ? 'タスク画面から計測を開始できます' : `${user.display_name} の作業時間`)}</div>
+      <div className={`message ${actionError || error ? 'error' : ''}`} role="status">{actionError || error || notice || (!running ? 'タスク画面から計測を開始できます' : `${user.display_name} の作業時間`)}</div>
     </>}
   </div>
 }

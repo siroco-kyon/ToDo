@@ -1,6 +1,7 @@
 import { useUnloadGuard } from '@renderer/hooks/useUnloadGuard'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useCurrentUser } from '../auth/UserContext'
+import { LineIcon } from '@renderer/components/LineIcon'
 import { MentionTextarea } from '@renderer/components/MentionTextarea'
 import type { PublicUser } from '@renderer/types'
 import { copyTextToClipboard } from '@renderer/lib/clipboard'
@@ -9,6 +10,7 @@ import { elapsedTime, useDesktopContext, useDesktopTask } from './useDesktopTask
 import { listProgressDrafts, progressDraftKey, readProgressDraft, transferProgressDraft, writeProgressDraft, type ProgressDraft } from './progressDrafts'
 import { readQuickTarget, subscribeProgressTarget } from './progressTarget'
 import { TweetPanel, useTweet } from './TweetPanel'
+import '@renderer/styles/view-header.css'
 import './desktop.css'
 
 function newRequestId(): string {
@@ -207,9 +209,9 @@ export function ProgressWindow(): React.JSX.Element {
   const destination = transferTo ? readProgressDraft(localStorage, user.id, transferTo) : null
   return <div className="hakobi-desktop progress-window">
     <header><span className="brand">HAKOBI <span className="group">{context?.groupName}</span></span>
-      <button aria-label="閉じる" disabled={busy} onClick={() => void window.desktop?.hideWindow()}>×</button></header>
+      <button className="icon-button" title="閉じる（Esc）" aria-label="閉じる" disabled={busy} onClick={() => void window.desktop?.hideWindow()}><LineIcon name="close" /></button></header>
     <div className="title-row"><h1>{mode === 'tweet' ? 'つぶやく' : '進捗をひとこと'}</h1>
-      <div className="mode-switch" role="group" aria-label="書くもの">
+      <div className="hakobi-head-segment" role="group" aria-label="書くもの">
         <button aria-pressed={mode === 'progress'} disabled={busy} onClick={() => setMode('progress')}>進捗</button>
         <button aria-pressed={mode === 'tweet'} disabled={busy} onClick={() => setMode('tweet')}>つぶやき</button>
       </div></div>
@@ -222,7 +224,7 @@ export function ProgressWindow(): React.JSX.Element {
         const savedTask = todos.find((todo) => todo.id === todoId)
         const title = savedTask?.title ?? draft.taskTitle ?? (todoId ? '削除されたタスク' : 'タスク未選択')
         return <li key={todoId}><button data-draft-task={todoId} disabled={pending} onClick={() => selectTarget(todoId)}><strong>{title}</strong>
-          <span>{draft.attempt ? '送信結果が未確認' : savedTask?.status === 'archived' ? 'アーカイブ済み · 下書き' : !savedTask && !loading ? '投稿先なし · 下書き' : '下書き'}</span>
+          <span className={draft.attempt || (!savedTask && !loading) ? 'attention' : undefined}>{draft.attempt ? '送信結果が未確認' : savedTask?.status === 'archived' ? 'アーカイブ済み · 下書き' : !savedTask && !loading ? '投稿先なし · 下書き' : '下書き'}</span>
           <small>{draft.body.slice(0, 75)}</small></button></li>
       })}</ul>}
     </section>}
@@ -246,7 +248,7 @@ export function ProgressWindow(): React.JSX.Element {
     <div className="primary-actions"><button className="primary" disabled={!canSubmit} onClick={() => void submit(false)}>{pending ? '送信中…' : canRetry ? '同じ投稿を再試行' : '投稿する'}</button>
       <button disabled={!canStop || canRetry} onClick={() => void submit(true)}>投稿して計測を停止</button>
       <button disabled={pending || !selectedId} onClick={() => void window.desktop?.openMain(selectedId)}>詳細を開く</button></div>
-    <div role={failed || error ? 'alert' : 'status'} className={`message ${failed || error ? 'error' : 'success'}`}>{message || error || (!connected ? '再接続中です。下書きの編集は続けられます。' : 'チームの進捗ログに投稿されます')}</div>
+    <div role={failed || error ? 'alert' : 'status'} className={`message ${failed || error ? 'error' : message ? 'success' : ''}`}>{message || error || (!connected ? '再接続中です。下書きの編集は続けられます。' : 'チームの進捗ログに投稿されます')}</div>
     <div className="draft-tools secondary-tools">
       <button disabled={pending || canRetry || !body.trim()} onClick={() => { setShowTransfer(!showTransfer); setTransferTo('') }}>別のタスクへ移す</button>
       {!connected && <button disabled={pending} onClick={() => void refresh()}>接続を確認</button>}
