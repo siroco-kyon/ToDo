@@ -76,6 +76,20 @@ const errorStyle: React.CSSProperties = {
   overflowWrap: 'anywhere'
 }
 
+/** 選んだテンプレート（日程を今日からに直したもの）。source は保存してあった中身 */
+type PickedTemplate = TodoTemplate & { source: TodoTemplate }
+/** 選んだときの中身のまま、いまも保存してあるか。同じ名前でも、削除したあとに名前を変えて重なった別のものは含めない */
+const isStored = (templates: TodoTemplate[], { source }: PickedTemplate): boolean => {
+  const picked = JSON.stringify(source)
+  return templates.some((entry) => JSON.stringify(entry) === picked)
+}
+/** 削除したか中身を変えたテンプレートを、選択欄で表す値。名前は前後の空白を除いて保存するので、重ならない */
+const GONE = ' '
+
+/** テンプレートの文が入る欄 */
+const TEXT_FIELDS = ['title', 'description', 'memo'] as const
+type TextField = typeof TEXT_FIELDS[number]
+
 /** 続けて入力するときの1回分。names は追加できた分から抜けていく */
 interface Sending {
   names: string[]
@@ -103,7 +117,8 @@ interface Settings {
   startDate: string
   dueDate: string
   personal: boolean
-  template: TodoTemplate | null
+  personalByHand: boolean
+  template: PickedTemplate | null
   pasted: boolean
 }
 
@@ -113,7 +128,9 @@ interface Draft {
   description: string
   memo: string
   personal: boolean
+  personalByHand: boolean
 }
+const EMPTY_DRAFT: Draft = { title: '', description: '', memo: '', personal: false, personalByHand: false }
 
 const joinLines = (lines: string[]): string => lines.filter(Boolean).join('\n')
 
@@ -184,8 +201,8 @@ export function QuickAddModal({
   const draftKey = taskEditorStorageKey('quick-add-draft', userId) + (teamView ? ':team' : '')
   const [templateRevision, setTemplateRevision] = useState(0)
   const templates = useMemo(() => readTodoTemplates(userId).filter((entry) => !teamView || !entry.todo.is_personal), [userId, teamView, templateRevision])
-  /** 選んだテンプレート（日程を今日からに直したもの） */
-  const [template, setTemplate] = useState<TodoTemplate | null>(null)
+  const [template, setTemplate] = useState<PickedTemplate | null>(null)
+  const templateGone = useMemo(() => Boolean(template && !isStored(templates, template)), [templates, template])
   const [organizing, setOrganizing] = useState(false)
   const readDraft = (): string | null => {
     try { return window.localStorage.getItem(draftKey) } catch { return null }
@@ -233,6 +250,10 @@ export function QuickAddModal({
   const [dueDate, setDueDate] = useState('')
   // ToDoリスト（中の項目を毎日・毎週などでチェックし直すタスク）として作る。期限は「なし」のままでも決めてもよい
   const [personal, setPersonal] = useState(savedDraft.personal === true)
+  // 「自分だけ」を自分で付けたか（以前の版の下書きにはこの印がないので、自分で付けたとみなす）
+  const [personalByHand, setPersonalByHand] = useState(savedDraft.personal === true && savedDraft.personalByHand !== false)
+  /** 「自分だけ」でないままテンプレートを選んだときの文。これと違う文は、そのあと「自分だけ」のあいだに書いたもの */
+  const openTexts = useRef<Record<TextField, string>>(EMPTY_DRAFT)
   const coAssignees = personal ? [] : activeUsers.filter((user) =>
     user.id !== assigneeId && template?.todo.co_assignee_ids?.includes(user.id))
   const options = lists.filter((list) => canAppend(list, userId, teamView))
@@ -334,9 +355,12 @@ export function QuickAddModal({
     if (!away) inputRef.current?.focus()
   }, [away])
 
-  // 下書きに残す欄の文。貼り付けた複数行と、画面共有中の「自分だけ」は書かず、その前に打った文のままにする
-  const typed = useRef<Draft>({ title: '', description: '', memo: '', personal: false })
-  if (!pasted && !(teamView && personal)) typed.current = { title: taskTitle, description: unwritten ? '' : description, memo: unwritten ? '' : memo, personal }
+  // 下書きに残す欄の文。貼り付けた複数行は書かず、その前に打った文のままにする。画面共有中に「自分だけ」を付けたら、付ける前に打った文も残さない（次に開いたとき、印のない文として戻さない）
+  const typed = useRef<Draft>(EMPTY_DRAFT)
+  typed.current = teamView && personal ? EMPTY_DRAFT : {
+    ...(pasted ? typed.current : { title: taskTitle, description: unwritten ? '' : description, memo: unwritten ? '' : memo }),
+    personal, personalByHand
+  }
   /** 欄の文に、まだ追加できていない分を合わせる */
   const makeDraft = (): string | null => {
     const unsent = jobs.current.filter((job) => job.kept)
@@ -346,7 +370,8 @@ export function QuickAddModal({
       title: joinLines([...unsent.flatMap((job) => job.names), typed.current.title]),
       description: once('description'),
       memo: once('memo'),
-      personal: typed.current.personal || unsent.some((job) => job.settings.personal)
+      personal: typed.current.personal || unsent.some((job) => job.settings.personal),
+      personalByHand: typed.current.personalByHand || unsent.some((job) => job.settings.personalByHand)
     }
     return draft.title || draft.description || draft.memo ? JSON.stringify(draft) : null
   }
@@ -362,14 +387,15 @@ export function QuickAddModal({
 
   /** 追加できた名前を欄と下書きから外す。remaining は、まだ追加できていない名前 */
   const finishDraft = (remaining: string): void => {
-    const next = remaining ? { title: remaining, description, memo, personal } : { title: '', description: '', memo: '', personal }
+    const next = { ...(remaining ? { title: remaining, description, memo } : EMPTY_DRAFT), personal, personalByHand }
     if (mountedRef.current) {
       setTaskTitle(next.title)
       setDescription(next.description)
       setMemo(next.memo)
     }
     // このあとすぐ閉じることがあるので、下書きは描き直しを待たずに直す
-    typed.current = temporary ? { title: '', description: '', memo: '', personal: false } : next
+    typed.current = temporary ? EMPTY_DRAFT : next
+    if (!remaining) openTexts.current = EMPTY_DRAFT
     if (readDraft() === ownDraft.current) writeDraft()
   }
 
@@ -453,17 +479,26 @@ export function QuickAddModal({
 
   const applyTemplate = (name: string): void => {
     const source = templates.find((item) => item.name === name)
-    const next = source ? startTemplate(source, toDateKey(new Date())) : null
-    // 自分で書いた文は残し、空の欄と、前に選んだテンプレートの文のままの欄だけを入れ替える
-    const fill = (field: 'title' | 'description' | 'memo', value: string): string =>
-      value.trim() && value !== template?.todo[field] ? value : next?.todo[field] ?? ''
-    const nextTitle = fill('title', taskTitle)
+    const next = source ? { ...startTemplate(source, toDateKey(new Date())), source } : null
+    // 自分で書いた文は残し、空の欄と、テンプレートの文のままの欄だけを入れ替える。下書きから戻したままの文は、どのテンプレートのものか分からないので、全部と比べる
+    const texts = { title: taskTitle, description, memo }
+    const isOwn = (field: TextField): boolean => Boolean(texts[field].trim()) &&
+      ![template, ...(restoredDraft && texts[field] === savedDraft[field] ? templates : [])].some((entry) => entry?.todo[field] === texts[field])
+    const fill = (field: TextField): string => isOwn(field) ? texts[field] : next?.todo[field] ?? ''
+    // テンプレートが付けた「自分だけ」は、共有のテンプレートを選んだら外す。自分で付けたときと、付いているあいだに書いた文が残るときは外さない（知らないうちに、ほかの人に見えるタスクにしない）
+    const keepPersonal = personal && (personalByHand || TEXT_FIELDS.some((field) => isOwn(field) && texts[field] !== openTexts.current[field]))
+    if (!personal) openTexts.current = texts
+    const nextTitle = fill('title')
     if (nextTitle !== taskTitle) setPasted(false)
     setTaskTitle(nextTitle)
-    setDescription(fill('description', description))
-    setMemo(fill('memo', memo))
+    setDescription(fill('description'))
+    setMemo(fill('memo'))
     setTemplate(next)
-    if (!next) return
+    if (!next) {
+      // すべて削除してあると、選択欄ごと消える
+      if (!templates.length) inputRef.current?.focus()
+      return
+    }
     const { todo } = next
     pickKnown(todo.category_id, todo.assignee_id)
     setStatus('not_started')
@@ -472,7 +507,7 @@ export function QuickAddModal({
     setStartDate(todo.start_date ?? '')
     setDueDate(todo.due_date ?? '')
     changeKind(todo.list_mode ? 'list' : 'task')
-    setPersonal(Boolean(todo.is_personal))
+    setPersonal(keepPersonal || Boolean(todo.is_personal))
     if (todo.description || todo.memo || (todo.priority ?? 3) !== 3 || todo.recurrence_rule) setShowDetails(true)
   }
 
@@ -551,7 +586,7 @@ export function QuickAddModal({
       names, count: names.length, kept: !temporary,
       settings: {
         kind, target, captureStart, description: appending ? '' : description, memo: appending ? '' : memo, categoryId, assigneeId,
-        status, priority, repeat, startDate, dueDate, personal: !appending && personal, template, pasted
+        status, priority, repeat, startDate, dueDate, personal: !appending && personal, personalByHand: !appending && personalByHand, template, pasted
       },
       run: async () => {
         if (appending) {
@@ -571,7 +606,8 @@ export function QuickAddModal({
       setPasted(false)
       setRestoredDraft(false)
       // 「自分だけ」の印を付ける前や、貼り付ける前に打った文も、下書きに残さない
-      typed.current = { title: '', description: '', memo: '', personal: false }
+      typed.current = EMPTY_DRAFT
+      openTexts.current = EMPTY_DRAFT
     }
     setTitleRequiredShown(false)
     setSubmitError(null)
@@ -644,6 +680,8 @@ export function QuickAddModal({
       setStartDate(from.startDate)
       setDueDate(from.dueDate)
       setPersonal(from.personal)
+      setPersonalByHand(from.personalByHand)
+      openTexts.current = EMPTY_DRAFT
       setTemplate(from.template)
     }
     inputRef.current?.focus()
@@ -883,10 +921,10 @@ export function QuickAddModal({
             <div>
               <label htmlFor="quick-add-template" style={labelStyle}>テンプレート</label>
               <div style={{ display: 'flex', gap: 6 }}>
-                <select id="quick-add-template" value={template?.name ?? ''} onChange={(event) => applyTemplate(event.target.value)} aria-describedby={templateNote ? 'quick-add-template-note' : undefined} style={selectStyle}>
+                <select id="quick-add-template" value={templateGone ? GONE : template?.name ?? ''} onChange={(event) => applyTemplate(event.target.value)} aria-describedby={templateNote ? 'quick-add-template-note' : undefined} style={selectStyle}>
                   <option value="">使わない</option>
                   {templates.map((entry) => <option key={entry.name} value={entry.name}>{entry.name}</option>)}
-                  {template && !templates.some((entry) => entry.name === template.name) && <option value={template.name}>{template.name}（削除済み）</option>}
+                  {templateGone && <option value={GONE}>{template?.name}{templates.some((entry) => entry.name === template?.name) ? '（変更前の内容）' : '（削除済み）'}</option>}
                 </select>
                 <button type="button" aria-label="テンプレートの整理" title="名前の変更・削除" onClick={() => { setTemplateRevision((count) => count + 1); setOrganizing(true) }} style={{ ...presetButtonStyle(false), flexShrink: 0 }}>整理</button>
               </div>
@@ -953,10 +991,13 @@ export function QuickAddModal({
                   onClick={() => {
                     setTaskTitle('')
                     setPasted(false)
-                    setDescription('')
-                    setMemo('')
+                    // 選んであるテンプレートの文は残す
+                    setDescription(template?.todo.description ?? '')
+                    setMemo(template?.todo.memo ?? '')
                     setRestoredDraft(false)
-                    setPersonal(false)
+                    setPersonal(Boolean(template?.todo.is_personal))
+                    setPersonalByHand(false)
+                    openTexts.current = EMPTY_DRAFT
                     try { window.localStorage.removeItem(draftKey) } catch { /* 消せなくても入力欄は空にする */ }
                     inputRef.current?.focus()
                   }}
@@ -1024,7 +1065,7 @@ export function QuickAddModal({
           ) : <>
           <div>
             <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 'var(--font-control)' }}>
-              <input type="checkbox" checked={personal} onChange={(event) => setPersonal(event.target.checked)} />
+              <input type="checkbox" checked={personal} onChange={(event) => { setPersonal(event.target.checked); setPersonalByHand(event.target.checked) }} />
               <span>自分だけ<span style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>{users.length > 0 ? '（自分と管理者に表示。報告・集計の対象外）' : '（報告・集計の対象外）'}</span></span>
             </label>
             {listMode && (
@@ -1226,7 +1267,8 @@ export function QuickAddModal({
           onChange={(name, next) => {
             setTemplateRevision((count) => count + 1)
             // 選んであるものと、追加できずに残っている分は、名前だけ合わせる。削除しても、選び直すまではそのまま使える
-            const follow = (entry: TodoTemplate | null): TodoTemplate | null => entry?.name === name && next ? { ...entry, name: next } : entry
+            const follow = (entry: PickedTemplate | null): PickedTemplate | null =>
+              entry && next && entry.name === name && isStored(templates, entry) ? { ...entry, name: next, source: { ...entry.source, name: next } } : entry
             setTemplate(follow)
             for (const job of jobs.current) job.settings.template = follow(job.settings.template)
           }}
