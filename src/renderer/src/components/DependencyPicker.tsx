@@ -73,7 +73,7 @@ function TaskOptions({ tasks, value, onChange, label, clearable = true, doneOnSe
     <>
       <input
         role="combobox" data-first-focus="" className="hakobi-head-input" style={{ width: '100%' }}
-        aria-label={label + 'を検索'} placeholder="タスク名・担当・カテゴリ"
+        aria-label={label + 'を検索'} placeholder={tasks.some((task) => task.assignee_name) ? 'タスク名・担当・カテゴリ' : 'タスク名・カテゴリ'}
         aria-expanded="true" aria-controls={id} aria-autocomplete="list"
         aria-activedescendant={active >= 0 ? id + '-' + active : undefined}
         value={query}

@@ -120,7 +120,8 @@ export function GettingStartedModal({ multiUser, tabs, moved, onOpenReport, onCl
           </dl>
         </section>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        {/* 低い窓で中身が入りきらないときも、閉じるボタンを下に残す */}
+        <div style={{ position: 'sticky', bottom: -20, margin: '0 -24px -20px', padding: '12px 24px', borderTop: '1px solid var(--slate-700)', background: 'var(--surface-overlay)', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <span style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>この案内は、右上のメニューの「使い方」からいつでも開けます</span>
           <span style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
             <button onClick={() => { onOpenReport(); onClose() }} style={plainButtonStyle}>報告タブを開く</button>

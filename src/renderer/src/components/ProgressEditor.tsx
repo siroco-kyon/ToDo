@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react'
+import React, { useLayoutEffect, useRef, useState } from 'react'
 import type { PublicUser } from '../types'
 import { useSessionDraft } from '../hooks/useSessionDraft'
 import { mainButtonStyle, plainButtonStyle } from '../lib/buttonStyles'
@@ -37,6 +37,14 @@ export function ProgressEditor({ userId, kind, id, original, users, label, onSav
   const draft = useSessionDraft(userId, kind, id, original)
   const [saving, setSaving] = useState(false)
   const pending = useRef(false)
+  // 続きを書き足せるように、文の終わりから始める（そのままだと、打った文が先頭に入る）
+  const textRef = useRef<HTMLTextAreaElement>(null)
+  useLayoutEffect(() => {
+    const field = textRef.current
+    if (!field) return
+    field.setSelectionRange(field.value.length, field.value.length)
+    field.scrollTop = field.scrollHeight
+  }, [])
   const ready = !saving && !draft.conflict && !!draft.text.trim() && draft.text.trim() !== original
   const save = async (): Promise<void> => {
     if (!ready || pending.current) return
@@ -56,6 +64,7 @@ export function ProgressEditor({ userId, kind, id, original, users, label, onSav
     <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 6 }}>
       {draft.conflict && <DraftConflict original={original} onAccept={draft.acceptBase} />}
       <MentionTextarea
+        ref={textRef}
         aria-label={label}
         autoFocus
         rows={3}

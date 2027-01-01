@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react'
+import { plainButtonStyle } from '../lib/buttonStyles'
 import type { DesktopDownloadStat } from '../types'
 
 /** Rendered only inside the team administrator's user management dialog. */
@@ -27,7 +28,7 @@ export function DesktopDownloadStats(): React.JSX.Element {
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
         <h3 style={{ margin: 0, fontSize: 'var(--font-control)', color: 'var(--slate-200)' }}>デスクトップ版の配布状況</h3>
         <button type="button" disabled={loading} onClick={() => setRevision((value) => value + 1)}
-          style={{ padding: '4px 10px', borderRadius: 6, border: '1px solid var(--slate-600)', background: 'var(--slate-700)', color: 'var(--slate-200)', cursor: loading ? 'default' : 'pointer' }}>
+          style={plainButtonStyle}>
           {error ? '再試行' : '更新'}
         </button>
       </div>

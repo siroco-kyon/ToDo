@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import type { AddDailyPlanItemOptions, DailyPlanItem, PublicUser, Todo, UpdateDailyPlanItemInput } from '../types'
 import { mainButtonStyle, plainButtonStyle } from '../lib/buttonStyles'
 import { dueLabel, parseDateOnly, shiftDateKey } from '../lib/dueDate'
+import { isFocusLost } from '../lib/focusKeeper'
 import { dueHoldReviews, holdReviewDate, setHoldReviewDate } from '../lib/holdReview'
 import { isDialogOpen } from '../lib/openDialog'
 import { isRestDay } from '../lib/planCarryOver'
@@ -422,8 +423,7 @@ export function PlanView({
     const wasPlacing = previousPlacementKeyRef.current != null
     previousPlacementKeyRef.current = placementKey
     if (placementKey || !wasPlacing) return
-    const active = document.activeElement
-    if (active && active !== document.body && !active.hasAttribute('data-focus-region')) return
+    if (!isFocusLost()) return
     const target = placementReturnRef.current?.isConnected ? placementReturnRef.current : timelineRef.current
     placementReturnRef.current = null
     target?.focus({ preventScroll: true })
@@ -649,25 +649,19 @@ export function PlanView({
       if (!current) return
 
       const startChanged = current.previewStart !== current.startMinutes
-      const durationChanged = current.previewDuration !== current.durationMinutes
+      const durationChanged = current.mode === 'resize' && current.previewDuration !== current.durationMinutes
       const laneChanged = current.previewLane !== current.lane
       if (!startChanged && !durationChanged && !laneChanged) return
 
-      const nextItems = planItems.map((item) => {
-        if (item.id !== current.itemId) return item
-        return {
-          ...item,
-          scheduled_start: offsetToClock(current.previewStart),
-          estimated_minutes: current.previewDuration,
-          lane: current.previewLane
-        }
-      })
-
-      void runAction(() => onUpdateItem(current.itemId, {
+      // 長さは、下の端を動かしたときだけ変える（24時で切れて見える予定を動かしても、見積もりが縮まないように）
+      const change = {
         scheduled_start: offsetToClock(current.previewStart),
-        estimated_minutes: current.previewDuration,
-        lane: current.previewLane
-      }).then(() => onReorder(idsByTime(nextItems))))
+        lane: current.previewLane,
+        ...(durationChanged && { estimated_minutes: current.previewDuration })
+      }
+      const nextItems = planItems.map((item) => item.id === current.itemId ? { ...item, ...change } : item)
+
+      void runAction(() => onUpdateItem(current.itemId, change).then(() => onReorder(idsByTime(nextItems))))
     }
 
     window.addEventListener('pointermove', handlePointerMove)
@@ -762,7 +756,8 @@ export function PlanView({
       originClientY: event.clientY,
       originScrollTop: scrollContainerRef.current?.scrollTop ?? 0,
       previewStart: item.startMinutes,
-      previewDuration: item.durationMinutes,
+      // 24時で切れて見える予定も、早い時刻へ動かしているあいだは元の長さで見せる
+      previewDuration: mode === 'move' ? normalizeDuration(item.estimated_minutes) : item.durationMinutes,
       previewLane: clampLane(item.lane ?? 0)
     })
   }
@@ -821,11 +816,12 @@ export function PlanView({
 
   const duplicateBlock = async (block: TimelineBlock): Promise<void> => {
     // 直後の時間帯に同じ長さでコピーする（末尾を越える場合は収まる位置まで戻す）
-    const startMinutes = clamp(block.endMinutes, 0, TIMELINE_TOTAL_MINUTES - block.durationMinutes)
+    const durationMinutes = normalizeDuration(block.estimated_minutes)
+    const startMinutes = clamp(block.endMinutes, 0, TIMELINE_TOTAL_MINUTES - durationMinutes)
     const created = await onAddTodo(block.todo_id, {
       allowDuplicate: true,
       scheduled_start: offsetToClock(startMinutes),
-      estimated_minutes: block.durationMinutes,
+      estimated_minutes: durationMinutes,
       lane: block.lane
     })
 
@@ -1065,7 +1061,8 @@ export function PlanView({
             }}
             onDragLeave={handleTimelineDragLeave}
             onDrop={(event) => void runAction(() => handleTimelineDrop(event))}
-            style={{ position: 'relative', height: TIMELINE_HEIGHT, cursor: placementDraft ? 'copy' : 'default' }}
+            // 文字の選択が残ると、次に予定をつかんだときに文字のドラッグが始まり、予定が動かない
+            style={{ position: 'relative', height: TIMELINE_HEIGHT, cursor: placementDraft ? 'copy' : 'default', userSelect: 'none' }}
           >
             {Array.from({ length: TIMELINE_END_HOUR - TIMELINE_START_HOUR }, (_, index) => (
               <div

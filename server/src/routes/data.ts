@@ -115,6 +115,14 @@ import type { ProgressNote, ProgressNoteComment, Todo } from '../db/types'
 export const dataRouter = Router()
 dataRouter.use(requireAuth)
 
+/** 元のタスクより先に、その行だけが消えていることが多い。「タスクが見つかりません」と言わずに、何がなくなったのかを伝える */
+const MISSING_CHILDREN = [
+  ['/progress-note-comments/', '返信が見つかりません。削除された可能性があります'],
+  ['/progress-notes/', '進捗ログが見つかりません。削除された可能性があります'],
+  ['/subtasks/', 'サブタスクが見つかりません。削除された可能性があります'],
+  ['/plan/', '予定が見つかりません。別の画面で外した可能性があります']
+]
+
 // Resolve child IDs to their task before a handler can read or change them.
 dataRouter.all(['/todos/:todoId', '/todos/:todoId/:operation', '/todos/:todoId/:operation/:action',
   '/subtasks/:id', '/progress-notes/:id', '/progress-notes/:id/:action',
@@ -144,8 +152,9 @@ dataRouter.all(['/todos/:todoId', '/todos/:todoId/:operation', '/todos/:todoId/:
     }
     next()
   } catch (error) {
-    if (error instanceof TodoAccessError) res.status(error.status).json({ error: error.message })
-    else next(error)
+    if (!(error instanceof TodoAccessError)) return next(error)
+    const missing = error.status === 404 && MISSING_CHILDREN.find(([prefix]) => path.startsWith(prefix))?.[1]
+    res.status(error.status).json({ error: missing || error.message })
   }
 })
 

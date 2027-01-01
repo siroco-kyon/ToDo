@@ -14,6 +14,7 @@ import { keepTyping, useComposerFocus } from '../hooks/useComposerFocus'
 import { DraftGuardContext, useDraftGuard } from '../hooks/useDraftGuard'
 import { useEditorFocus } from '../hooks/useEditorFocus'
 import { useElapsedSeconds } from '../hooks/useElapsedSeconds'
+import { pinHeld, useWritingHold } from '../hooks/useWritingHold'
 import { AssigneeChip, AssigneePicker } from './AssigneePicker'
 import { diffDaysFromToday, formatShortDate, getDueDateColor, toDateKey } from '../lib/dueDate'
 import { announceProgressDraftChanges, subscribeProgressDraftChanges } from '../lib/legacyProgressDrafts'
@@ -250,8 +251,17 @@ export function TodoDetail({
   const [logs, setLogs] = useState<WorkLog[]>([])
   const [editingLog, setEditingLog] = useState<WorkLog | null>(null)
   const [subTasks, setSubTasks] = useState<SubTask[]>([])
+  const subTasksRef = useRef(subTasks)
+  subTasksRef.current = subTasks
+  const editingSubTasksRef = useRef(new Map<string, 'open' | 'removed'>())
   const [dependencies, setDependencies] = useState<TodoDependency[]>([])
   const [progressNotes, setProgressNotes] = useState<ProgressNote[]>([])
+  // 返信を書いている途中に、ほかの人がその進捗ログを消しても、書き終えるまで残す
+  const [writingNote, listedNotesRef] = useWritingHold<ProgressNote>('data-hold-note')
+  listedNotesRef.current = progressNotes
+  const shownNotes = writingNote && writingNote.item.todo_id === todo?.id
+    ? pinHeld(progressNotes, writingNote, progressNotes.find((note) => note.id === writingNote.item.id))
+    : progressNotes
   const [noteDraft, setNoteDraft] = useState('')
   const [noteSaving, setNoteSaving] = useState(false)
   const noteComposer = useComposerFocus()
@@ -559,7 +569,18 @@ export function TodoDetail({
       if (current()) { console.error(failure, error); setSectionLoadError(failure) }
     }
   }, [])
-  const loadSubTasks = useCallback((id: string) => loadSection('subtasks', id, () => window.api.subtaskGetByTodo(id), (rows) => setSubTasks(rows.filter((row) => row.todo_id === id)), 'サブタスクを読み込めませんでした'), [loadSection])
+  const loadSubTasks = useCallback((id: string) => loadSection('subtasks', id, () => window.api.subtaskGetByTodo(id), (rows) => {
+    const next = rows.filter((row) => row.todo_id === id)
+    // 編集欄を開いている間にほかの人が消したサブタスクは、書いた文が消えないように、閉じるまで元の位置に残す
+    subTasksRef.current.forEach((row, index) => {
+      const editing = editingSubTasksRef.current.get(row.id)
+      if (!editing || row.todo_id !== id || next.some((item) => item.id === row.id)) return
+      next.splice(index, 0, row)
+      if (editing === 'open') onShowToast(`編集中のサブタスク「${row.title}」は、ほかの人が削除しました。入力は、編集を閉じるまで残しています`, 'error')
+      editingSubTasksRef.current.set(row.id, 'removed')
+    })
+    setSubTasks(next)
+  }, 'サブタスクを読み込めませんでした'), [loadSection])
   const loadDependencies = useCallback((id: string) => loadSection('dependencies', id, () => window.api.todoDependencyGetAll(), (rows) => setDependencies(rows.filter((row) => row.predecessor_todo_id === id || row.successor_todo_id === id)), '依存関係を読み込めませんでした'), [loadSection])
   const loadProgressNotes = useCallback((id: string) => loadSection('progress', id, () => window.api.progressNoteGetByTodo(id), (rows) => setProgressNotes(rows.filter((row) => row.todo_id === id)), '進捗ログを読み込めませんでした'), [loadSection])
   const loadWorkLogs = useCallback((id: string) => loadSection('logs', id, () => window.api.worklogGetByTodo(id), (rows) => setLogs(rows.filter((row) => row.todo_id === id)), '作業ログを読み込めませんでした'), [loadSection])
@@ -770,9 +791,15 @@ export function TodoDetail({
   const restoredPositions = useRef(new Map<string, number>())
   const handleDeleteSubTask = async (subTaskId: string): Promise<void> => {
     const target = subTasks.find((item) => item.id === subTaskId)
+    // ほかの人が先に消していたら、残してある行を片付けるだけ
+    if (!target || editingSubTasksRef.current.get(subTaskId) === 'removed') {
+      setSubTasks((previous) => previous.filter((item) => item.id !== subTaskId))
+      setEditableSubTasks((previous) => previous.filter((item) => item.id !== subTaskId))
+      return
+    }
     const hasSteps = stepStore.byTodo.get(todoId ?? '')?.some(item=>item.subtask_id===subTaskId)
-    if (!(await confirmAction(`${todo?.list_mode ? '項目' : 'サブタスク'}「${target?.title ?? ''}」を削除しますか？` + (hasSteps?'\nチェック項目は親の直下に残ります。元に戻す場合も項目は手動で移動してください。':''), { confirmLabel: '削除する', danger: true }))) return
-    if (!target || !todoId) return
+    if (!(await confirmAction(`${todo?.list_mode ? '項目' : 'サブタスク'}「${target.title}」を削除しますか？` + (hasSteps?'\nチェック項目は親の直下に残ります。元に戻す場合も項目は手動で移動してください。':''), { confirmLabel: '削除する', danger: true }))) return
+    if (!todoId) return
     const following = new Set(subTasks.slice(subTasks.indexOf(target) + 1).map((item) => item.id))
     try {
       await window.api.subtaskDelete(subTaskId)
@@ -816,6 +843,9 @@ export function TodoDetail({
     })
   }
 
+  /** 全体を編集しているあいだに、ほかの人が消したサブタスクか。書いた文が消えないように、行は残してある */
+  const isGone = (draft: { id: string }): boolean => !subTasks.some((item) => item.id === draft.id)
+
   // サブタスクの並びを変えて保存する。すぐ画面に反映し、失敗したら元の並びに戻す
   const applySubTaskOrder = async (orderedIds: string[]): Promise<void> => {
     if (!todo || subTaskReorderPending) return
@@ -826,7 +856,10 @@ export function TodoDetail({
     const editableById = new Map(editableSubTasks.map((item) => [item.id, item]))
 
     setSubTasks(orderedIds.map((id) => subTaskById.get(id)).filter((item): item is SubTask => Boolean(item)))
-    setEditableSubTasks(orderedIds.map((id) => editableById.get(id)).filter((item): item is EditableSubTask => Boolean(item)))
+    setEditableSubTasks([
+      ...orderedIds.map((id) => editableById.get(id)).filter((item): item is EditableSubTask => Boolean(item)),
+      ...editableSubTasks.filter(isGone)
+    ])
     setSubTaskReorderPending(true)
     try {
       await window.api.subtaskReorder(todo.id, orderedIds)
@@ -924,11 +957,12 @@ export function TodoDetail({
       return
     }
 
-    if (editableSubTasks.some((subTask) => !subTask.title.trim())) {
+    const savable = editableSubTasks.filter((draft) => !isGone(draft))
+    if (savable.some((subTask) => !subTask.title.trim())) {
       onShowToast('サブタスク名を入力してください', 'error')
       return
     }
-    if (editableSubTasks.some((subTask) => subTask.start_date && subTask.due_date && subTask.start_date > subTask.due_date)) {
+    if (savable.some((subTask) => subTask.start_date && subTask.due_date && subTask.start_date > subTask.due_date)) {
       onShowToast('サブタスクの日付が不正です', 'error')
       return
     }
@@ -947,7 +981,7 @@ export function TodoDetail({
     }
     const taskPatch = buildEditPatch(editBaseRef.current, nextEditData)
     if (todo?.is_personal && taskPatch.is_personal === 0 && currentUser && !(await confirmAction('共有にすると、これまでの進捗ログや作業ログもチームに表示されます。共有しますか？', { confirmLabel: '共有する' }))) return
-    const changedSubTasks = editableSubTasks.flatMap((draft) => {
+    const changedSubTasks = savable.flatMap((draft) => {
       const base = subTaskBasesRef.current.get(draft.id)
       if (!base) return []
       const normalized = { ...draft, title: draft.title.trim(), description: draft.description === base.description ? draft.description : draft.description.trim(), progress: clampProgress(draft.done ? 100 : draft.progress) }
@@ -1674,10 +1708,10 @@ export function TodoDetail({
                   </button>
                 </div>
               </div>
-              {progressNotes.length > 0 && (
+              {shownNotes.length > 0 && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}>
-                  {progressNotes.map((note) => (
-                    <div key={note.id}>
+                  {shownNotes.map((note) => (
+                    <div key={note.id} data-hold-note={note.id}>
                     <ProgressNoteThread
                       note={note}
                       onToggleReaction={(noteId, emoji) => void runNoteAction(`reaction:${noteId}:${emoji}`, () => window.api.progressNoteReactionToggle(noteId, emoji), 'リアクションを更新できませんでした')}
@@ -1724,6 +1758,7 @@ export function TodoDetail({
                 ? editableSubTasks.map((subTask) => renderSubTaskRow(subTask, (
                       <EditableSubTaskItem
                         subTask={subTask}
+                        gone={isGone(subTask)}
                         users={users}
                         onChange={(data) => setEditableSubTasks((previous) => previous.map((item) => item.id === subTask.id ? { ...item, ...data } : item))}
                         onDelete={() => void handleDeleteSubTask(subTask.id)}
@@ -1750,6 +1785,11 @@ export function TodoDetail({
                           if (updated.parent_due_date_extended_to) onShowToast(`親タスクの期限を${updated.parent_due_date_extended_to}まで延長しました`)
                         }}
                         onDelete={() => void handleDeleteSubTask(subTask.id)}
+                        onEditingChange={(open) => {
+                          if (open) { editingSubTasksRef.current.set(subTask.id, 'open'); return }
+                          if (editingSubTasksRef.current.get(subTask.id) === 'removed') setSubTasks((previous) => previous.filter((item) => item.id !== subTask.id))
+                          editingSubTasksRef.current.delete(subTask.id)
+                        }}
                         onShowToast={onShowToast}
                       />
                 )))}
@@ -1868,7 +1908,7 @@ export function TodoDetail({
                   </select>
                   <DependencyPicker label="依存させるタスク" tasks={candidates} value={dependencyDraft.relatedTodoId}
                     onChange={(relatedTodoId) => setDependencyDraft((previous) => ({ ...previous, relatedTodoId }))} />
-                  <input type="number" min={0} max={60} value={dependencyDraft.lagDays ?? String(suggestedLag)} onChange={(event) => setDependencyDraft((previous) => ({ ...previous, lagDays: event.target.value }))} placeholder={String(suggestedLag)} aria-label="待機日数" title="先行タスクの完了から、何日空けて始めるか" style={{ ...inputStyle, flex: '0 0 88px', width: 88 }} />
+                  <input type="number" min={0} max={60} value={dependencyDraft.lagDays ?? String(suggestedLag)} onClick={(event) => event.currentTarget.select()} onChange={(event) => setDependencyDraft((previous) => ({ ...previous, lagDays: event.target.value }))} placeholder={String(suggestedLag)} aria-label="待機日数" title="先行タスクの完了から、何日空けて始めるか" style={{ ...inputStyle, flex: '0 0 88px', width: 88 }} />
                   <button disabled={!canLink} onClick={() => void handleCreateDependency()} className="hakobi-detail-button is-main">追加</button>
                 </div>
               )}
@@ -2003,7 +2043,7 @@ export function TodoDetail({
             </button>
           )}
           {editing && <button onClick={() => void handleSave()} disabled={saving} title="変更を保存します（Ctrl+Enter）" aria-keyshortcuts="Control+Enter Meta+Enter" style={mainButtonStyle()}>{saving ? '保存中…' : '変更を保存'}</button>}
-          <button ref={editButtonRef} onClick={() => void (editing ? cancelEditing() : startEditing())} disabled={saving} title={editing ? undefined : 'タスク名・説明・繰り返し・サブ担当などをまとめて編集します'} style={plainButtonStyle}>
+          <button ref={editButtonRef} onClick={() => void (editing ? cancelEditing() : startEditing())} disabled={saving} title={editing ? undefined : `タスク名・説明・繰り返し${users.length > 0 ? '・サブ担当' : ''}などをまとめて編集します`} style={plainButtonStyle}>
             {editing ? '編集をやめる' : '編集'}
           </button>
           {editing && <span style={{ fontSize: 'var(--font-control)', color: 'var(--text-subtle)' }}>編集中・Ctrl+Enter で保存</span>}
@@ -2400,13 +2440,14 @@ function SubTaskAssigneeSelect({ users, value, onChange, disabled = false }: { u
   )
 }
 
-function EditableSubTaskItem({ subTask, users, onChange, onDelete }: { subTask: EditableSubTask; users: PublicUser[]; onChange: (data: Partial<EditableSubTask>) => void; onDelete: () => void }): React.JSX.Element {
+function EditableSubTaskItem({ subTask, gone, users, onChange, onDelete }: { subTask: EditableSubTask; gone: boolean; users: PublicUser[]; onChange: (data: Partial<EditableSubTask>) => void; onDelete: () => void }): React.JSX.Element {
   const progress = clampProgress(subTask.done ? 100 : subTask.progress)
 
   return (
-    <div className="hakobi-detail-row" style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+    <div className="hakobi-detail-row" data-not-saved={gone || undefined} style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
       <SubTaskCheck done={subTask.done} title={subTask.title} onClick={() => onChange({ done: !subTask.done, progress: subTask.done ? Math.min(progress, 99) : 100 })} />
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 6 }}>
+        {gone && <div role="alert" style={{ color: 'var(--amber-300)', fontSize: 'var(--font-control)' }}>ほかの人が削除しました。この行は保存されません</div>}
         <input value={subTask.title} onChange={(event) => onChange({ title: event.target.value })} placeholder="サブタスク名" style={{ ...inputStyle, fontSize: 'var(--font-note)', padding: '6px 8px' }} />
         <textarea value={subTask.description} onChange={(event) => onChange({ description: event.target.value })} placeholder="メモ..." rows={2} style={{ ...inputStyle, fontSize: 'var(--font-control)', padding: '6px 8px', resize: 'vertical', minHeight: 56 }} />
         {users.length > 0 && <SubTaskAssigneeSelect users={users} value={subTask.assignee_id} onChange={(assigneeId) => onChange({ assignee_id: assigneeId })} />}
@@ -2459,7 +2500,7 @@ interface SubTaskDraft {
 
 // 閲覧モードでもサブタスク単体をその場で編集できる項目。
 // ✎ でフォームに切り替わり、保存するとそのサブタスクだけ即時更新される。
-function ReadonlySubTaskItem({ subTask, users, steps, onToggle, onSave, onDelete, onShowToast }: {
+function ReadonlySubTaskItem({ subTask, users, steps, onToggle, onSave, onDelete, onEditingChange, onShowToast }: {
   subTask: SubTask
   users: PublicUser[]
   /** チェックリスト（☑）の印。まだ手順がないときは、行にマウスを乗せると出る */
@@ -2467,6 +2508,8 @@ function ReadonlySubTaskItem({ subTask, users, steps, onToggle, onSave, onDelete
   onToggle: () => void
   onSave: (data: UpdateSubTaskInput) => Promise<void>
   onDelete: () => void
+  /** 編集の欄を開いた・閉じた */
+  onEditingChange: (open: boolean) => void
   onShowToast: (message: string, type?: 'success' | 'error') => void
 }): React.JSX.Element {
   // 開いている編集の欄と、初めにフォーカスする所（押した所の値をすぐ直せるように）
@@ -2484,12 +2527,17 @@ function ReadonlySubTaskItem({ subTask, users, steps, onToggle, onSave, onDelete
   const wasEditingRef = useRef(false)
   useEffect(() => {
     if (editing) {
-      const field = editorRef.current?.querySelector<HTMLElement>(`[data-field="${editing}"]`)
-      field?.focus()
-      if (editing === 'due' && field instanceof HTMLInputElement) try { field.showPicker() } catch { /* 開けないときは、欄から選ぶ */ }
+      // カレンダーは開かない（開くと、打った数字も Enter もカレンダーが受け取り、日付が入らない）。欄の右の印から開ける
+      editorRef.current?.querySelector<HTMLElement>(`[data-field="${editing}"]`)?.focus()
     } else if (wasEditingRef.current) titleRef.current?.focus()
     wasEditingRef.current = editing !== false
   }, [editing])
+  const isEditing = editing !== false
+  useEffect(() => {
+    if (!isEditing) return
+    onEditingChange(true)
+    return () => onEditingChange(false)
+  }, [isEditing])
   const progress = clampProgress(Boolean(subTask.done) ? 100 : subTask.progress ?? 0)
 
   const startEditing = (field: 'title' | 'assignee' | 'due' = 'title'): void => {

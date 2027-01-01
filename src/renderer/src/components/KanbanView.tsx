@@ -1,6 +1,5 @@
 import { LineIcon } from './LineIcon'
-import { useUnloadGuard } from '../hooks/useUnloadGuard'
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import type { Category, Todo, TodoStatus } from '../types'
 import { checklistBadgeText, checklistBadgeTitle, type ChecklistSummary } from '../lib/todoList'
 import { dataInk } from '../lib/theme'
@@ -11,6 +10,15 @@ import { FilterPopover, type TaskFilterParts } from './TaskFilterBar'
 import { ViewHeader } from './ViewHeader'
 import { PersonMark } from './PersonMark'
 import { revealHiddenTask } from '../lib/taskOpener'
+import { showNotice } from '../lib/notice'
+
+/** 列の「＋」の書きかけと、開いている欄 */
+export interface KanbanAddDraft {
+  open: TodoStatus | null
+  titles: Partial<Record<TodoStatus, string>>
+  /** Enter を押した順に並べた、まだ保存していない名前 */
+  unsent: Array<{ title: string; status: TodoStatus }>
+}
 
 interface Props {
   /** 右に詳細を開いているタスク。画面の外にあるカードなら、見える所まで送る */
@@ -21,6 +29,8 @@ interface Props {
   runningTodoId: string | null
   /** 上の段に出す、タスク一覧・ガントと共通の絞り込み */
   filters: TaskFilterParts
+  /** 書きかけの置き場所。ほかのタブへ移っても残るよう、親が持つ（打つたびに画面全体を描き直さないよう ref にしている） */
+  addDraft: React.MutableRefObject<KanbanAddDraft>
   onSelectTodo: (id: string) => void
   onChangeStatus: (todo: Todo, status: TodoStatus) => void | Promise<void>
   onCreateInColumn: (title: string, status: TodoStatus) => void | Promise<void>
@@ -226,21 +236,25 @@ function KanbanCard({
 }
 
 export function KanbanView({
-  todos, runningTodoId, singleAssignee, focusTodoId = null, filters, onSelectTodo, onChangeStatus, onCreateInColumn, dataLoading = false, onShowAll, onAddTodo, checklistSummaries
+  todos, runningTodoId, singleAssignee, focusTodoId = null, filters, addDraft, onSelectTodo, onChangeStatus, onCreateInColumn, dataLoading = false, onShowAll, onAddTodo, checklistSummaries
 }: Props): React.JSX.Element {
   const [draggedId, setDraggedId] = useState<string | null>(null)
   const [dragOverStatus, setDragOverStatus] = useState<TodoStatus | null>(null)
-  const [addingStatus, setAddingStatus] = useState<TodoStatus | null>(null)
-  const [drafts, setDrafts] = useState<Partial<Record<TodoStatus, string>>>({})
-  useUnloadGuard(() => Object.values(drafts).some(title => Boolean(title?.trim())))
-  const addTitle = addingStatus ? drafts[addingStatus] ?? '' : ''
-  const setDraft = (status: TodoStatus, title: string): void => setDrafts((previous) => ({ ...previous, [status]: title }))
-  const addInputRef = useRef<HTMLInputElement>(null)
-  const [addError, setAddError] = useState('')
-  const [adding, setAdding] = useState(false)
-  const addingRef = useRef(false)
+  // 書きかけがあった列だけ、戻ったときに欄を開いておく
+  const [addingStatus, setAddingStatus] = useState(() => {
+    const { open, titles } = addDraft.current
+    return open && titles[open]?.trim() ? open : null
+  })
+  // 残っていた書きかけで開いたときは、ほかの操作からフォーカスを奪わない
+  const reopened = useRef(addingStatus)
+  const [, redraw] = useReducer((count: number) => count + 1, 0)
+  const addTitle = addingStatus ? addDraft.current.titles[addingStatus] ?? '' : ''
+  const setDraft = (status: TodoStatus, title: string): void => {
+    addDraft.current.titles[status] = title
+    redraw()
+  }
+  const addInputRef = useRef<HTMLTextAreaElement>(null)
   const addButtonsRef = useRef(new Map<TodoStatus, HTMLButtonElement>())
-
 
   const byStatus = useMemo(() => {
     const map: Record<TodoStatus, Todo[]> = { not_started: [], active: [], on_hold: [], done: [], archived: [] }
@@ -283,32 +297,42 @@ export function KanbanView({
       addInputRef.current?.focus()
       return
     }
+    reopened.current = null
+    addDraft.current.open = status
     setAddingStatus(status)
-    setAddError('')
   }
   const closeAdd = (status: TodoStatus): void => {
+    addDraft.current.open = null
     setAddingStatus(null)
     setDraft(status, '')
     addButtonsRef.current.get(status)?.focus()
   }
-  useEffect(() => {
-    if (addingStatus && !adding && document.activeElement === document.body) addInputRef.current?.focus()
-  }, [addingStatus, adding])
 
+  // 応答を待つあいだも次の名前を打てるよう、欄はすぐに空け、1つずつ順に送る。ほかのタブへ移っても送り終える
   const submitAdd = async (status: TodoStatus): Promise<void> => {
-    const title = addTitle.trim()
-    if (!title || addingRef.current) return
-    addingRef.current = true
-    setAdding(true)
-    setAddError('')
+    const draft = addDraft.current
+    const titles = (draft.titles[status] ?? '').split(/\r?\n/).map((title) => title.trim()).filter(Boolean)
+    if (!titles.length) return
+    setDraft(status, '')
+    addInputRef.current?.focus()
+    const sending = draft.unsent.length > 0
+    draft.unsent.push(...titles.map((title) => ({ title, status })))
+    if (sending) return
     try {
-      await onCreateInColumn(title, status)
-      setDraft(status, '')
+      while (draft.unsent.length) {
+        await onCreateInColumn(draft.unsent[0].title, draft.unsent[0].status)
+        draft.unsent.shift()
+      }
     } catch (error) {
-      setAddError(error instanceof Error ? error.message : '追加できませんでした。入力を残しています。もう一度お試しください。')
-    } finally {
-      addingRef.current = false
-      setAdding(false)
+      // 送れなかった名前は、それぞれの列の打ちかけの前に、1行ずつ戻す（最後も改行し、これから打つ名前とつなげない）
+      const unsent = draft.unsent.splice(0)
+      const columns = COLUMNS.filter((column) => unsent.some((item) => item.status === column.status))
+      for (const column of columns) {
+        setDraft(column.status, [...unsent.filter((item) => item.status === column.status).map((item) => item.title), draft.titles[column.status] ?? ''].join('\n'))
+      }
+      draft.open ??= unsent[0].status
+      const reason = error instanceof Error ? error.message : 'タスクを追加できませんでした'
+      showNotice(`${reason}（名前は${columns.map((column) => `「${column.label}」`).join('')}の追加欄に残しています）`, 'error')
     }
   }
 
@@ -354,7 +378,6 @@ export function KanbanView({
               {overdueCount > 0 && <span title="期限を過ぎたタスク。列のいちばん上に出ます" style={{ fontSize: 'var(--font-caption)', color: 'var(--red-400)', whiteSpace: 'nowrap' }}>超過 {overdueCount}</span>}
               <button
                 ref={(element) => { if (element) addButtonsRef.current.set(col.status, element); else addButtonsRef.current.delete(col.status) }}
-                disabled={adding}
                 onClick={() => openAdd(col.status)}
                 aria-expanded={addingStatus === col.status}
                 title={`「${col.label}」の列にタスクを追加`}
@@ -368,28 +391,32 @@ export function KanbanView({
             <div style={{ flex: 1, overflowY: 'auto', padding: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
               {addingStatus === col.status && (
                 <form aria-label={`${col.label}にタスクを追加`} onSubmit={(event) => { event.preventDefault(); void submitAdd(col.status) }} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <input
+                <textarea
                   ref={addInputRef}
-                  autoFocus
+                  autoFocus={reopened.current !== col.status}
                   aria-label="タスク名"
-                  aria-describedby={addError ? 'kanban-add-error' : undefined}
-                  aria-invalid={Boolean(addError)}
-                  disabled={adding}
                   value={addTitle}
                   onChange={(e) => setDraft(col.status, e.target.value)}
                   onKeyDown={(e) => {
                     // 日本語変換の確定の Enter では追加しない
-                    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229 || e.repeat) { if (e.key === 'Enter') e.preventDefault(); return }
-                    if (e.key === 'Escape' && !addingRef.current) { e.preventDefault(); closeAdd(col.status) }
+                    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault()
+                      if (!e.repeat) void submitAdd(col.status)
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault()
+                      closeAdd(col.status)
+                    }
                   }}
                   placeholder="タスク名を入力して Enter"
-                  title="Enterで続けて追加・Escで閉じる"
-                  style={{ width: '100%', padding: '7px 9px', background: 'var(--slate-900)', border: '1px solid var(--blue-500)', borderRadius: 8, color: 'var(--slate-200)', fontSize: 'var(--font-note)', outline: 'none', boxSizing: 'border-box' }}
+                  title="Enterで続けて追加・Shift+Enterで改行（複数行は1行ずつ追加します）・Escで閉じる"
+                  rows={Math.min(8, addTitle.split('\n').length)}
+                  wrap="off"
+                  style={{ width: '100%', padding: '7px 9px', background: 'var(--slate-900)', border: '1px solid var(--blue-500)', borderRadius: 8, color: 'var(--slate-200)', fontSize: 'var(--font-note)', outline: 'none', boxSizing: 'border-box', resize: 'none', overflow: 'hidden auto' }}
                 />
-                {addError && <p id="kanban-add-error" role="alert" style={{ color: 'var(--red-400)', fontSize: 'var(--font-control)', overflowWrap: 'anywhere' }}>{addError} 入力内容は残っています。</p>}
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                  <button type="submit" disabled={adding || !addTitle.trim()} style={{ padding: '6px 10px', borderRadius: 6, border: '1px solid var(--blue-500)', background: 'var(--blue-900)', color: 'var(--blue-100)', cursor: adding ? 'wait' : 'pointer' }}>{adding ? '追加中…' : '追加'}</button>
-                  <button type="button" disabled={adding} onClick={() => { closeAdd(col.status) }} style={{ padding: '6px 10px', borderRadius: 6, border: '1px solid var(--slate-700)', background: 'transparent', color: 'var(--slate-300)', cursor: 'pointer' }}>{addTitle ? 'キャンセル' : '閉じる'}</button>
+                  <button type="submit" disabled={!addTitle.trim()} style={{ padding: '6px 10px', borderRadius: 6, border: '1px solid var(--blue-500)', background: 'var(--blue-900)', color: 'var(--blue-100)', cursor: 'pointer' }}>追加</button>
+                  <button type="button" onClick={() => { closeAdd(col.status) }} style={{ padding: '6px 10px', borderRadius: 6, border: '1px solid var(--slate-700)', background: 'transparent', color: 'var(--slate-300)', cursor: 'pointer' }}>{addTitle ? 'キャンセル' : '閉じる'}</button>
                 </div>
                 </form>
               )}

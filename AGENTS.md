@@ -37,7 +37,7 @@ Web 版の型チェックは `npx tsc --noEmit -p web/tsconfig.json`。ルート
 - 現在はガントチャート中心のアプリ
 - `カレンダー` と `概要` はメイン導線から外している
 - 依存関係は Finish to Start を採用
-- 詳細で依存関係を足した・待機日数を変えた・外したときは、後続が何件動いたかを「元に戻す」付きで知らせる（`DependencyList`）。依存関係で後続が自動で動いたことは、まだ変更履歴に残らない
+- 詳細で依存関係を足した・待機日数を変えた・外したときは、後続が何件動いたかを「元に戻す」付きで知らせる（`DependencyList`）。依存関係で後続が自動で動いたことは、後続の変更履歴に「（依存関係で連動）」と付いて残る
 - 依存関係はガント画面とタスク詳細画面の両方から編集できる
 - データの動作モードは 2 つ。個人用（Electron・ローカル DB）と、チーム用（社内 LAN・サーバー DB）。チーム用はブラウザと HAKOBI デスクトップ版の両方から利用できる
 - チーム接続の機能: 担当者割り当て、チームダッシュボード（今/期限）、管理者によるアカウント発行、リアルタイム同期。ブラウザとデスクトップ版で共通
@@ -86,6 +86,9 @@ server/src/shared/record-search.ts            過去の記録の検索（Ctrl+K 
 src/renderer/src/lib/lazyView.ts              分けて読み込む画面。つながらずに読めなかったら、つながったあとに読み直す（ViewBoundary.tsx と組）
 src/renderer/src/lib/taskOpener.ts            開いているタスクの目印・フォーカスの戻し先・押した行の位置（data-open-task を付けたボタンやカードが対象）
 src/renderer/src/components/DateInput.tsx     日付の欄と期間の欄（打ちかけの扱い。打った文字の読み方は lib/typedDate.ts、保存する側の検査は server/src/shared/date-key.ts）
+src/renderer/src/hooks/useWritingHold.ts      書いている途中のカードを、ほかの人の変更で消さない・動かさない（進捗タブ・報告タブ・詳細・まとめて報告で共通）
+src/renderer/src/hooks/useSaveQueue.ts        変えた順に1つずつ保存する待ち行列（ガントの表のセル）。画面を移る前に、残りを送り終える
+src/renderer/src/components/RootErrorBoundary.tsx 画面全体を描けなかったときの表示と、個人用で受け止めていない失敗の知らせ（両方の入口で共通）
 src/renderer/src/hooks/useAutosaveText.ts     詳細の説明・メモの自動保存（離れる前に保存を終える。文の持ち方は useTextDraft.ts、保存前の入力の知らせは useDraftGuard.ts）
 src/renderer/src/components/PlanView.tsx      計画（その日の一覧と時間割）
 src/renderer/src/components/PlanAgenda.tsx    計画の左の一覧（並びの決まりは lib/planAgenda.ts、「空き」の計算は lib/workHours.ts）

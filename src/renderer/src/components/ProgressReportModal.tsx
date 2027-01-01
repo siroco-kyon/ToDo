@@ -1,4 +1,5 @@
 import { LineIcon } from './LineIcon'
+import { plainButtonStyle } from '../lib/buttonStyles'
 import { LinkedText } from './LinkedText'
 import React, { useCallback, useEffect, useMemo, useState, useRef } from 'react'
 import { useDialogFocus } from '../hooks/useDialogFocus'
@@ -1020,17 +1021,9 @@ const primaryBtn: React.CSSProperties = {
   fontWeight: 'bold', whiteSpace: 'nowrap', alignSelf: 'flex-start'
 }
 
-const copyBtn: React.CSSProperties = {
-  display: 'inline-flex', alignItems: 'center', gap: 6,
-  padding: '8px 18px', background: 'var(--slate-700)', border: 'none',
-  borderRadius: 8, color: 'var(--slate-300)', cursor: 'pointer', fontSize: 'var(--font-control)',
-  fontWeight: 'bold', whiteSpace: 'nowrap'
-}
+const copyBtn: React.CSSProperties = { ...plainButtonStyle, display: 'inline-flex', alignItems: 'center', gap: 6 }
 
-const presetBtn: React.CSSProperties = {
-  padding: '5px 11px', background: 'var(--slate-700)', border: 'none',
-  borderRadius: 6, color: 'var(--slate-300)', cursor: 'pointer', fontSize: 'var(--font-caption)', whiteSpace: 'nowrap'
-}
+const presetBtn: React.CSSProperties = { ...plainButtonStyle, padding: '5px 10px', fontSize: 'var(--font-note)' }
 
 const linkBtn: React.CSSProperties = {
   background: 'none', border: 'none', color: 'var(--indigo-400)',

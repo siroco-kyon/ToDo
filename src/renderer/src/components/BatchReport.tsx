@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useUnloadGuard } from '../hooks/useUnloadGuard'
+import { useWritingHold } from '../hooks/useWritingHold'
 import { isDraftStored, readStoredDrafts, useStoredDrafts } from '../hooks/useStoredDrafts'
 import { changesSince, factLines, latestOwnNote, nextActionOf, ownWorkSince, progressFact, replaceFactLine, sendReports, withFactLines, type ChangesSince, type OwnWork, type SendState } from '../lib/batchReport'
 import { diffDaysFromToday, formatShortDate, isoToDateKey, parseDateOnly, toDateKey } from '../lib/dueDate'
@@ -22,6 +23,7 @@ export interface BatchReportRow {
   pending: boolean
   /** 報告済み、または自分は副担当で任意に書ける */
   extra: boolean
+  overdue: boolean
   /** 「2日超過」「約3日遅れ」など。あるときは「予定どおり」を出さない */
   lateReasons: string[]
   dueText: string
@@ -120,6 +122,13 @@ export function BatchReport({ rows, startAt, userId, mentionUsers, periodFrom, p
   // 開いたときの順に留める。進捗を変えたり投稿したりして区分が変わっても、行を動かしたり消したりしない
   const order = useRef(new Map<string, 'pending' | 'extra'>()).current
   const byId = useMemo(() => new Map(rows.map((row) => [row.todo.id, row])), [rows])
+  // 書いている途中に、ほかの人が担当を替えたなどで対象から外れても、文があるうちは行を残す（文ごと黙って消えないように）
+  const [writing, listedRef] = useWritingHold<Todo>('data-batch-row')
+  listedRef.current = rows.map((row) => row.todo)
+  const lastRows = useRef(new Map<string, BatchReportRow>()).current
+  const leftRow = (id: string): BatchReportRow | undefined =>
+    writing?.item.id === id || drafts[id]?.trim() || discussion[id] || states[id] ? lastRows.get(id) : undefined
+  for (const row of rows) lastRows.set(row.todo.id, row)
   for (const { todo, pending, extra } of rows) {
     const id = todo.id
     if (order.has(id)) continue
@@ -128,7 +137,7 @@ export function BatchReport({ rows, startAt, userId, mentionUsers, periodFrom, p
   }
   const extra = rows.filter((row) => row.extra && order.get(row.todo.id) !== 'pending')
   const shown = [...order].flatMap(([id, source]) => {
-    const row = byId.get(id)
+    const row = byId.get(id) ?? leftRow(id)
     if (!row) return []
     // 自分で「報告済みも出す」を外したときだけ、追加で出した未編集の行を隠す
     if (source === 'extra' && !showReported && row.extra && !discussion[id] && !drafts[id]) return []
@@ -348,10 +357,11 @@ export function BatchReport({ rows, startAt, userId, mentionUsers, periodFrom, p
                 <button type="button" data-open-task={id} onClick={() => onSelectTodo(id)} disabled={sending} title={`${todo.title}（詳細を開く）`} style={titleStyle}>{todo.title}</button>
                 <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', fontSize: 'var(--font-note)', color: 'var(--slate-400)' }}>
                   <span style={{ color: row.dueColor }}>{row.dueText}</span>
-                  {row.lateReasons.length > 0 && <span style={{ color: 'var(--amber-200)' }}>{row.lateReasons.join('・')}</span>}
+                  {row.lateReasons.length > 0 && <span style={{ color: row.overdue ? row.dueColor : 'var(--amber-200)' }}>{row.lateReasons.join('・')}</span>}
                   {row.isCoAssignee && <span>副担当</span>}
+                  {!byId.has(id) && <span role="status" style={{ color: 'var(--amber-200)' }}>報告の対象から外れました（担当の変更など）</span>}
                 </div>
-                <ProgressSlider value={todo.progress} label={`${todo.title}の進捗`} disabled={sending} onCommit={(value) => commitProgress(row, value)} />
+                <ProgressSlider value={todo.progress} label={`${todo.title}の進捗`} disabled={sending || !byId.has(id)} onCommit={(value) => commitProgress(row, value)} />
                 {todo.status === 'done' && (
                   <div role="status" style={{ fontSize: 'var(--font-note)', color: 'var(--green-200)', display: 'flex', alignItems: 'center', gap: 8 }}>
                     100%にしたので、完了になりました
@@ -399,7 +409,7 @@ export function BatchReport({ rows, startAt, userId, mentionUsers, periodFrom, p
                         </button>
                       )}
                       {row.lateReasons.length === 0 && todo.status !== 'done' && (
-                        <button type="button" disabled={locked || draft.trim() !== ''} title={draft.trim() ? '書きかけの文があるときは使えません' : `「${ON_TRACK_NOTE}」を入力欄に入れます`} onClick={() => changeDraft(id, ON_TRACK_NOTE)} style={{ ...plainButtonStyle, padding: '3px 10px', color: draft.trim() ? 'var(--slate-500)' : 'var(--slate-200)' }}>
+                        <button type="button" disabled={locked || draft.trim() !== ''} title={draft.trim() ? '書きかけの文があるときは使えません' : `「${ON_TRACK_NOTE}」を入力欄に入れます`} onClick={() => { changeDraft(id, ON_TRACK_NOTE); inputOf(id)?.focus() }} style={{ ...plainButtonStyle, padding: '3px 10px', color: draft.trim() ? 'var(--slate-500)' : 'var(--slate-200)' }}>
                           予定どおり
                         </button>
                       )}
@@ -424,7 +434,7 @@ export function BatchReport({ rows, startAt, userId, mentionUsers, periodFrom, p
       </div>
 
       {shown.length > 0 && (
-        <div style={footerStyle}>
+        <div data-toast-avoid="" style={footerStyle}>
           <span role="status" style={{ fontSize: 'var(--font-control)', color: 'var(--slate-300)' }}>
             {sending ? '投稿しています…'
               : failedCount > 0 ? `${sentCount > 0 ? `${sentCount}件を投稿しました。` : ''}${failedCount}件が残っています`
@@ -434,7 +444,8 @@ export function BatchReport({ rows, startAt, userId, mentionUsers, periodFrom, p
           {!sending && missingTopic.length > 0 && (
             <button type="button" onClick={goToMissing} title="その行の入力欄へ移ります" style={{ ...linkStyle, fontSize: 'var(--font-control)', color: 'var(--amber-200)' }}>要相談の文がまだ{missingTopic.length}件</button>
           )}
-          <button type="button" onClick={() => void submit()} disabled={sending || toSend.length === 0} style={{ ...mainButtonStyle(!sending && toSend.length > 0), marginLeft: 'auto', minWidth: 130 }}>
+          {/* disabled にすると、押したあとにフォーカスが外れて続きを操作できなくなる（押しても submit が止める） */}
+          <button type="button" onClick={() => void submit()} aria-disabled={sending || toSend.length === 0 || undefined} style={{ ...mainButtonStyle(!sending && toSend.length > 0), marginLeft: 'auto', minWidth: 130 }}>
             {sending ? '投稿中…' : failedCount > 0 ? `残り${toSend.length}件をもう一度` : `${toSend.length}件を投稿`}
           </button>
         </div>

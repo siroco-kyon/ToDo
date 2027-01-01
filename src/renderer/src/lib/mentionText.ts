@@ -56,13 +56,18 @@ export function mentionQuery(value: string, caret: number): MentionQuery | null 
 /** 自分も含めた全員で、差し込んだ結果が本当に選んだ人を指すか確かめる。 */
 export function insertMention(body: string, range: MentionQuery, user: PublicUser, users: PublicUser[]): { value: string; caret: number } {
   const before = body.slice(0, range.start)
-  const after = body.slice(range.end)
   const name = user.display_name.trim()
   const pointsToUser = (text: string): boolean => matchMentions(text, users)[0]?.userId === user.id
   // 敬称や句読点はそのまま。区切りがないと別の名前になるときは空白を挟む。
   const at = range.correcting ? body[range.start] : '@'
   const proposed = at + name
   const token = pointsToUser(proposed) ? proposed : at + user.username
+  // 名前の途中を消して選び直すと、後ろに名前の続きが残っている（「@佐｜ 健 よろしく」）。同じ人の続きなら一緒に置き換える
+  const rest = body.slice(range.end)
+  const tail = [name, user.username].flatMap((full) => Array.from(full, (_, index) => full.slice(index + 1)))
+    .filter((part) => part && rest.toLowerCase().startsWith(part.toLowerCase()) && pointsToUser(token + rest.slice(part.length)))
+    .sort((a, b) => b.length - a.length)[0] ?? ''
+  const after = rest.slice(tail.length)
   const space = /^\s/.test(after) || (after && pointsToUser(token + after)) ? '' : ' '
   const inserted = token + space
   return { value: before + inserted + after, caret: before.length + inserted.length }

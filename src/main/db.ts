@@ -2146,7 +2146,7 @@ export function createProgressNoteComment(noteId: string, body: string, parentCo
   const parentId = parentCommentId || null
   if (parentId) {
     const parent = getProgressNoteComment(parentId)
-    if (!parent || parent.note_id !== noteId) throw new Error('返信先のコメントが見つかりません')
+    if (!parent || parent.note_id !== noteId) throw new Error('返信先の投稿は削除されています')
   }
   const id = crypto.randomUUID()
   const now = new Date().toISOString()

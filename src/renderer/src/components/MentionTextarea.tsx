@@ -59,6 +59,8 @@ export const MentionTextarea = forwardRef<HTMLTextAreaElement, Props>(function M
   const open = candidates.length > 0
   const selected = Math.min(activeIndex, candidates.length - 1)
   const pending = open && !mention?.correcting ? mention?.start : undefined
+  // 「@佐藤」まで打って候補が出ている。このまま送ると、宛先が決まらず通知が届かない
+  const undecided = open && Boolean(mention?.query) && !matches.some((range) => range.start === mention?.start && range.user)
   const ranges = useMemo(() => matches.filter(range => range.end > range.start + 1 && (range.user || range.start !== pending)), [matches, pending])
   const unresolved = new Map<string, MentionRange>()
   for (const range of ranges) {
@@ -125,13 +127,11 @@ export const MentionTextarea = forwardRef<HTMLTextAreaElement, Props>(function M
     const element = textareaRef.current
     if (!element || !mention || element.readOnly || element.disabled) return
     const next = insertMention(value, mention, user, users)
-    onValueChange(next.value)
+    // 打ち込んだのと同じ扱いで差し込む。値をまるごと書き換えると、Ctrl+Z で選ぶ前にも、それまで打った所にも戻れない
+    element.focus()
+    element.setSelectionRange(mention.start, value.length - (next.value.length - next.caret))
+    if (!document.execCommand('insertText', false, next.value.slice(mention.start, next.caret))) onValueChange(next.value)
     setMention(null)
-    window.requestAnimationFrame(() => {
-      if (element.isConnected && element.value === next.value && document.activeElement === element) {
-        element.setSelectionRange(next.caret, next.caret)
-      }
-    })
   }
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>): void => {
@@ -143,7 +143,8 @@ export const MentionTextarea = forwardRef<HTMLTextAreaElement, Props>(function M
         setActiveIndex((index) => (index + delta + candidates.length) % candidates.length)
         return
       }
-      if ((event.key === 'Enter' && !event.ctrlKey && !event.metaKey && !event.shiftKey) || event.key === 'Tab') {
+      // 送る Ctrl+Enter も、宛先が決まっていなければ先に決める（もう一度押すと送る）
+      if ((event.key === 'Enter' && !event.shiftKey && (undecided || !(event.ctrlKey || event.metaKey))) || event.key === 'Tab') {
         event.preventDefault()
         insert(candidates[selected])
         return

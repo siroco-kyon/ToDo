@@ -2,6 +2,7 @@ import React, { useLayoutEffect, useRef, useState } from 'react'
 import type { DailyPlanItem, SubTask, Todo } from '../types'
 import { plainButtonStyle } from '../lib/buttonStyles'
 import { diffDays, dueLabel, formatShortDate, getDueDateColor, isoToDateKey, shiftDateKey } from '../lib/dueDate'
+import { isFocusLost } from '../lib/focusKeeper'
 import type { ReviewUserId } from '../lib/holdReview'
 import { isDialogOpen } from '../lib/openDialog'
 import { carryOverNote } from '../lib/planCarryOver'
@@ -420,9 +421,8 @@ function useKeepFocus(root: React.RefObject<HTMLElement>): Pick<React.HTMLAttrib
     }
     // 確認や返信の小窓が開いているあいだに行が消えたら、閉じてから移す
     if (isDialogOpen()) return
-    const active = document.activeElement
     focused.current = null
-    if (active && active !== document.body && !active.hasAttribute('data-focus-region')) return
+    if (!isFocusLost()) return
     const next = last.targets.find((element) => element.isConnected) ?? root.current.querySelector<HTMLElement>('[data-open-task]')
     next?.focus({ preventScroll: true })
   })

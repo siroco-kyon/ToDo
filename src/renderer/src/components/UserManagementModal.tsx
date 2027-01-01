@@ -1,5 +1,6 @@
 import { LineIcon } from './LineIcon'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
+import { plainButtonStyle } from '../lib/buttonStyles'
 import { DesktopDownloadStats } from './DesktopDownloadStats'
 import { useDialogFocus } from '../hooks/useDialogFocus'
 import type { CreateUserInput, PublicUser, UpdateUserInput, UserRole, UserDeletePreview } from '../types'
@@ -459,10 +460,7 @@ const primaryBtn: React.CSSProperties = {
   borderRadius: 7, color: 'var(--on-fill-white)', cursor: 'pointer', fontSize: 'var(--font-control)', fontWeight: 'bold', whiteSpace: 'nowrap'
 }
 
-const secondaryBtn: React.CSSProperties = {
-  padding: '7px 14px', background: 'var(--slate-700)', border: 'none',
-  borderRadius: 7, color: 'var(--slate-300)', cursor: 'pointer', fontSize: 'var(--font-control)', whiteSpace: 'nowrap'
-}
+const secondaryBtn: React.CSSProperties = { ...plainButtonStyle, padding: '6px 14px' }
 
 const ghostBtn: React.CSSProperties = {
   padding: '5px 10px', background: 'transparent', border: '1px solid var(--slate-700)',

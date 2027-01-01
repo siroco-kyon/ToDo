@@ -14,6 +14,8 @@ import { TaskStateIcon } from './TaskStateIcon'
 
 type Options = {
   tasks: Todo[]
+  /** 条件から外れても残すタスク（表の欄を直しているあいだの行） */
+  keep?: string
   visible: Todo[]
   viewer?: string | null
   edges: TodoDependency[]
@@ -30,7 +32,7 @@ type Options = {
 }
 
 /** ガントの「絞り込み」のうち、状態・確認したいこと・保存した条件。担当・カテゴリ・検索は App がほかの画面と共通で持つ */
-export function useGanttFocus({ tasks, visible, viewer, edges, ready, notes, reports, today, signals, states, onStatesChange, users, assigneeFilter, onApplyAssignee }: Options) {
+export function useGanttFocus({ tasks, keep, visible, viewer, edges, ready, notes, reports, today, signals, states, onStatesChange, users, assigneeFilter, onApplyAssignee }: Options) {
   const [flags, setFlags] = useState<string[]>([])
   const [previous, setPrevious] = useState<GanttFilters | null>(null)
   React.useEffect(() => {
@@ -63,8 +65,8 @@ export function useGanttFocus({ tasks, visible, viewer, edges, ready, notes, rep
   }, [visible, edges, ready, notes, reports, today, viewer, signals])
   const index = useMemo(() => tasks.map((task) => ({ task, flags: flagsById.get(task.id) ?? [] })), [tasks, flagsById])
   const result = useMemo(
-    () => (flags.length ? index.filter((row) => flags.every((flag) => row.flags.includes(flag))).map((row) => row.task) : tasks),
-    [index, flags, tasks]
+    () => (flags.length ? index.filter((row) => row.task.id === keep || flags.every((flag) => row.flags.includes(flag))).map((row) => row.task) : tasks),
+    [index, flags, keep, tasks]
   )
   const stateLabel = ganttStatesLabel(states)
   const fields = (filters: TaskFilterParts, categories: Category[], view: Pick<GanttPreview, 'subTasksByTodo' | 'selectedTodoIds' | 'showTodoLists' | 'showSubtasks'>): React.ReactNode => {

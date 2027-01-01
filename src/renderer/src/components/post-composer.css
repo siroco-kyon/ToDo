@@ -17,6 +17,9 @@
   cursor: text;
 }
 .post-start:hover { border-color: var(--slate-600); color: var(--slate-300); }
+/* 投稿できなくなったタスクに残っている書きかけ */
+.post-gone { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--slate-800); background: var(--slate-900); color: var(--slate-400); font-size: var(--font-note); }
+.post-gone > button { min-height: 28px; }
 /* もう一方の欄に残っている書きかけ */
 .post-carry { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; color: var(--slate-400); font-size: var(--font-caption); }
 .post-carry > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

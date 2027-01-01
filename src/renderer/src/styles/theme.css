@@ -254,6 +254,8 @@ input[type="date"]:user-invalid:focus-visible { outline-color: var(--red-500) !i
   --ink-on-data: #0b1220;
   /* 小さな補足の文字（以前の slate-500・600 の文字）。暗い地に対して 4.5:1 以上になる明るさ */
   --text-subtle: #8d9094;
+  /* スクロールバーのつまみ。溝は透明にして、地の色をそのまま見せる */
+  --scrollbar-thumb: #5b5c62;
   --bar-label-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
   --gantt-bar-active: #4755c6;
   --gantt-bar-done: #047857;
@@ -452,6 +454,7 @@ input[type="date"]:user-invalid:focus-visible { outline-color: var(--red-500) !i
   --ink-on-data: #0b1220;
   /* 小さな補足の文字。明るい地に対して 4.5:1 以上 */
   --text-subtle: #5e6167;
+  --scrollbar-thumb: #8b8e95;
   --bar-label-shadow: 0 0 3px rgba(255, 255, 255, 0.95);
   --gantt-bar-active: #a9b4fb;
   --gantt-bar-done: #6ee7b7;

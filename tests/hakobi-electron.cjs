@@ -311,6 +311,13 @@ async function run() {
   assert.equal(await progress.webContents.executeJavaScript('localStorage.getItem(' + JSON.stringify(draftKey) + ')'), null)
   assert.equal((await main.webContents.executeJavaScript('window.api.timerGetRunning()')).todo_id, todo.id)
 
+  // 宛先の候補が出たままの Ctrl+Enter は、投稿せずに宛先を決める
+  await setBody('@動作')
+  await until(progress, "document.querySelector('[role=option]')?.textContent.includes('動作確認メンバー')", 'The mention candidates did not open')
+  await progress.webContents.executeJavaScript("document.querySelector('#quick-progress-body').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', ctrlKey: true, bubbles: true }))")
+  await until(progress, "document.querySelector('#quick-progress-body')?.value === '@動作確認メンバー '", 'Ctrl+Enter did not choose the mention')
+  assert.equal((await main.webContents.executeJavaScript('window.api.progressNoteGetByTodo(' + JSON.stringify(todo.id) + ')')).length, 1, 'Ctrl+Enter posted before the mention was chosen')
+
   await setBody('作業を終えて、計測を停止します。')
   await progress.webContents.executeJavaScript("Array.from(document.querySelectorAll('button')).find((button) => button.textContent === '投稿して計測を停止').click()")
   await until(progress, "document.body.innerText.includes('進捗を投稿して計測を停止しました')", 'Post and stop did not finish')
