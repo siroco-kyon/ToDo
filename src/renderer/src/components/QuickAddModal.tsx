@@ -2,7 +2,8 @@ import { useUnloadGuard } from '../hooks/useUnloadGuard'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { useDialogFocus } from '../hooks/useDialogFocus'
 import type { Category, CreateTodoInput, PublicUser, SubTask, Todo } from '../types'
-import { taskEditorStorageKey, readTodoTemplates, startTemplate } from '../lib/taskEditorStorage'
+import { addChildren } from '../lib/duplicateTask'
+import { taskEditorStorageKey, readTodoTemplates, startTemplate, templateContents, type TodoTemplate } from '../lib/taskEditorStorage'
 import { canAppend, listTarget, mailDescription, makeMailDraft, pinnedListKey, splitTitles, validMailLink, type MailDraft } from '../lib/quickAdd'
 import { confirmAction, dismissConfirm } from '../lib/confirm'
 import { AssigneePicker } from './AssigneePicker'
@@ -10,6 +11,7 @@ import { CategorySelect } from './CategorySelect'
 import { DateInput } from './DateInput'
 import { PasteTableForm } from './PasteTableForm'
 import { SimilarTasks } from './SimilarTasks'
+import { TemplateOrganizer } from './TemplateOrganizer'
 import { filledButtonStyle, mainButtonStyle, plainButtonStyle } from '../lib/buttonStyles'
 import { formatShortDate, toDateKey } from '../lib/dueDate'
 import { readPastedTable, type PastedTable } from '../lib/pasteTable'
@@ -45,7 +47,7 @@ interface Props {
   /** 「追加して計測」で作ったタスクの計測を始める */
   onStartTimer: (todoId: string) => Promise<void>
   onClose: () => void
-  onShowToast: (message: string, type?: 'success' | 'error') => void
+  onShowToast: (message: string, type?: 'success' | 'error', action?: { about?: string }) => void
 }
 
 type Kind = 'task' | 'list' | 'item'
@@ -101,7 +103,7 @@ interface Settings {
   startDate: string
   dueDate: string
   personal: boolean
-  templateName: string
+  template: TodoTemplate | null
   pasted: boolean
 }
 
@@ -180,10 +182,11 @@ export function QuickAddModal({
   useDialogFocus(dialogRef, !away)
   // 画面共有中は個人表示の下書き・自分だけのテンプレートを復元しない。
   const draftKey = taskEditorStorageKey('quick-add-draft', userId) + (teamView ? ':team' : '')
-  const templates = useMemo(() => readTodoTemplates(userId).filter((template) => !teamView || !template.todo.is_personal), [userId, teamView])
-  const [selectedTemplateName, setSelectedTemplateName] = useState('')
-  const [templateSubTasks, setTemplateSubTasks] = useState<NonNullable<ReturnType<typeof readTodoTemplates>[number]['subTasks']>>([])
-  const templateTodo = templates.find((entry) => entry.name === selectedTemplateName)?.todo
+  const [templateRevision, setTemplateRevision] = useState(0)
+  const templates = useMemo(() => readTodoTemplates(userId).filter((entry) => !teamView || !entry.todo.is_personal), [userId, teamView, templateRevision])
+  /** 選んだテンプレート（日程を今日からに直したもの） */
+  const [template, setTemplate] = useState<TodoTemplate | null>(null)
+  const [organizing, setOrganizing] = useState(false)
   const readDraft = (): string | null => {
     try { return window.localStorage.getItem(draftKey) } catch { return null }
   }
@@ -207,15 +210,16 @@ export function QuickAddModal({
   const [assigneeId, setAssigneeId] = useState<string | null>(() => (
     defaultAssigneeId && users.some((user) => user.id === defaultAssigneeId) ? defaultAssigneeId : null
   ))
-  // 選んでいたカテゴリ・担当が、開いている間やテンプレートを保存したあとに消されていたら、空に戻して知らせる（選んだままだと追加できない）
+  // 選んでいたカテゴリ・担当が、開いている間やテンプレートを保存したあとに消されたり無効になったりしたら、空に戻して知らせる（選んだままだと追加できない）
   const [cleared, setCleared] = useState('')
-  const known = useRef({ categories, users })
+  const activeUsers = users.filter((user) => user.is_active)
+  const known = useRef({ categories, users: activeUsers })
   useEffect(() => {
     const removed = (before: Array<{ id: string }>, now: Array<{ id: string }>, id: string | null): boolean =>
       Boolean(id) && before.some((item) => item.id === id) && !now.some((item) => item.id === id)
     const category = removed(known.current.categories, categories, categoryId)
-    const assignee = removed(known.current.users, users, assigneeId)
-    known.current = { categories, users }
+    const assignee = removed(known.current.users, activeUsers, assigneeId)
+    known.current = { categories, users: activeUsers }
     if (category) setCategoryId('')
     if (assignee) setAssigneeId(null)
     if (category || assignee) setCleared([category && 'カテゴリ', assignee && '担当者'].filter(Boolean).join('と'))
@@ -229,8 +233,8 @@ export function QuickAddModal({
   const [dueDate, setDueDate] = useState('')
   // ToDoリスト（中の項目を毎日・毎週などでチェックし直すタスク）として作る。期限は「なし」のままでも決めてもよい
   const [personal, setPersonal] = useState(savedDraft.personal === true)
-  const coAssignees = personal ? [] : users.filter((user) =>
-    user.id !== assigneeId && templateTodo?.co_assignee_ids?.includes(user.id))
+  const coAssignees = personal ? [] : activeUsers.filter((user) =>
+    user.id !== assigneeId && template?.todo.co_assignee_ids?.includes(user.id))
   const options = lists.filter((list) => canAppend(list, userId, teamView))
   const pinKey = pinnedListKey(userId)
   const [pinned, setPinned] = useState(() => {
@@ -318,7 +322,10 @@ export function QuickAddModal({
   const canSubmit = titles.length > 0 && !blocked
   // 計測できるのは1件だけなので、何行か書いたときは出さない
   const canTime = kind === 'task' && titles.length <= 1 && (Boolean(mail) || (status !== 'done' && status !== 'on_hold'))
-  useUnloadGuard(() => Boolean(submitting || sending || failed.length || table || taskTitle.trim() || itemTitle.trim() || description.trim() || memo.trim()
+  // テンプレートから入っただけの説明とメモは、書きかけとして扱わない（名前を打つか、書き直したら残す）
+  const unwritten = Boolean(template) && !taskTitle.trim() && description === (template?.todo.description ?? '') && memo === (template?.todo.memo ?? '')
+  const written = unwritten ? '' : description.trim() + memo.trim()
+  useUnloadGuard(() => Boolean(submitting || sending || failed.length || table || taskTitle.trim() || itemTitle.trim() || written
     || mail?.title || mail?.text || mail?.link || captureStart || dueDate || mailDue || repeat.recurrence))
   const [titleRequiredShown, setTitleRequiredShown] = useState(false)
   const titleMissing = titleRequiredShown && titles.length === 0
@@ -329,14 +336,16 @@ export function QuickAddModal({
 
   // 下書きに残す欄の文。貼り付けた複数行と、画面共有中の「自分だけ」は書かず、その前に打った文のままにする
   const typed = useRef<Draft>({ title: '', description: '', memo: '', personal: false })
-  if (!pasted && !(teamView && personal)) typed.current = { title: taskTitle, description, memo, personal }
+  if (!pasted && !(teamView && personal)) typed.current = { title: taskTitle, description: unwritten ? '' : description, memo: unwritten ? '' : memo, personal }
   /** 欄の文に、まだ追加できていない分を合わせる */
   const makeDraft = (): string | null => {
     const unsent = jobs.current.filter((job) => job.kept)
+    // 同じテンプレートで続けて追加した分は、説明とメモが同じ文なので、1回だけ残す
+    const once = (field: 'description' | 'memo'): string => joinLines([...new Set([...unsent.map((job) => job.settings[field]), typed.current[field]])])
     const draft: Draft = {
       title: joinLines([...unsent.flatMap((job) => job.names), typed.current.title]),
-      description: joinLines([...unsent.map((job) => job.settings.description), typed.current.description]),
-      memo: joinLines([...unsent.map((job) => job.settings.memo), typed.current.memo]),
+      description: once('description'),
+      memo: once('memo'),
       personal: typed.current.personal || unsent.some((job) => job.settings.personal)
     }
     return draft.title || draft.description || draft.memo ? JSON.stringify(draft) : null
@@ -409,7 +418,7 @@ export function QuickAddModal({
     if (!submitError && !jobs.current.length && (asked || !(isDirty() || keepOpen || mail))) void requestClose()
   }, [submitting, sending])
   // 種類を切り替えて隠れている欄の、リストの項目の文も見る（下書きに残らないので、黙って閉じると消える）
-  const isDirty = (): boolean => Boolean(table || jobs.current.length || title.trim() || itemTitle.trim() || mail?.text || mail?.link || (!appending && !mail && (description.trim() || memo.trim())))
+  const isDirty = (): boolean => Boolean(table || jobs.current.length || title.trim() || itemTitle.trim() || mail?.text || mail?.link || (!appending && !mail && written))
   const requestClose = async (): Promise<void> => {
     const lost = temporary || Boolean(itemTitle.trim()) || jobs.current.some((job) => !job.kept)
     if (submittingRef.current || sendingRef.current) {
@@ -431,12 +440,12 @@ export function QuickAddModal({
 
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [description, memo, onClose, title, slowSubmit, temporary, mail, appending, away, table, progress, streaming])
+  }, [description, memo, onClose, title, slowSubmit, temporary, mail, appending, away, table, progress, streaming, template])
 
   /** 控えてあったカテゴリと担当を選ぶ。もう無いものは空にして知らせる */
   const pickKnown = (savedCategory: string | null | undefined, savedAssignee: string | null | undefined): void => {
     const category = categories.some((item) => item.id === savedCategory) ? savedCategory! : ''
-    const assignee = users.some((user) => user.id === savedAssignee) ? savedAssignee! : null
+    const assignee = activeUsers.some((user) => user.id === savedAssignee) ? savedAssignee! : null
     setCategoryId(category)
     setAssigneeId(assignee)
     setCleared([savedCategory && !category && 'カテゴリ', users.length > 0 && savedAssignee && !assignee && '担当者'].filter(Boolean).join('と'))
@@ -444,24 +453,35 @@ export function QuickAddModal({
 
   const applyTemplate = (name: string): void => {
     const source = templates.find((item) => item.name === name)
-    setSelectedTemplateName(name)
-    if (!source) { setTemplateSubTasks([]); return }
-    const template = startTemplate(source, toDateKey(new Date()))
-    setTaskTitle(template.todo.title ?? '')
-    setPasted(false)
-    setDescription(template.todo.description ?? '')
-    setMemo(template.todo.memo ?? '')
-    pickKnown(template.todo.category_id, template.todo.assignee_id)
+    const next = source ? startTemplate(source, toDateKey(new Date())) : null
+    // 自分で書いた文は残し、空の欄と、前に選んだテンプレートの文のままの欄だけを入れ替える
+    const fill = (field: 'title' | 'description' | 'memo', value: string): string =>
+      value.trim() && value !== template?.todo[field] ? value : next?.todo[field] ?? ''
+    const nextTitle = fill('title', taskTitle)
+    if (nextTitle !== taskTitle) setPasted(false)
+    setTaskTitle(nextTitle)
+    setDescription(fill('description', description))
+    setMemo(fill('memo', memo))
+    setTemplate(next)
+    if (!next) return
+    const { todo } = next
+    pickKnown(todo.category_id, todo.assignee_id)
     setStatus('not_started')
-    setRepeat({ recurrence: template.todo.recurrence ?? null, recurrence_rule: template.todo.recurrence_rule ?? null })
-    setPriority(template.todo.priority ?? 3)
-    setStartDate(template.todo.start_date ?? '')
-    setDueDate(template.todo.due_date ?? '')
-    changeKind(template.todo.list_mode ? 'list' : 'task')
-    setPersonal(Boolean(template.todo.is_personal))
-    setTemplateSubTasks(template.subTasks ?? [])
-    if (template.todo.description || template.todo.memo || (template.todo.priority ?? 3) !== 3 || template.todo.recurrence_rule) setShowDetails(true)
+    setRepeat({ recurrence: todo.recurrence ?? null, recurrence_rule: todo.recurrence_rule ?? null })
+    setPriority(todo.priority ?? 3)
+    setStartDate(todo.start_date ?? '')
+    setDueDate(todo.due_date ?? '')
+    changeKind(todo.list_mode ? 'list' : 'task')
+    setPersonal(Boolean(todo.is_personal))
+    if (todo.description || todo.memo || (todo.priority ?? 3) !== 3 || todo.recurrence_rule) setShowDetails(true)
   }
+
+  // テンプレートから一緒に作る子。いなくなった人の担当は外し、「自分だけ」では自分の担当にする
+  const templateChildren = (template?.subTasks ?? []).map((child) => ({
+    ...child,
+    assignee_id: !child.assignee_id ? null : personal ? userId : activeUsers.some((user) => user.id === child.assignee_id) ? child.assignee_id : null
+  }))
+  const templateNote = template ? templateContents({ ...template, todo: { ...template.todo, list_mode: listMode ? 1 : 0 } }) : ''
 
   /** 名前を1件ずつ、押したときの欄の設定で追加する。追加できた名前は names から抜く */
   const addTasks = async (names: string[], created: Todo[]): Promise<void> => {
@@ -474,22 +494,25 @@ export function QuickAddModal({
         assignee_id: personal ? userId : assigneeId,
         co_assignee_ids: coAssignees.map((user) => user.id),
         // テンプレートからの作成はリストでも未着手から始める。
-        status: !templateTodo && listMode && status === 'not_started' ? 'active' : status,
+        status: !template && listMode && status === 'not_started' ? 'active' : status,
         progress: 0,
         priority,
         start_date: startDate || null,
         due_date: dueDate || null,
         recurrence: listMode ? null : repeat.recurrence,
         recurrence_rule: listMode ? null : repeat.recurrence_rule,
-        recurrence_copy_subtasks: listMode ? 0 : templateTodo?.recurrence_copy_subtasks,
-        recurrence_skip_weekends: listMode ? 0 : templateTodo?.recurrence_skip_weekends,
-        recurrence_skip_holidays: listMode ? 0 : templateTodo?.recurrence_skip_holidays,
+        recurrence_copy_subtasks: listMode ? 0 : template?.todo.recurrence_copy_subtasks,
+        recurrence_skip_weekends: listMode ? 0 : template?.todo.recurrence_skip_weekends,
+        recurrence_skip_holidays: listMode ? 0 : template?.todo.recurrence_skip_holidays,
         list_mode: listMode ? 1 : 0,
         is_personal: personal ? 1 : 0
       })
       created.push(todo)
       names.shift()
-      for (const subTask of templateSubTasks) await window.api.subtaskCreate(todo.id, subTask)
+      // タスクはできているので、子を作れなくても追加の失敗にはしない（押し直すと2つできる）
+      const missing = template && await addChildren(window.api, { id: todo.id, list_mode: listMode ? 1 : 0 }, template.steps ?? [], templateChildren)
+      // about を付けないと、すぐあとの「追加しました」で消える
+      if (missing) onShowToast(`「${todo.title}」を追加しましたが、${missing}`, 'error', { about: 'children:' + todo.id })
       showProgress()
     }
   }
@@ -528,7 +551,7 @@ export function QuickAddModal({
       names, count: names.length, kept: !temporary,
       settings: {
         kind, target, captureStart, description: appending ? '' : description, memo: appending ? '' : memo, categoryId, assigneeId,
-        status, priority, repeat, startDate, dueDate, personal: !appending && personal, templateName: selectedTemplateName, pasted
+        status, priority, repeat, startDate, dueDate, personal: !appending && personal, template, pasted
       },
       run: async () => {
         if (appending) {
@@ -543,8 +566,8 @@ export function QuickAddModal({
     if (appending) setItemTitle('')
     else {
       setTaskTitle('')
-      setDescription('')
-      setMemo('')
+      setDescription(template?.todo.description ?? '')
+      setMemo(template?.todo.memo ?? '')
       setPasted(false)
       setRestoredDraft(false)
       // 「自分だけ」の印を付ける前や、貼り付ける前に打った文も、下書きに残さない
@@ -586,8 +609,8 @@ export function QuickAddModal({
   /** 追加できなかった分を、押したときの設定ごと入力欄に戻す。同じ設定の分はまとめて戻す */
   const restoreFailed = (): void => {
     const from = failed[0].settings
-    const shown = title + (mail ? mail.text + mail.link : appending ? '' : description + memo)
-    const replaced = from.kind === 'item' ? itemTitle : taskTitle + description + memo
+    const shown = title + (mail ? mail.text + mail.link : appending ? '' : written)
+    const replaced = from.kind === 'item' ? itemTitle : taskTitle + written
     if (shown.trim() || replaced.trim()) {
       // 戻す先の欄が今は隠れていることもあるので、書きかけを出して見せる
       if (!shown.trim()) {
@@ -621,8 +644,7 @@ export function QuickAddModal({
       setStartDate(from.startDate)
       setDueDate(from.dueDate)
       setPersonal(from.personal)
-      setSelectedTemplateName(from.templateName)
-      setTemplateSubTasks(templates.find((template) => template.name === from.templateName)?.subTasks ?? [])
+      setTemplate(from.template)
     }
     inputRef.current?.focus()
   }
@@ -857,13 +879,18 @@ export function QuickAddModal({
               )}
             </div>
           )}
-          {!appending && !mail && templates.length > 0 && (
+          {!appending && !mail && (templates.length > 0 || template) && (
             <div>
               <label htmlFor="quick-add-template" style={labelStyle}>テンプレート</label>
-              <select id="quick-add-template" value={selectedTemplateName} onChange={(event) => applyTemplate(event.target.value)} style={selectStyle}>
-                <option value="">使わない</option>
-                {templates.map((template) => <option key={template.name} value={template.name}>{template.name}</option>)}
-              </select>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <select id="quick-add-template" value={template?.name ?? ''} onChange={(event) => applyTemplate(event.target.value)} aria-describedby={templateNote ? 'quick-add-template-note' : undefined} style={selectStyle}>
+                  <option value="">使わない</option>
+                  {templates.map((entry) => <option key={entry.name} value={entry.name}>{entry.name}</option>)}
+                  {template && !templates.some((entry) => entry.name === template.name) && <option value={template.name}>{template.name}（削除済み）</option>}
+                </select>
+                <button type="button" aria-label="テンプレートの整理" title="名前の変更・削除" onClick={() => { setTemplateRevision((count) => count + 1); setOrganizing(true) }} style={{ ...presetButtonStyle(false), flexShrink: 0 }}>整理</button>
+              </div>
+              {templateNote && <div id="quick-add-template-note" style={{ marginTop: 4, fontSize: 'var(--font-control)', color: 'var(--slate-400)' }}>{templateNote}も一緒に作ります</div>}
             </div>
           )}
 
@@ -1032,7 +1059,7 @@ export function QuickAddModal({
             {users.length > 0 && (
               <div>
                 <label style={labelStyle}>担当者</label>
-                {personal ? <span>自分</span> : <AssigneePicker label="担当者" users={users} value={assigneeId} onChange={setAssigneeId} />}
+                {personal ? <span>自分</span> : <AssigneePicker label="担当者" users={users} value={assigneeId} onChange={(id) => { setAssigneeId(id); setCleared('') }} />}
                 {coAssignees.length > 0 && <div style={labelStyle}>サブ担当　{coAssignees.map((user) => user.display_name).join('、')}</div>}
               </div>
             )}
@@ -1041,7 +1068,7 @@ export function QuickAddModal({
               <CategorySelect id="quick-add-category" categories={categories} emptyLabel="カテゴリなし" value={categoryId} onChange={(id) => { setCategoryId(id ?? ''); setCleared('') }} style={selectStyle} />
             </div>
           </div>
-          {cleared && <div role="status" style={{ fontSize: 'var(--font-control)', color: 'var(--amber-300)' }}>選んでいた{cleared}は削除されたため、空に戻しました。</div>}
+          {cleared && <div role="status" style={{ fontSize: 'var(--font-control)', color: 'var(--amber-300)' }}>選んでいた{cleared}は今は使えないため、空に戻しました。</div>}
 
           <div>
             <label htmlFor="quick-add-start" style={labelStyle}>開始日</label>
@@ -1130,7 +1157,7 @@ export function QuickAddModal({
                   <label htmlFor="quick-add-recurrence" style={labelStyle}>繰り返し（完了にすると次回分を自動で作ります）</label>
                   <RecurrencePicker
                     id="quick-add-recurrence"
-                    todo={{ ...repeat, start_date: startDate, due_date: dueDate, recurrence_skip_weekends: templateTodo?.recurrence_skip_weekends, recurrence_skip_holidays: templateTodo?.recurrence_skip_holidays }}
+                    todo={{ ...repeat, start_date: startDate, due_date: dueDate, recurrence_skip_weekends: template?.todo.recurrence_skip_weekends, recurrence_skip_holidays: template?.todo.recurrence_skip_holidays }}
                     onChange={setRepeat}
                     onDueChange={setDueDate}
                     selectStyle={selectStyle}
@@ -1192,6 +1219,24 @@ export function QuickAddModal({
           {slowNotice}
         </form>}
       </div>
+      {organizing && (
+        <TemplateOrganizer
+          userId={userId}
+          templates={templates}
+          onChange={(name, next) => {
+            setTemplateRevision((count) => count + 1)
+            // 選んであるものと、追加できずに残っている分は、名前だけ合わせる。削除しても、選び直すまではそのまま使える
+            const follow = (entry: TodoTemplate | null): TodoTemplate | null => entry?.name === name && next ? { ...entry, name: next } : entry
+            setTemplate(follow)
+            for (const job of jobs.current) job.settings.template = follow(job.settings.template)
+          }}
+          onClose={() => {
+            setOrganizing(false)
+            // すべて削除すると「整理」のボタンも消える
+            if (!templates.length && !template) window.setTimeout(() => inputRef.current?.focus(), 0)
+          }}
+        />
+      )}
     </div>
   )
 }

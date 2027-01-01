@@ -1,5 +1,6 @@
 import { installWorkLogVersion, changeWorkLog, type WorkLogChange } from '../../server/src/shared/worklog-edit'
 import { checkCategoryName } from '../../server/src/shared/category-name'
+import { deleteCategoryIn, restoreCategoryIn } from '../../server/src/shared/category-delete'
 import { normalizeTimeKey, shiftTimeKey } from '../../server/src/shared/plan-time'
 import { insertProgressNote, type ProgressPostOptions } from '../../server/src/shared/progress-create'
 import { recurrenceDates, recurrenceOffDays, recurringCopyExists } from '../../server/src/shared/recurrence-copy'
@@ -552,7 +553,8 @@ export function createCategory(name: string, color: string, isPrivate = false): 
   checkCategoryName(db, name)
   const id = crypto.randomUUID()
   const now = new Date().toISOString()
-  db.prepare('INSERT INTO Categories (id, name, color, is_private, created_at) VALUES (?, ?, ?, ?, ?)').run(
+  // 新しいカテゴリはいちばん下に並べる
+  db.prepare('INSERT INTO Categories (id, name, color, is_private, sort_order, created_at) VALUES (?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM Categories), ?)').run(
     id,
     name,
     color,
@@ -563,8 +565,11 @@ export function createCategory(name: string, color: string, isPrivate = false): 
 }
 
 export function deleteCategory(id: string): void {
-  db.prepare('UPDATE Todos SET category_id = NULL WHERE category_id = ?').run(id)
-  db.prepare('DELETE FROM Categories WHERE id = ?').run(id)
+  deleteCategoryIn(db, id)
+}
+
+export function restoreCategory(id: string): void {
+  restoreCategoryIn(db, id)
 }
 
 export function reorderCategories(orderedIds: string[]): void {

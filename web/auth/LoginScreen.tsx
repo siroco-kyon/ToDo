@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react'
+import { filledButtonStyle } from '@renderer/lib/buttonStyles'
 import { fetchDesktopRelease, type DesktopReleaseInfo } from '@renderer/lib/desktopRelease'
 import { login, type CurrentUser } from './session'
 
@@ -147,17 +148,7 @@ const styles: Record<string, React.CSSProperties> = {
     color: 'var(--red-200)',
     fontSize: 'var(--font-note)'
   },
-  button: {
-    marginTop: 4,
-    padding: '11px 12px',
-    borderRadius: 10,
-    border: 'none',
-    background: 'var(--teal-400)',
-    color: 'var(--slate-900)',
-    fontSize: 'var(--font-title)',
-    fontWeight: 700,
-    cursor: 'pointer'
-  },
+  button: { ...filledButtonStyle, marginTop: 4, padding: '11px 12px', fontSize: 'var(--font-title)' },
   hint: { fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', lineHeight: 1.6, marginTop: 4 },
-  link: { fontSize: 'var(--font-caption)', color: 'var(--teal-300)', alignSelf: 'flex-start' }
+  link: { fontSize: 'var(--font-caption)', color: 'var(--blue-300)', alignSelf: 'flex-start' }
 }

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { saveTodoTemplate, type TodoTemplate } from '../lib/taskEditorStorage'
+import { saveTodoTemplate, templateFailure, type TodoTemplate } from '../lib/taskEditorStorage'
 import { FlowPanel } from './FlowPanel'
 import './flow.css'
 
@@ -31,14 +31,19 @@ export function SaveTemplateDialog({ userId, todoId, todo, onClose, onSaved }: P
     setSaving(true)
     setError('')
     try {
-      const [account, children] = await Promise.all([window.api.authGetCurrentUser(), window.api.subtaskGetByTodo(todoId)])
+      const [account, children, steps] = await Promise.all([window.api.authGetCurrentUser(), window.api.subtaskGetByTodo(todoId), window.api.stepsGet(todoId)])
       if (!field.current) return
+      const stepsOf = (id: string | null): { steps?: string[] } => {
+        const titles = steps.filter((step) => step.subtask_id === id).map((step) => step.title)
+        return titles.length ? { steps: titles } : {}
+      }
       if (userId !== (account?.id ?? null)) throw new Error('利用者が変わりました。画面を読み込み直してください。')
       const existing = saveTodoTemplate(userId, {
         name: trimmed,
         todo,
-        subTasks: children.map(({ title, description, start_date, due_date, recurrence, recurrence_workdays, recurrence_day }) =>
-          ({ title, description, start_date, due_date, recurrence, recurrence_workdays, recurrence_day }))
+        ...(!todo.list_mode && stepsOf(null)),
+        subTasks: children.map(({ id, title, description, assignee_id, start_date, due_date, recurrence, recurrence_workdays, recurrence_day }) =>
+          ({ title, description, assignee_id, start_date, due_date, recurrence, recurrence_workdays, recurrence_day, ...stepsOf(id) }))
       }, replace)
       if (existing !== null) {
         if (replace !== undefined) setError('確認後に元の内容が変わりました。上書きするか、もう一度確認してください。')
@@ -49,8 +54,7 @@ export function SaveTemplateDialog({ userId, todoId, todo, onClose, onSaved }: P
       }
       onSaved(trimmed)
     } catch (reason) {
-      setError(reason instanceof DOMException ? 'この端末に保存できません。空き容量と保存設定を確認してください。'
-        : reason instanceof Error ? reason.message : 'テンプレートを保存できませんでした。')
+      setError(templateFailure(reason))
     } finally {
       busy.current = false
       setSaving(false)
@@ -67,6 +71,9 @@ export function SaveTemplateDialog({ userId, todoId, todo, onClose, onSaved }: P
             style={{ flex: 1 }}
           />
         </label>
+        <p style={{ margin: '8px 0 0', color: 'var(--slate-400)' }}>
+          説明・{userId ? '担当・' : ''}日程・{todo.list_mode ? '項目' : 'サブタスク'}・チェックリストも入ります。使うと、今日から始まる日程に直し、すべて未完了で作ります。保存先はこの端末です。
+        </p>
         {error && <p role="alert">{error}</p>}
         {duplicate && !error && <p role="alert">同じ名前が使われています。名前を変えるか、上書きしてください。</p>}
         <div className="flow-row" style={{ justifyContent: 'flex-end', marginTop: 14 }}>

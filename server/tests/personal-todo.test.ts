@@ -135,6 +135,25 @@ test('personal tasks are visible only to their owner and read-only to admins', a
     }
     const duplicate = await call('owner', '/categories', 'POST', { name: '旧集計外', color: '#123456' })
     assert.match((await duplicate.json()).error, /同じ名前のカテゴリ/)
+    // カテゴリを消すとタスクは未分類になる。「元に戻す」と、消したあとに選び直したもの以外へ付け直す
+    const categoryRow = (id: string) => getDb().prepare('SELECT * FROM Categories WHERE id = ?').get(id)
+    const categoryOf = (id: string) => getDb().prepare('SELECT category_id FROM Todos WHERE id = ?').pluck().get(id)
+    const chosen = await create('/categories', { name: '選び直した分類', color: '#654321' })
+    const removedCategory = categoryRow(category.id)
+    const restoreCategory = () => call('owner', `/categories/${category.id}/restore`, 'POST')
+    assert.equal((await call('owner', `/categories/${category.id}`, 'DELETE')).status, 200)
+    assert.deepEqual([categoryRow(category.id), categoryOf(newer.id), categoryOf(linked.id)], [undefined, null, null])
+    assert.equal((await call('owner', `/todos/${linked.id}`, 'PUT', { category_id: chosen.id })).status, 200)
+    // 同じ名前のカテゴリができていたら、2つにせず理由を返す
+    const sameName = await create('/categories', { name: '旧集計外', color: '#123456' })
+    const blocked = await restoreCategory()
+    assert.deepEqual([blocked.status, (await blocked.json()).error], [400, '「旧集計外」という名前のカテゴリが新しく作られているため、元に戻せません'])
+    assert.equal((await call('owner', `/categories/${sameName.id}`, 'DELETE')).status, 200)
+    assert.equal((await restoreCategory()).status, 200)
+    assert.deepEqual([categoryRow(category.id), categoryOf(newer.id), categoryOf(linked.id)], [removedCategory, category.id, chosen.id])
+    // 二度押しても失敗にしない。控えのないものは理由を返す
+    assert.equal((await restoreCategory()).status, 200)
+    assert.equal((await call('owner', '/categories/missing/restore', 'POST')).status, 400)
     const { deleteUser, updateUser, getUserById } = await import('../src/db/users')
     const cleanup = await create('/todos', { title: '削除した人の個人タスク', is_personal: 1 })
     const pathToTask = `/todos/${cleanup.id}`

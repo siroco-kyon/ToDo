@@ -43,6 +43,16 @@ try {
       const category = db.createCategory('個人の分類','#123456')
       assert.throws(()=>db.createCategory('個人の分類','#123456'),/同じ名前のカテゴリ/)
       assert.throws(()=>db.updateCategory(category.id,'別分類','#123456',''),/同じ名前のカテゴリ/)
+      // カテゴリを消してから元に戻すと、同じ並び・色に戻り、付いていたタスクにも付く
+      const sorted = db.createTodo({ title: '分類したタスク', category_id: category.id })
+      const categoriesBefore = db.getAllCategories()
+      const categoryOf = () => db.getAllTodos().find(item => item.id === sorted.id).category_id
+      db.deleteCategory(category.id)
+      assert.deepEqual([db.getAllCategories().length, categoryOf()], [categoriesBefore.length - 1, null])
+      db.restoreCategory(category.id)
+      db.restoreCategory(category.id)
+      assert.deepEqual([db.getAllCategories(), categoryOf()], [categoriesBefore, category.id])
+      assert.throws(() => db.restoreCategory('missing'), /カテゴリを作り直して/)
       const kept = db.createTodo({ title: '完了して保管' })
       db.updateTodo(kept.id, { status: 'done' })
       db.archiveTodo(kept.id)

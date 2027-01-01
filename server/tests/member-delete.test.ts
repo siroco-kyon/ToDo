@@ -31,6 +31,14 @@ test('confirmed deletion preserves history and revokes HTTP/WS access', { timeou
   const admin = users.createUser({ username: 'admin', display_name: '管理者', role: 'admin', password_hash: passwordHash })
   const member = users.createUser({ username: 'member', display_name: '削除対象', password_hash: passwordHash })
   const other = users.createUser({ username: 'other', display_name: '別のメンバー', password_hash: passwordHash })
+  // IDの大文字と小文字・全角と半角・前後の空白の違いは、打ち間違いとして同じ人とみなす
+  const loginId = (username: string, password = 'test-password') => auth.verifyCredentials(username, password)?.id ?? null
+  assert.deepEqual(['member', 'Member', ' MEMBER ', 'ｍｅｍｂｅｒ'].map((username) => loginId(username)), Array(4).fill(member.id))
+  assert.deepEqual([loginId('Member', 'wrong-password'), loginId('membe'), loginId('')], [null, null, null])
+  // 前からある、大文字と小文字だけが違うID。ぴったり同じ方だけを通し、どちらか決められないときは通さない
+  const upper = users.createUser({ username: 'OTHER', display_name: '大文字', password_hash: passwordHash })
+  assert.deepEqual(['other', 'OTHER', 'Other'].map((username) => loginId(username)), [other.id, upper.id, null])
+  db.prepare('DELETE FROM Users WHERE id = ?').run(upper.id)
   const task = todos.createTodo({ title: '担当タスク', assignee_id: member.id }, member.id)
   const coTask = todos.createTodo({ title: '共同担当', assignee_id: other.id, co_assignee_ids: [member.id, admin.id] })
   assert.deepEqual(coTask.co_assignees?.map((user) => user.user_id).sort(), [member.id, admin.id].sort())
@@ -64,6 +72,8 @@ test('confirmed deletion preserves history and revokes HTTP/WS access', { timeou
   try {
     await Promise.all([once(socket, 'open'), once(adminSocket, 'open')])
     assert.ok(getOnlineUserIds().includes(member.id))
+    const duplicate = await call('POST', '/api/users', tokens.admin, { username: ' Member ', display_name: '同じID', password: 'test-password' })
+    assert.deepEqual([duplicate.status, (await duplicate.json()).error], [400, 'そのユーザー名は既に使われています'])
     assert.equal((await call('GET', '/api/users/' + member.id + '/delete-preview', tokens.other)).status, 403)
     const preview = await (await call('GET', '/api/users/' + member.id + '/delete-preview', tokens.admin)).json()
     assert.deepEqual([preview.taskCount, preview.subtaskCount, preview.coAssignedTaskCount], [1, 1, 1])

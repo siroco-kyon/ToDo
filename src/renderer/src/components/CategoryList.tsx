@@ -1,8 +1,8 @@
 import { useUnloadGuard } from '../hooks/useUnloadGuard'
+import { useEditorFocus } from '../hooks/useEditorFocus'
 import React, { useState, useRef } from 'react'
 import type { Category } from '../types'
 import { textOnFill } from '../lib/theme'
-import { confirmAction } from '../lib/confirm'
 
 interface Props {
   categories: Category[]
@@ -11,7 +11,7 @@ interface Props {
   onSelect: (id: string | null) => void
   onAdd: (name: string, color: string, isPrivate: boolean) => Promise<void>
   onUpdate: (id: string, name: string, color: string, description: string, isPrivate: boolean) => Promise<void>
-  onDelete: (id: string) => Promise<void>
+  onDelete: (category: Category) => Promise<void>
   onReorder: (orderedIds: string[]) => Promise<void>
 }
 
@@ -30,6 +30,10 @@ export function CategoryList({ categories, selectedIds, onSelect, onAdd, onUpdat
     return Boolean((adding && newName.trim()) || (category &&
       (category.name !== editName || category.color !== editColor || (category.description ?? '') !== editDesc)))
   })
+  // 欄を閉じたら、開いたボタンへキーの位置を戻す（続けてもう1つ足せる）
+  const addFocus = useEditorFocus(adding)
+  const editFocus = useEditorFocus(editingId)
+  const editedId = useRef<string | null>(null)
   const [hoveredId, setHoveredId] = useState<string | null>(null)
   // 編集・削除のボタンは、キーボードで選んだ行にも出す
   const [focusedId, setFocusedId] = useState<string | null>(null)
@@ -86,6 +90,7 @@ export function CategoryList({ categories, selectedIds, onSelect, onAdd, onUpdat
   const startEdit = (cat: Category, e: React.MouseEvent): void => {
     e.stopPropagation()
     setFormError(null)
+    editedId.current = cat.id
     setEditingId(cat.id)
     setEditName(cat.name)
     setEditColor(cat.color)
@@ -98,13 +103,6 @@ export function CategoryList({ categories, selectedIds, onSelect, onAdd, onUpdat
     const isPrivate = Boolean(categories.find((category) => category.id === editingId)?.is_private)
     if (!(await submit('edit', () => onUpdate(editingId, editName.trim(), editColor, editDesc, isPrivate), 'カテゴリを変更できませんでした'))) return
     setEditingId(null)
-  }
-
-  // ─── カテゴリ削除 ──────────────────────────────────────────
-  const handleDelete = async (cat: Category, e: React.MouseEvent): Promise<void> => {
-    e.stopPropagation()
-    if (!(await confirmAction(`「${cat.name}」を削除しますか？\n関連タスクのカテゴリは「未分類」になります。`, { confirmLabel: '削除する', danger: true }))) return
-    await onDelete(cat.id)
   }
 
   return (
@@ -132,7 +130,7 @@ export function CategoryList({ categories, selectedIds, onSelect, onAdd, onUpdat
             {editingId === cat.id ? (
               <form onSubmit={handleUpdate} style={{ padding: '8px 12px', borderBottom: '1px solid var(--slate-800)' }}>
                 <input
-                  autoFocus
+                  ref={editFocus.inputRef}
                   value={editName}
                   onChange={(e) => setEditName(e.target.value)}
                   placeholder="カテゴリ名"
@@ -205,6 +203,7 @@ export function CategoryList({ categories, selectedIds, onSelect, onAdd, onUpdat
                 {/* 出さないときも残しておく（Tab で離れるときに消えると、フォーカスが次の行へ進まない） */}
                 <div aria-hidden={!showTools} style={{ position: 'absolute', right: 4, top: '50%', transform: 'translateY(-50%)', display: 'flex', gap: 2, ...(showTools ? {} : { opacity: 0, pointerEvents: 'none' as const }) }}>
                   <button
+                    ref={editedId.current === cat.id ? editFocus.buttonRef : undefined}
                     tabIndex={showTools ? 0 : -1}
                     onClick={(e) => startEdit(cat, e)}
                     title="名前・色・説明を編集"
@@ -215,7 +214,7 @@ export function CategoryList({ categories, selectedIds, onSelect, onAdd, onUpdat
                   </button>
                   <button
                     tabIndex={showTools ? 0 : -1}
-                    onClick={(e) => handleDelete(cat, e)}
+                    onClick={(e) => { e.stopPropagation(); void onDelete(cat) }}
                     title="カテゴリを削除（タスクは消えず「未分類」になります）"
                     aria-label={`${cat.name}を削除`}
                     style={iconBtn('var(--red-900)', 'var(--red-500)')}
@@ -233,7 +232,7 @@ export function CategoryList({ categories, selectedIds, onSelect, onAdd, onUpdat
       {adding ? (
         <form onSubmit={handleAdd} style={{ padding: '8px 12px', borderTop: '1px solid var(--slate-800)' }}>
           <input
-            autoFocus
+            ref={addFocus.inputRef}
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
             placeholder="カテゴリ名"
@@ -263,6 +262,7 @@ export function CategoryList({ categories, selectedIds, onSelect, onAdd, onUpdat
         </form>
       ) : (
         <button
+          ref={addFocus.buttonRef}
           onClick={() => { setFormError(null); setAdding(true) }}
           style={{
             display: 'flex', alignItems: 'center', justifyContent: 'center',

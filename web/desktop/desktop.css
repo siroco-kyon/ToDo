@@ -1,70 +1,88 @@
-/* 固定サイズのタイマー窓に収める補足と計測時間 */
+/* デスクトップ版の小さな窓（右下のタイマーと、すぐ書く画面）。色・書体・ボタンは、ほかの画面と同じ決まりにする。
+   ボタンにマウスを乗せた色とフォーカスの枠は theme.css の共通のものを使う */
 .hakobi-desktop {
+  /* 窓の大きさが決まっているので、補足と計測時間は専用の大きさにする */
   --font-widget-small: 11px;
   --font-timer: 30px;
   --font-timer-compact: 21px;
+  box-sizing: border-box;
+  min-height: 100vh;
+  padding: 12px 16px;
+  background: var(--surface-overlay);
+  color: var(--slate-200);
+  font-size: var(--font-note);
 }
-.hakobi-desktop { box-sizing: border-box; min-height: 100vh; padding: 12px 16px; background: var(--c-102034); color: var(--c-e9f1f7); font-family: 'Yu Gothic UI', 'Segoe UI', sans-serif; font-size: var(--font-note); }
 .hakobi-desktop *, .hakobi-desktop *::before, .hakobi-desktop *::after { box-sizing: border-box; }
 .hakobi-desktop header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.hakobi-desktop .brand { color: var(--c-e9f1f7); font-weight: 800; letter-spacing: .12em; font-size: var(--font-caption); display: flex; min-width: 0; align-items: center; }
-.hakobi-desktop .group { color: var(--c-9ab1c5); font-weight: 400; letter-spacing: normal; margin-left: 8px; font-size: var(--font-widget-small); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hakobi-desktop .window-actions { flex-shrink: 0; }
-.hakobi-desktop button { padding: 6px 10px; border: 1px solid var(--c-36516a); border-radius: 7px; background: var(--c-1c334a); color: var(--c-e9f1f7); cursor: pointer; font: inherit; white-space: nowrap; }
-.hakobi-desktop button:hover:not(:disabled) { background: var(--c-28465e); border-color: var(--c-5d8499); }
-.hakobi-desktop button:focus-visible, .hakobi-desktop select:focus-visible, .hakobi-desktop textarea:focus-visible { outline: 2px solid var(--c-5bddc4); outline-offset: 2px; }
-.hakobi-desktop button:disabled { opacity: .4; cursor: default; }
-.hakobi-desktop button.primary { background: var(--c-207b72); border-color: var(--c-42b7a5); font-weight: 700; }
-.hakobi-desktop button[aria-pressed=true] { color: var(--c-5bddc4); border-color: var(--c-5bddc4); }
-.hakobi-desktop .window-actions { display: flex; gap: 5px; }
-.hakobi-desktop .window-actions button { padding: 2px 7px; }
+.hakobi-desktop .brand { display: flex; align-items: center; min-width: 0; color: var(--slate-300); font-size: var(--font-caption); font-weight: 700; letter-spacing: .12em; }
+.hakobi-desktop .group { margin-left: 8px; overflow: hidden; color: var(--slate-400); font-size: var(--font-widget-small); font-weight: 400; letter-spacing: normal; text-overflow: ellipsis; white-space: nowrap; }
+
+/* :where で弱くしておき、切り替えやアイコンだけのボタンなど、class で決めた見た目を優先する */
+:where(.hakobi-desktop) button { padding: 6px 10px; border: 1px solid var(--slate-700); border-radius: 7px; background: transparent; color: var(--slate-200); font: inherit; white-space: nowrap; cursor: pointer; }
+:where(.hakobi-desktop) button:disabled { opacity: .4; }
+.hakobi-desktop button.primary { border-color: var(--blue-600); background: var(--blue-600); color: var(--on-fill-white); font-weight: 600; }
+/* 塗りごと薄くすると文字が読めないので、押せないあいだは枠だけにする（lib/buttonStyles.ts の mainButtonStyle と同じ） */
+.hakobi-desktop button.primary:disabled { border-color: var(--slate-700); background: transparent; color: var(--slate-500); opacity: 1; }
+.hakobi-desktop .window-actions { display: flex; flex-shrink: 0; gap: 2px; }
+.hakobi-desktop .icon-button { display: grid; flex-shrink: 0; width: 26px; height: 26px; padding: 0; place-items: center; border: none; color: var(--slate-400); }
+.hakobi-desktop .icon-button[aria-pressed=true] { background: var(--blue-950); box-shadow: inset 0 0 0 1px var(--blue-400); color: var(--blue-300); }
+.hakobi-desktop .primary-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+
 .hakobi-desktop.timer-window { height: 100vh; overflow-y: auto; }
 .hakobi-desktop.timer-window .brand { flex: 1; }
-.hakobi-desktop .task-title { margin-top: 13px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hakobi-desktop .timer-row { display: flex; justify-content: space-between; align-items: center; margin: 8px 0 12px; }
-.hakobi-desktop .elapsed { font-variant-numeric: tabular-nums; font-size: var(--font-timer); letter-spacing: .04em; line-height: 1.2; }
-.hakobi-desktop .connection { font-size: var(--font-widget-small); color: var(--c-f0ba70); }
-.hakobi-desktop .connection.online { color: var(--c-5bddc4); }
-.hakobi-desktop .primary-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.hakobi-desktop .task-title { margin-top: 13px; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.hakobi-desktop .timer-row { display: flex; align-items: center; justify-content: space-between; margin: 8px 0 12px; }
+.hakobi-desktop .elapsed { color: var(--slate-100); font-size: var(--font-timer); font-variant-numeric: tabular-nums; font-weight: 600; letter-spacing: .02em; line-height: 1.2; }
+.hakobi-desktop .connection { color: var(--amber-300); font-size: var(--font-widget-small); }
+.hakobi-desktop .connection.online { color: var(--slate-400); }
 .hakobi-desktop .away-question { margin-top: 10px; }
 .hakobi-desktop .away-question p { margin: 0 0 10px; line-height: 1.5; }
 .hakobi-desktop .away-question .primary-actions button { padding: 6px 9px; font-size: var(--font-caption); }
-.hakobi-desktop.compact .away-question { margin-top: 2px; }
-.hakobi-desktop.compact .away-question p { margin-bottom: 6px; font-size: var(--font-caption); }
-.hakobi-desktop .message { color: var(--c-9ab1c5); margin-top: 10px; line-height: 1.5; font-size: var(--font-widget-small); overflow-wrap: anywhere; }
-.hakobi-desktop .message.error { color: var(--c-ffb7aa); }
-.hakobi-desktop .message.success { color: var(--c-91dbc8); }
+.hakobi-desktop .message { margin-top: 10px; color: var(--slate-400); font-size: var(--font-widget-small); line-height: 1.5; overflow-wrap: anywhere; }
+.hakobi-desktop .message.error { color: var(--red-300); }
+.hakobi-desktop .message.success { color: var(--green-300); }
+
+/* 小さくしたタイマー */
 .hakobi-desktop.compact { padding: 5px 12px; }
 .hakobi-desktop.compact header { margin-bottom: 4px; }
 .hakobi-desktop.compact .compact-task-title { margin: 3px 0 4px; line-height: 18px; }
-.hakobi-desktop .compact-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.hakobi-desktop .compact-row .elapsed { font-size: var(--font-timer-compact); margin-right: auto; }
-.hakobi-desktop .compact-row button { padding-left: 9px; padding-right: 9px; white-space: nowrap; }
+.hakobi-desktop.compact .away-question { margin-top: 2px; }
+.hakobi-desktop.compact .away-question p { margin-bottom: 6px; font-size: var(--font-caption); }
+.hakobi-desktop.compact .away-question .primary-actions button { padding: 6px 7px; }
+.hakobi-desktop .compact-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.hakobi-desktop .compact-row .elapsed { margin-right: auto; font-size: var(--font-timer-compact); }
+.hakobi-desktop .compact-row button { padding: 6px 8px; font-size: var(--font-caption); }
+.hakobi-desktop .compact-row button.stop { display: inline-flex; align-items: center; gap: 3px; }
 .hakobi-desktop .compact-row button.stop:not(:disabled) { border-color: var(--red-700); color: var(--red-200); }
-.hakobi-desktop .status-dot { width: 7px; height: 7px; flex-shrink: 0; border-radius: 50%; background: var(--c-f0ba70); }
-.hakobi-desktop .status-dot.online { background: var(--c-5bddc4); }
-.hakobi-desktop.progress-window { padding: 18px 22px; height: 100vh; overflow-y: auto; }
-.hakobi-desktop h1 { font-size: var(--font-heading); margin: 12px 0 4px; }
-.hakobi-desktop .title-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.hakobi-desktop .mode-switch { display: flex; flex-shrink: 0; margin-top: 8px; }
-.hakobi-desktop .mode-switch button { padding: 5px 12px; }
-.hakobi-desktop .mode-switch button:first-child { border-radius: 7px 0 0 7px; }
-.hakobi-desktop .mode-switch button:last-child { border-radius: 0 7px 7px 0; margin-left: -1px; }
-.hakobi-desktop .mode-switch button[aria-pressed=true] { position: relative; }
-.hakobi-desktop .hint { color: var(--c-9ab1c5); font-size: var(--font-caption); margin-bottom: 8px; }
-.hakobi-desktop label { display: block; font-size: var(--font-caption); color: var(--c-b9cbdb); margin: 14px 0 7px; }
-.hakobi-desktop select, .hakobi-desktop textarea, .hakobi-desktop .hakobi-mention-layer { width: 100%; color: var(--c-e9f1f7); background: var(--c-0b1829); border: 1px solid var(--c-36516a); border-radius: 8px; font: inherit; padding: 10px; }
-.hakobi-desktop textarea, .hakobi-desktop .hakobi-mention-layer { height: 145px; min-height: 110px; resize: vertical; line-height: 1.7; }
-.hakobi-desktop .submission-info { display: flex; justify-content: space-between; gap: 8px; color: var(--c-9ab1c5); font-size: var(--font-widget-small); margin: 8px 0 18px; }
-.hakobi-desktop .draft-tools { display: flex; gap: 7px; flex-wrap: wrap; }
-.hakobi-desktop .draft-tools button { font-size: var(--font-widget-small); padding: 5px 8px; }
+.hakobi-desktop .status-dot { flex-shrink: 0; width: 7px; height: 7px; border-radius: 50%; background: var(--amber-400); }
+.hakobi-desktop .status-dot.online { background: var(--green-400); }
+
+/* すぐ書く画面 */
+.hakobi-desktop.progress-window { display: flex; flex-direction: column; height: 100vh; padding: 14px 20px 16px; overflow-y: auto; }
+.hakobi-desktop.progress-window > * { flex-shrink: 0; }
+/* 書く欄は、窓の残りの高さまで広げる */
+.hakobi-desktop.progress-window > span:has(> textarea) { display: flex !important; flex: 1 0 auto; flex-direction: column; }
+.hakobi-desktop.progress-window textarea { flex: 1 0 96px; }
+.hakobi-desktop .title-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 8px 0 6px; }
+.hakobi-desktop h1 { color: var(--slate-100); font-size: var(--font-heading); font-weight: 700; }
+.hakobi-desktop .hint { margin-bottom: 8px; color: var(--slate-400); font-size: var(--font-caption); }
+.hakobi-desktop label { display: block; margin: 14px 0 6px; color: var(--slate-300); font-size: var(--font-caption); font-weight: 600; }
+.hakobi-desktop select, .hakobi-desktop textarea, .hakobi-desktop .hakobi-mention-layer { width: 100%; padding: 10px; border: 1px solid var(--slate-700); border-radius: 8px; background: var(--c-0b1220); color: var(--slate-200); font: inherit; }
+.hakobi-desktop textarea, .hakobi-desktop .hakobi-mention-layer { line-height: 1.7; resize: none; }
+.hakobi-desktop .submission-info { display: flex; justify-content: space-between; gap: 8px; margin: 8px 0 14px; color: var(--slate-400); font-size: var(--font-widget-small); }
+.hakobi-desktop .draft-tools { display: flex; flex-wrap: wrap; gap: 6px; }
+.hakobi-desktop .draft-tools button { padding: 5px 8px; font-size: var(--font-widget-small); }
 .hakobi-desktop .secondary-tools { margin-top: 12px; }
-.hakobi-desktop .draft-list, .hakobi-desktop .draft-transfer { padding: 10px; margin-top: 10px; border: 1px solid var(--c-36516a); border-radius: 8px; background: var(--c-0b1829); }
-.hakobi-desktop .draft-list ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; max-height: 200px; overflow-y: auto; }
-.hakobi-desktop .draft-list button { display: grid; gap: 4px; width: 100%; text-align: left; white-space: normal; }
-.hakobi-desktop .draft-list span { color: var(--c-f0ba70); font-size: var(--font-widget-small); }
-.hakobi-desktop .draft-list small { color: var(--c-9ab1c5); overflow-wrap: anywhere; }
-.hakobi-desktop .draft-warning { color: var(--c-f0ba70); font-size: var(--font-widget-small); line-height: 1.5; margin: 7px 0; }
+.hakobi-desktop .draft-list, .hakobi-desktop .draft-transfer { margin-top: 10px; border: 1px solid var(--slate-700); border-radius: 8px; }
+.hakobi-desktop .draft-list { padding: 4px; }
+.hakobi-desktop .draft-list > p { padding: 6px; }
+.hakobi-desktop .draft-list ul { display: grid; gap: 2px; max-height: 200px; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.hakobi-desktop .draft-list button { display: grid; gap: 3px; width: 100%; padding: 7px 8px; border: none; text-align: left; white-space: normal; }
+.hakobi-desktop .draft-list span { color: var(--slate-400); font-size: var(--font-widget-small); }
+.hakobi-desktop .draft-list span.attention { color: var(--amber-300); }
+.hakobi-desktop .draft-list small { color: var(--slate-400); overflow-wrap: anywhere; }
+.hakobi-desktop .draft-warning { margin: 7px 0; color: var(--amber-300); font-size: var(--font-widget-small); line-height: 1.5; }
+.hakobi-desktop .draft-transfer { padding: 10px; }
 .hakobi-desktop .draft-transfer label { margin-top: 0; }
-.hakobi-desktop .draft-transfer pre { max-height: 140px; overflow-y: auto; padding: 8px; border: 1px solid var(--c-36516a); border-radius: 5px; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+.hakobi-desktop .draft-transfer pre { max-height: 140px; padding: 8px; overflow-y: auto; border: 1px solid var(--slate-700); border-radius: 6px; font: inherit; overflow-wrap: anywhere; white-space: pre-wrap; }
 .hakobi-desktop .draft-transfer button { margin-top: 10px; }
