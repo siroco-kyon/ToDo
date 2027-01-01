@@ -70,7 +70,7 @@ export function TweetPanel({ tweet, users, userId, connected }: { tweet: TweetEn
     />
     <div className="submission-info"><span>下書きはこのPCに保存</span><span>Ctrl + Enter で投稿</span></div>
     <div className="primary-actions"><button className="primary" disabled={!body.trim() || !connected || sending} onMouseDown={(event) => event.preventDefault()} onClick={() => void tweet.send()}>{sending ? '投稿中…' : 'つぶやく'}</button></div>
-    <div role={result?.failed ? 'alert' : 'status'} className={`message ${result?.failed ? 'error' : 'success'}`}>
+    <div role={result?.failed ? 'alert' : 'status'} className={`message ${result ? (result.failed ? 'error' : 'success') : ''}`}>
       {result?.text ?? (connected ? '' : '再接続中です。下書きの編集は続けられます。')}
     </div>
   </>

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
+import { filledButtonStyle, plainButtonStyle } from '@renderer/lib/buttonStyles'
 import {
   DESKTOP_DOWNLOAD_FILE_URL,
   fetchDesktopRelease,
@@ -69,10 +70,10 @@ export function DesktopDownloadView({ phase, origin, onRetry }: {
       <main style={styles.card}>
         <div style={styles.brand}>
           <svg width="44" height="44" viewBox="0 0 128 128" aria-hidden>
-            <rect x="9" y="9" width="110" height="110" rx="23" fill="#0f172a" />
-            <rect x="28" y="35" width="51" height="15" rx="4.5" fill="#2dd4bf" />
-            <rect x="42" y="56" width="56" height="15" rx="4.5" fill="#5eead4" />
-            <rect x="56" y="78" width="35" height="15" rx="4.5" fill="#fbbf24" />
+            <rect x="9" y="9" width="110" height="110" rx="23" fill="var(--slate-900)" />
+            <rect x="28" y="35" width="51" height="15" rx="4.5" fill="var(--teal-400)" />
+            <rect x="42" y="56" width="56" height="15" rx="4.5" fill="var(--teal-300)" />
+            <rect x="56" y="78" width="35" height="15" rx="4.5" fill="var(--amber-400)" />
           </svg>
           <div>
             <h1 style={styles.title}>HAKOBI デスクトップ版（Windows）</h1>
@@ -162,7 +163,7 @@ const styles: Record<string, React.CSSProperties> = {
     height: '100%',
     overflowY: 'auto',
     display: 'flex',
-    background: 'radial-gradient(circle at 30% 20%, #1e293b 0%, #0f172a 55%, #020617 100%)',
+    background: 'radial-gradient(circle at 30% 20%, var(--slate-800) 0%, var(--slate-900) 55%, var(--slate-950) 100%)',
     padding: 24,
     boxSizing: 'border-box'
   },
@@ -175,21 +176,21 @@ const styles: Record<string, React.CSSProperties> = {
     gap: 16,
     padding: 32,
     borderRadius: 18,
-    border: '1px solid #1e293b',
-    background: '#0b1220',
-    boxShadow: '0 24px 60px rgba(2, 6, 23, 0.6)',
+    border: '1px solid var(--slate-800)',
+    background: 'var(--c-0b1220)',
+    boxShadow: 'var(--shadow-overlay)',
     boxSizing: 'border-box'
   },
   brand: { display: 'flex', alignItems: 'center', gap: 12, marginBottom: 4 },
-  title: { fontSize: 'var(--font-heading)', fontWeight: 750, color: '#f1f5f9', letterSpacing: '0.04em' },
-  subtitle: { fontSize: 'var(--font-note)', color: '#94a3b8', marginTop: 4, lineHeight: 1.5 },
-  message: { fontSize: 'var(--font-control)', color: '#cbd5e1', lineHeight: 1.7 },
+  title: { fontSize: 'var(--font-heading)', fontWeight: 750, color: 'var(--slate-100)', letterSpacing: '0.04em' },
+  subtitle: { fontSize: 'var(--font-note)', color: 'var(--slate-400)', marginTop: 4, lineHeight: 1.5 },
+  message: { fontSize: 'var(--font-control)', color: 'var(--slate-300)', lineHeight: 1.7 },
   adminNote: {
     padding: '10px 12px',
     borderRadius: 10,
-    border: '1px solid #78350f',
-    background: '#1c1408',
-    color: '#fcd34d',
+    border: '1px solid var(--amber-900)',
+    background: 'var(--amber-950)',
+    color: 'var(--amber-300)',
     fontSize: 'var(--font-note)',
     lineHeight: 1.6,
     overflowWrap: 'anywhere'
@@ -197,9 +198,9 @@ const styles: Record<string, React.CSSProperties> = {
   error: {
     padding: '10px 12px',
     borderRadius: 10,
-    border: '1px solid #7f1d1d',
-    background: '#450a0a',
-    color: '#fecaca',
+    border: '1px solid var(--red-900)',
+    background: 'var(--red-950)',
+    color: 'var(--red-200)',
     fontSize: 'var(--font-control)'
   },
   facts: {
@@ -210,44 +211,25 @@ const styles: Record<string, React.CSSProperties> = {
     margin: 0,
     fontSize: 'var(--font-control)'
   },
-  term: { color: '#94a3b8', fontWeight: 600 },
-  value: { margin: 0, color: '#e2e8f0', minWidth: 0 },
+  term: { color: 'var(--slate-400)', fontWeight: 600 },
+  value: { margin: 0, color: 'var(--slate-200)', minWidth: 0 },
   code: {
     display: 'block',
     padding: '6px 10px',
     borderRadius: 8,
-    border: '1px solid #1e293b',
-    background: '#0f172a',
-    color: '#cbd5e1',
+    border: '1px solid var(--slate-800)',
+    background: 'var(--slate-900)',
+    color: 'var(--slate-300)',
     fontFamily: 'Consolas, Menlo, Monaco, monospace',
     fontSize: 'var(--font-caption)',
     userSelect: 'all',
     wordBreak: 'break-all'
   },
-  note: { fontSize: 'var(--font-caption)', color: '#64748b', marginTop: 4, lineHeight: 1.5 },
-  button: {
-    display: 'block',
-    padding: '11px 12px',
-    borderRadius: 10,
-    background: '#2dd4bf',
-    color: '#0f172a',
-    fontSize: 'var(--font-title)',
-    fontWeight: 700,
-    textAlign: 'center',
-    textDecoration: 'none'
-  },
-  secondary: {
-    padding: '9px 18px',
-    borderRadius: 10,
-    border: '1px solid #334155',
-    background: '#1e293b',
-    color: '#e2e8f0',
-    fontSize: 'var(--font-control)',
-    cursor: 'pointer',
-    alignSelf: 'flex-start'
-  },
-  heading: { fontSize: 'var(--font-control)', color: '#e2e8f0', fontWeight: 700, marginBottom: 8 },
+  note: { fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', marginTop: 4, lineHeight: 1.5 },
+  button: { ...filledButtonStyle, display: 'block', padding: '11px 12px', fontSize: 'var(--font-title)', textAlign: 'center', textDecoration: 'none' },
+  secondary: { ...plainButtonStyle, alignSelf: 'flex-start' },
+  heading: { fontSize: 'var(--font-control)', color: 'var(--slate-200)', fontWeight: 700, marginBottom: 8 },
   steps: { paddingLeft: '1.4em', display: 'flex', flexDirection: 'column', gap: 8 },
-  step: { fontSize: 'var(--font-note)', color: '#cbd5e1', lineHeight: 1.7 },
-  link: { fontSize: 'var(--font-note)', color: '#5eead4', marginTop: 4 }
+  step: { fontSize: 'var(--font-note)', color: 'var(--slate-300)', lineHeight: 1.7 },
+  link: { fontSize: 'var(--font-note)', color: 'var(--blue-300)', marginTop: 4 }
 }

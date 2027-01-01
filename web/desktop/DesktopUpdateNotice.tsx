@@ -6,6 +6,7 @@ import {
   isNewerDesktopRelease,
   type DesktopReleaseInfo
 } from '@renderer/lib/desktopRelease'
+import { filledButtonStyle, plainButtonStyle } from '@renderer/lib/buttonStyles'
 import { subscribeConnection } from '../lib/client'
 import type { DesktopContext } from '../../src/shared/desktop'
 
@@ -120,24 +121,6 @@ const styles: Record<string, React.CSSProperties> = {
   title: { fontSize: 'var(--font-control)', fontWeight: 700, color: 'var(--slate-200)', lineHeight: 1.5 },
   detail: { fontSize: 'var(--font-caption)', color: 'var(--slate-400)' },
   actions: { display: 'flex', gap: 8, marginTop: 6, flexWrap: 'wrap' },
-  primary: {
-    padding: '6px 12px',
-    borderRadius: 7,
-    background: 'var(--teal-400)',
-    color: 'var(--slate-900)',
-    fontSize: 'var(--font-note)',
-    fontWeight: 700,
-    textDecoration: 'none',
-    whiteSpace: 'nowrap'
-  },
-  secondary: {
-    padding: '6px 12px',
-    borderRadius: 7,
-    border: 'none',
-    background: 'var(--slate-700)',
-    color: 'var(--slate-300)',
-    fontSize: 'var(--font-note)',
-    cursor: 'pointer',
-    whiteSpace: 'nowrap'
-  }
+  primary: { ...filledButtonStyle, padding: '6px 12px', fontSize: 'var(--font-note)', textDecoration: 'none' },
+  secondary: { ...plainButtonStyle, fontSize: 'var(--font-note)' }
 }
