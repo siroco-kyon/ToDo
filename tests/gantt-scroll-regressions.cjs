@@ -112,7 +112,12 @@ async function main() {
       }
     `, resolveDir: root, loader: 'tsx' },
     outfile: path.join(temporary, 'renderer.js'), bundle: true, platform: 'browser', format: 'iife',
-    define: { 'process.env.NODE_ENV': '"development"' }
+    define: { 'process.env.NODE_ENV': '"development"' },
+    // Vite の ?raw（CSS の中身を文字列で読む）と同じにする
+    plugins: [{ name: 'raw', setup(builder) {
+      builder.onResolve({ filter: /\?raw$/ }, args => ({ path: path.resolve(args.resolveDir, args.path.slice(0, -4)), namespace: 'raw' }))
+      builder.onLoad({ filter: /.*/, namespace: 'raw' }, args => ({ contents: fs.readFileSync(args.path, 'utf8'), loader: 'text' }))
+    } }]
   })
   fs.writeFileSync(path.join(temporary, 'index.html'), '<!doctype html><html><head><link rel="stylesheet" href="renderer.css"></head><body style="margin:0"><div id="root"></div><script src="renderer.js"></script></body></html>')
   const runner = path.join(temporary, 'run.cjs')
@@ -719,6 +724,20 @@ async function main() {
       assert.equal(await js('!!document.querySelector("[data-gantt-todo-id=A] button[aria-label$=進行中に戻す]")'),true)
       await js('window.toast.undo()')
       await until('window.rows[0].status==="active"','Menu hold could not be undone')
+      // 共有用に書き出す。個人用には担当を出さず、ガントで見えているタスクを1つの HTML にする
+      await js('window.users=[];window.unmount();window.mount(null)')
+      await until('!!window.chart()&&!!window.snapshot()?.unitWidth','Gantt did not load without users');await settle()
+      await js('document.querySelector("[aria-label=ほかの操作]").click()')
+      await js('Array.from(document.querySelectorAll(":popover-open button")).find(e=>e.textContent==="共有用に書き出す").click()')
+      await until('!!document.querySelector("dialog[open] .hakobi-share")','Share panel did not open')
+      assert.deepEqual(await js('Array.from(document.querySelectorAll(".hakobi-share [role=group]")).map(e=>e.getAttribute("aria-label"))'),['状態','期間','載せるもの'],'Personal mode must not offer assignees')
+      assert.match(await js('document.querySelector(".hakobi-share footer").innerText'),/^タスク[0-9]+件/)
+      await js('window.realObjectURL=URL.createObjectURL;URL.createObjectURL=blob=>{window.sharedFile=blob.text();return "#shared"};Array.from(document.querySelectorAll(".hakobi-share button")).find(e=>e.textContent==="保存する").click()')
+      const shared=await js('window.sharedFile')
+      assert.ok(shared.startsWith('<!DOCTYPE html>')&&shared.includes(await js('window.rows[0].title')),'The saved file must hold the visible tasks')
+      assert.equal(shared.includes('担当'),false)
+      await until('!document.querySelector(".hakobi-share")','Share panel must close after saving')
+      await js('URL.createObjectURL=window.realObjectURL;void 0')
       assert.deepEqual(await js('window.unhandled'),[])
       await js('window.unmount()')
       console.log('Gantt scroll regressions passed: column resize, forced colors, real bar resize, range shifts, refresh, window resize, zoom, display units, explicit today and saved viewport')

@@ -76,6 +76,7 @@ src/preload/desktop.ts     チーム画面に公開するデスクトップ機�
 
 src/renderer/src/App.tsx                       レイアウトと画面切り替え
 src/renderer/src/components/GanttView.tsx     ガント本体
+src/renderer/src/components/GanttSharePanel.tsx ガントの「共有用に書き出す」（載せるものを選ぶのは lib/ganttShare.ts、閲覧専用の HTML にするのは lib/ganttShareHtml.ts）
 src/renderer/src/components/TodoDetail.tsx    タスク詳細
 src/renderer/src/components/TaskSidePanel.tsx どの画面でも右側にタスクの詳細を開くパネル
 src/renderer/src/components/ViewHeader.tsx    本文の上の1段（絞り込み・期間・表示設定などの並び）。段から開く小さな枠は HeaderPopover.tsx
