@@ -97,15 +97,14 @@ async function runElectron() {
     await click('進捗')
     await until('Array.from(document.querySelectorAll("summary")).some(e=>e.textContent.startsWith("進捗ログを書く"))', 'Progress composer did not render')
     await js('Array.from(document.querySelectorAll("summary")).find(e=>e.textContent.startsWith("進捗ログを書く")).click()')
-    await until('Array.from(document.querySelectorAll("details select option")).some(e=>e.value===window.tasks.b.id)', 'Progress task choices did not load')
     await js(`(() => {
-      const details = Array.from(document.querySelectorAll('details')).find(e => e.querySelector('summary')?.textContent.startsWith('進捗ログを書く'))
-      const select = details.querySelector('select')
-      select.value = window.tasks.b.id
-      select.dispatchEvent(new Event('change', { bubbles: true }))
-      window.composerDetails = details
+      window.composerDetails = Array.from(document.querySelectorAll('details')).find(e => e.querySelector('summary')?.textContent.startsWith('進捗ログを書く'))
+      window.composerDetails.querySelector('.dependency-picker > button').click()
     })()`)
-    await until('window.composerDetails.querySelector("select").value === window.tasks.b.id', 'Progress task was not selected')
+    const progressChoice = 'Array.from(document.querySelectorAll(".dependency-options [role=option]")).find(e=>e.querySelector("span").textContent===window.tasks.b.title)'
+    await until('Boolean(' + progressChoice + ')', 'Progress task choices did not load')
+    await js(progressChoice + '.click();void 0')
+    await until('window.composerDetails.querySelector(".dependency-picker > button").textContent.startsWith(window.tasks.b.title)', 'Progress task was not selected')
     await js(`(() => {
       const details = window.composerDetails
       window.composerInput = details.querySelector('textarea')
