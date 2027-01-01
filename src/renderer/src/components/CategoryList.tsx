@@ -1,5 +1,6 @@
 import { useUnloadGuard } from '../hooks/useUnloadGuard'
 import { useEditorFocus } from '../hooks/useEditorFocus'
+import { confirmAction } from '../lib/confirm'
 import React, { useState, useRef } from 'react'
 import type { Category } from '../types'
 import { textOnFill } from '../lib/theme'
@@ -21,15 +22,16 @@ export function CategoryList({ categories, selectedIds, onSelect, onAdd, onUpdat
   const [adding, setAdding] = useState(false)
   const [newName, setNewName] = useState('')
   const [newColor, setNewColor] = useState(CATEGORY_COLORS[0])
-  const [editingId, setEditingId] = useState<string | null>(null)
+  /** 編集を開いたときの中身。開いているあいだにほかの人が同じカテゴリを変えても、自分で変えたかどうかは、これと比べる */
+  const [editFrom, setEditFrom] = useState<Category | null>(null)
   const [editName, setEditName] = useState('')
   const [editColor, setEditColor] = useState(CATEGORY_COLORS[0])
   const [editDesc, setEditDesc] = useState('')
-  useUnloadGuard(() => {
-    const category = categories.find(item => item.id === editingId)
-    return Boolean((adding && newName.trim()) || (category &&
-      (category.name !== editName || category.color !== editColor || (category.description ?? '') !== editDesc)))
-  })
+  const editingId = editFrom?.id ?? null
+  // 編集中のカテゴリがほかの人に削除されると、欄ごと消える
+  const editChanged = Boolean(editFrom && categories.some((item) => item.id === editFrom.id) &&
+    (editFrom.name !== editName || editFrom.color !== editColor || (editFrom.description ?? '') !== editDesc))
+  useUnloadGuard(() => editChanged || Boolean(adding && newName.trim()))
   // 欄を閉じたら、開いたボタンへキーの位置を戻す（続けてもう1つ足せる）
   const addFocus = useEditorFocus(adding)
   const editFocus = useEditorFocus(editingId)
@@ -39,10 +41,10 @@ export function CategoryList({ categories, selectedIds, onSelect, onAdd, onUpdat
   const [focusedId, setFocusedId] = useState<string | null>(null)
   // 追加・名前の変更ができなかった理由（開いている欄の下に出す）
   const [formError, setFormError] = useState<{ form: 'add' | 'edit'; message: string } | null>(null)
-  const [saving, setSaving] = useState(false)
+  const [saving, setSaving] = useState<'add' | 'edit' | null>(null)
   const submit = async (form: 'add' | 'edit', send: () => Promise<void>, failure: string): Promise<boolean> => {
     if (saving) return false
-    setSaving(true)
+    setSaving(form)
     setFormError(null)
     try {
       await send()
@@ -51,7 +53,7 @@ export function CategoryList({ categories, selectedIds, onSelect, onAdd, onUpdat
       setFormError({ form, message: error instanceof Error ? error.message : failure })
       return false
     } finally {
-      setSaving(false)
+      setSaving(null)
     }
   }
   const errorLine = (form: 'add' | 'edit'): React.ReactNode => formError?.form === form && <p role="alert" style={{ margin: '4px 0', color: 'var(--red-400)', fontSize: 'var(--font-caption)', overflowWrap: 'anywhere' }}>{formError.message}</p>
@@ -87,11 +89,21 @@ export function CategoryList({ categories, selectedIds, onSelect, onAdd, onUpdat
   }
 
   // ─── カテゴリ編集 ──────────────────────────────────────────
-  const startEdit = (cat: Category, e: React.MouseEvent): void => {
+  // 保存の応答を待っているあいだは、断られた理由を元の欄に出せるように、欄を閉じず、別の編集へも移らない
+  const savingEdit = saving === 'edit'
+  const stopEdit = (): void => { if (!savingEdit) setEditFrom(null) }
+
+  const startEdit = async (cat: Category, e: React.MouseEvent): Promise<void> => {
     e.stopPropagation()
+    if (savingEdit) return
+    if (editChanged && !(await confirmAction(`「${editFrom?.name}」の編集中の変更を破棄しますか？`, { confirmLabel: '破棄する', cancelLabel: '編集を続ける', danger: true }))) {
+      // 確かめの外側を押して閉じたときは、押した場所がフォーカスを取ったあとに戻す
+      window.setTimeout(() => editFocus.inputRef.current?.focus(), 0)
+      return
+    }
     setFormError(null)
     editedId.current = cat.id
-    setEditingId(cat.id)
+    setEditFrom(cat)
     setEditName(cat.name)
     setEditColor(cat.color)
     setEditDesc(cat.description ?? '')
@@ -99,10 +111,11 @@ export function CategoryList({ categories, selectedIds, onSelect, onAdd, onUpdat
 
   const handleUpdate = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault()
-    if (!editingId || !editName.trim()) return
-    const isPrivate = Boolean(categories.find((category) => category.id === editingId)?.is_private)
-    if (!(await submit('edit', () => onUpdate(editingId, editName.trim(), editColor, editDesc, isPrivate), 'カテゴリを変更できませんでした'))) return
-    setEditingId(null)
+    if (!editFrom || !editName.trim()) return
+    // 何も変えていなければ送らない（ほかの人が先に変えた中身を、開いたときの中身に戻さない）
+    if (!editChanged) { setEditFrom(null); return }
+    const isPrivate = Boolean(categories.find((category) => category.id === editFrom.id)?.is_private)
+    if (await submit('edit', () => onUpdate(editFrom.id, editName.trim(), editColor, editDesc, isPrivate), 'カテゴリを変更できませんでした')) setEditFrom(null)
   }
 
   return (
@@ -132,16 +145,18 @@ export function CategoryList({ categories, selectedIds, onSelect, onAdd, onUpdat
                 <input
                   ref={editFocus.inputRef}
                   value={editName}
+                  readOnly={savingEdit}
                   onChange={(e) => setEditName(e.target.value)}
                   placeholder="カテゴリ名"
                   style={inputStyle}
-                  onKeyDown={(e) => e.key === 'Escape' && setEditingId(null)}
+                  onKeyDown={(e) => e.key === 'Escape' && stopEdit()}
                 />
                 <div style={{ display: 'flex', gap: 4, margin: '6px 0' }}>
                   {CATEGORY_COLORS.map((c) => (
                     <button
                       key={c}
                       type="button"
+                      disabled={savingEdit}
                       onClick={() => setEditColor(c)}
                       aria-label={`色 ${c}`}
                       aria-pressed={editColor === c}
@@ -155,6 +170,7 @@ export function CategoryList({ categories, selectedIds, onSelect, onAdd, onUpdat
                 </div>
                 <textarea
                   value={editDesc}
+                  readOnly={savingEdit}
                   onChange={(e) => setEditDesc(e.target.value)}
                   placeholder="説明（任意）"
                   rows={2}
@@ -162,8 +178,8 @@ export function CategoryList({ categories, selectedIds, onSelect, onAdd, onUpdat
                 />
                 {errorLine('edit')}
                 <div style={{ display: 'flex', gap: 4 }}>
-                  <button type="submit" disabled={saving} style={btnStyle('var(--blue-600)')}>保存</button>
-                  <button type="button" onClick={() => setEditingId(null)} aria-label="編集をやめる" title="編集をやめる" style={btnStyle('var(--slate-700)')}>×</button>
+                  <button type="submit" disabled={Boolean(saving)} style={btnStyle('var(--blue-600)')}>{savingEdit ? '保存中…' : '保存'}</button>
+                  <button type="button" disabled={savingEdit} onClick={stopEdit} aria-label="編集をやめる" title="編集をやめる" style={btnStyle('var(--slate-700)')}>×</button>
                 </div>
               </form>
             ) : (
@@ -256,7 +272,7 @@ export function CategoryList({ categories, selectedIds, onSelect, onAdd, onUpdat
           </div>
           {errorLine('add')}
           <div style={{ display: 'flex', gap: 4 }}>
-            <button type="submit" disabled={saving} style={btnStyle('var(--blue-600)')}>追加</button>
+            <button type="submit" disabled={Boolean(saving)} style={btnStyle('var(--blue-600)')}>追加</button>
             <button type="button" onClick={() => setAdding(false)} aria-label="追加をやめる" title="追加をやめる" style={btnStyle('var(--slate-700)')}>×</button>
           </div>
         </form>

@@ -6,35 +6,39 @@ import './flow.css'
 interface Props {
   userId: string | null
   templates: TodoTemplate[]
-  /** 変えたあとに呼ぶ。名前を変えたら新しい名前、削除したら null を添える */
+  /** 変えたあとに呼ぶ。名前を変えたら新しい名前、削除したら null、元に戻したら同じ名前を添える */
   onChange: (name: string, next: string | null) => void
   onClose: () => void
 }
 
 /** 保存したテンプレートの名前を変える・削除する。小窓のあいだは下の知らせを押せないので、削除はこの中で元に戻す */
 export function TemplateOrganizer({ userId, templates, onChange, onClose }: Props): React.JSX.Element {
-  const [removed, setRemoved] = useState<RemovedTemplate | null>(null)
+  /** 削除した順。最後の分から1つずつ元に戻せる */
+  const [removed, setRemoved] = useState<RemovedTemplate[]>([])
+  const last = removed[removed.length - 1]
   const [error, setError] = useState('')
   const undoRef = useRef<HTMLButtonElement>(null)
   const listRef = useRef<HTMLUListElement>(null)
   // 押したボタンは行ごと消えるので、次に押すボタンへ移す
-  useEffect(() => { undoRef.current?.focus() }, [removed])
+  useEffect(() => { undoRef.current?.focus() }, [last])
 
   const remove = (name: string): void => {
     setError('')
     try {
-      setRemoved(deleteTodoTemplate(userId, name))
+      const entry = deleteTodoTemplate(userId, name)
+      setRemoved((list) => [...list, entry])
       onChange(name, null)
     } catch (reason) { setError(templateFailure(reason)) }
   }
   const undo = (): void => {
-    if (!removed) return
+    if (!last) return
     setError('')
     try {
-      restoreTodoTemplate(userId, removed)
-      onChange(removed.template.name, removed.template.name)
-      setRemoved(null)
-      window.setTimeout(() => listRef.current?.querySelectorAll('input')[removed.index]?.focus(), 0)
+      restoreTodoTemplate(userId, last)
+      onChange(last.template.name, last.template.name)
+      setRemoved((list) => list.slice(0, -1))
+      // まだ戻せる分があれば、続けて押せるように「元に戻す」に残す
+      if (removed.length === 1) window.setTimeout(() => listRef.current?.querySelectorAll('input')[last.index]?.focus(), 0)
     } catch (reason) { setError(templateFailure(reason)) }
   }
   return (
@@ -42,9 +46,9 @@ export function TemplateOrganizer({ userId, templates, onChange, onClose }: Prop
       <p style={{ margin: '0 0 10px', color: 'var(--slate-400)' }}>
         この端末に保存されています。増やすときは、タスクの詳細の「⋯」から「テンプレートとして保存」を選びます。
       </p>
-      {removed && (
+      {last && (
         <div className="flow-row" role="status">
-          <span>「{removed.template.name}」を削除しました</span>
+          <span>「{last.template.name}」を削除しました</span>
           <button type="button" ref={undoRef} onClick={undo}>元に戻す</button>
         </div>
       )}
@@ -89,7 +93,8 @@ function TemplateRow({ template, onRename, onDelete }: { template: TodoTemplate;
             else if (event.key === 'Escape' && name !== template.name) { event.preventDefault(); setName(template.name); setError('') }
           }}
         />
-        <button type="button" aria-label={`テンプレート「${template.name}」を削除`} style={{ flexShrink: 0 }} onClick={onDelete}>削除</button>
+        {/* 削除すると上に知らせの行が出て、一覧が1行下がる。二度押しの2回目が、下がってきた別の行に当たらないようにする */}
+        <button type="button" aria-label={`テンプレート「${template.name}」を削除`} style={{ flexShrink: 0 }} onClick={(event) => { if (event.detail < 2) onDelete() }}>削除</button>
       </div>
       {contents && <div style={{ color: 'var(--slate-400)', fontSize: 'var(--font-note)' }}>{contents}</div>}
       {error && <div role="alert" style={{ color: 'var(--red-300)' }}>{error}</div>}
