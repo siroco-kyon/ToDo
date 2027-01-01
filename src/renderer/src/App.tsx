@@ -1310,7 +1310,7 @@ export function App(): React.JSX.Element {
         await window.api.notificationMarkRead(notification.id)
       }
       await loadNotifications()
-      if (notification.tweet_id || ((notification.type === 'progress_reply' || notification.type === 'progress_reaction' || notification.type === 'mention') && notification.progress_note_id)) {
+      if (notification.tweet_id || ((notification.type === 'progress_reply' || notification.type === 'progress_reaction' || notification.type === 'mention' || notification.type === 'tweet') && notification.progress_note_id)) {
         if (!(await confirmLeaveDetail('「進捗」へ移動しますか？'))) return
         setProgressTimelineFocus({
           date: getDateKeyFromIso(notification.created_at),

@@ -95,10 +95,10 @@ async function runElectron() {
     await js('document.querySelector("dialog.hakobi-flow header button").click()')
     assert.equal((await js('window.api.stepsGet(window.tasks.a.id)')).length,2)
     await click('進捗')
-    await until('Array.from(document.querySelectorAll("summary")).some(e=>e.textContent.startsWith("進捗ログを書く"))', 'Progress composer did not render')
-    await js('Array.from(document.querySelectorAll("summary")).find(e=>e.textContent.startsWith("進捗ログを書く")).click()')
+    await until('Boolean(document.querySelector(".post-start"))', 'Progress composer did not render')
+    await js('document.querySelector(".post-start").click()')
     await js(`(() => {
-      window.composerDetails = Array.from(document.querySelectorAll('details')).find(e => e.querySelector('summary')?.textContent.startsWith('進捗ログを書く'))
+      window.composerDetails = document.querySelector('.post-composer')
       window.composerDetails.querySelector('.dependency-picker > button').click()
     })()`)
     const progressChoice = 'Array.from(document.querySelectorAll(".dependency-options [role=option]")).find(e=>e.querySelector("span").textContent===window.tasks.b.title)'
@@ -115,9 +115,9 @@ async function runElectron() {
       }
       window.setComposerText('あ')
     })()`)
-    await until('window.composerInput.closest("details").querySelector("summary").textContent.includes("書きかけ")', 'Progress draft did not update')
+    await until('window.composerInput.value === "あ"', 'Progress draft did not update')
     await js('window.setComposerText("")')
-    await until('window.composerInput.closest("details").open && document.activeElement === window.composerInput && window.composerInput.value === ""', 'Clearing a progress draft closed the editor or moved focus')
+    await until('window.composerInput.isConnected && document.activeElement === window.composerInput && window.composerInput.value === ""', 'Clearing a progress draft closed the editor or moved focus')
     await js('window.setComposerText("書き直し")')
     await until('window.composerInput.value === "書き直し" && document.activeElement === window.composerInput', 'Progress draft could not be typed again')
     await js('window.setComposerText("")')

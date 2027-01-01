@@ -14,12 +14,13 @@ import { useTodayKey } from '../hooks/useTodayKey'
 import { useRecentNoteTasks } from '../hooks/useRecentNoteTasks'
 import { progressTargetOptions, progressTargets } from '../lib/progressTargets'
 import { isDialogOpen } from '../lib/openDialog'
+import { MoveToNoteDialog } from './MoveToNoteDialog'
+import { ProgressTargetChips } from './ProgressTargetChips'
 import { NoteMenu, discussionBadgeStyle } from './ProgressNoteThread'
-import { fromTweet, isTweet, loadTimeline, readShowTweets, timelineApi, writeShowTweets, type TimelineItem } from '../lib/timelineItems'
+import { findPost, fromTweet, isTweet, loadTimeline, readShowTweets, timelineApi, writeShowTweets, type TimelineItem } from '../lib/timelineItems'
 import { ProgressEditor } from './ProgressEditor'
 import { changeReplyDraft, replyDraftKey, replyStorageKey, readStoredDrafts, tweetDraftKey, useStoredDrafts } from '../hooks/useStoredDrafts'
 import { dataInk, inkOnData } from '../lib/theme'
-import { taskOptionLabel } from '../lib/taskLabel'
 import { AssigneeFilterPicker } from './AssigneeFilterPicker'
 import { HeaderPopover } from './HeaderPopover'
 import { PeriodPicker } from './PeriodPicker'
@@ -27,6 +28,7 @@ import { ViewHeader } from './ViewHeader'
 
 import { confirmAction } from '../lib/confirm'
 import { mainButtonStyle } from '../lib/buttonStyles'
+import './post-composer.css'
 export interface ProgressTimelineFocusTarget {
   date?: string | null
   todoId?: string | null
@@ -43,7 +45,7 @@ interface Props {
   currentUser?: PublicUser | null
   focusTarget?: ProgressTimelineFocusTarget | null
   onSelectTodo: (id: string) => void
-  onShowToast: (message: string, type?: 'success' | 'error', action?: { label: string; run: () => void }) => void
+  onShowToast: (message: string, type?: 'success' | 'error', action?: { label?: string; run?: () => void; key?: string }) => void
   /** 全体レンズ時に隠す（プライベートカテゴリの）タスクID。既定は空＝全部表示 */
   hiddenTodoIds?: Set<string>
   /** 計測中のタスク */
@@ -98,6 +100,9 @@ function loadSortMode(): SortMode {
 function noteReplyButtonId(noteId: string): string {
   return `progress-note-reply-${noteId}`
 }
+
+/** 同じ投稿を移した・戻した知らせは1枚にして、古い「元に戻す」を残さない */
+const moveToastKey = (id: string): string => `move-post:${id}`
 
 const kindLabel = (note: TimelineItem): string => isTweet(note) ? 'つぶやき' : '進捗ログ'
 
@@ -258,6 +263,14 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
   const noteDraftsKey = `progress-timeline-note-drafts${draftSuffix}`
   const [noteDrafts, setNoteDrafts] = useStoredDrafts(noteDraftsKey)
   const [composerOpen, setComposerOpen] = useState<boolean | null>(null)
+  /** 投稿欄で書くもの。つぶやきのつもりのない文が報告から漏れないよう、いつも進捗ログから始める */
+  const [postKind, setPostKind] = useState<'note' | 'tweet'>('note')
+  const postBoxRef = useRef<HTMLDivElement>(null)
+  const [tweetDrafts, setTweetDrafts] = useStoredDrafts(tweetDraftKey(userId))
+  /** 進捗ログに移す先を選んでいるつぶやき */
+  const [movingTweet, setMovingTweet] = useState<TimelineItem | null>(null)
+  const mountedRef = useRef(true)
+  useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false } }, [])
   const [savingNote, setSavingNote] = useState(false)
   const noteComposer = useComposerFocus()
   const savingNoteRef = useRef(false)
@@ -306,6 +319,33 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
     })
   }
 
+  const writingTweet = showTweets && postKind === 'tweet'
+  const noteOpen = composerOpen ?? Boolean(noteDraft.trim())
+  const tweetDraft = tweetDrafts.body ?? ''
+  /** 切り替えたら、そのまま書けるように入力欄（タスクがまだなら選ぶボタン）へ移る。書きかけは、それぞれ元の欄に残る */
+  const openComposer = (kind: 'note' | 'tweet'): void => {
+    flushSync(() => { setPostKind(kind); if (kind === 'note') setComposerOpen(true) })
+    const box = postBoxRef.current
+    const input = box?.querySelector<HTMLTextAreaElement>('textarea:not(:disabled)')
+    if (input) {
+      input.focus({ preventScroll: true })
+      input.setSelectionRange(input.value.length, input.value.length)
+    } else box?.querySelector<HTMLElement>('.dependency-picker > button')?.focus({ preventScroll: true })
+  }
+  /** 種類を間違えて書いた文を、書き直さずにもう一方の欄へ移す。先に文があれば、その下に足す */
+  const carryDraft = (): void => {
+    const join = (head: string, tail: string): string => head.trim() ? `${head.trimEnd()}\n${tail}` : tail
+    if (writingTweet) {
+      setTweetDrafts({ body: join(tweetDraft, noteDraft) })
+      setNoteDraft('')
+    } else {
+      setNoteDraft(join(noteDraft, tweetDraft))
+      setTweetDrafts({})
+    }
+    openComposer(postKind)
+  }
+  const carried = writingTweet ? noteDraft : tweetDraft
+
   useEffect(() => {
     if (!selectedTodoId || taskOptions.some((todo) => todo.id === selectedTodoId)) return
     setSelectedTodoId('')
@@ -351,31 +391,26 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
       let date = focusTarget.date
       let noteId = focusTarget.noteId ?? null
       let commentId = focusTarget.commentId ?? null
-      if (focusTarget.tweetId) {
-        noteId = focusTarget.tweetId
+      let tweet = Boolean(focusTarget.tweetId)
+      if (focusTarget.tweetId || (focusTarget.todoId && focusTarget.noteId)) {
+        noteId = focusTarget.tweetId ?? noteId
         try {
-          const tweet = await window.api.tweetGet(focusTarget.tweetId)
+          const post = await findPost(focusTarget, getTodayKey())
           if (cancelled) return
-          if (!tweet) {
+          if (post) {
+            tweet = isTweet(post)
+            date = getDateKeyFromIso(post.last_activity_at)
+            if (focusTarget.tweetId) commentId = post.id === focusTarget.tweetId ? null : focusTarget.tweetId
+            noteId = post.id
+          } else if (tweet) {
             onShowToast('このつぶやきは削除されています', 'error')
             return
           }
-          date = getDateKeyFromIso(tweet.last_activity_at)
-          noteId = tweet.id
-          commentId = tweet.id === focusTarget.tweetId ? null : focusTarget.tweetId
         } catch {
           // 取得できない場合は通知の日時で開く。
         }
         // つぶやきを隠している人にも、通知から開いたときは出す（隠す設定は変えない）
-        if (!cancelled) setShowTweets(true)
-      } else if (focusTarget.todoId && focusTarget.noteId) {
-        try {
-          const taskNotes = await window.api.progressNoteGetByTodo(focusTarget.todoId)
-          const note = taskNotes.find((item) => item.id === focusTarget.noteId)
-          if (note) date = getDateKeyFromIso(note.last_activity_at)
-        } catch {
-          // 取得できない場合は通知の日時で開く。
-        }
+        if (tweet && !cancelled) setShowTweets(true)
       }
       if (cancelled) return
       if (date) setPeriod({ from: date, to: date })
@@ -440,6 +475,8 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
     try {
       savingNoteRef.current = true
       setSavingNote(true)
+      // 書きかけがあって開いていた欄も、投稿したあとに続けて書けるよう開けておく
+      setComposerOpen(true)
       const created = await window.api.progressNoteCreate(todoId, body)
       if (bodyOverride === undefined && readStoredDrafts(noteDraftsKey)[todoId] === written) setNoteDraft('', todoId)
       try { window.localStorage.setItem(lastTodoKey, todoId) } catch { /* 記憶できなくても投稿は済んでいる */ }
@@ -474,6 +511,36 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
       setNotes((previous) => previous.filter((item) => item.id !== note.id))
     } catch (error) {
       onShowToast(error instanceof Error ? error.message : `${kindLabel(note)}を削除できませんでした`, 'error')
+    }
+  }
+
+  /** 書く場所を間違えた投稿を移す。undo は、知らせの「元に戻す」から戻すとき */
+  const handleMoveToNote = async (item: TimelineItem, todo: Pick<Todo, 'id' | 'title'>, undo = false): Promise<boolean> => {
+    try {
+      const moved = await timelineApi.moveToNote(item, todo.id)
+      // つぶやきを隠していると一覧にないので、入れ直す
+      setNotes((previous) => previous.some((note) => note.id === moved.id) ? patchNote(previous, moved) : [...previous, normalizeNote(moved)])
+      rememberNoteTask(todo.id)
+      if (undo) onShowToast('進捗ログに戻しました', 'success', { key: moveToastKey(moved.id) })
+      else onShowToast(`「${todo.title}」の進捗ログに移しました`, 'success', { label: '元に戻す', run: () => void handleMoveToTweet(moved, true), key: moveToastKey(moved.id) })
+      return true
+    } catch (error) {
+      onShowToast(error instanceof Error ? error.message : '進捗ログに移せませんでした', 'error')
+      return false
+    }
+  }
+
+  const handleMoveToTweet = async (item: TimelineItem, undo = false): Promise<void> => {
+    const todo = { id: item.todo_id!, title: item.todo_title ?? '' }
+    if (!undo && users.length > 0 && todos.find((row) => row.id === todo.id)?.personal_owner_id
+      && !(await confirmAction('「自分だけ」のタスクの進捗ログを、つぶやきに移しますか？\nチームの全員に見えるようになります。', { confirmLabel: 'つぶやきに移す' }))) return
+    try {
+      const moved = await timelineApi.moveToTweet(item)
+      setNotes((previous) => showTweets ? patchNote(previous, moved) : previous.filter((note) => note.id !== moved.id))
+      if (undo) onShowToast('つぶやきに戻しました', 'success', { key: moveToastKey(moved.id) })
+      else onShowToast(`つぶやきに移しました。報告には入りません${showTweets ? '' : '（いまはつぶやきを表示していません）'}`, 'success', { label: '元に戻す', run: () => void handleMoveToNote(moved, todo, true), key: moveToastKey(moved.id) })
+    } catch (error) {
+      onShowToast(error instanceof Error ? error.message : 'つぶやきに移せませんでした', 'error')
     }
   }
 
@@ -837,80 +904,107 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
 
       <div style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
         <div ref={feedRef} style={feedStyle}>
-          {showTweets && (
-            <TweetComposer
-              avatar={<Avatar name={currentAuthorName} color={currentAuthorColor} size={42} />}
-              users={users} userId={userId}
-              draftKey={tweetDraftKey(currentUser?.id)}
-              onPosted={(tweet) => {
-                // 知らせ（onDataChanged）の読み直しが先に済んでいても、2つ並べない
-                if (isInRange(getDateKeyFromIso(tweet.created_at), range)) setNotes((previous) => [normalizeNote(fromTweet(tweet)), ...previous.filter((note) => note.id !== tweet.id)])
-                onShowToast('つぶやきました')
-              }}
-              onError={(message) => onShowToast(message, 'error')}
-            />
-          )}
-          <details open={composerOpen ?? Boolean(noteDraft.trim())} style={{ ...newPostStyle, display: 'block' }}>
-          <summary onClick={(event) => {
-            event.preventDefault()
-            setComposerOpen(!(composerOpen ?? Boolean(noteDraft.trim())))
-          }} style={{ cursor: 'pointer', color: 'var(--slate-100)', fontWeight: 700, padding: '4px 0' }}>進捗ログを書く{noteDraft.trim() ? '（書きかけがあります）' : ''}</summary>
-          <div style={{ display: 'flex', gap: 12, marginTop: 12 }}>
+          <div ref={postBoxRef} className="post-composer">
             <Avatar name={currentAuthorName} color={currentAuthorColor} size={42} />
-            <div ref={noteComposer.boxRef} style={{ flex: 1, minWidth: 0 }}>
-              {targets.length > 0 && (
-                <div role="group" aria-label="候補のタスク" className="hakobi-filter-chips progress-targets">
-                  {targets.map(({ todo, reason }) => (
-                    <button
-                      key={todo.id} type="button" aria-pressed={selectedTodoId === todo.id} disabled={savingNote}
-                      title={`${reason}：${taskOptionLabel(todo)}`}
-                      onClick={() => { pickTask(todo.id); writeNote() }}
-                    >
-                      <small data-running={reason === '計測中' || undefined}>{reason}</small><span>{todo.title}</span>
-                    </button>
-                  ))}
+            <div>
+              {(showTweets || noteOpen) && (
+                <div className="post-kind">
+                  {showTweets && (
+                    <div role="group" aria-label="書くもの" className="hakobi-head-segment">
+                      <button type="button" aria-pressed={!writingTweet} onClick={() => openComposer('note')}>進捗ログ{noteDraft.trim() && (writingTweet || !noteOpen) ? '（書きかけ）' : ''}</button>
+                      <button type="button" aria-pressed={writingTweet} onClick={() => openComposer('tweet')}>つぶやき{tweetDraft.trim() && !writingTweet ? '（書きかけ）' : ''}</button>
+                    </div>
+                  )}
+                  <span className="post-kind-text">{writingTweet ? 'タスクを選ばずに書きます。報告には入りません' : 'タスクを選んで書きます。報告に入ります'}</span>
+                  {(writingTweet || noteOpen) && (
+                    <button type="button" className="hakobi-detail-link" onClick={() => {
+                      flushSync(() => { setPostKind('note'); setComposerOpen(false) })
+                      postBoxRef.current?.querySelector<HTMLElement>('.post-start')?.focus({ preventScroll: true })
+                    }}>閉じる</button>
+                  )}
                 </div>
               )}
-              <DependencyPicker
-                label="進捗を書くタスク"
-                placeholder={taskOptions.length === 0 ? 'タスクがありません' : '進捗を書くタスクを選ぶ・検索する'}
-                tasks={taskOptions} value={selectedTodoId} onChange={pickTask} afterPick={writeNote}
-                clearable={false} doneOnSearch disabled={savingNote || taskOptions.length === 0}
-              />
-              <MentionTextarea
-                ref={noteComposer.inputRef}
-                value={noteDraft}
-                disabled={!selectedTodoId}
-                readOnly={savingNote}
-                onValueChange={(value) => { setComposerOpen(true); setNoteDraft(value) }}
-                users={users} userId={userId}
-                onKeyDown={(event) => {
-                  if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
-                    event.preventDefault()
-                    void handleCreateNote()
-                  }
-                }}
-                placeholder={selectedTodoId ? `今日の進捗を共有（${users.length > 0 ? '@で名前を呼ぶと通知・' : ''}Ctrl+Enterで投稿）` : '先に上でタスクを選んでください'}
-                rows={3}
-                style={{ ...postInputStyle, minHeight: 88 }}
-              />
-              <div style={{ marginTop: 8, display: 'flex', justifyContent: 'space-between', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                  <ProgressNoteHelpers
-                    draft={noteDraft}
-                    disabled={!selectedTodoId || savingNote}
-                    inputRef={noteComposer.inputRef}
-                    onInsert={(value) => { setComposerOpen(true); setNoteDraft(value) }}
+              {showTweets && carried.trim() && (writingTweet || noteOpen) && (
+                <div className="post-carry">
+                  <span>{writingTweet ? '進捗ログ' : 'つぶやき'}の書きかけ：{carried.trim()}</span>
+                  <button
+                    type="button" className="hakobi-head-button" onClick={carryDraft}
+                    disabled={savingNote || (!writingTweet && !selectedTodoId)}
+                    title={!writingTweet && !selectedTodoId ? '先に下でタスクを選んでください' : undefined}
+                  >
+                    この欄へ移す
+                  </button>
+                </div>
+              )}
+              {writingTweet ? (
+                <TweetComposer
+                  users={users} userId={userId}
+                  draftKey={tweetDraftKey(userId)}
+                  onPosted={(tweet) => {
+                    const item = normalizeNote(fromTweet(tweet))
+                    const shown = isInRange(getDateKeyFromIso(tweet.created_at), range)
+                    // 知らせ（onDataChanged）の読み直しが先に済んでいても、2つ並べない
+                    if (shown) setNotes((previous) => [item, ...previous.filter((note) => note.id !== tweet.id)])
+                    onShowToast('つぶやきました', 'success', {
+                      label: '進捗ログに移す', key: moveToastKey(item.id),
+                      // ほかの画面へ移ったあとに押したときは、選ぶ小窓を出せない
+                      run: () => mountedRef.current ? setMovingTweet(item) : onShowToast('「進捗」タブの、この投稿の「⋯」から移せます')
+                    })
+                    // 次の進捗を、切り替え忘れてつぶやきに書かないように、投稿したら進捗ログへ戻す
+                    const focused = document.activeElement
+                    flushSync(() => setPostKind('note'))
+                    // 書いていた欄が消えたときだけ移す（待つ間にほかの欄へ移っていたら、そのままにする）
+                    if (focused && !focused.isConnected) postBoxRef.current?.querySelector<HTMLElement>('.post-kind button')?.focus({ preventScroll: true })
+                  }}
+                  onError={(message) => onShowToast(message, 'error')}
+                />
+              ) : !noteOpen ? (
+                <button type="button" className="post-start" onClick={() => openComposer('note')}>進捗ログを書く{noteDraft.trim() ? '（書きかけがあります）' : ''}</button>
+              ) : (
+                <div ref={noteComposer.boxRef}>
+                  <ProgressTargetChips targets={targets} value={selectedTodoId} disabled={savingNote} onPick={(id) => { pickTask(id); writeNote() }} />
+                  <DependencyPicker
+                    label="進捗を書くタスク"
+                    placeholder={taskOptions.length === 0 ? 'タスクがありません' : '進捗を書くタスクを選ぶ・検索する'}
+                    tasks={taskOptions} value={selectedTodoId} onChange={pickTask} afterPick={writeNote}
+                    clearable={false} doneOnSearch disabled={savingNote || taskOptions.length === 0}
                   />
-                  <span style={{ color: 'var(--slate-400)', fontSize: 'var(--font-caption)' }}>{noteDraft.length}文字</span>
-                </span>
-                <button onMouseDown={keepTyping} onClick={() => void handleCreateNote()} disabled={!selectedTodoId || !noteDraft.trim() || savingNote} style={primaryPostButtonStyle(Boolean(selectedTodoId && noteDraft.trim() && !savingNote))}>
-                  {savingNote ? '投稿中' : '投稿'}
-                </button>
-              </div>
+                  <MentionTextarea
+                    ref={noteComposer.inputRef}
+                    aria-label="進捗ログ"
+                    value={noteDraft}
+                    disabled={!selectedTodoId}
+                    readOnly={savingNote}
+                    onValueChange={(value) => { setComposerOpen(true); setNoteDraft(value) }}
+                    users={users} userId={userId}
+                    onKeyDown={(event) => {
+                      if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+                        event.preventDefault()
+                        void handleCreateNote()
+                      }
+                    }}
+                    placeholder={selectedTodoId ? `今日の進捗を共有（${users.length > 0 ? '@で名前を呼ぶと通知・' : ''}Ctrl+Enterで投稿）` : '先に上でタスクを選んでください'}
+                    rows={3}
+                    style={{ ...postInputStyle, minHeight: 88 }}
+                  />
+                  <div style={{ marginTop: 8, display: 'flex', justifyContent: 'space-between', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                      <ProgressNoteHelpers
+                        draft={noteDraft}
+                        disabled={!selectedTodoId || savingNote}
+                        inputRef={noteComposer.inputRef}
+                        onInsert={(value) => { setComposerOpen(true); setNoteDraft(value) }}
+                      />
+                      <span style={{ color: 'var(--slate-400)', fontSize: 'var(--font-caption)' }}>{noteDraft.length}文字</span>
+                    </span>
+                    <button onMouseDown={keepTyping} onClick={() => void handleCreateNote()} disabled={!selectedTodoId || !noteDraft.trim() || savingNote} style={primaryPostButtonStyle(Boolean(selectedTodoId && noteDraft.trim() && !savingNote))}>
+                      {savingNote ? '投稿中' : '進捗ログを投稿'}
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
-          </details>
 
           {loading && <div style={emptyStyle}>読み込み中...</div>}
           {!loading && visibleNotes.length === 0 && <div style={emptyStyle}>選択した期間・投稿者の投稿はまだありません。</div>}
@@ -990,6 +1084,9 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
                           ...(canModifyNote(note)
                             ? [
                                 { label: '編集', onSelect: () => setEditingNoteId(note.id) },
+                                isTweet(note)
+                                  ? { label: '進捗ログに移す…', onSelect: () => setMovingTweet(note) }
+                                  : { label: 'つぶやきに移す', onSelect: () => void handleMoveToTweet(note) },
                                 { label: '削除', onSelect: () => void handleDeleteNote(note), danger: true }
                               ]
                             : [])
@@ -1009,6 +1106,13 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
           })}
         </div>
       </div>
+      {movingTweet && (
+        <MoveToNoteDialog
+          body={movingTweet.body} targets={targets} options={taskOptions} team={users.length > 0}
+          onMove={(todo) => handleMoveToNote(movingTweet, todo)}
+          onClose={() => setMovingTweet(null)}
+        />
+      )}
     </div>
   )
 }
@@ -1084,14 +1188,6 @@ const feedStyle: React.CSSProperties = {
   borderRight: '1px solid var(--slate-800)',
   minHeight: '100%',
   background: 'var(--c-0b1220)'
-}
-
-const newPostStyle: React.CSSProperties = {
-  display: 'flex',
-  gap: 12,
-  padding: 16,
-  borderBottom: '1px solid var(--slate-800)',
-  background: 'var(--slate-900)'
 }
 
 const postStyle: React.CSSProperties = {

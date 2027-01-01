@@ -4,6 +4,7 @@ import { batchTodos, getDb as stepDb } from './db'
 import { steps, editSteps, type StepEdit } from '../../server/src/shared/steps'
 import { searchRecords } from '../../server/src/shared/record-search'
 import { createTweet, deleteTweet, getTweet, toggleTweetReaction, tweetTimeline, updateTweet } from '../../server/src/shared/tweets'
+import { moveNoteToTweet, moveTweetToNote } from '../../server/src/shared/move-post'
 import { getReminder, setReminder } from '../../server/src/shared/reminders'
 import { showDueReminders } from './notifications'
 import { deleteCompanyDay, listCompanyDays, saveCompanyDay, type CompanyDayInput } from '../../server/src/shared/company-days'
@@ -61,6 +62,7 @@ import {
   getTodoChangesByRange,
   getTodoChangeHistory,
   createProgressNote,
+  getProgressNote,
   updateProgressNote,
   deleteProgressNote,
   createProgressNoteComment,
@@ -265,6 +267,14 @@ export function registerIpcHandlers(
   ipcMain.handle('tweet:create', handleMutation('progress', (body: string, parentId: string | null) => createTweet(stepDb(), body, parentId, null).tweet))
   ipcMain.handle('tweet:update', handleMutation('progress', (id: string, body: string) => updateTweet(stepDb(), id, body, null)))
   ipcMain.handle('tweet:delete', handleMutation('progress', (id: string) => deleteTweet(stepDb(), id, null)))
+  ipcMain.handle('tweet:moveToNote', handleMutation('progress', (id: string, todoId: string) => {
+    moveTweetToNote(stepDb(), id, todoId, null)
+    return getProgressNote(id)
+  }))
+  ipcMain.handle('progressNote:moveToTweet', handleMutation('progress', (id: string) => {
+    moveNoteToTweet(stepDb(), id, null)
+    return getTweet(stepDb(), id, null)
+  }))
   ipcMain.handle('tweet:toggleReaction', handleMutation('progress', (id: string, emoji: string) => toggleTweetReaction(stepDb(), id, emoji, null).tweet))
   ipcMain.handle('record:search', (_, query: string, options: { limit: number; hidePersonal: boolean }) => searchRecords(stepDb(), { query, ...options }, null))
   ipcMain.handle('companyDay:list', () => listCompanyDays(stepDb()))

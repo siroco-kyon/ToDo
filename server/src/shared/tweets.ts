@@ -40,7 +40,7 @@ export interface Tweet extends TweetBody {
   comments: TweetReply[]
 }
 
-const MAX_LENGTH = 10000
+export const MAX_LENGTH = 10000
 
 export function installTweets(db: Database.Database, options: { users: boolean }): void {
   const user = (onDelete: string): string => options.users ? ` REFERENCES Users(id) ON DELETE ${onDelete}` : ''
@@ -123,8 +123,8 @@ function cleanBody(body: unknown): string {
   return text
 }
 
-/** 自分が書いたものだけ編集・削除できる */
-function requireOwn(db: Database.Database, id: string, viewer: string | null, action: string): void {
+/** 自分が書いたものだけ編集・削除・移動できる */
+export function requireOwn(db: Database.Database, id: string, viewer: string | null, action: string): void {
   const row = db.prepare('SELECT user_id FROM Tweets WHERE id = ?').get(id) as { user_id: string | null } | undefined
   if (!row) throw new Error('このつぶやきは削除されています')
   if (row.user_id !== viewer) throw new Error(`ほかの人のつぶやきは${action}できません`)

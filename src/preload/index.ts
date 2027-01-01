@@ -295,6 +295,9 @@ const api = {
   tweetCreate: (body: string, parentId?: string | null): Promise<Tweet> => invoke('tweet:create', body, parentId ?? null),
   tweetUpdate: (id: string, body: string): Promise<Tweet> => invoke('tweet:update', id, body),
   tweetDelete: (id: string): Promise<Tweet | null> => invoke('tweet:delete', id),
+  /** 書く場所を間違えた投稿を移す。ID・日時・返信・リアクションはそのまま */
+  tweetMoveToNote: (id: string, todoId: string): Promise<ProgressNote> => invoke('tweet:moveToNote', id, todoId),
+  progressNoteMoveToTweet: (id: string): Promise<Tweet> => invoke('progressNote:moveToTweet', id),
   tweetReactionToggle: (id: string, emoji: string): Promise<Tweet> => invoke('tweet:toggleReaction', id, emoji),
   /** 過去の記録（進捗ログ・返信・つぶやき・定例のメモ）を文で探す。新しい順に limit 件 */
   recordSearch: (query: string, options: { limit: number; hidePersonal: boolean }): Promise<RecordSearchResult> => invoke('record:search', query, options),

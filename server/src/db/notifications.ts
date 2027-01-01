@@ -311,6 +311,51 @@ export function createNotification(input: CreateNotificationInput, only?: Notifi
   return getNotificationForUser(input.userId, id) ?? null
 }
 
+/** 更新通知をオンにしたタスクの投稿の知らせ */
+export const SUBSCRIBED_TITLE = '購読中のタスクに更新があります'
+
+const MOVE_NOTICE = `UPDATE Notifications SET title = @title, body = @body, todo_id = @todoId,
+  progress_note_id = @noteId, progress_comment_id = @commentId, tweet_id = @tweetId WHERE id = @id`
+
+/**
+ * つぶやきを進捗ログに移したとき、届いている知らせの行き先と文を合わせる（新しくは出さず、読んだ印もそのまま）。
+ * onlyFor を渡すと、ほかの人の分は消す（自分だけのタスクに移して、読めなくなったとき）。受け取っていた人の ID を返す
+ */
+export function moveNoticesToNote(id: string, todo: { id: string; title: string }, onlyFor: string | null): string[] {
+  const db = getDb()
+  const rows = db.prepare('SELECT id, user_id, type, title, tweet_id FROM Notifications WHERE tweet_id IN (SELECT id FROM Tweets WHERE thread_id = ?)')
+    .all(id) as Array<Pick<UserNotification, 'id' | 'user_id' | 'type' | 'title' | 'tweet_id'>>
+  const update = db.prepare(MOVE_NOTICE)
+  const remove = db.prepare('DELETE FROM Notifications WHERE id = ?')
+  for (const row of rows) {
+    if (onlyFor && row.user_id !== onlyFor) {
+      remove.run(row.id)
+      continue
+    }
+    const title = row.title.replace(/^つぶやき/, '進捗')
+    const body = row.type === 'tweet' ? 'の進捗ログに移されました'
+      : row.title === SUBSCRIBED_TITLE ? 'に進捗が追加されました'
+        : row.type === 'mention' ? 'の進捗であなたがメンションされました' : `の${title}`
+    update.run({ id: row.id, title, body: `「${todo.title}」${body}`, todoId: todo.id, noteId: id, commentId: row.tweet_id === id ? null : row.tweet_id, tweetId: null })
+  }
+  return [...new Set(rows.map((row) => row.user_id))]
+}
+
+/** 進捗ログをつぶやきに移したとき、届いている知らせの行き先と文を合わせる。「」の中は、一覧で返すときに元の文から入れる */
+export function moveNoticesToTweet(id: string): string[] {
+  const db = getDb()
+  const rows = db.prepare('SELECT id, user_id, type, title, progress_comment_id FROM Notifications WHERE progress_note_id = ?')
+    .all(id) as Array<Pick<UserNotification, 'id' | 'user_id' | 'type' | 'title' | 'progress_comment_id'>>
+  const update = db.prepare(MOVE_NOTICE)
+  for (const row of rows) {
+    const title = row.title.replace(/^進捗/, 'つぶやき')
+    const body = row.type === 'tweet' ? '' : row.title === SUBSCRIBED_TITLE ? 'はつぶやきに移されました'
+      : row.type === 'mention' ? 'であなたがメンションされました' : title.replace(/^(つぶやき|返信)/, '')
+    update.run({ id: row.id, title, body: `「…」${body}`, todoId: null, noteId: null, commentId: null, tweetId: row.progress_comment_id ?? id })
+  }
+  return [...new Set(rows.map((row) => row.user_id))]
+}
+
 /** 知らせを消してから、同じ人が間違いを戻したときに、消した分だけを元に戻すための控え */
 interface Withdrawn { actor: string; at: number; rows: Array<Record<string, unknown>> }
 const withdrawn = new Map<string, Withdrawn>()

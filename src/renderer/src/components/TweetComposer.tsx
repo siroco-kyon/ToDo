@@ -7,7 +7,6 @@ import { mainButtonStyle } from '../lib/buttonStyles'
 import { MentionTextarea } from './MentionTextarea'
 
 interface Props {
-  avatar: React.ReactNode
   userId: string | null
   users: PublicUser[]
   /** 書きかけを覚えておくキー（人ごと） */
@@ -16,17 +15,14 @@ interface Props {
   onError: (message: string) => void
 }
 
-/** 進捗タブのいちばん上の、つぶやく欄。タスクを選ばずに書ける。ふだんは1行で、選ぶと広がる */
-export function TweetComposer({ avatar, users, userId, draftKey, onPosted, onError }: Props): React.JSX.Element {
+/** 進捗タブの投稿欄の「つぶやき」の側。タスクを選ばずに書ける */
+export function TweetComposer({ users, userId, draftKey, onPosted, onError }: Props): React.JSX.Element {
   const [drafts, setDrafts] = useStoredDrafts(draftKey)
   const draft = drafts.body ?? ''
-  // いちど選んだら、投稿するまで広げておく。フォーカスが外れたときに縮めると、押そうとした下の行がずれてクリックが届かない
-  const [opened, setOpened] = useState(false)
   const [sending, setSending] = useState(false)
   const sendingRef = useRef(false)
   const { boxRef, inputRef, focusForSend } = useComposerFocus()
   const canSend = Boolean(draft.trim()) && !sending
-  const open = opened || Boolean(draft)
 
   const send = async (): Promise<void> => {
     if (!draft.trim() || sendingRef.current) return
@@ -36,7 +32,6 @@ export function TweetComposer({ avatar, users, userId, draftKey, onPosted, onErr
     try {
       const tweet = await window.api.tweetCreate(draft)
       setDrafts((previous) => previous.body === draft ? {} : previous)
-      setOpened(false)
       onPosted(tweet)
     } catch (error) {
       // 書いた文は残っているので、もう一度「つぶやく」を押せる
@@ -48,36 +43,29 @@ export function TweetComposer({ avatar, users, userId, draftKey, onPosted, onErr
   }
 
   return (
-    <div ref={boxRef} style={{ display: 'flex', gap: 12, padding: '12px 16px', borderBottom: '1px solid var(--slate-800)', background: 'var(--slate-900)' }}>
-      {avatar}
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <MentionTextarea
-          ref={inputRef}
-          value={draft}
-          onValueChange={(body) => setDrafts(body ? { body } : {})}
-          users={users} userId={userId}
-          // 送信中も入力欄にフォーカスを残す（disabled にすると、続けて書けなくなる）
-          readOnly={sending}
-          onFocus={() => setOpened(true)}
-          onKeyDown={(event) => {
-            if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
-              event.preventDefault()
-              void send()
-            }
-          }}
-          aria-label="つぶやき"
-          placeholder="いま思ったことをつぶやく"
-          rows={open ? 3 : 1}
-          style={textareaStyle}
-        />
-        {open && (
-          <div style={{ marginTop: 6, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
-            <span style={{ color: 'var(--text-subtle)', fontSize: 'var(--font-caption)' }}>報告には入りません</span>
-            <button onMouseDown={keepTyping} onClick={() => void send()} disabled={!canSend} title="Ctrl+Enter でも投稿できます" style={mainButtonStyle(canSend)}>
-              {sending ? '投稿中…' : 'つぶやく'}
-            </button>
-          </div>
-        )}
+    <div ref={boxRef}>
+      <MentionTextarea
+        ref={inputRef}
+        value={draft}
+        onValueChange={(body) => setDrafts(body ? { body } : {})}
+        users={users} userId={userId}
+        // 送信中も入力欄にフォーカスを残す（失敗したときに、そのまま書き直せるように）
+        readOnly={sending}
+        onKeyDown={(event) => {
+          if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+            event.preventDefault()
+            void send()
+          }
+        }}
+        aria-label="つぶやき"
+        placeholder="いま思ったことをつぶやく"
+        rows={3}
+        style={textareaStyle}
+      />
+      <div style={{ marginTop: 6, display: 'flex', justifyContent: 'flex-end' }}>
+        <button onMouseDown={keepTyping} onClick={() => void send()} disabled={!canSend} title="Ctrl+Enter でも投稿できます" style={mainButtonStyle(canSend)}>
+          {sending ? '投稿中…' : 'つぶやく'}
+        </button>
       </div>
     </div>
   )
