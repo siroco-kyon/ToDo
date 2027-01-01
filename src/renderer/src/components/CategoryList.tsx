@@ -30,13 +30,18 @@ export function CategoryList({ categories, selectedIds, onSelect, onAdd, onUpdat
   const [editColor, setEditColor] = useState(CATEGORY_COLORS[0])
   const [editDesc, setEditDesc] = useState('')
   const editingId = editFrom?.id ?? null
+  // 編集中のカテゴリがほかの人に削除されると、欄ごと消える
+  const latest = categories.find((item) => item.id === editingId)
+  const fieldsOf = (category: Category): UpdateCategoryInput => ({ name: category.name, color: category.color, description: category.description ?? '' })
   // 変えた欄だけを送る（ほかの人が変えた別の欄を、開いたときの中身に戻さない）
   const editPatch: UpdateCategoryInput = editFrom ? buildEditPatch<UpdateCategoryInput>(
-    { name: editFrom.name, color: editFrom.color, description: editFrom.description ?? '' },
-    { name: editName.trim(), color: editColor, description: editDesc }
+    fieldsOf(editFrom),
+    { name: editName === editFrom.name ? editName : editName.trim(), color: editColor, description: editDesc },
+    latest && fieldsOf(latest)
   ) : {}
-  // 編集中のカテゴリがほかの人に削除されると、欄ごと消える
-  const editChanged = Boolean(editPatch.expected_values) && categories.some((item) => item.id === editingId)
+  const editChanged = Boolean(latest && editPatch.expected_values)
+  /** 自分が変えた欄を、ほかの人が先に変えている */
+  const overtaken = Object.entries(editPatch.expected_values ?? {}).some(([field, value]) => latest && (latest[field as 'name' | 'color' | 'description'] ?? '') !== value)
   useUnloadGuard(() => editChanged || Boolean(adding && newName.trim()))
   // 欄を閉じたら、開いたボタンへキーの位置を戻す（続けてもう1つ足せる）
   const addFocus = useEditorFocus(adding)
@@ -62,7 +67,12 @@ export function CategoryList({ categories, selectedIds, onSelect, onAdd, onUpdat
       setSaving(null)
     }
   }
-  const errorLine = (form: 'add' | 'edit'): React.ReactNode => formError?.form === form && <p role="alert" style={{ margin: '4px 0', color: 'var(--red-400)', fontSize: 'var(--font-caption)', overflowWrap: 'anywhere' }}>{formError.message}</p>
+  const errorLine = (form: 'add' | 'edit'): React.ReactNode => formError?.form === form && <p role="alert" style={{ margin: '4px 0', color: 'var(--red-400)', fontSize: 'var(--font-caption)', overflowWrap: 'anywhere' }}>
+    {/* 今の中身は編集の欄に隠れて見えないので、文に添える */}
+    {form === 'edit' && latest && overtaken
+      ? <>ほかの人か別の画面で変更されています。今は <span aria-hidden="true" style={{ display: 'inline-block', width: 8, height: 8, borderRadius: '50%', background: latest.color }} /> {latest.name}{latest.description && `（${latest.description}）`} です。「×」で閉じて開き直すと、今の内容から変えられます</>
+      : formError.message}
+  </p>
 
   // ─── ドラッグ並び替え ──────────────────────────────────────
   const [draggedId, setDraggedId] = useState<string | null>(null)

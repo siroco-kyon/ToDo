@@ -14,6 +14,8 @@ import { ProgressSlider } from './ProgressSlider'
 import { ReportSettingsPanel } from './ReportSettingsPanel'
 import { tellUndone } from '../lib/recurrenceUndo'
 import { guardedUndo, restoredStatus, scheduleMovedNote, undoTodoUpdate } from '../lib/undoTodo'
+import { recurrenceDoneMessage } from '../lib/recurrence'
+import { holdScheduleDraft } from '../lib/saveTodo'
 import { conflictMessage } from '../lib/ganttNotice'
 import { isStepsCancelled } from '../lib/stepCompletion'
 import type { MeetingGroup } from './MeetingMode'
@@ -77,6 +79,7 @@ import { batchPendingScope, latestOwnNote } from '../lib/batchReport'
 import { clearReportReturn, findReportRow, readReportReturn, type ReportReturn } from '../lib/reportReturn'
 import { keepInPlace } from '../lib/taskOpener'
 import { openOptionsOnKey } from '../lib/selectKeys'
+import { focusField } from '../lib/openDialog'
 import { ATTENTION_SECTIONS, attentionSectionOf, groupByAttention, missingInOtherSections, type AttentionSection } from '../lib/reportAttention'
 import { readLocalCheckpoint, type LateOf } from '../lib/meetingChanges'
 import { isAfterPeriodStart, isInPeriod, meetingPeriod, type ReportPeriod } from '../lib/meetingRange'
@@ -1693,7 +1696,8 @@ export function ReportView({ viewSwitch, todos: listedTodos, subTasks, categorie
       // メモは最終報告日時に、進捗・期限は期間中の変化の表示に影響するので取り直す
       await load()
       const completed = saved.status === 'done' && todo.status !== 'done' && (data.status === 'done' || data.progress === 100)
-      onShowToast((completed ? `「${saved.title}」を完了にしました` : successMessage) + timerStopNotice(saved) + scheduleMovedNote(saved), 'success', {
+      const next = completed ? recurrenceDoneMessage(saved) : null
+      onShowToast((completed ? `「${saved.title}」を完了にしました` : successMessage) + timerStopNotice(saved) + scheduleMovedNote(saved) + (next ? `。${next}` : ''), 'success', {
         label: '元に戻す',
         // 同じタスクの同じ項目を続けて変えたときは、知らせを1枚にまとめる
         key: `report:${todo.id}:${fields.sort().join(',')}`,
@@ -2824,7 +2828,9 @@ function ReportTaskCard({
   const memoEditor = useSessionDraft(actions.userId, 'memo', todo.id, todo.memo ?? '')
   const { text: memoDraft, base: memoBase, change: setMemoDraft } = memoEditor
   // 欄を開いただけで書いていないうちは、タスクの詳細などで書き換わったメモに入れ替える
-  const [saving, setSaving] = useState(false)
+  // 完了にするときは日程の保存と重なるので、送っている数で持つ
+  const [sending, setSending] = useState(0)
+  const saving = sending > 0
   const tone = freshnessTone(freshness)
   const dueColor = todo.status === 'done' ? '' : getDueDateColor(todo.due_date)
   const dueLabel = formatDueLabel(todo.due_date, todo.status)
@@ -2852,9 +2858,9 @@ function ReportTaskCard({
   }
 
   const updateField = async (data: UpdateTodoInput, successMessage: string): Promise<boolean> => {
-    setSaving(true)
+    setSending((count) => count + 1)
     const ok = await actions.onUpdateTask(todo, data, successMessage) !== null
-    setSaving(false)
+    setSending((count) => count - 1)
     return ok
   }
 
@@ -2865,25 +2871,27 @@ function ReportTaskCard({
     setEditingSchedule(true)
   }
 
-  const saveSchedule = async (event: React.FormEvent): Promise<void> => {
-    event.preventDefault()
-    if (saving) return
+  const scheduleFormRef = useRef<HTMLFormElement>(null)
+  const sendSchedule = async (): Promise<boolean> => {
+    if (stopAtUnfinishedDate(scheduleFormRef.current)) return false
     if (startDraft && dueDraft && startDraft > dueDraft) {
       setScheduleError('開始日は期限以前にしてください')
-      scheduleStartInputRef.current?.focus()
-      return
+      focusField(scheduleStartInputRef.current)
+      return false
     }
     const data: UpdateTodoInput = {}
     const nextStart = startDraft || null
     const nextDue = dueDraft || null
     if (nextStart !== (todo.start_date?.slice(0, 10) ?? null)) data.start_date = nextStart
     if (nextDue !== (todo.due_date?.slice(0, 10) ?? null)) data.due_date = nextDue
-    if (Object.keys(data).length === 0) {
-      setEditingSchedule(false)
-      return
-    }
-    if (await updateField(data, '日程を更新しました')) setEditingSchedule(false)
+    if (Object.keys(data).length > 0 && !(await updateField(data, '日程を更新しました'))) return false
+    setEditingSchedule(false)
+    return true
   }
+  // 詳細と同じく、書きかけのまま完了にしたら先に保存する。送っているあいだに完了にしたときは、その結果を待つ
+  const scheduleRequest = useRef<Promise<boolean> | null>(null)
+  const saveSchedule = (): Promise<boolean> => scheduleRequest.current ??= sendSchedule().finally(() => { scheduleRequest.current = null })
+  useEffect(() => editingSchedule ? holdScheduleDraft({ todoId: todo.id, place: '報告のカード', onHold: todo.status === 'on_hold', save: saveSchedule }) : undefined)
 
   const openMemoEditor = (): void => {
     setEditingMemo(true)
@@ -2976,7 +2984,8 @@ function ReportTaskCard({
 
         {editingSchedule ? (
           <form
-            onSubmit={(event) => void saveSchedule(event)}
+            ref={scheduleFormRef}
+            onSubmit={(event) => { event.preventDefault(); if (!saving) void saveSchedule() }}
             onKeyDown={(event) => { if (event.key === 'Escape') setEditingSchedule(false) }}
             style={{ display: 'flex', flexDirection: 'column', gap: 6, background: 'var(--gray-900)', border: '1px solid var(--slate-700)', borderRadius: 8, padding: 8 }}
           >

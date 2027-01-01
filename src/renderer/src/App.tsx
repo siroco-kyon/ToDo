@@ -1733,23 +1733,28 @@ export function App(): React.JSX.Element {
   // カンバンの列間ドラッグでステータスを変更。完了化したら handleToggleDone と同じく
   // 繰り返しタスクの次回分作成（DB層が自動生成）を通知する。
   const handleKanbanMove = useCallback(async (todo: Todo, status: Todo['status']) => {
-    if (todo.status === status) return
-    let saved: Todo
+    if (todo.status === status || togglingDoneRef.current.has(todo.id)) return
+    togglingDoneRef.current.add(todo.id)
     try {
-      saved = await saveTodo(todo.id, { status })
-    } catch (error) {
-      if (!isStepsCancelled(error)) showToast(error instanceof Error ? error.message : '状態を変えられませんでした', 'error')
-      return
+      let saved: Todo
+      try {
+        saved = await saveTodo(todo.id, { status })
+      } catch (error) {
+        if (!isStepsCancelled(error)) showToast(error instanceof Error ? error.message : '状態を変えられませんでした', 'error')
+        return
+      }
+      // 列を移したことを知らせ、その場で戻せるようにする（キーボードで移したときの読み上げにもなる）
+      const recurrenceMessage = status === 'done' ? recurrenceDoneMessage(saved) : null
+      showToast(`「${todo.title}」を${KANBAN_STATUS_LABELS[status]}にしました${timerStopNotice(saved)}${scheduleMovedNote(saved)}${recurrenceMessage ? `。${recurrenceMessage}` : ''}`, 'success', {
+        label: '元に戻す',
+        // 同じカードを続けて動かしたときは、前の「元に戻す」を置き換える（古い方を押すと逆の操作になる）
+        key: `status:${todo.id}`,
+        run: () => undoStatus(todo, saved, () => tellUndone(todo, saved, `「${todo.title}」を${KANBAN_STATUS_LABELS[todo.status]}に戻しました`, showToast, loadTodos))
+      })
+      await loadTodos()
+    } finally {
+      togglingDoneRef.current.delete(todo.id)
     }
-    // 列を移したことを知らせ、その場で戻せるようにする（キーボードで移したときの読み上げにもなる）
-    const recurrenceMessage = status === 'done' ? recurrenceDoneMessage(saved) : null
-    showToast(`「${todo.title}」を${KANBAN_STATUS_LABELS[status]}にしました${timerStopNotice(saved)}${scheduleMovedNote(saved)}${recurrenceMessage ? `。${recurrenceMessage}` : ''}`, 'success', {
-      label: '元に戻す',
-      // 同じカードを続けて動かしたときは、前の「元に戻す」を置き換える（古い方を押すと逆の操作になる）
-      key: `status:${todo.id}`,
-      run: () => undoStatus(todo, saved, () => tellUndone(todo, saved, `「${todo.title}」を${KANBAN_STATUS_LABELS[todo.status]}に戻しました`, showToast, loadTodos))
-    })
-    await loadTodos()
   }, [loadTodos, showToast, undoStatus])
 
   const handleKanbanCreate = async (title: string, status: Todo['status']): Promise<void> => {

@@ -9,6 +9,7 @@ import { LegacyDraftRecoveryModal } from './LegacyDraftRecoveryModal'
 import { FONT_PRESETS, FONT_SCALE_PRESETS } from '../lib/fontSettings'
 import { todoRecurrenceLabel } from '../lib/recurrence'
 import { handleTablistKeyDown } from '../lib/tablistKeys'
+import { openOptionsOnKey } from '../lib/selectKeys'
 import { parseStartView, START_VIEW_KEY, START_VIEWS, VIEW_LABELS, type StartView } from '../lib/viewTabs'
 import { mainButtonStyle, plainButtonStyle } from '../lib/buttonStyles'
 import { WorkHoursSettings } from './WorkHoursSettings'
@@ -530,7 +531,7 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
             {/* 1.0.5 以前のデスクトップ版は、操作がない時間を見ていない */}
             {typeof desktopContext.preferences.idleMinutes === 'number' && <label style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               計測中に操作がなかった時間を除くか聞く
-              <select value={desktopContext.preferences.idleMinutes} onChange={(event) => void saveDesktopPreference({ idleMinutes: Number(event.target.value) })} style={{ padding: '5px 8px', borderRadius: 6, border: '1px solid var(--slate-700)', background: 'var(--slate-900)', color: 'var(--slate-200)' }}>
+              <select value={desktopContext.preferences.idleMinutes} onKeyDown={openOptionsOnKey} onChange={(event) => void saveDesktopPreference({ idleMinutes: Number(event.target.value) })} style={{ padding: '5px 8px', borderRadius: 6, border: '1px solid var(--slate-700)', background: 'var(--slate-900)', color: 'var(--slate-200)' }}>
                 {[...new Set([10, 15, 30, 60, desktopContext.preferences.idleMinutes])].filter((minutes) => minutes > 0).sort((a, b) => a - b)
                   .map((minutes) => <option key={minutes} value={minutes}>{minutes}分以上のとき</option>)}
                 <option value={0}>聞かない</option>
@@ -778,7 +779,7 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
             {serverManaged && (
               <label style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 12, fontSize: 'var(--font-note)', color: 'var(--slate-300)' }}>
                 定例の曜日
-                <select value={meetingWeekday} onChange={(event) => changeMeetingWeekday(event.target.value)} aria-label="定例の曜日" style={{ padding: '5px 8px', borderRadius: 6, border: '1px solid var(--slate-700)', background: 'var(--slate-900)', color: 'var(--slate-200)' }}>
+                <select value={meetingWeekday} onKeyDown={openOptionsOnKey} onChange={(event) => changeMeetingWeekday(event.target.value)} aria-label="定例の曜日" style={{ padding: '5px 8px', borderRadius: 6, border: '1px solid var(--slate-700)', background: 'var(--slate-900)', color: 'var(--slate-200)' }}>
                   <option value="">決めない（リマインドしない）</option>
                   {[1, 2, 3, 4, 5, 6, 0].map((day) => <option key={day} value={String(day)}>{MEETING_WEEKDAYS[day]}曜日</option>)}
                 </select>

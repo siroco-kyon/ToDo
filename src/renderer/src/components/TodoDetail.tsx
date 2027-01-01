@@ -28,6 +28,7 @@ import { timerStopNotice, workDuration, workLogRange } from '../lib/workLog'
 import { SaveTemplateDialog } from './SaveTemplateDialog'
 import { mergeText } from '../lib/mergeText'
 import { openOptionsOnKey } from '../lib/selectKeys'
+import { focusField } from '../lib/openDialog'
 import { buildEditPatch } from '../lib/editChanges'
 import { ProgressSlider } from './ProgressSlider'
 import { NoteMenu, ProgressNoteThread } from './ProgressNoteThread'
@@ -2754,7 +2755,7 @@ function QuickProperties({ todo, categories, users, latestSubTaskDue, onUpdate, 
     recurrence: listMode ? scheduleBase.recurrence : repeatDraft.recurrence,
     recurrence_rule: listMode ? scheduleBase.recurrence_rule : repeatDraft.recurrence_rule
   }
-  const schedulePatch = buildEditPatch(scheduleBase, scheduleDraft)
+  const schedulePatch = buildEditPatch(scheduleBase, scheduleDraft, scheduleOf(todo))
   useDraftGuard(editingSchedule && Boolean(schedulePatch.expected_values))
   const isArchived = todo.status === 'archived'
   const scheduleErrorId = useId()
@@ -2812,7 +2813,7 @@ function QuickProperties({ todo, categories, users, latestSubTaskDue, onUpdate, 
     // 開いたときから自分が変えた欄だけを送る。元に戻すときも、保存された値を照合する。
     const data = schedulePatch
     if (data.expected_values && scheduleInvalid) {
-      dueInputRef.current?.focus()
+      focusField(dueInputRef.current)
       return false
     }
     const explain = async (): Promise<string> => {
@@ -2821,14 +2822,18 @@ function QuickProperties({ todo, categories, users, latestSubTaskDue, onUpdate, 
       setScheduleNow(now)
       return now && `（今は ${now}）`
     }
-    if (data.expected_values && !(await save(data, (saved) => savedScheduleNotice(data, scheduleBase, saved, latestSubTaskDue), explain))) return false
+    if (data.expected_values && !(await save(data, (saved) => savedScheduleNotice(data, scheduleBase, saved, latestSubTaskDue), explain))) {
+      // 下まで送ったまま完了にしたときも、直す所が見えるようにする
+      scheduleFormRef.current?.scrollIntoView({ block: 'nearest' })
+      return false
+    }
     setEditingSchedule(false)
     return true
   }
   // 「保存」を送っているあいだに完了にしたときは、もう一度送らずに、その結果を待つ
   const scheduleRequest = useRef<Promise<boolean> | null>(null)
   const saveSchedule = (): Promise<boolean> => scheduleRequest.current ??= sendSchedule().finally(() => { scheduleRequest.current = null })
-  useEffect(() => editingSchedule ? holdScheduleDraft({ todoId: todo.id, save: saveSchedule }) : undefined)
+  useEffect(() => editingSchedule ? holdScheduleDraft({ todoId: todo.id, place: 'タスクの詳細', onHold: todo.status === 'on_hold', save: saveSchedule }) : undefined)
 
   // 期限を延ばす近道（今の期限、なければ今日から）。押すと期限の欄に入る。保存は「保存」で
   const shiftDueDraft = (days: number): void => {

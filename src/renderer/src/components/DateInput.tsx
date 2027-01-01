@@ -1,5 +1,6 @@
 import React, { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
+import { isBehindDialog } from '../lib/openDialog'
 import { isPeriodDate, readTypedDate } from '../lib/typedDate'
 
 /** 年をキーで打つと、「2027」の途中で 0002・0020・0202 年が届く。これより前の日付は、まだ打っている途中とみなす */
@@ -15,10 +16,11 @@ const RETYPE_PAUSE_MS = 1200
 export function stopAtUnfinishedDate(scope: Element | null | undefined): boolean {
   const inputs = scope instanceof HTMLInputElement ? [scope] : [...(scope?.querySelectorAll<HTMLInputElement>('input[type="date"]') ?? [])]
   const input = inputs.find((item) => !item.validity.valid && !item.closest('[data-not-saved]'))
+  if (!input) return false
   // 下に留めた追加欄などの裏に隠れたままだと、どこを直すのか分からない
-  input?.scrollIntoView({ block: 'center' })
-  input?.reportValidity()
-  return input !== undefined
+  input.scrollIntoView({ block: 'center' })
+  if (!isBehindDialog(input)) input.reportValidity()
+  return true
 }
 
 interface Props extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'type' | 'value' | 'onChange' | 'min' | 'max' | 'required'> {
