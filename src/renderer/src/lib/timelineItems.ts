@@ -20,6 +20,24 @@ export async function loadTimeline(from: string, to: string, withTweets: boolean
   return [...notes, ...tweets.map(fromTweet)]
 }
 
+/**
+ * 通知や検索から開く投稿を探す。つぶやきと進捗ログは移しても ID が変わらないので、
+ * 移す前の知らせ（OS のポップアップなど）から開いたときは、もう一方からも探す
+ */
+export async function findPost(target: { tweetId?: string | null; todoId?: string | null; noteId?: string | null; date?: string | null }, today: string): Promise<TimelineItem | null> {
+  const id = target.tweetId ?? target.noteId
+  if (!id) return null
+  if (!target.tweetId && target.todoId) {
+    const note = (await window.api.progressNoteGetByTodo(target.todoId)).find((item) => item.id === id)
+    if (note) return note
+  }
+  const tweet = await window.api.tweetGet(id)
+  if (tweet) return fromTweet(tweet)
+  if (!target.tweetId || !target.date || target.date > today) return null
+  const has = (replies: ProgressNote['comments']): boolean => replies.some((reply) => reply.id === id || has(reply.replies))
+  return (await window.api.progressNoteGetTimeline(target.date, today)).find((note) => note.id === id || has(note.comments)) ?? null
+}
+
 /** 投稿・返信への操作。どれも、更新後の投稿を返信ごと返す */
 export const timelineApi = {
   update: async (item: TimelineItem, body: string): Promise<TimelineItem> =>
@@ -28,6 +46,8 @@ export const timelineApi = {
     if (isTweet(item)) await window.api.tweetDelete(item.id)
     else await window.api.progressNoteDelete(item.id)
   },
+  moveToNote: (item: TimelineItem, todoId: string): Promise<TimelineItem> => window.api.tweetMoveToNote(item.id, todoId),
+  moveToTweet: async (item: TimelineItem): Promise<TimelineItem> => fromTweet(await window.api.progressNoteMoveToTweet(item.id)),
   reply: async (item: TimelineItem, body: string, parentCommentId: string | null): Promise<TimelineItem> =>
     isTweet(item)
       ? fromTweet(await window.api.tweetCreate(body, parentCommentId ?? item.id))

@@ -102,7 +102,8 @@ src/renderer/src/components/MeetingMode.tsx    報告タブの定例モードの
 src/renderer/src/components/ReportMeeting.tsx  定例モードの中身（チーム用はサーバーに記録、個人用は端末に残す。メモの保存は lib/meetingNotes.ts）
 src/renderer/src/components/ProgressTimeline.tsx 進捗タブ（進捗ログ・つぶやき・返信の時系列。両方を同じ形にそろえるのは lib/timelineItems.ts）
 src/renderer/src/lib/progressTargets.ts         進捗タブで進捗ログを書くタスクの候補と並び（選ぶ欄は DependencyPicker.tsx を依存関係・作業時間と共通で使う）
-src/renderer/src/components/TweetComposer.tsx  進捗タブのいちばん上の、つぶやく欄
+src/renderer/src/components/TweetComposer.tsx  進捗タブの投稿欄の「つぶやき」の側（進捗ログとの切り替えは ProgressTimeline.tsx）
+src/renderer/src/components/MoveToNoteDialog.tsx つぶやきを進捗ログに移すときに、タスクを選ぶ小窓
 src/renderer/src/components/ProgressNoteHelpers.tsx 進捗ログの投稿欄の「ひな形」「予定どおり」（詳細・報告タブ・進捗タブで共通）
 src/renderer/src/components/ProgressNoteThread.tsx 進捗ログ＋返信スレッドの表示（報告タブ・概要で共通。コールバックを渡すと、いいね・編集・削除が有効になる）
 src/renderer/src/components/LikeButton.tsx    いいねボタンと押した人のツールチップ（進捗タブ・報告タブ・概要で共通）
@@ -117,6 +118,7 @@ server/src/shared/recurring-period.ts         ToDoリストの項目の周期の
 server/src/shared/recurrence-rule.ts          タスクの繰り返しの細かい決まり（N週ごと・第○曜日・最終営業日）。欄は RecurrencePicker.tsx
 server/src/db/meetings.ts                     定例の記録（メモ・決まったタスク・前回の宿題。チーム用だけ）
 server/src/shared/tweets.ts                   つぶやき（タスクに付かない投稿）の保存（サーバー版・デスクトップ版で共通。報告・集計には入れない）
+server/src/shared/move-post.ts                投稿をつぶやきと進捗ログの間で移す（両版共通。知らせの付け替えは server/src/db/notifications.ts）
 server/src/shared/company-days.ts             会社の休業日・行事の保存（サーバー版・デスクトップ版で共通）
 src/renderer/src/hooks/useOffDays.ts          祝日・休業日・行事の読み込み（画面全体で1回。計算は lib/companyDays.ts、登録の画面は CompanyDaysSettings.tsx）
 src/renderer/src/lib/desktopRelease.ts        配布中のデスクトップ版の取得・検証とバージョン比較（React 非依存）

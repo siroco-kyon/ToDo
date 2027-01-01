@@ -380,7 +380,7 @@ async function runElectron() {
     assert.equal(await js(switched),null,'Opening by the tab does not steal the focus')
     assert.equal(await js('document.querySelector("[role=tab][aria-selected=true]").textContent'),'報告')
     await main.loadURL(fixture.origin+'/?view=progress')
-    await until('Boolean(document.querySelector("main details summary"))','Timeline ready')
+    await until('Boolean(document.querySelector(".post-start"))','Timeline ready')
     const nextDay = `window.RealDate=Date;window.Date=class extends RealDate{
       constructor(...args){super(...(args.length?args:[RealDate.now()+86400000]))}
     };window.dispatchEvent(new Event("focus"));void 0`
@@ -396,14 +396,14 @@ async function runElectron() {
     }
     await checkDay('表示期間')
     // 投稿先: 候補は1回押すだけで書け、ほかは検索で選ぶ。完了したタスクは検索したときだけ出す
-    const noteBox = 'document.querySelector("main details textarea")'
+    const noteBox = 'document.querySelector(".post-composer textarea")'
     const targets = 'document.querySelector("[aria-label=候補のタスク]")'
     const targetButton = title => 'Array.from('+targets+'?.querySelectorAll("button")??[]).find(b=>b.querySelector("span").textContent==='+JSON.stringify(title)+')'
-    const picker = 'document.querySelector("main details .dependency-picker > button")'
+    const picker = 'document.querySelector(".post-composer .dependency-picker > button")'
     const taskNames = 'Array.from(document.querySelectorAll(".dependency-options [role=option] > span")).map(e=>e.textContent)'
     const typeNote = text => js('(()=>{const i='+noteBox+';Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(i,'+JSON.stringify(text)+');i.dispatchEvent(new Event("input",{bubbles:true}));})();void 0')
     const searchTask = text => js('(()=>{const i=document.querySelector("input[aria-label=進捗を書くタスクを検索]");Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(i,'+JSON.stringify(text)+');i.dispatchEvent(new Event("input",{bubbles:true}));})();void 0')
-    await js('document.querySelector("main details summary").click();void 0')
+    await js('document.querySelector(".post-start").click();void 0')
     assert.equal(await js(picker+'.textContent'),'進捗を書くタスクを選ぶ・検索する','No task is chosen without asking')
     assert.equal(await js(noteBox+'.disabled'),true)
     await js('(async()=>{const me=(await window.api.authGetCurrentUser()).id;const d=new Date();const today=d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");for(const [title,data] of [["UX候補の予定",{}],["UX検索だけの作業",{}],["UX終わった作業",{status:"done"}]]){const t=await window.api.todoCreate({title,assignee_id:me});if(data.status)await window.api.todoUpdate(t.id,data);if(title==="UX候補の予定")await window.api.dailyPlanAdd(today,t.id)}})()')
@@ -427,7 +427,7 @@ async function runElectron() {
     assert.equal(await js(noteBox+'.value'),'予定の書きかけ','The draft is back with its task')
     // 投稿の応答を待つあいだも、次のタスクを選んで書ける。送れなかった文は、そのタスクに残る
     await js('window.originalPost=window.api.progressNoteCreate;window.api.progressNoteCreate=()=>new Promise((_,fail)=>{window.failPost=()=>fail(new Error("UXあとで失敗"))});void 0')
-    await click('投稿')
+    await click('進捗ログを投稿')
     await until(noteBox+'.readOnly','Sending text is protected')
     await js(picker+'.click();void 0')
     await until('Boolean(document.querySelector("input[aria-label=進捗を書くタスクを検索]"))','Task search opens while sending')
@@ -440,7 +440,7 @@ async function runElectron() {
     const failedNote = 'document.body.innerText.includes("「UX候補の予定」に進捗ログを投稿できませんでした。UXあとで失敗")'
     await until(failedNote,'A failed post names its task')
     assert.equal(await js(noteBox+'.value'),'待つあいだの文','The reply of the earlier post must not touch the next text')
-    await click('投稿')
+    await click('進捗ログを投稿')
     await until(noteBox+'.value===""&&document.body.innerText.includes("進捗ログを投稿しました")','The next text is posted')
     assert.equal(await js(failedNote),true,'Posting to another task keeps the failure in sight')
     // 別のタブへ移って戻ると、書きかけのタスクから始まる。そのまま投稿しても欄は開いたままで、続けて書ける
@@ -448,21 +448,23 @@ async function runElectron() {
       await openTab('カンバン')
       await until('!'+noteBox,'Progress view did not close')
       await openTab('進捗')
-      await until('Boolean('+noteBox+'&&'+targetButton('UX検索だけの作業')+')','Progress view and its candidates did not open')
+      await until('Boolean('+noteBox+'||document.querySelector(".post-start"))','Progress view did not open')
     }
     await reopenProgress()
-    await until(noteBox+'.value==="予定の書きかけ"&&'+picker+'.textContent.startsWith("UX候補の予定")','The view starts from the text being written')
+    await until(noteBox+'?.value==="予定の書きかけ"&&'+picker+'.textContent.startsWith("UX候補の予定")','The view starts from the text being written')
     await js(noteBox+'.focus();void 0')
-    await click('投稿')
+    await click('進捗ログを投稿')
     await until(noteBox+'.value===""&&!'+noteBox+'.readOnly','The resumed text is posted')
-    assert.equal(await js('document.querySelector("main details").open&&document.activeElement==='+noteBox),true,'The box stays open for the next text')
+    assert.equal(await js('document.activeElement==='+noteBox),true,'The box stays open for the next text')
     // ひな形を入れただけの文は書きかけに数えず、前回投稿したタスクから始める
     await js(targetButton('UX検索だけの作業')+'.click();void 0')
     await click('ひな形')
     await until(noteBox+'.value.startsWith("やったこと：")','Template only')
     await reopenProgress()
-    await until(noteBox+'.value===""&&'+picker+'.textContent.startsWith("UX候補の予定")','A bare template is not a text being written')
-    await js('document.querySelector("main details summary").click();void 0')
+    await until('document.querySelector(".post-start")?.textContent==="進捗ログを書く"','A bare template is not a text being written')
+    await js('document.querySelector(".post-start").click();void 0')
+    await until(noteBox+'.value===""&&'+picker+'.textContent.startsWith("UX候補の予定")','The task posted last is chosen')
+    await until('Boolean('+targetButton('UX検索だけの作業')+')','Candidates are loaded')
     await js(targetButton('UX検索だけの作業')+'.click();void 0')
     // 前回投稿したタスクに投稿できなくなっていても、書きかけのタスクから始まる
     const lastPosted = await js('window.api.todoGetAll().then(all=>all.find(t=>t.title==="UX候補の予定").id)')
@@ -471,7 +473,7 @@ async function runElectron() {
     await moveLastPosted('archived')
     await until('!'+targetButton('UX候補の予定'),'The task posted last is no longer offered')
     await reopenProgress()
-    await until(noteBox+'.value==="残りの書きかけ"&&'+picker+'.textContent.startsWith("UX検索だけの作業")','A task that is gone must not hide the text being written')
+    await until(noteBox+'?.value==="残りの書きかけ"&&'+picker+'.textContent.startsWith("UX検索だけの作業")','A task that is gone must not hide the text being written')
     await moveLastPosted('not_started')
     await until('Boolean('+targetButton('UX候補の予定')+')','The task posted last is offered again')
     await js(targetButton('UX検索だけの作業')+'.click();void 0')
@@ -488,24 +490,34 @@ async function runElectron() {
     await js('document.querySelector(".dependency-options [role=option]").click();void 0')
     await delay(50)
     await click('ひな形')
-    await until('document.activeElement===document.querySelector("main details textarea")&&document.activeElement.selectionStart==="やったこと：".length','Template puts the caret after the first heading')
-    await js('window.noteRequests=0;window.originalPost=window.api.progressNoteCreate;window.api.progressNoteCreate=async()=>{window.noteRequests++;await new Promise(r=>setTimeout(r,150));throw new Error("UX投稿失敗")};(()=>{const i=document.querySelector("main details textarea");Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(i,"送信しても残す本文");i.dispatchEvent(new Event("input",{bubbles:true}));})();void 0')
+    await until('document.activeElement===document.querySelector(".post-composer textarea")&&document.activeElement.selectionStart==="やったこと：".length','Template puts the caret after the first heading')
+    await js('window.noteRequests=0;window.originalPost=window.api.progressNoteCreate;window.api.progressNoteCreate=async()=>{window.noteRequests++;await new Promise(r=>setTimeout(r,150));throw new Error("UX投稿失敗")};(()=>{const i=document.querySelector(".post-composer textarea");Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(i,"送信しても残す本文");i.dispatchEvent(new Event("input",{bubbles:true}));})();void 0')
     await delay(50)
-    await js('(()=>{const b=Array.from(document.querySelectorAll("main details button")).find(e=>e.textContent==="投稿");b.click();b.click();})();void 0')
-    assert.equal(await js('document.querySelector("main details textarea").readOnly'),true,'Sending text is protected')
+    await js('(()=>{const b=Array.from(document.querySelectorAll(".post-composer button")).find(e=>e.textContent==="進捗ログを投稿");b.click();b.click();})();void 0')
+    assert.equal(await js('document.querySelector(".post-composer textarea").readOnly'),true,'Sending text is protected')
     assert.equal(await js(picker+'.disabled'),false,'The next task can be chosen while sending')
     await until('document.body.innerText.includes("UX投稿失敗")','Post failure explained')
     assert.equal(await js('window.noteRequests'),1)
-    assert.equal(await js('document.activeElement===document.querySelector("main details textarea")'),true,'Focus survives a rejected post')
-    assert.equal(await js('document.querySelector("main details textarea").value'),'送信しても残す本文')
+    assert.equal(await js('document.activeElement===document.querySelector(".post-composer textarea")'),true,'Focus survives a rejected post')
+    assert.equal(await js('document.querySelector(".post-composer textarea").value'),'送信しても残す本文')
     await js('window.api.progressNoteCreate=window.originalPost;void 0')
-    await click('投稿')
+    await click('進捗ログを投稿')
     await until(noteBox+'.value===""&&document.body.innerText.includes("進捗ログを投稿しました")','Post retry')
     assert.equal((await js('window.api.progressNoteGetByRange("2000-01-01","2100-12-31")')).filter(n=>n.body==='送信しても残す本文').length,1,'Retry posts exactly once')
     assert.equal(await js(targets+'.querySelector("[aria-pressed=true]").textContent.startsWith("最近")'),true,'A task just written to becomes a candidate')
-    assert.equal(await js('document.activeElement===document.querySelector("main details textarea")'),true,'Keep typing after posting')
-    // つぶやき: タスクを選ばずに書ける。失敗しても文は残る
+    assert.equal(await js('document.activeElement===document.querySelector(".post-composer textarea")'),true,'Keep typing after posting')
+    // つぶやき: 進捗ログと切り替えて書く。種類を間違えて書いた文は、書き直さずに移せる
+    const postKind = label => 'Array.from(document.querySelectorAll(".post-kind [role=group] button")).find(b=>b.textContent.startsWith("'+label+'"))'
+    const openTweet = () => js(postKind('つぶやき')+'.click();void 0')
+    assert.equal(await js(postKind('進捗ログ')+'.getAttribute("aria-pressed")'),'true','The box starts with a progress log')
+    await typeNote('つぶやきのつもりの文')
+    await openTweet()
+    const carryDraft = 'document.querySelector(".post-carry button")'
+    await until('Boolean('+carryDraft+')','The other draft is offered')
+    await js(carryDraft+'.click();void 0')
+    // 失敗しても文は残る
     const tweetBox = 'document.querySelector("main textarea[aria-label=つぶやき]")'
+    assert.equal(await js(tweetBox+'.value==="つぶやきのつもりの文"&&!'+carryDraft),true,'The text moves without typing it again')
     await js('window.originalTweet=window.api.tweetCreate;window.api.tweetCreate=async()=>{throw new Error("UXつぶやき失敗")};(()=>{const i='+tweetBox+';i.focus();Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(i,"散歩が気持ちいい");i.dispatchEvent(new Event("input",{bubbles:true}));})();void 0')
     await delay(50)
     await click('つぶやく')
@@ -513,7 +525,35 @@ async function runElectron() {
     assert.equal(await js(tweetBox+'.value'),'散歩が気持ちいい','An unsent tweet stays in the box')
     await js('window.api.tweetCreate=window.originalTweet;void 0')
     await click('つぶやく')
-    await until('Boolean(document.querySelector("main article")?.innerText.includes("散歩が気持ちいい"))&&'+tweetBox+'.value===""','Tweet appears first')
+    await until('Boolean(document.querySelector("main article")?.innerText.includes("散歩が気持ちいい"))&&!'+tweetBox,'Tweet appears first')
+    assert.equal(await js(postKind('進捗ログ')+'.getAttribute("aria-pressed")'),'true','The next post is a progress log again')
+    // 投稿したあとでも、知らせか「⋯」から移して、元に戻せる
+    const toastButton = label => 'Array.from(document.querySelectorAll("[data-toast] button")).find(b=>b.textContent==='+JSON.stringify(label)+')'
+    const walk = 'Array.from(document.querySelectorAll("main article")).find(a=>a.innerText.includes("散歩が気持ちいい"))'
+    const fromMenu = async label => {
+      await js(walk+'.querySelector("[aria-label=その他の操作]").click();void 0')
+      const item = 'Array.from(document.querySelectorAll("[role=menuitem]")).find(b=>b.textContent.startsWith("'+label+'"))'
+      await until('Boolean('+item+')','Menu offers '+label)
+      await js(item+'.click();void 0')
+    }
+    const moveIt = async () => {
+      await until('Boolean(document.querySelector("dialog.hakobi-flow .progress-targets button"))','The target task is asked')
+      assert.equal(await js('document.querySelector("dialog.hakobi-flow .primary").disabled'),true,'No task is chosen without asking')
+      await js('document.querySelector("dialog.hakobi-flow .progress-targets button").click();void 0')
+      await until('!document.querySelector("dialog.hakobi-flow .primary").disabled','A task is chosen')
+      await js('document.querySelector("dialog.hakobi-flow .primary").click();void 0')
+      await until('!document.querySelector("dialog.hakobi-flow")&&Boolean('+walk+'.querySelector("[data-open-task]"))','The tweet became a progress log')
+    }
+    await js(toastButton('進捗ログに移す')+'.click();void 0')
+    await moveIt()
+    assert.equal(await js('Boolean('+toastButton('進捗ログに移す')+')'),false,'An outdated notice does not stay')
+    await js(toastButton('元に戻す')+'.click();void 0')
+    await until('!'+walk+'.querySelector("[data-open-task]")','Undo makes it a tweet again')
+    await fromMenu('進捗ログに移す')
+    await moveIt()
+    await fromMenu('つぶやきに移す')
+    await until('!'+walk+'.querySelector("[data-open-task]")','The menu moves it back')
+    await openTweet()
     // 隠すと、つぶやく欄ごと消える。隠していても、返信の通知から開いたときはその返信が見える
     const setTweets = async shown => {
       await openHead('表示設定')
@@ -542,20 +582,14 @@ async function runElectron() {
     await openTab('カンバン')
     await until('!document.querySelector("main article")&&Boolean(document.querySelector("button[aria-label=未着手にタスクを追加]"))','Left the progress tab')
     await openTab('進捗')
-    await until('Boolean(document.querySelector("main details textarea"))','Progress tab again')
+    await until('Boolean(document.querySelector(".post-start"))','Progress tab again')
     await delay(200)
     assert.equal(await setTweets(),false,'Returning does not reopen the notification')
     await main.loadURL(fixture.origin+'/?view=progress')
-    await until('Boolean(document.querySelector("main details textarea"))','Progress after a reload')
+    await until('Boolean(document.querySelector(".post-start"))','Progress after a reload')
     assert.equal(await setTweets(true),false,'The hidden setting survives a reload')
-    // 広げた欄はフォーカスが外れても縮まない（下のボタンがずれて、1回目のクリックが届かなくなるため）
-    await until('Boolean('+tweetBox+')','The box is back')
-    // 見えない窓ではフォーカスの出来事が起きないので、直接送る
-    await js(tweetBox+'.dispatchEvent(new FocusEvent("focusin",{bubbles:true}));void 0')
-    await until(tweetBox+'.rows===3','Focus opens the box')
-    await js(tweetBox+'.dispatchEvent(new FocusEvent("focusout",{bubbles:true}));void 0')
-    await delay(100)
-    assert.equal(await js(tweetBox+'.rows'),3,'Leaving the box must not move the rows below it')
+    await until('Boolean('+postKind('つぶやき')+')','The box is back')
+    await openTweet()
     // 同じつぶやき欄で誤字を直す。IME の確定では候補を選ばず、確定後の Enter で宛先だけ替える。
     await js(`(() => {
       const input = ${tweetBox}
@@ -595,8 +629,21 @@ async function runElectron() {
     await openTab('カンバン')
     await until('window.api.tweetGetTimeline("2000-01-01","2100-12-31").then(rows=>rows.some(row=>row.body==="離れる前に送る"))','The post finishes on another tab')
     await openTab('進捗')
-    await until('Boolean('+tweetBox+')&&document.querySelector("main").innerText.includes("離れる前に送る")','The post is listed')
-    assert.equal(await js(tweetBox+'.value'),'','A sent post must not stay as a draft')
+    await until('Boolean('+postKind('つぶやき')+')&&document.querySelector("main").innerText.includes("離れる前に送る")','The post is listed')
+    assert.equal(await js(postKind('つぶやき')+'.textContent'),'つぶやき','A sent post must not stay as a draft')
+    // 送信中に進捗ログへ切り替えて戻っても、同じ文をもう一度は送れず、進捗ログへも移せない
+    await openTweet()
+    await js('window.tweetRequests=0;window.api.tweetCreate=body=>new Promise(done=>{window.tweetRequests++;window.finishTweet=()=>done(window.originalTweet(body))});(()=>{const i='+tweetBox+';Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(i,"切り替えて戻る文");i.dispatchEvent(new Event("input",{bubbles:true}));})();void 0')
+    await delay(50)
+    await click('つぶやく')
+    await js(postKind('進捗ログ')+'.click();void 0')
+    assert.equal(await js(carryDraft+'.disabled'),true,'A text being sent cannot be moved')
+    await openTweet()
+    assert.deepEqual(await js('['+tweetBox+'.value,'+tweetBox+'.readOnly]'),['切り替えて戻る文',true],'A text being sent stays locked after switching')
+    await js(tweetBox+'.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",ctrlKey:true,bubbles:true,cancelable:true}));void 0')
+    await js('window.finishTweet();void 0')
+    await until(postKind('進捗ログ')+'.getAttribute("aria-pressed")==="true"&&'+postKind('つぶやき')+'.textContent==="つぶやき"','The box returns to progress logs')
+    assert.equal(await js('window.tweetRequests'),1,'The text is posted once')
     await js('window.api.tweetCreate=window.originalTweet;void 0')
     // 返信を書いている途中に、反応が付いて絞り込みから外れても、元の投稿が消されても、欄と文が残る。上に投稿が増えても欄は動かない
     const memberCookie = login.headers.getSetCookie()[0].split(';')[0]

@@ -3,6 +3,7 @@ import { changeGantt, moveGanttChild, undoScheduleAnd, type GanttChange } from '
 import { steps, editSteps } from '../shared/steps'
 import { searchRecords } from '../shared/record-search'
 import { createTweet, deleteTweet, getTweet, toggleTweetReaction, tweetTimeline, updateTweet } from '../shared/tweets'
+import { moveNoteToTweet, moveTweetToNote } from '../shared/move-post'
 import { deleteCompanyDay, listCompanyDays, saveCompanyDay } from '../shared/company-days'
 import fs from 'fs'
 import os from 'os'
@@ -11,7 +12,7 @@ import crypto from 'crypto'
 import { Router, raw, type Request, type Response } from 'express'
 import { mentionedIds } from '../mention'
 import { requireAuth, requireAdmin } from '../auth'
-import { hiddenTodoIds, excludedFromTeamReport, requireTodoAccess, TodoAccessError } from '../db/todo-access'
+import { hiddenTodoIds, excludedFromTeamReport, isPersonalTodo, requireTodoAccess, TodoAccessError } from '../db/todo-access'
 import { broadcastDataChanged, sendNotificationChanged, type DataScope } from '../realtime'
 import { generateDailyMarkdown } from '../markdown'
 import {
@@ -98,8 +99,11 @@ import {
   markAllNotificationsRead,
   getNotificationLevels,
   setNotificationLevel,
+  moveNoticesToNote,
+  moveNoticesToTweet,
   oneLine,
   QUOTE_LENGTH,
+  SUBSCRIBED_TITLE,
   REPORT_MEETING_WEEKDAY_SETTING,
   type CreateNotificationInput
 } from '../db/notifications'
@@ -269,17 +273,22 @@ function notifyAddedMentions(actor: string, note: ProgressNote, before: string, 
   }, mentionNotices(written, '進捗でメンションされました', `「${note.todo_title}」の進捗であなたがメンションされました`, before)))
 }
 
+/** 更新通知をオンにした人への知らせ */
+function subscriberNotices(note: ProgressNote): Notice[] {
+  const rows = getDb().prepare('SELECT user_id FROM TodoSubscriptions WHERE todo_id = ?').all(note.todo_id) as Array<{ user_id: string }>
+  return rows.map((row) => ({ userId: row.user_id, type: 'progress_reply', title: SUBSCRIBED_TITLE, body: `「${note.todo_title}」に進捗が追加されました` }))
+}
+
 /** 進捗ログの投稿・返信を、返信先の人・「@名前」で呼ばれた人・更新通知をオンにした人に知らせる */
 function notifyProgress(actorUserId: string, note: ProgressNote, written: string, reply?: { commentId: string; parent: ProgressNoteComment | undefined }): void {
   const task = `「${note.todo_title}」`
-  const subscribers = getDb().prepare('SELECT user_id FROM TodoSubscriptions WHERE todo_id = ?').all(note.todo_id) as Array<{ user_id: string }>
   const notified = sendNotices(actorUserId, { todoId: note.todo_id, progressNoteId: note.id, progressCommentId: reply?.commentId }, [
     ...(reply ? [
       { userId: reply.parent?.user_id, type: 'progress_reply' as const, title: '返信に返信がありました', body: `${task}の返信に返信がありました` },
       { userId: note.user_id, type: 'progress_reply' as const, title: '進捗に返信がありました', body: `${task}の進捗に返信がありました` }
     ] : []),
     ...mentionNotices(written, '進捗でメンションされました', `${task}の進捗であなたがメンションされました`),
-    ...subscribers.map((row) => ({ userId: row.user_id, type: 'progress_reply' as const, title: '購読中のタスクに更新があります', body: `${task}に進捗が追加されました` }))
+    ...subscriberNotices(note)
   ])
   notifyUnreadChanged(notified)
 }
@@ -817,6 +826,50 @@ dataRouter.put('/tweets/:id', (req, res) =>
 dataRouter.delete('/tweets/:id', (req, res) =>
   run(res, () => refreshNoticeReaders('tweet_id IN (SELECT id FROM Tweets WHERE thread_id = (SELECT thread_id FROM Tweets WHERE id = ?))', [req.params.id],
     () => deleteTweet(getDb(), req.params.id, req.user!.id)), 'progress'))
+// 書く場所を間違えた投稿を移す。届いている知らせは行き先と文を合わせるだけで、同じ投稿を2回知らせない
+dataRouter.post('/tweets/:id/move', (req, res) =>
+  run(res, () => {
+    const db = getDb()
+    const viewer = req.user!
+    const { id } = req.params
+    const todoId: unknown = req.body.todoId
+    requireTodoAccess(viewer, todoId, true)
+    const todo = getTodoById(todoId as string)!
+    const personal = isPersonalTodo(todo.id)
+    // 自分だけのタスクには、ほかの人が書いたものを入れない（本人が読めなくなる）
+    if (personal && db.prepare(`SELECT 1 FROM Tweets WHERE thread_id = @id AND user_id IS NOT @viewer
+      UNION ALL SELECT 1 FROM TweetReactions r JOIN Tweets w ON w.id = r.tweet_id WHERE w.thread_id = @id AND r.user_id IS NOT @viewer`).get({ id, viewer: viewer.id })) {
+      throw new Error('ほかの人の返信やリアクションがあるつぶやきは、自分だけのタスクに移せません')
+    }
+    const { note, readers } = db.transaction(() => {
+      let moved: string[] = []
+      moveTweetToNote(db, id, todo.id, viewer.id, { beforeRemove: () => { moved = moveNoticesToNote(id, todo, personal ? viewer.id : null) } })
+      const note = getProgressNote(id, viewer.id)!
+      // タスクの更新を待っている人には、この投稿の知らせがまだ何もないときだけ知らせる
+      const told = new Set(moved)
+      const added = sendNotices(viewer.id, { todoId: todo.id, progressNoteId: id }, subscriberNotices(note).filter((notice) => !told.has(notice.userId!)))
+      return { note, readers: new Set([...moved, ...added]) }
+    })()
+    notifyUnreadChanged(readers)
+    return note
+  }, 'progress'))
+dataRouter.post('/progress-notes/:id/move', (req, res) =>
+  run(res, () => {
+    const db = getDb()
+    const { id } = req.params
+    const note = getProgressNote(id)
+    const { tweet, readers } = db.transaction(() => {
+      const personal = Boolean(note && isPersonalTodo(note.todo_id))
+      let moved: string[] = []
+      moveNoteToTweet(db, id, req.user!.id, { beforeRemove: () => { moved = moveNoticesToTweet(id) } })
+      const tweet = getTweet(db, id, req.user!.id)!
+      // 自分だけのタスクの「@名前」はまだ誰にも知らせていないので、チームに見えるようになったここで知らせる
+      const added = personal ? sendNotices(req.user!.id, { tweetId: id }, mentionNotices(tweet.body, 'つぶやきでメンションされました', `「${tweetExcerpt(tweet.body)}」であなたがメンションされました`)) : []
+      return { tweet, readers: new Set([...moved, ...added]) }
+    })()
+    notifyUnreadChanged(readers)
+    return tweet
+  }, 'progress'))
 dataRouter.post('/tweets/:id/reactions', (req, res) =>
   run(res, () => {
     const { tweet, added } = toggleTweetReaction(getDb(), req.params.id, req.body.emoji, req.user!.id)
