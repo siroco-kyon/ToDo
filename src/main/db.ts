@@ -1,6 +1,7 @@
 import { installWorkLogVersion, changeWorkLog, type WorkLogChange } from '../../server/src/shared/worklog-edit'
 import { checkCategoryName } from '../../server/src/shared/category-name'
 import { deleteCategoryIn, restoreCategoryIn } from '../../server/src/shared/category-delete'
+import { updateCategoryIn, type UpdateCategoryInput } from '../../server/src/shared/category-update'
 import { normalizeTimeKey, shiftTimeKey } from '../../server/src/shared/plan-time'
 import { insertProgressNote, type ProgressPostOptions } from '../../server/src/shared/progress-create'
 import { recurrenceDates, recurrenceOffDays, recurringCopyExists } from '../../server/src/shared/recurrence-copy'
@@ -577,11 +578,8 @@ export function reorderCategories(orderedIds: string[]): void {
   db.transaction(() => { orderedIds.forEach((id, i) => upd.run(i, id)) })()
 }
 
-export function updateCategory(id: string, name: string, color: string, description: string, isPrivate = false): Category {
-  checkCategoryName(db, name, id)
-  db.prepare('UPDATE Categories SET name = ?, color = ?, description = ?, is_private = ? WHERE id = ?').run(
-    name, color, description, isPrivate ? 1 : 0, id
-  )
+export function updateCategory(id: string, data: UpdateCategoryInput): Category {
+  updateCategoryIn(db, id, data)
   return db.prepare('SELECT * FROM Categories WHERE id = ?').get(id) as Category
 }
 

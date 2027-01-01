@@ -42,7 +42,10 @@ try {
       assert.equal(db.shiftDailyPlanItem(item.id,-15).scheduled_start,'23:30')
       const category = db.createCategory('個人の分類','#123456')
       assert.throws(()=>db.createCategory('個人の分類','#123456'),/同じ名前のカテゴリ/)
-      assert.throws(()=>db.updateCategory(category.id,'別分類','#123456',''),/同じ名前のカテゴリ/)
+      assert.throws(()=>db.updateCategory(category.id,{name:'別分類'}),/同じ名前のカテゴリ/)
+      // 変えた欄だけを書き換える
+      const described = db.updateCategory(category.id,{description:'説明',expected_values:{description:''}})
+      assert.deepEqual([described.name,described.color,described.description],['個人の分類','#123456','説明'])
       // カテゴリを消してから元に戻すと、同じ並び・色に戻り、付いていたタスクにも付く
       const sorted = db.createTodo({ title: '分類したタスク', category_id: category.id })
       const categoriesBefore = db.getAllCategories()

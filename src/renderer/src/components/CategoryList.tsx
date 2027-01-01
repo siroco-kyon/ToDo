@@ -3,6 +3,8 @@ import { useEditorFocus } from '../hooks/useEditorFocus'
 import { confirmAction } from '../lib/confirm'
 import React, { useState, useRef } from 'react'
 import type { Category } from '../types'
+import type { UpdateCategoryInput } from '../../../../server/src/shared/category-update'
+import { buildEditPatch } from '../lib/editChanges'
 import { textOnFill } from '../lib/theme'
 
 interface Props {
@@ -11,7 +13,7 @@ interface Props {
   selectedIds: string[]
   onSelect: (id: string | null) => void
   onAdd: (name: string, color: string, isPrivate: boolean) => Promise<void>
-  onUpdate: (id: string, name: string, color: string, description: string, isPrivate: boolean) => Promise<void>
+  onUpdate: (id: string, data: UpdateCategoryInput) => Promise<void>
   onDelete: (category: Category) => Promise<void>
   onReorder: (orderedIds: string[]) => Promise<void>
 }
@@ -28,9 +30,13 @@ export function CategoryList({ categories, selectedIds, onSelect, onAdd, onUpdat
   const [editColor, setEditColor] = useState(CATEGORY_COLORS[0])
   const [editDesc, setEditDesc] = useState('')
   const editingId = editFrom?.id ?? null
+  // 変えた欄だけを送る（ほかの人が変えた別の欄を、開いたときの中身に戻さない）
+  const editPatch: UpdateCategoryInput = editFrom ? buildEditPatch<UpdateCategoryInput>(
+    { name: editFrom.name, color: editFrom.color, description: editFrom.description ?? '' },
+    { name: editName.trim(), color: editColor, description: editDesc }
+  ) : {}
   // 編集中のカテゴリがほかの人に削除されると、欄ごと消える
-  const editChanged = Boolean(editFrom && categories.some((item) => item.id === editFrom.id) &&
-    (editFrom.name !== editName || editFrom.color !== editColor || (editFrom.description ?? '') !== editDesc))
+  const editChanged = Boolean(editPatch.expected_values) && categories.some((item) => item.id === editingId)
   useUnloadGuard(() => editChanged || Boolean(adding && newName.trim()))
   // 欄を閉じたら、開いたボタンへキーの位置を戻す（続けてもう1つ足せる）
   const addFocus = useEditorFocus(adding)
@@ -112,10 +118,7 @@ export function CategoryList({ categories, selectedIds, onSelect, onAdd, onUpdat
   const handleUpdate = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault()
     if (!editFrom || !editName.trim()) return
-    // 何も変えていなければ送らない（ほかの人が先に変えた中身を、開いたときの中身に戻さない）
-    if (!editChanged) { setEditFrom(null); return }
-    const isPrivate = Boolean(categories.find((category) => category.id === editFrom.id)?.is_private)
-    if (await submit('edit', () => onUpdate(editFrom.id, editName.trim(), editColor, editDesc, isPrivate), 'カテゴリを変更できませんでした')) setEditFrom(null)
+    if (!editChanged || await submit('edit', () => onUpdate(editFrom.id, editPatch), 'カテゴリを変更できませんでした')) setEditFrom(null)
   }
 
   return (

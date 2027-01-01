@@ -135,8 +135,23 @@ test('personal tasks are visible only to their owner and read-only to admins', a
     }
     const duplicate = await call('owner', '/categories', 'POST', { name: '旧集計外', color: '#123456' })
     assert.match((await duplicate.json()).error, /同じ名前のカテゴリ/)
-    // カテゴリを消すとタスクは未分類になる。「元に戻す」と、消したあとに選び直したもの以外へ付け直す
     const categoryRow = (id: string) => getDb().prepare('SELECT * FROM Categories WHERE id = ?').get(id)
+    // カテゴリは送られた欄だけを変える。ほかの人が先に変えた欄は上書きせず、消えたカテゴリは理由を返す
+    const edited = await create('/categories', { name: '変える分類', color: '#111111' })
+    const change = (data: object) => call('owner', `/categories/${edited.id}`, 'PUT', data)
+    assert.equal((await change({ color: '#222222', description: '先の変更' })).status, 200)
+    assert.equal((await change({ name: '変えた分類', expected_values: { name: '変える分類' } })).status, 200)
+    const overtaken = await change({ color: '#333333', expected_values: { color: '#111111' } })
+    assert.equal(overtaken.status, 400)
+    assert.match((await overtaken.json()).error, /「色」が変更されています/)
+    const { name, color, description, is_private } = categoryRow(edited.id) as Record<string, unknown>
+    assert.deepEqual({ name, color, description, is_private }, { name: '変えた分類', color: '#222222', description: '先の変更', is_private: 0 })
+    assert.equal((await change({ name: '旧集計外' })).status, 400)
+    // 更新前に開いた画面は、すべての欄を送ってくる
+    assert.equal((await change({ name: '古い画面', color: '#444444', description: '', isPrivate: false })).status, 200)
+    assert.equal((await call('owner', `/categories/${edited.id}`, 'DELETE')).status, 200)
+    assert.match((await (await change({ name: '消えた分類' })).json()).error, /削除されています/)
+    // カテゴリを消すとタスクは未分類になる。「元に戻す」と、消したあとに選び直したもの以外へ付け直す
     const categoryOf = (id: string) => getDb().prepare('SELECT category_id FROM Todos WHERE id = ?').pluck().get(id)
     const chosen = await create('/categories', { name: '選び直した分類', color: '#654321' })
     const removedCategory = categoryRow(category.id)

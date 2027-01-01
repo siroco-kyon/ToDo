@@ -1451,7 +1451,7 @@ async function runElectron() {
     }
     await js('window.__autoConfirm?.disconnect()')
     // 開いただけなら、ほかの人が同じカテゴリを変えても、確かめずに移る。そのまま Enter を押しても送らない（ほかの人の変更を前の中身に戻さない）
-    await js('(async()=>{const [a,b]=window.editCategories;for(const c of [b,a])await window.api.categoryUpdate(c.id,c.name,c.color,c.name+"の説明",false)})()')
+    await js('(async()=>{const [a,b]=window.editCategories;for(const c of [b,a])await window.api.categoryUpdate(c.id,{description:c.name+"の説明"})})()')
     await until('document.body.innerText.includes("編集の分類1の説明")', 'Category change was not reloaded')
     await editCategory('編集の分類1')
     await until('document.activeElement?.value==="編集の分類1"', 'Could not leave an unchanged category')
@@ -1486,6 +1486,22 @@ async function runElectron() {
     await saveCategory()
     await js('void(window.acceptCategory(),window.api.categoryUpdate=window.realCategoryUpdate)')
     await until('Boolean(document.querySelector("button[aria-label=編集の分類1改を編集]"))', 'Category was not renamed')
+    // 変えた欄だけを送るので、編集中にほかの人が変えた色と説明は残る。同じ欄を先に変えられていたら、上書きせずに知らせる
+    const changeSecond = (data) => js('window.api.categoryUpdate(window.editCategories[1].id,' + JSON.stringify(data) + ').then(({name,color,description})=>[name,color,description])')
+    await editCategory('編集の分類2')
+    await changeSecond({ color: '#ef4444', description: 'ほかの人の説明' })
+    await typeCategory('編集の分類2改')
+    await saveCategory()
+    await until('Boolean(document.querySelector("button[aria-label=編集の分類2改を編集]"))', 'Second category was not renamed')
+    assert.deepEqual(await changeSecond({}), ['編集の分類2改', '#ef4444', 'ほかの人の説明'])
+    await editCategory('編集の分類2改')
+    await changeSecond({ name: '編集の分類2' })
+    await typeCategory('自分が付けた名前')
+    await saveCategory()
+    await until('document.querySelector("input[placeholder=カテゴリ名]")?.form.textContent.includes("「カテゴリ名」が変更されています")', 'Conflicting category name was not reported')
+    assert.equal((await changeSecond({}))[0], '編集の分類2')
+    await runDOM(() => document.querySelector('button[aria-label="編集をやめる"]').click())
+    await until('Boolean(document.querySelector("button[aria-label=編集の分類2を編集]"))', 'Latest category name is not shown')
     // 編集中のカテゴリをほかの人が削除して元に戻しても、そのとき使っている所からフォーカスを取らない
     await editCategory('編集の分類2')
     await js('window.api.categoryDelete(window.editCategories[1].id)')
@@ -1930,6 +1946,44 @@ async function runElectron() {
       await press('✓ 完了にする')
       await shows('「続けて押すタスク」を完了にしました', '完了')
       assert.equal(await runDOM(() => { window.api.todoUpdate = window.dt.update; return window.dt.sent }), 1)
+
+      // 選ぶとすぐ保存する欄は、矢印や文字のキーでは値を変えずに一覧を開く（通り過ぎた項目を保存しない）
+      assert.deepEqual(await runDOM(() => {
+        const { showPicker } = HTMLSelectElement.prototype
+        let opened = 0
+        HTMLSelectElement.prototype.showPicker = () => { opened++ }
+        const stopped = ['状態', '優先度', 'カテゴリ', '担当'].map(label => ['ArrowDown', 'End', 'a', 'Tab', ' '].map(key =>
+          !document.querySelector('select[aria-label=' + label + ']').dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))))
+        HTMLSelectElement.prototype.showPicker = showPicker
+        return { opened, stopped }
+      }), { opened: 12, stopped: Array(4).fill([true, true, true, false, false]) })
+
+      // 日程の欄を保存しないまま完了にしたら、先に保存する（選んだ繰り返しで次回分ができる）
+      const drafted = await make({ title: '日程を書きかけた作業', status: 'active', start_date: '2027-02-01', due_date: '2027-02-05' })
+      await runDOM(() => window.api.stepsEdit({ todo: window.dt.id, sub: null, expected: '[]', action: { kind: 'add', titles: ['残った手順'] } }))
+      await show(drafted)
+      await runDOM(() => document.querySelector('[aria-label=日程を変更]').click())
+      await untilDOM(() => !!document.querySelector('form select[aria-label=繰り返し]'), '日程の欄')
+      await pick('form select[aria-label=繰り返し]', 'weekly')
+      const finish = async (answer) => {
+        await press('✓ 完了にする')
+        await untilDOM(() => !!document.querySelector('dialog.hakobi-flow[open]'), '残った手順の確認')
+        await press(answer)
+      }
+      const saved = async () => { const { status, recurrence } = await row(drafted.id); return [status, recurrence] }
+      await finish('戻る')
+      await delay(150)
+      assert.deepEqual(await saved(), ['active', null])
+      // 保存できないときは完了にせず、直せるように欄を残す
+      await pick('form input[aria-label=開始日]', '2027-02-10')
+      await finish('そのまま完了')
+      await shows('日程の変更を保存できないため、完了にしていません', '完了')
+      assert.deepEqual(await saved(), ['active', null])
+      assert.equal(await runDOM(() => document.activeElement.getAttribute('aria-label')), '期限')
+      await pick('form input[aria-label=開始日]', '2027-02-01')
+      await finish('そのまま完了')
+      await shows('「日程を書きかけた作業」を完了にしました。毎週の次回分', '完了')
+      assert.deepEqual(await saved(), ['done', 'weekly'])
 
       // 依存関係は今の間隔のまま足し、日数を打って後続が動いたら件数を知らせて元に戻せる
       const before = await make({ title: '先に終える作業', start_date: '2027-02-01', due_date: '2027-02-03' })

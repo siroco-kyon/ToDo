@@ -89,6 +89,7 @@ src/renderer/src/components/DateInput.tsx     日付の欄と期間の欄（打�
 src/renderer/src/hooks/useWritingHold.ts      書いている途中のカードを、ほかの人の変更で消さない・動かさない（進捗タブ・報告タブ・詳細・まとめて報告で共通）
 src/renderer/src/hooks/useSaveQueue.ts        変えた順に1つずつ保存する待ち行列（ガントの表のセル）。画面を移る前に、残りを送り終える
 src/renderer/src/components/RootErrorBoundary.tsx 画面全体を描けなかったときの表示と、個人用で受け止めていない失敗の知らせ（両方の入口で共通）
+src/renderer/src/lib/saveTodo.ts              App のタスクの保存（完了にする前に、残ったチェック項目の確認と、書きかけの日程の保存をする）
 src/renderer/src/hooks/useAutosaveText.ts     詳細の説明・メモの自動保存（離れる前に保存を終える。文の持ち方は useTextDraft.ts、保存前の入力の知らせは useDraftGuard.ts）
 src/renderer/src/components/PlanView.tsx      計画（その日の一覧と時間割）
 src/renderer/src/components/PlanAgenda.tsx    計画の左の一覧（並びの決まりは lib/planAgenda.ts、「空き」の計算は lib/workHours.ts）

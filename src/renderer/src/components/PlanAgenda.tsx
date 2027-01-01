@@ -7,6 +7,7 @@ import type { ReviewUserId } from '../lib/holdReview'
 import { isDialogOpen } from '../lib/openDialog'
 import { carryOverNote } from '../lib/planCarryOver'
 import { isFinished, isMyTodo, isPlannable, type AgendaTask, type PlanAgenda as Agenda } from '../lib/planAgenda'
+import { openOptionsOnKey } from '../lib/selectKeys'
 import type { TodayListGroup } from '../lib/todoList'
 import { formatMinutes } from '../lib/workHours'
 import { workDuration } from '../lib/workLog'
@@ -148,7 +149,7 @@ export function PlanAgenda(props: Props): React.JSX.Element {
         {status === 'archived' && <span style={metaStyle}>アーカイブ済み</span>}
         {!isFinished({ status }) && <Due due={item.due_date} date={date} soonOnly />}
         <select value={item.estimated_minutes ?? ''} className="hakobi-row-select" data-empty={item.estimated_minutes == null || undefined}
-          aria-label={`「${item.title}」の見積もり`} title="見積もり" onChange={(event) => props.onEstimate(item, event.target.value ? Number(event.target.value) : null)}>
+          aria-label={`「${item.title}」の見積もり`} title="見積もり" onKeyDown={openOptionsOnKey} onChange={(event) => props.onEstimate(item, event.target.value ? Number(event.target.value) : null)}>
           {(!item.scheduled_start || item.estimated_minutes == null) && <option value="">見積もり</option>}
           {estimates.map((minutes) => <option key={minutes} value={minutes}>{formatMinutes(minutes)}</option>)}
         </select>

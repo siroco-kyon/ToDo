@@ -1,5 +1,6 @@
 import { timerStopNotice } from './lib/workLog'
 import { shiftTimeKey, type PlanMove } from '../../../server/src/shared/plan-time'
+import type { UpdateCategoryInput } from '../../../server/src/shared/category-update'
 import { useUnloadGuard } from './hooks/useUnloadGuard'
 import { isStepsCancelled, withSteps } from './lib/stepCompletion'
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
@@ -53,7 +54,8 @@ import { buildUrlSearch, parseUrlState } from './lib/urlState'
 import { parseStartView, START_VIEW_KEY, tabOf, VIEW_LABELS, viewTabs, viewToOpen, type CenterView, type ViewTab } from './lib/viewTabs'
 import { recurrenceDoneMessage, recurrenceReopenMessage } from './lib/recurrence'
 import { notifyReopenedRecurrence, tellUndone } from './lib/recurrenceUndo'
-import { withStopNote } from './lib/stopNoteDraft'
+import { saveTodo } from './lib/saveTodo'
+import { openOptionsOnKey } from './lib/selectKeys'
 import { guardedUndo, restoredStatus, scheduleMovedNote, undoTodoUpdate } from './lib/undoTodo'
 import { conflictMessage } from './lib/ganttNotice'
 import { formatShortDate, shiftDateKey } from './lib/dueDate'
@@ -1495,7 +1497,7 @@ export function App(): React.JSX.Element {
     }
     let saved: Todo
     try {
-      saved = await withStopNote(id, await withSteps(id, null, data), (patch) => window.api.todoUpdate(id, patch))
+      saved = await saveTodo(id, data)
     } catch (error) {
       scheduleWatchRef.current = null
       throw error
@@ -1684,7 +1686,7 @@ export function App(): React.JSX.Element {
       // 繰り返しタスクの次回分はDB層が完了時に自動生成する
       let saved: Todo
       try {
-        saved = await withStopNote(todo.id, await withSteps(todo.id, null, { status: newStatus }), (patch) => window.api.todoUpdate(todo.id, patch))
+        saved = await saveTodo(todo.id, { status: newStatus })
       } catch (error) {
         if (isStepsCancelled(error)) return
         // 進捗ログと同じく、知らせからそのまま送り直せるようにする
@@ -1734,7 +1736,7 @@ export function App(): React.JSX.Element {
     if (todo.status === status) return
     let saved: Todo
     try {
-      saved = await withStopNote(todo.id, await withSteps(todo.id, null, { status }), (patch) => window.api.todoUpdate(todo.id, patch))
+      saved = await saveTodo(todo.id, { status })
     } catch (error) {
       if (!isStepsCancelled(error)) showToast(error instanceof Error ? error.message : '状態を変えられませんでした', 'error')
       return
@@ -1779,8 +1781,8 @@ export function App(): React.JSX.Element {
     await reloadCategories()
   }, [reloadCategories])
 
-  const handleCategoryUpdate = useCallback(async (id: string, name: string, color: string, description: string, isPrivate: boolean) => {
-    await window.api.categoryUpdate(id, name, color, description, isPrivate)
+  const handleCategoryUpdate = useCallback(async (id: string, data: UpdateCategoryInput) => {
+    await window.api.categoryUpdate(id, data)
     await reloadCategories()
   }, [reloadCategories])
 
@@ -2358,7 +2360,7 @@ export function App(): React.JSX.Element {
             />
             {multiUser && <div style={{ marginTop: 6 }}>{taskFilters.assignee}</div>}
             {savedTaskViews.length > 0 && <div style={{ display: 'flex', gap: 5, marginTop: 6, flexWrap: 'wrap' }}>
-              <select defaultValue="" onChange={(event) => { const view = savedTaskViews.find((item) => item.name === event.target.value); if (view) applyTaskView(view); event.target.value = '' }} style={{ flex: 1, minWidth: 100, padding: '4px 6px', background: 'var(--slate-900)', color: 'var(--slate-400)', border: '1px solid var(--slate-700)', borderRadius: 6 }}><option value="">保存ビュー</option>{savedTaskViews.map((view) => <option key={view.name} value={view.name}>{view.name}</option>)}</select>
+              <select defaultValue="" onKeyDown={openOptionsOnKey} onChange={(event) => { const view = savedTaskViews.find((item) => item.name === event.target.value); if (view) applyTaskView(view); event.target.value = '' }} style={{ flex: 1, minWidth: 100, padding: '4px 6px', background: 'var(--slate-900)', color: 'var(--slate-400)', border: '1px solid var(--slate-700)', borderRadius: 6 }}><option value="">保存ビュー</option>{savedTaskViews.map((view) => <option key={view.name} value={view.name}>{view.name}</option>)}</select>
             </div>}
             {(searchQuery || categoryFilter.length > 0 || showArchived) && (
               <div aria-label="適用中の絞り込み" style={{ display: 'flex', gap: 4, marginTop: 6, flexWrap: 'wrap' }}>

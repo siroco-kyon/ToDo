@@ -436,8 +436,7 @@ export const api: Api = {
   // Categories
   categoryGetAll: () => get<Category[]>('/categories'),
   categoryCreate: (name, color, isPrivate) => post<Category>('/categories', { name, color, isPrivate }),
-  categoryUpdate: (id, name, color, description, isPrivate) =>
-    put<Category>(`/categories/${id}`, { name, color, description, isPrivate }),
+  categoryUpdate: (id, data) => put<Category>(`/categories/${id}`, data),
   categoryDelete: (id) => del<void>(`/categories/${id}`),
   categoryRestore: (id) => post<void>(`/categories/${id}/restore`, {}),
   categoryReorder: (orderedIds) => post<void>('/categories/reorder', { orderedIds }),

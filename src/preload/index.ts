@@ -1,6 +1,7 @@
 import type { WorkLogChange } from '../../server/src/shared/worklog-edit'
 import type { PlanMove } from '../../server/src/shared/plan-time'
 import type { GanttChange } from '../../server/src/shared/gantt-undo'
+import type { UpdateCategoryInput } from '../../server/src/shared/category-update'
 import type { BatchRequest, BatchPreview, BatchUndo } from '../../server/src/shared/batch'
 import type { Step, StepEdit } from '../../server/src/shared/steps'
 import type { RecordSearchResult } from '../../server/src/shared/record-search'
@@ -137,8 +138,7 @@ const api = {
   categoryGetAll: (): Promise<Category[]> => invoke('category:getAll'),
   categoryCreate: (name: string, color: string, isPrivate: boolean): Promise<Category> =>
     invoke('category:create', name, color, isPrivate),
-  categoryUpdate: (id: string, name: string, color: string, description: string, isPrivate: boolean): Promise<Category> =>
-    invoke('category:update', id, name, color, description, isPrivate),
+  categoryUpdate: (id: string, data: UpdateCategoryInput): Promise<Category> => invoke('category:update', id, data),
   categoryDelete: (id: string): Promise<void> => invoke('category:delete', id),
   /** 消したカテゴリを、付いていたタスクごと元に戻す */
   categoryRestore: (id: string): Promise<void> => invoke('category:restore', id),

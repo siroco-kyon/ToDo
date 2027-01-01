@@ -5,6 +5,7 @@ import { toDateKey } from '../lib/dueDate'
 import { isPlannable } from '../lib/planAgenda'
 import { revealAboveAddBar } from '../lib/addBar'
 import { isFocusLost } from '../lib/focusKeeper'
+import { openOptionsOnKey } from '../lib/selectKeys'
 import { useDraftGuard } from '../hooks/useDraftGuard'
 import { FlowPanel } from './FlowPanel'
 
@@ -421,6 +422,7 @@ function StepPanel({ todo, sub, childrenList, store, close }: Display & { close:
                 <select
                   value=""
                   aria-label="移動先"
+                  onKeyDown={openOptionsOnKey}
                   onChange={(e) =>
                     void run({ kind: 'move', id: s.id, target: e.target.value === 'parent' ? null : e.target.value })
                   }

@@ -76,6 +76,7 @@ import { mainButtonStyle } from '../lib/buttonStyles'
 import { batchPendingScope, latestOwnNote } from '../lib/batchReport'
 import { clearReportReturn, findReportRow, readReportReturn, type ReportReturn } from '../lib/reportReturn'
 import { keepInPlace } from '../lib/taskOpener'
+import { openOptionsOnKey } from '../lib/selectKeys'
 import { ATTENTION_SECTIONS, attentionSectionOf, groupByAttention, missingInOtherSections, type AttentionSection } from '../lib/reportAttention'
 import { readLocalCheckpoint, type LateOf } from '../lib/meetingChanges'
 import { isAfterPeriodStart, isInPeriod, meetingPeriod, type ReportPeriod } from '../lib/meetingRange'
@@ -2179,7 +2180,7 @@ export function ReportView({ viewSwitch, todos: listedTodos, subTasks, categorie
             <nav aria-label={effectiveGroupMode === 'assignee' ? '担当者へ移動' : 'カテゴリへ移動'} style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               {groups.length > 1 && <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--font-control)', color: 'var(--text-subtle)' }}>
                 {effectiveGroupMode === 'assignee' ? '担当者へ移動' : 'カテゴリへ移動'}
-                <select value="" onChange={(event) => { if (event.target.value.startsWith('group:')) jumpToGroup(event.target.value.slice(6)) }} style={{ ...inputStyle, maxWidth: 'min(360px, 100%)' }}>
+                <select value="" onKeyDown={openOptionsOnKey} onChange={(event) => { if (event.target.value.startsWith('group:')) jumpToGroup(event.target.value.slice(6)) }} style={{ ...inputStyle, maxWidth: 'min(360px, 100%)' }}>
                   <option value="">選んで移動…</option>
                   {groups.map((group) => <option key={group.key} value={`group:${group.key}`}>{group.label}（{group.rows.length}件・報告なし {group.rows.filter((row) => row.needsReport).length}件）</option>)}
                 </select>
@@ -2933,6 +2934,7 @@ function ReportTaskCard({
           <select
             value={todo.status}
             disabled={saving}
+            onKeyDown={openOptionsOnKey}
             onChange={(event) => void updateField({ status: event.target.value as TodoStatus }, '状態を変えました')}
             aria-label="状態"
             title="状態を変える"
