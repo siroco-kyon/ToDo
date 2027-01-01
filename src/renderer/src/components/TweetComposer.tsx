@@ -6,28 +6,48 @@ import { useStoredDrafts } from '../hooks/useStoredDrafts'
 import { mainButtonStyle } from '../lib/buttonStyles'
 import { MentionTextarea } from './MentionTextarea'
 
+/** 送っている印。投稿欄を切り替えると TweetComposer は消えるので、外で持つ（戻ったときに、送信中の文をもう一度送れてしまう） */
+export interface SendLock {
+  sending: boolean
+  /** もう送っていれば false */
+  begin: () => boolean
+  end: () => void
+}
+
+export function useSendLock(): SendLock {
+  const [sending, setSending] = useState(false)
+  const ref = useRef(false)
+  return {
+    sending,
+    begin: () => {
+      if (ref.current) return false
+      setSending(ref.current = true)
+      return true
+    },
+    end: () => setSending(ref.current = false)
+  }
+}
+
 interface Props {
   userId: string | null
   users: PublicUser[]
   /** 書きかけを覚えておくキー（人ごと） */
   draftKey: string
+  lock: SendLock
   onPosted: (tweet: Tweet) => void
   onError: (message: string) => void
 }
 
 /** 進捗タブの投稿欄の「つぶやき」の側。タスクを選ばずに書ける */
-export function TweetComposer({ users, userId, draftKey, onPosted, onError }: Props): React.JSX.Element {
+export function TweetComposer({ users, userId, draftKey, lock, onPosted, onError }: Props): React.JSX.Element {
   const [drafts, setDrafts] = useStoredDrafts(draftKey)
   const draft = drafts.body ?? ''
-  const [sending, setSending] = useState(false)
-  const sendingRef = useRef(false)
+  const { sending } = lock
   const { boxRef, inputRef, focusForSend } = useComposerFocus()
   const canSend = Boolean(draft.trim()) && !sending
 
   const send = async (): Promise<void> => {
-    if (!draft.trim() || sendingRef.current) return
-    sendingRef.current = true
-    setSending(true)
+    if (!draft.trim() || !lock.begin()) return
     focusForSend()
     try {
       const tweet = await window.api.tweetCreate(draft)
@@ -37,8 +57,7 @@ export function TweetComposer({ users, userId, draftKey, onPosted, onError }: Pr
       // 書いた文は残っているので、もう一度「つぶやく」を押せる
       onError(error instanceof Error ? error.message : 'つぶやきを投稿できませんでした')
     } finally {
-      sendingRef.current = false
-      setSending(false)
+      lock.end()
     }
   }
 

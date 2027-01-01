@@ -631,6 +631,19 @@ async function runElectron() {
     await openTab('進捗')
     await until('Boolean('+postKind('つぶやき')+')&&document.querySelector("main").innerText.includes("離れる前に送る")','The post is listed')
     assert.equal(await js(postKind('つぶやき')+'.textContent'),'つぶやき','A sent post must not stay as a draft')
+    // 送信中に進捗ログへ切り替えて戻っても、同じ文をもう一度は送れず、進捗ログへも移せない
+    await openTweet()
+    await js('window.tweetRequests=0;window.api.tweetCreate=body=>new Promise(done=>{window.tweetRequests++;window.finishTweet=()=>done(window.originalTweet(body))});(()=>{const i='+tweetBox+';Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(i,"切り替えて戻る文");i.dispatchEvent(new Event("input",{bubbles:true}));})();void 0')
+    await delay(50)
+    await click('つぶやく')
+    await js(postKind('進捗ログ')+'.click();void 0')
+    assert.equal(await js(carryDraft+'.disabled'),true,'A text being sent cannot be moved')
+    await openTweet()
+    assert.deepEqual(await js('['+tweetBox+'.value,'+tweetBox+'.readOnly]'),['切り替えて戻る文',true],'A text being sent stays locked after switching')
+    await js(tweetBox+'.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",ctrlKey:true,bubbles:true,cancelable:true}));void 0')
+    await js('window.finishTweet();void 0')
+    await until(postKind('進捗ログ')+'.getAttribute("aria-pressed")==="true"&&'+postKind('つぶやき')+'.textContent==="つぶやき"','The box returns to progress logs')
+    assert.equal(await js('window.tweetRequests'),1,'The text is posted once')
     await js('window.api.tweetCreate=window.originalTweet;void 0')
     // 返信を書いている途中に、反応が付いて絞り込みから外れても、元の投稿が消されても、欄と文が残る。上に投稿が増えても欄は動かない
     const memberCookie = login.headers.getSetCookie()[0].split(';')[0]

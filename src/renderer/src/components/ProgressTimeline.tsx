@@ -5,7 +5,7 @@ import type { DailyPlanItem, ProgressNoteComment, PublicUser, Todo } from '../ty
 import { ReactionBar, countReactions } from './LikeButton'
 import { LineIcon } from './LineIcon'
 import { MentionTextarea } from './MentionTextarea'
-import { TweetComposer } from './TweetComposer'
+import { TweetComposer, useSendLock } from './TweetComposer'
 import { ProgressNoteHelpers, cleanProgressNote } from './ProgressNoteHelpers'
 import { DependencyPicker } from './DependencyPicker'
 import { keepTyping, useComposerFocus } from '../hooks/useComposerFocus'
@@ -279,6 +279,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
   const [postKind, setPostKind] = useState<'note' | 'tweet'>('note')
   const postBoxRef = useRef<HTMLDivElement>(null)
   const [tweetDrafts, setTweetDrafts] = useStoredDrafts(tweetDraftKey(userId))
+  const tweetLock = useSendLock()
   /** 進捗ログに移す先を選んでいるつぶやき */
   const [movingTweet, setMovingTweet] = useState<TimelineItem | null>(null)
   const mountedRef = useRef(true)
@@ -1035,7 +1036,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
                   <span>{writingTweet ? '進捗ログ' : 'つぶやき'}の書きかけ：{carried.trim()}</span>
                   <button
                     type="button" className="hakobi-head-button" onClick={carryDraft}
-                    disabled={savingNote || (!writingTweet && (!selectedTodoId || taskGone))}
+                    disabled={savingNote || tweetLock.sending || (!writingTweet && (!selectedTodoId || taskGone))}
                     title={!writingTweet && (!selectedTodoId || taskGone) ? '先に下でタスクを選んでください' : undefined}
                   >
                     この欄へ移す
@@ -1045,7 +1046,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
               {writingTweet ? (
                 <TweetComposer
                   users={users} userId={userId}
-                  draftKey={tweetDraftKey(userId)}
+                  draftKey={tweetDraftKey(userId)} lock={tweetLock}
                   onPosted={(tweet) => {
                     const item = normalizeNote(fromTweet(tweet))
                     const shown = isInRange(getDateKeyFromIso(tweet.created_at), range)
