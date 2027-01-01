@@ -1,14 +1,18 @@
 import { ProgressText } from './MentionText'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { ProgressNoteComment, PublicUser, Todo } from '../types'
+import { flushSync } from 'react-dom'
+import type { DailyPlanItem, ProgressNoteComment, PublicUser, Todo } from '../types'
 import { ReactionBar, countReactions } from './LikeButton'
 import { LineIcon } from './LineIcon'
 import { MentionTextarea } from './MentionTextarea'
 import { TweetComposer } from './TweetComposer'
 import { ProgressNoteHelpers, cleanProgressNote } from './ProgressNoteHelpers'
+import { DependencyPicker } from './DependencyPicker'
 import { keepTyping, useComposerFocus } from '../hooks/useComposerFocus'
 import { isAddressedToUser, isUnseen, noteHasUnseen, markProgressSeen, readProgressSeen } from '../lib/progressActivity'
 import { useTodayKey } from '../hooks/useTodayKey'
+import { useRecentNoteTasks } from '../hooks/useRecentNoteTasks'
+import { progressTargetOptions, progressTargets } from '../lib/progressTargets'
 import { isDialogOpen } from '../lib/openDialog'
 import { NoteMenu, discussionBadgeStyle } from './ProgressNoteThread'
 import { fromTweet, isTweet, loadTimeline, readShowTweets, timelineApi, writeShowTweets, type TimelineItem } from '../lib/timelineItems'
@@ -42,9 +46,14 @@ interface Props {
   onShowToast: (message: string, type?: 'success' | 'error', action?: { label: string; run: () => void }) => void
   /** 全体レンズ時に隠す（プライベートカテゴリの）タスクID。既定は空＝全部表示 */
   hiddenTodoIds?: Set<string>
+  /** 計測中のタスク */
+  runningTodoId?: string | null
+  /** 今日の予定（計測中のタスクと合わせて、投稿先の候補に出す） */
+  todayPlanItems?: DailyPlanItem[]
 }
 
 const NO_HIDDEN_TODOS = new Set<string>()
+const NO_PLAN_ITEMS: DailyPlanItem[] = []
 type SortMode = 'newest' | 'oldest' | 'todo' | 'category' | 'author'
 /** 件数チップで絞り込む条件 */
 type TimelineFilter = 'all' | 'unseen' | 'mine' | 'myTasks' | 'tweets' | 'discussion' | 'noReaction'
@@ -211,7 +220,7 @@ function commentElementId(id: string): string {
   return `progress-comment-${id}`
 }
 
-export function ProgressTimeline({ todos, users = [], currentUser = null, focusTarget = null, onSelectTodo, onShowToast, hiddenTodoIds = NO_HIDDEN_TODOS }: Props): React.JSX.Element {
+export function ProgressTimeline({ todos, users = [], currentUser = null, focusTarget = null, onSelectTodo, onShowToast, hiddenTodoIds = NO_HIDDEN_TODOS, runningTodoId = null, todayPlanItems = NO_PLAN_ITEMS }: Props): React.JSX.Element {
   const today = useTodayKey()
   const [period, setPeriod] = useState<'today' | 'week' | TimelineRange>('week')
   const range = useMemo(() => period === 'today' ? { from: today, to: today }
@@ -273,23 +282,29 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
     })
   }
 
-  const taskOptions = useMemo(() => (
-    todos
-      .filter((todo) => todo.status !== 'archived' && !hiddenTodoIds.has(todo.id))
-  ), [hiddenTodoIds, todos])
-
-  // 投稿先の選択肢は「自分の担当（未完了）」「ほかの未完了」「完了」に分けて、自分のタスクを探しやすくする
-  const taskOptionGroups = useMemo(() => {
-    const isMine = (todo: Todo): boolean => currentUser != null && (
-      todo.assignee_id === currentUser.id || (todo.co_assignees ?? []).some((item) => item.user_id === currentUser.id)
-    )
-    const open = taskOptions.filter((todo) => todo.status !== 'done')
-    return [
-      { label: '自分の担当', todos: currentUser ? open.filter(isMine) : [] },
-      { label: currentUser ? 'ほかのタスク' : '未完了のタスク', todos: currentUser ? open.filter((todo) => !isMine(todo)) : open },
-      { label: '完了したタスク', todos: taskOptions.filter((todo) => todo.status === 'done') }
-    ].filter((group) => group.todos.length > 0)
-  }, [currentUser, taskOptions])
+  const taskOptions = useMemo(
+    () => progressTargetOptions(todos.filter((todo) => !hiddenTodoIds.has(todo.id)), userId),
+    [hiddenTodoIds, todos, userId]
+  )
+  const [recentNoteTasks, rememberNoteTask] = useRecentNoteTasks(userId, today)
+  const targets = useMemo(() => progressTargets({
+    options: taskOptions, runningTodoId, recentIds: recentNoteTasks,
+    planIds: todayPlanItems.filter((item) => item.plan_date === today).map((item) => item.todo_id)
+  }), [recentNoteTasks, runningTodoId, taskOptions, today, todayPlanItems])
+  /** 選んだら、そのまま書けるように入力欄へ移る。書きかけは文の終わりから続ける */
+  const writeNote = (): void => {
+    const input = noteComposer.inputRef.current
+    input?.focus({ preventScroll: true })
+    input?.setSelectionRange(input.value.length, input.value.length)
+  }
+  const pickTask = (id: string): void => {
+    // 入力欄はタスクを選ぶまで使えないので、移る前に描き直す
+    flushSync(() => {
+      setSelectedTodoId(id)
+      // 書きかけがあって開いていた欄が、書きかけのないタスクに替えたときに閉じないようにする
+      setComposerOpen(true)
+    })
+  }
 
   useEffect(() => {
     if (!selectedTodoId || taskOptions.some((todo) => todo.id === selectedTodoId)) return
@@ -428,6 +443,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
       const created = await window.api.progressNoteCreate(todoId, body)
       if (bodyOverride === undefined && readStoredDrafts(noteDraftsKey)[todoId] === written) setNoteDraft('', todoId)
       try { window.localStorage.setItem(lastTodoKey, todoId) } catch { /* 記憶できなくても投稿は済んでいる */ }
+      rememberNoteTask(todoId)
       if (isInRange(getDateKeyFromIso(created.created_at), range)) {
         setNotes((previous) => [normalizeNote(created), ...previous.filter((note) => note.id !== created.id)])
       }
@@ -842,28 +858,25 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
           <div style={{ display: 'flex', gap: 12, marginTop: 12 }}>
             <Avatar name={currentAuthorName} color={currentAuthorColor} size={42} />
             <div ref={noteComposer.boxRef} style={{ flex: 1, minWidth: 0 }}>
-              <select
-                value={selectedTodoId}
-                onChange={(event) => setSelectedTodoId(event.target.value)}
-                disabled={savingNote || taskOptions.length === 0}
-                aria-label="進捗を書くタスク"
-                style={{ ...inputStyle, width: '100%', marginBottom: 8, color: selectedTodoId ? 'var(--slate-200)' : 'var(--slate-400)' }}
-              >
-                {taskOptions.length === 0 ? (
-                  <option value="">タスクがありません</option>
-                ) : (
-                  <>
-                    <option value="">進捗を書くタスクを選んでください</option>
-                    {taskOptionGroups.map((group) => (
-                      <optgroup key={group.label} label={group.label}>
-                        {group.todos.map((todo) => (
-                          <option key={todo.id} value={todo.id}>{taskOptionLabel(todo)}</option>
-                        ))}
-                      </optgroup>
-                    ))}
-                  </>
-                )}
-              </select>
+              {targets.length > 0 && (
+                <div role="group" aria-label="候補のタスク" className="hakobi-filter-chips progress-targets">
+                  {targets.map(({ todo, reason }) => (
+                    <button
+                      key={todo.id} type="button" aria-pressed={selectedTodoId === todo.id} disabled={savingNote}
+                      title={`${reason}：${taskOptionLabel(todo)}`}
+                      onClick={() => { pickTask(todo.id); writeNote() }}
+                    >
+                      <small data-running={reason === '計測中' || undefined}>{reason}</small><span>{todo.title}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+              <DependencyPicker
+                label="進捗を書くタスク"
+                placeholder={taskOptions.length === 0 ? 'タスクがありません' : '進捗を書くタスクを選ぶ・検索する'}
+                tasks={taskOptions} value={selectedTodoId} onChange={pickTask} afterPick={writeNote}
+                clearable={false} doneOnSearch disabled={savingNote || taskOptions.length === 0}
+              />
               <MentionTextarea
                 ref={noteComposer.inputRef}
                 value={noteDraft}

@@ -98,6 +98,7 @@ src/renderer/src/lib/reportViewSettings.ts     報告タブの表示設定の型
 src/renderer/src/components/MeetingMode.tsx    報告タブの定例モードの枠（前回から → 1人ずつ → まとめ・持ち時間・キー操作）
 src/renderer/src/components/ReportMeeting.tsx  定例モードの中身（チーム用はサーバーに記録、個人用は端末に残す。メモの保存は lib/meetingNotes.ts）
 src/renderer/src/components/ProgressTimeline.tsx 進捗タブ（進捗ログ・つぶやき・返信の時系列。両方を同じ形にそろえるのは lib/timelineItems.ts）
+src/renderer/src/lib/progressTargets.ts         進捗タブで進捗ログを書くタスクの候補と並び（選ぶ欄は DependencyPicker.tsx を依存関係・作業時間と共通で使う）
 src/renderer/src/components/TweetComposer.tsx  進捗タブのいちばん上の、つぶやく欄
 src/renderer/src/components/ProgressNoteHelpers.tsx 進捗ログの投稿欄の「ひな形」「予定どおり」（詳細・報告タブ・進捗タブで共通）
 src/renderer/src/components/ProgressNoteThread.tsx 進捗ログ＋返信スレッドの表示（報告タブ・概要で共通。コールバックを渡すと、いいね・編集・削除が有効になる）
