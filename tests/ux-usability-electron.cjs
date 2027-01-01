@@ -316,7 +316,43 @@ async function runElectron() {
       await until(dateLabel+'==='+JSON.stringify(before), 'Period returns to today')
     }
     await checkDay('表示期間')
-    await js('document.querySelector("main details summary").click();(()=>{const s=document.querySelector("select[aria-label=進捗を書くタスク]");s.value=s.querySelectorAll("option")[1].value;s.dispatchEvent(new Event("change",{bubbles:true}));})();void 0')
+    // 投稿先: 候補は1回押すだけで書け、ほかは検索で選ぶ。完了したタスクは検索したときだけ出す
+    const noteBox = 'document.querySelector("main details textarea")'
+    const targets = 'document.querySelector("[aria-label=候補のタスク]")'
+    const targetButton = title => 'Array.from('+targets+'?.querySelectorAll("button")??[]).find(b=>b.querySelector("span").textContent==='+JSON.stringify(title)+')'
+    const picker = 'document.querySelector("main details .dependency-picker > button")'
+    const taskNames = 'Array.from(document.querySelectorAll(".dependency-options [role=option] > span")).map(e=>e.textContent)'
+    const typeNote = text => js('(()=>{const i='+noteBox+';Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(i,'+JSON.stringify(text)+');i.dispatchEvent(new Event("input",{bubbles:true}));})();void 0')
+    const searchTask = text => js('(()=>{const i=document.querySelector("input[aria-label=進捗を書くタスクを検索]");Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(i,'+JSON.stringify(text)+');i.dispatchEvent(new Event("input",{bubbles:true}));})();void 0')
+    await js('document.querySelector("main details summary").click();void 0')
+    assert.equal(await js(picker+'.textContent'),'進捗を書くタスクを選ぶ・検索する','No task is chosen without asking')
+    assert.equal(await js(noteBox+'.disabled'),true)
+    await js('(async()=>{const me=(await window.api.authGetCurrentUser()).id;const d=new Date();const today=d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");for(const [title,data] of [["UX候補の予定",{}],["UX検索だけの作業",{}],["UX終わった作業",{status:"done"}]]){const t=await window.api.todoCreate({title,assignee_id:me});if(data.status)await window.api.todoUpdate(t.id,data);if(title==="UX候補の予定")await window.api.dailyPlanAdd(today,t.id)}})()')
+    await until('Boolean('+targetButton('UX候補の予定')+')',"Today's plan is offered")
+    assert.equal(await js(targets+'.querySelector("[aria-pressed=true]")===null&&'+noteBox+'.disabled'),true,'Candidates are only offered, not chosen')
+    await js(targetButton('UX候補の予定')+'.click();void 0')
+    assert.equal(await js('document.activeElement==='+noteBox+'&&'+targetButton('UX候補の予定')+'.getAttribute("aria-pressed")==="true"'),true,'One press is enough to start writing')
+    await typeNote('予定の書きかけ')
+    await js(picker+'.click();void 0')
+    await until('Boolean(document.querySelector("input[aria-label=進捗を書くタスクを検索]"))','Task search opens')
+    assert.equal(await js(taskNames+'.includes("UX終わった作業")'),false,'Finished tasks wait for a search')
+    await searchTask('UX 終わった')
+    await until('JSON.stringify('+taskNames+')==='+JSON.stringify(JSON.stringify(['UX終わった作業'])),'A search finds finished tasks')
+    await searchTask('検索だけ')
+    await until('JSON.stringify('+taskNames+')==='+JSON.stringify(JSON.stringify(['UX検索だけの作業'])),'Search by a part of the title')
+    await js('document.querySelector("input[aria-label=進捗を書くタスクを検索]").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true}));void 0')
+    await until('document.activeElement==='+noteBox+'&&!document.querySelector(".hakobi-head-popover:popover-open")','Choosing with the keyboard moves to the text')
+    assert.equal(await js(noteBox+'.value'),'','A draft stays with its own task')
+    assert.match(await js(picker+'.textContent'),/^UX検索だけの作業/)
+    await js(targetButton('UX候補の予定')+'.click();void 0')
+    assert.equal(await js(noteBox+'.value'),'予定の書きかけ','The draft is back with its task')
+    await typeNote('')
+    // あとの予定・Ctrl+K の確認と混ざらないように、検索用に作ったタスクは片付ける（投稿先は残る1件にする）
+    await js('(async()=>{for(const t of await window.api.todoGetAll())if(t.title.startsWith("UX候補の")||t.title.startsWith("UX検索だけの")||t.title.startsWith("UX終わった"))await window.api.todoDelete(t.id)})()')
+    await until(noteBox+'.disabled&&!'+targets,'A removed task is no longer the target')
+    await js(picker+'.click();void 0')
+    await until('document.querySelectorAll(".dependency-options [role=option]").length>0','Task list without a search')
+    await js('document.querySelector(".dependency-options [role=option]").click();void 0')
     await delay(50)
     await click('ひな形')
     await until('document.activeElement===document.querySelector("main details textarea")&&document.activeElement.selectionStart==="やったこと：".length','Template puts the caret after the first heading')
@@ -324,7 +360,7 @@ async function runElectron() {
     await delay(50)
     await js('(()=>{const b=Array.from(document.querySelectorAll("main details button")).find(e=>e.textContent==="投稿");b.click();b.click();})();void 0')
     assert.equal(await js('document.querySelector("main details textarea").readOnly'),true,'Sending text is protected')
-    assert.equal(await js('document.querySelector("select[aria-label=進捗を書くタスク]").disabled'),true,'Sending target is protected')
+    assert.equal(await js(picker+'.disabled'),true,'Sending target is protected')
     await until('document.body.innerText.includes("UX投稿失敗")','Post failure explained')
     assert.equal(await js('window.noteRequests'),1)
     assert.equal(await js('document.activeElement===document.querySelector("main details textarea")'),true,'Focus survives a rejected post')
@@ -333,6 +369,7 @@ async function runElectron() {
     await click('投稿')
     await until('document.body.innerText.includes("進捗ログを投稿しました")','Post retry')
     assert.equal((await js('window.api.progressNoteGetByRange("2000-01-01","2100-12-31")')).filter(n=>n.body==='送信しても残す本文').length,1,'Retry posts exactly once')
+    assert.equal(await js(targets+'.querySelector("[aria-pressed=true]").textContent.startsWith("最近")'),true,'A task just written to becomes a candidate')
     assert.equal(await js('document.activeElement===document.querySelector("main details textarea")'),true,'Keep typing after posting')
     // つぶやき: タスクを選ばずに書ける。失敗しても文は残る
     const tweetBox = 'document.querySelector("main textarea[aria-label=つぶやき]")'

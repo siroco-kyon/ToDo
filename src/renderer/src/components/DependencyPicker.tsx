@@ -13,23 +13,31 @@ interface Props {
   onChange: (id: string) => void
   /** false なら「選択を外す」を出さない */
   clearable?: boolean
+  /** まだ選んでいないときにボタンへ出す文。なければ label */
+  placeholder?: string
+  /** 完了したタスクは、検索したときだけ出す */
+  doneOnSearch?: boolean
+  disabled?: boolean
+  /** 選んだあとにフォーカスを移す先。なければボタンへ戻す */
+  afterPick?: () => void
 }
 
-export function DependencyPicker({ tasks, value, onChange, label, clearable }: Props): React.JSX.Element {
+export function DependencyPicker({ tasks, value, onChange, label, clearable, placeholder = label, doneOnSearch, disabled, afterPick }: Props): React.JSX.Element {
   const host = useRef<HTMLDivElement>(null)
   const selected = tasks.find((todo) => todo.id === value)
-  const title = selected ? taskOptionLabel(selected) : label
+  const title = selected ? taskOptionLabel(selected) : placeholder
   return (
     <div className="dependency-picker" ref={host}>
       <HeaderPopover
         label={<><LineIcon name="search" /><span>{title}</span></>}
-        name={label} width={24} title={title}
+        name={label} width={24} title={title} disabled={disabled}
       >
         {(close) => (
-          <TaskOptions tasks={tasks} value={value} label={label} clearable={clearable} onChange={(id) => {
+          <TaskOptions tasks={tasks} value={value} label={label} clearable={clearable} doneOnSearch={doneOnSearch} onChange={(id) => {
             onChange(id)
             close()
-            host.current?.querySelector('button')?.focus({ preventScroll: true })
+            if (afterPick) afterPick()
+            else host.current?.querySelector('button')?.focus({ preventScroll: true })
           }} />
         )}
       </HeaderPopover>
@@ -37,7 +45,7 @@ export function DependencyPicker({ tasks, value, onChange, label, clearable }: P
   )
 }
 
-function TaskOptions({ tasks, value, onChange, label, clearable = true }: Props): React.JSX.Element {
+function TaskOptions({ tasks, value, onChange, label, clearable = true, doneOnSearch = false }: Props): React.JSX.Element {
   const id = useId()
   const list = useRef<HTMLDivElement>(null)
   const [query, setQuery] = useState('')
@@ -45,11 +53,12 @@ function TaskOptions({ tasks, value, onChange, label, clearable = true }: Props)
   const options = useMemo(() => {
     const words = searchTerms(query)
     const matches = tasks.filter((task) => {
+      if (doneOnSearch && words.length === 0 && task.status === 'done') return false
       const text = normalizeText([taskOptionLabel(task), task.assignee_name, task.category_name, task.due_date].join(' '))
       return hasTerms(text, words)
     })
     return matches.sort((a, b) => Number(a.status === 'done') - Number(b.status === 'done'))
-  }, [query, tasks])
+  }, [doneOnSearch, query, tasks])
   const active = Math.min(index, options.length - 1)
   useLayoutEffect(() => {
     const box = list.current
@@ -93,6 +102,9 @@ function TaskOptions({ tasks, value, onChange, label, clearable = true }: Props)
         ))}
       </div>
       {options.length === 0 && <div role="status" className="hakobi-head-text" style={{ padding: 8 }}>候補がありません</div>}
+      {doneOnSearch && !query.trim() && tasks.some((task) => task.status === 'done') && (
+        <div className="hakobi-head-text" style={{ padding: '4px 8px' }}>完了したタスクは、検索すると出ます</div>
+      )}
       {clearable && value && <button type="button" className="hakobi-head-button" onClick={() => onChange('')}>選択を外す</button>}
     </>
   )

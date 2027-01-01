@@ -2535,6 +2535,8 @@ export function App(): React.JSX.Element {
               onSelectTodo={openTodoDetail}
               onShowToast={showToast}
               hiddenTodoIds={hiddenPrivateTodoIds}
+              runningTodoId={runningTodoId}
+              todayPlanItems={todayPlanItems}
             />
           ) : activeView === 'report' ? (
             <ReportView

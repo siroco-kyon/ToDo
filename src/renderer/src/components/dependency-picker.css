@@ -7,3 +7,13 @@
 .dependency-options [data-current] { background: var(--surface-overlay-hover); box-shadow: inset 3px 0 var(--blue-400); }
 .dependency-options [aria-selected="true"] { color: var(--blue-300); }
 .dependency-options small { font-size: var(--font-caption); color: var(--text-subtle); }
+/* 進捗タブの、投稿先の候補 */
+.progress-targets { margin-bottom: 8px; }
+.progress-targets > button { display: inline-flex; align-items: center; gap: 6px; max-width: 18rem; }
+.progress-targets > button > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.progress-targets > button:not(:disabled):hover { background: var(--slate-800); color: var(--slate-100); }
+.progress-targets > button[aria-pressed="true"]:not(:disabled):hover { background: var(--blue-950); color: var(--blue-100); }
+.progress-targets > button:disabled { cursor: default; }
+.progress-targets small { flex-shrink: 0; color: var(--text-subtle); font-size: var(--font-caption); font-weight: 400; }
+.progress-targets small[data-running] { color: var(--green-300); font-weight: 700; }
+.progress-targets + .dependency-picker { margin-bottom: 8px; }
