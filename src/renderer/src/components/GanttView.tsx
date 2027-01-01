@@ -3,6 +3,9 @@ import { useUnloadGuard } from '../hooks/useUnloadGuard'
 import { useOffDays } from '../hooks/useOffDays'
 import { Discussions, useGanttFocus } from './GanttFocus'
 import { groupSubTasks } from '../lib/taskFilters'
+import { hasTerms, searchTerms, todoSearchText } from '../lib/textSearch'
+import { lazyView } from '../lib/lazyView'
+import { ViewBoundary } from './ViewBoundary'
 import { FlowPanel } from './FlowPanel'
 import { GanttDependencyLines, type DependencyPath } from './GanttDependencyLines'
 import { GanttDayMarkLabels, GanttDayMarkLines, useGanttDayMarks } from './GanttDayMarks'
@@ -15,7 +18,7 @@ import { StepButton, useSteps } from './WorkSteps'
 import { LineIcon } from './LineIcon'
 import { TaskStateIcon, taskStateColor } from './TaskStateIcon'
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { Category, ProgressNote, PublicUser, SubTask, Todo, TodoDependency, TodoStatus, UpdateSubTaskInput, UpdateTodoInput } from '../types'
+import type { Category, ProgressNote, PublicUser, SubTask, Todo, TodoDependency, UpdateSubTaskInput, UpdateTodoInput } from '../types'
 import { discussionBadgeStyle } from './ProgressNoteThread'
 import { HoldReviewDate } from './HoldReview'
 import { blockedReason, buildPreview } from '../lib/ganttPreview'
@@ -36,6 +39,7 @@ import { FilterPopover, type TaskFilterParts } from './TaskFilterBar'
 import { ViewHeader } from './ViewHeader'
 import { GANTT_ORDERS, compareGanttRows, keepGanttOrderKeys, readGanttOrder, type GanttOrder, type GanttOrderKey } from '../lib/ganttOrder'
 import { addDays, addUnits, barSpan, diffCalendarDays, diffUnits, draggedDates, endOfUnit, parseDateKey, shiftDateByScale, startOfUnit, unitPosition, type TimeScale } from '../lib/ganttScale'
+import { barTextWidth, clamp, formatUnitLabels, getListTodoBar, getScheduleHealth, getSubTaskBar, getTodoBar, HEALTH_BAR_TONE, intersectsRange, NO_DUE_BAR_TONE, OVERDUE_HATCH, shortDateLabel, STATUS_TONE, UNIT_WIDTH, type ScheduleHealthInfo, type TodoBar, type ZoomMode } from '../lib/ganttBars'
 import { PERIOD_END, PERIOD_START, scrollLeftToShowBar, STEP_UNITS, timelineRoom } from '../lib/ganttScroll'
 import { GANTT_VIEW_EVENT, type GanttViewRequest } from '../lib/appEvents'
 import { batchNotice, batchUndoNotice, cascadeNotice, conflictMessage, followersNote, movedTasks, scheduleNotice } from '../lib/ganttNotice'
@@ -45,7 +49,9 @@ import { suggestedDependencyLag } from '../lib/dependencyLag'
 import { notifyReopenedRecurrence } from '../lib/recurrenceUndo'
 import { timerStopNotice } from '../lib/workLog'
 import type { BatchPreview, BatchRequest } from '../../../../server/src/shared/batch'
-import { BEHIND_THRESHOLD_OPTIONS, DEFAULT_BEHIND_THRESHOLD_DAYS, GANTT_VIEW_SETTINGS_STORAGE_KEY, behindDaysLabel, calculateSchedule, isBehindSchedule, isScheduleTracked, type ScheduleOptions } from '../lib/scheduleHealth'
+import { BEHIND_THRESHOLD_OPTIONS, DEFAULT_BEHIND_THRESHOLD_DAYS, GANTT_VIEW_SETTINGS_STORAGE_KEY } from '../lib/scheduleHealth'
+
+const GanttSharePanel = lazyView(() => import('./GanttSharePanel'), (module) => module.GanttSharePanel)
 
 interface Props {
   todos: Todo[]
@@ -86,11 +92,6 @@ interface Props {
 
 /** チャートの最小の高さ（これより低い窓では、ガントの画面ごとスクロールする） */
 const CHART_MIN_HEIGHT = 320
-
-interface TodoBar {
-  startDate: string
-  endDate: string
-}
 
 interface DatedSubTask {
   subTask: SubTask
@@ -144,19 +145,6 @@ interface GanttBaselineSnapshot {
   subTasks: Record<string, TodoBar>
 }
 
-interface TimelineUnit {
-  key: string
-  startDate: string
-  endDate: string
-  primaryLabel: string
-  secondaryLabel: string
-  isCurrent: boolean
-  background: string
-  /** 日単位のときの土日・祝日の区別（それ以外の単位では null） */
-  dayKind: DayKind
-  holidayName: string | null
-}
-
 interface DependencyDragState {
   predecessorTodoId: string
   originX: number
@@ -201,27 +189,10 @@ type EditableSubTaskField = 'title' | 'start_date' | 'due_date' | 'progress' | '
 type GanttLeftColumnKey = 'title' | 'start' | 'due' | 'progress' | 'assignee'
 /** 左の表で出し入れできる列（タスク名はいつも出す） */
 type GanttOptionalColumnKey = Exclude<GanttLeftColumnKey, 'title'>
-type ZoomMode = 'compact' | 'normal' | 'detail' | 'focus'
 type GroupMode = 'category' | 'assignee'
 type DayKind = 'weekend' | 'holiday' | null
 type RangePreset = '14d' | '30d' | '90d' | null
 type CategoryFilterKey = string | '__uncategorized__'
-type ScheduleHealthStatus = 'done' | 'future' | 'ahead' | 'onTrack' | 'behind' | 'overdue'
-
-interface ScheduleHealthInfo {
-  status: ScheduleHealthStatus
-  expectedProgress: number
-  delta: number
-  /** 予定より何日分遅れているか（先行しているときは負） */
-  behindDays: number
-  label: string
-  /** バーに出す短い書き方（例: 2日遅れ・1日超過） */
-  shortLabel?: string
-  accent: string
-  background: string
-  text: string
-}
-
 const NO_CATEGORY_KEY = '__uncategorized__'
 /** 担当者別に並べるときのセクションのキーの接頭辞（カテゴリIDと混ざらないようにする） */
 const ASSIGNEE_SECTION_PREFIX = 'assignee:'
@@ -269,12 +240,6 @@ const DEFAULT_LEFT_COLUMN_WIDTHS: GanttLeftColumnWidths = {
   progress: 46,
   assignee: 62
 }
-const UNIT_WIDTH: Record<TimeScale, Record<ZoomMode, number>> = {
-  day: { compact: 28, normal: 40, detail: 56, focus: 84 },
-  week: { compact: 44, normal: 60, detail: 84, focus: 120 },
-  month: { compact: 64, normal: 88, detail: 120, focus: 164 },
-  year: { compact: 96, normal: 128, detail: 168, focus: 216 }
-}
 /** 見出しの −／＋ で1段ずつ動かすズームの順番 */
 const ZOOM_ORDER: ZoomMode[] = ['compact', 'normal', 'detail', 'focus']
 const ZOOM_LABELS: Record<ZoomMode, string> = {
@@ -291,7 +256,6 @@ const SCALE_LABELS: Record<TimeScale, string> = {
 }
 /** ◀▶ の1回で送る量（lib/ganttScroll の STEP_UNITS） */
 const STEP_LABELS: Record<TimeScale, string> = { day: '1週間', week: '4週間', month: '3か月', year: '1年' }
-const WEEKDAY_LABELS = ['日', '月', '火', '水', '木', '金', '土']
 const RANGE_PRESETS: Array<{ key: Exclude<RangePreset, null>; label: string; startOffset: number; endOffset: number }> = [
   { key: '14d', label: '14日', startOffset: -7, endOffset: 7 },
   { key: '30d', label: '30日', startOffset: -15, endOffset: 15 },
@@ -302,26 +266,6 @@ const GANTT_CATEGORY_SURFACE = 'var(--gantt-heading)'
 const GANTT_LINE = 'color-mix(in srgb, var(--c-a3b1c6) 22%, transparent)'
 const GANTT_TEXT = 'var(--c-edf2f7)'
 const GANTT_MUTED = 'var(--c-bac5d8)'
-// バーの塗り（--gantt-*）は、ライトでは明るい色にして、上に載せる名前（ライトでは濃い文字）を読めるようにする
-const STATUS_TONE: Record<TodoStatus, { background: string; border: string; text: string; fill: string; label: string }> = {
-  not_started: { background: 'var(--gantt-bar-idle)', border: 'var(--slate-300)', text: 'var(--white)', fill: 'var(--c-647181)', label: '未着手' },
-  on_hold: { background: 'var(--purple-800)', border: 'var(--purple-300)', text: 'var(--purple-50)', fill: 'var(--purple-400)', label: '保留中' },
-  active: { background: 'var(--gantt-bar-active)', border: 'var(--indigo-300)', text: 'var(--white)', fill: 'var(--indigo-400)', label: '進行中' },
-  done: { background: 'var(--gantt-bar-done)', border: 'var(--emerald-300)', text: 'var(--white)', fill: 'var(--emerald-400)', label: '完了' },
-  archived: { background: 'var(--gantt-bar-archived)', border: 'var(--slate-400)', text: 'var(--slate-200)', fill: 'var(--slate-400)', label: 'アーカイブ' }
-}
-/** 進捗シグナルごとのバーの色（順調=青、遅れ=橙、期限超過=赤、完了=緑、開始前=灰） */
-const HEALTH_BAR_TONE: Record<ScheduleHealthStatus, { fill: string; track: string; border: string; text: string }> = {
-  onTrack: { fill: 'var(--gantt-fill-blue)', track: 'color-mix(in srgb, var(--blue-900) 50.2%, transparent)', border: 'var(--blue-400)', text: 'var(--blue-50)' },
-  ahead: { fill: 'var(--gantt-fill-blue)', track: 'color-mix(in srgb, var(--blue-900) 50.2%, transparent)', border: 'var(--blue-400)', text: 'var(--blue-50)' },
-  behind: { fill: 'var(--gantt-fill-amber)', track: 'color-mix(in srgb, var(--amber-900) 50.2%, transparent)', border: 'var(--amber-400)', text: 'var(--amber-50)' },
-  overdue: { fill: 'var(--gantt-fill-red)', track: 'color-mix(in srgb, var(--red-900) 50.2%, transparent)', border: 'var(--red-400)', text: 'var(--red-50)' },
-  done: { fill: 'var(--gantt-fill-green)', track: 'color-mix(in srgb, var(--green-900) 50.2%, transparent)', border: 'var(--green-400)', text: 'var(--green-50)' },
-  future: { fill: 'var(--gantt-fill-slate)', track: 'color-mix(in srgb, var(--slate-700) 50.2%, transparent)', border: 'var(--slate-400)', text: 'var(--slate-50)' }
-}
-/** 期限のないタスクのバー。期限のあるバーより目立たせない */
-const NO_DUE_BAR_TONE = { fill: 'color-mix(in srgb, var(--slate-400) 35%, transparent)', track: 'color-mix(in srgb, var(--slate-400) 10%, transparent)', border: 'var(--slate-400)', text: GANTT_TEXT }
-const OVERDUE_HATCH = 'repeating-linear-gradient(135deg, color-mix(in srgb, var(--red-500) 45%, transparent) 0 4px, transparent 4px 8px)'
 const TODAY_LINE_COLOR = 'var(--blue-400)'
 /** 土日・祝日の見出しの塗り。赤は期限超過だけに使うので、曜日には色を付けない */
 const NON_WORKING_HEADER = 'color-mix(in srgb, var(--slate-400) 13%, transparent)'
@@ -333,10 +277,6 @@ const SUBTASK_DIVIDER_COLOR = 'var(--c-23283a)'
 function getTodayKey(): string {
   const now = new Date()
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
-}
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value))
 }
 
 interface PersistedGanttViewSettings {
@@ -597,25 +537,12 @@ function loadBaselineSnapshot(): GanttBaselineSnapshot | null {
   }
 }
 
-function shortDateLabel(dateStr: string): string {
-  const date = parseDateKey(dateStr)
-  return `${date.getMonth() + 1}/${date.getDate()}`
-}
-
 function dragDateLabel(drag: InteractionState): string {
   const { previewStartDate: start, previewEndDate: end } = drag
   const days = drag.mode === 'resizeEnd'
     ? diffCalendarDays(end, drag.originalEndDate)
     : diffCalendarDays(start, drag.originalStartDate)
   return `${shortDateLabel(start)} → ${shortDateLabel(end)}（${days > 0 ? '+' : ''}${days}日）`
-}
-
-function formatUnitLabels(unitStart: string, scale: TimeScale): Pick<TimelineUnit, 'primaryLabel' | 'secondaryLabel'> {
-  const date = parseDateKey(unitStart)
-  if (scale === 'week') return { primaryLabel: `${date.getMonth() + 1}月`, secondaryLabel: `${date.getDate()}〜` }
-  if (scale === 'month') return { primaryLabel: String(date.getFullYear()), secondaryLabel: String(date.getMonth() + 1) }
-  if (scale === 'year') return { primaryLabel: String(date.getFullYear()), secondaryLabel: '年' }
-  return { primaryLabel: WEEKDAY_LABELS[date.getDay()], secondaryLabel: shortDateLabel(unitStart) }
 }
 
 function isCurrentUnit(unitStart: string, todayKey: string, scale: TimeScale): boolean {
@@ -628,42 +555,6 @@ function getUnitBackground(unitStart: string, todayKey: string, scale: TimeScale
   return 'transparent'
 }
 
-function getTodoBar(todo: Todo): TodoBar | null {
-  const start = todo.start_date?.slice(0, 10) ?? null
-  const end = todo.due_date?.slice(0, 10) ?? null
-  if (!start && !end) return null
-  if (start && end) {
-    return start <= end ? { startDate: start, endDate: end } : { startDate: end, endDate: start }
-  }
-  const singleDay = start ?? end!
-  return { startDate: singleDay, endDate: singleDay }
-}
-
-function localDateKeyOf(iso: string | null, fallback: string): string {
-  const date = iso ? new Date(iso) : null
-  if (!date || Number.isNaN(date.getTime())) return fallback
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
-}
-
-/** ToDoリストは期限を持たずに続くので、開始日（なければ作った日）から今日まで（終えたリストは終えた日まで）のバーにする */
-function getListTodoBar(todo: Todo, todayKey: string): TodoBar {
-  const start = todo.start_date?.slice(0, 10) ?? localDateKeyOf(todo.created_at, todayKey)
-  // 期限のあるリストは期限まで、期限のないリストは今日まで（終えたリストは終えた日まで）
-  const end = todo.status === 'done' ? localDateKeyOf(todo.completed_at, todayKey) : todo.due_date?.slice(0, 10) ?? todayKey
-  return { startDate: start, endDate: start <= end ? end : start }
-}
-
-function getSubTaskBar(subTask: SubTask): TodoBar | null {
-  const start = subTask.start_date?.slice(0, 10) ?? null
-  const end = subTask.due_date?.slice(0, 10) ?? null
-  if (!start && !end) return null
-  if (start && end) {
-    return start <= end ? { startDate: start, endDate: end } : { startDate: end, endDate: start }
-  }
-  const singleDay = start ?? end!
-  return { startDate: singleDay, endDate: singleDay }
-}
-
 function getDraftSubTaskBar(draft: NewSubTaskDraft): TodoBar | null {
   const start = draft.startDate || null
   const end = draft.dueDate || null
@@ -673,55 +564,10 @@ function getDraftSubTaskBar(draft: NewSubTaskDraft): TodoBar | null {
   return { startDate: singleDay, endDate: singleDay }
 }
 
-function intersectsRange(startDate: string, endDate: string, rangeStart: string, rangeEnd: string): boolean {
-  return startDate <= rangeEnd && endDate >= rangeStart
-}
-
 function outOfRangeDirection(bar: TodoBar, rangeStart: string, rangeEnd: string): 'before' | 'after' | null {
   if (bar.endDate < rangeStart) return 'before'
   if (bar.startDate > rangeEnd) return 'after'
   return null
-}
-
-// 予定の進捗の計算は lib/scheduleHealth.ts と共有する（報告タブの「進捗の遅れ」と同じ判定にする）
-type ScheduleHealthOptions = ScheduleOptions
-
-function getScheduleHealth(todo: Todo, todoBar: TodoBar | null, todayKey: string, options: ScheduleHealthOptions): ScheduleHealthInfo | null {
-  if (!todoBar) return null
-
-  const progress = clamp(todo.status === 'done' ? 100 : todo.progress, 0, 100)
-  const { expectedProgress, totalDays } = calculateSchedule(todoBar, todayKey, options)
-  const delta = Math.round(progress - expectedProgress)
-  // 予定との差を、期間の日数に換算する（例: 10日間のタスクで 25% 足りなければ 2.5日分の遅れ）
-  const behindDays = ((expectedProgress - progress) / 100) * totalDays
-  const daysOverdue = todo.status === 'done' || todayKey <= todoBar.endDate
-    ? 0
-    : diffCalendarDays(todayKey, todoBar.endDate)
-
-  if (todo.status === 'done') {
-    return { status: 'done', expectedProgress: 100, delta: 0, behindDays: 0, label: '完了', accent: 'var(--green-500)', background: 'var(--green-950)', text: 'var(--green-100)' }
-  }
-  // 期限のないタスク（開始日だけ）は、予定の進捗も遅れも出さない（1日だけのバーとして遅れに数えていた）
-  if (!todo.due_date) return null
-
-  if (daysOverdue > 0 && progress < 100) {
-    return { status: 'overdue', expectedProgress, delta, behindDays, label: `期限を${daysOverdue}日超過`, shortLabel: `${daysOverdue}日超過`, accent: 'var(--red-500)', background: 'var(--red-950)', text: 'var(--red-200)' }
-  }
-
-  if (todayKey < todoBar.startDate && progress === 0) {
-    return { status: 'future', expectedProgress, delta, behindDays, label: '開始前', accent: 'var(--slate-500)', background: 'var(--slate-900)', text: 'var(--slate-300)' }
-  }
-
-  // 遅れは、開始日と期限があり、保留中でないタスクだけ（報告・メンバーと同じ。lib/scheduleHealth の isScheduleTracked）
-  if (isScheduleTracked(todo) && isBehindSchedule(expectedProgress, progress, behindDays, options.behindThresholdDays)) {
-    return { status: 'behind', expectedProgress, delta, behindDays, label: behindDaysLabel(behindDays), shortLabel: behindDays < 1 ? '遅れ' : `${Math.round(behindDays)}日遅れ`, accent: 'var(--amber-500)', background: 'var(--amber-950)', text: 'var(--amber-200)' }
-  }
-
-  if (-behindDays >= options.behindThresholdDays) {
-    return { status: 'ahead', expectedProgress, delta, behindDays, label: `約${Math.round(-behindDays)}日先行`, accent: 'var(--green-500)', background: 'var(--green-950)', text: 'var(--green-100)' }
-  }
-
-  return { status: 'onTrack', expectedProgress, delta, behindDays, label: '順調', accent: 'var(--sky-400)', background: 'var(--sky-950)', text: 'var(--sky-100)' }
 }
 
 function isDateKeyFormat(value: string): boolean {
@@ -887,11 +733,6 @@ function buildTodoBarTooltip(options: {
   }
   if (discussionCount > 0) lines.push(`要相談: ${discussionCount}件`)
   return lines.join('\n')
-}
-
-/** バーに出す文字のおおよその幅（全角は約12px、半角は約7px） */
-function barTextWidth(text: string): number {
-  return Array.from(text).reduce((sum, char) => sum + (char.charCodeAt(0) < 0x2000 ? 7 : 12), 0)
 }
 
 function barStartLabel(dateStr: string, scale: TimeScale): string {
@@ -1128,6 +969,7 @@ function GanttViewContent({
   const [signalsReady,setSignalsReady]=useState(false)
   const [discussionTask,setDiscussionTask]=useState('')
   const [batch,setBatch]=useState(false)
+  const [sharing, setSharing] = useState(false)
   const [discussionCountByTodo, setDiscussionCountByTodo] = useState<Map<string, number>>(() => new Map())
   const scrollRef = useRef<HTMLDivElement>(null)
   const chartCanvasRef = useRef<HTMLDivElement>(null)
@@ -3264,6 +3106,20 @@ function GanttViewContent({
       return summary
     }, { overdue: 0, behind: 0, healthy: 0, future: 0 })
   ), [scheduleHealthEntries])
+  // 「共有用に書き出す」に引き継ぐ、担当・カテゴリ・状態・期間のほかに効いている条件
+  const shareExtraLabels = [
+    ...(filters.query.trim() ? [`検索「${filters.query.trim()}」`] : []),
+    ...focus.flags,
+    ...(selectedTodoIds.length > 0 ? [`選んだタスク${selectedTodoIds.length}件`] : []),
+    ...(healthFilter ? [healthFilter === 'overdue' ? '見出しの「期限超過」' : '見出しの「遅れ」'] : [])
+  ]
+  const matchesShareExtra = (todo: Todo): boolean => {
+    const terms = searchTerms(filters.query)
+    return (terms.length === 0 || hasTerms(todoSearchText(todo, subTasksByTodo.get(todo.id)), terms))
+      && focus.matchesFlags(todo)
+      && (selectedTodoIds.length === 0 || selectedTodoIds.includes(todo.id))
+      && (!healthFilter || (!todo.list_mode && getScheduleHealth(todo, getTodoBar(todo), todayKey, { behindThresholdDays, workingDaysOnly, holidayNames })?.status === healthFilter))
+  }
   const capturedAt = baselineSnapshot ? japanDateTime(baselineSnapshot.capturedAt) : null
   const baselineCapturedLabel = capturedAt && capturedAt !== '—' ? shortDateLabel(capturedAt.slice(0, 10)) : null
   const predecessors = useMemo(() => dependencyCandidates(rowTodos, dependencies, dependencyDraft.successorTodoId),
@@ -3898,6 +3754,28 @@ function GanttViewContent({
       {discussionTodo&&<Discussions userId={currentUserId ?? null} key={discussionTodo.id} todo={discussionTodo} visible={visibleTodos} users={users} edges={dependencies} close={()=>setDiscussionTask('')}/>}
       {batch&&<BatchPanel tasks={chartGroups.map(group=>group.todo).filter(t=>!t.personal_owner_id||t.personal_owner_id===currentUserId)} categories={categories} users={users}
         close={()=>setBatch(false)} finish={finishBatch}/>}
+      {sharing && (
+        <ViewBoundary fallback={null} onDismiss={() => setSharing(false)}>
+          <GanttSharePanel
+            source={{
+              todos: visibleTodos, subTasksByTodo, categories, users, todayKey, groupMode, order, collapsedTodoIds,
+              schedule: { behindThresholdDays, workingDaysOnly, holidayNames }, showArchived: filters.showArchived, matchesExtra: matchesShareExtra
+            }}
+            // ガントで今効いている条件から始める
+            initial={{
+              assignee: users.length > 0 ? assigneeFilter : null, categoryIds: filters.categoryIds, states, showSubtasks, showTodoLists,
+              period: rangeMode === 'manual' && manualStart && manualEnd ? { from: rangeStart < rangeEnd ? rangeStart : rangeEnd, to: rangeStart < rangeEnd ? rangeEnd : rangeStart } : null,
+              useExtra: shareExtraLabels.length > 0
+            }}
+            extraLabels={shareExtraLabels}
+            chartPeriod={{ from: normalizedRange.start, to: normalizedRange.end }}
+            view={{ scale: timeScale, zoom, offDays: { names: holidayNames, closed: closedDays }, behindThresholdDays, workingDaysOnly }}
+            currentUserId={currentUserId ?? null}
+            close={() => setSharing(false)}
+            onSaved={(message) => notify(message)}
+          />
+        </ViewBoundary>
+      )}
       {interaction?.moved && (
         <div role="status" data-schedule-preview="" style={{ position: 'absolute', zIndex: 30, bottom: 18, left: '50%', transform: 'translateX(-50%)', maxWidth: '90%', width: 'max-content', overflowWrap: 'anywhere', border: '1px solid var(--sky-400)', background: 'var(--surface-overlay)', boxShadow: 'var(--shadow-overlay)', color: GANTT_TEXT, borderRadius: 10, padding: '8px 14px', pointerEvents: 'none', fontSize: 'var(--font-control)' }}>
           <strong style={{ whiteSpace: 'nowrap' }}>{dragDateLabel(interaction)}</strong>{'　'}
@@ -3957,6 +3835,9 @@ function GanttViewContent({
                     </div>
                     <div className="hakobi-pick-row">
                       <button type="button" data-pick="" disabled={reorderPending || isReorderMode || !canStartReorderMode} title={canStartReorderMode ? 'タスクの行をドラッグして並べ替えます' : '並べ替えられるタスクが2件以上あるときに使えます'} onClick={() => { close(); chooseOrder('list'); onStartReorder?.(order !== 'list'); setIsReorderMode(true) }}><span>並べ替え</span></button>
+                    </div>
+                    <div className="hakobi-pick-row">
+                      <button type="button" data-pick="" disabled={!scheduleLoaded} title="HAKOBIを使っていない人にも見せられる、閲覧専用のファイル（HTML）にします" onClick={() => { close(); setSharing(true) }}><span>共有用に書き出す</span></button>
                     </div>
                     {!standalone && onOpenSeparateWindow && (
                       <div className="hakobi-pick-row">

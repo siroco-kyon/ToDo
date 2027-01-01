@@ -121,6 +121,9 @@ export function useGanttFocus({ tasks, visible, viewer, edges, ready, notes, rep
   return {
     fields,
     result,
+    flags,
+    /** 選んでいる「確認したいこと」のすべてに当てはまるか（担当などで隠れているタスクも判定できる） */
+    matchesFlags: (todo: Todo): boolean => flags.every((flag) => flagsById.get(todo.id)?.includes(flag)),
     labels: [...(stateLabel ? [stateLabel] : []), ...flags],
     /** 出すタスクを減らす条件があるか（「完了も表示」は増やす側なので数えない） */
     narrowed: flags.length > 0 || !OPEN_STATES.every((state) => states.includes(state)),

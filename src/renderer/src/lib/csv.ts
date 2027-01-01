@@ -1,4 +1,4 @@
-// CSV生成とダウンロード。Excelで日本語が文字化けしないよう UTF-8 BOM を付ける。
+// CSV生成と、ファイルのダウンロード。Excelで日本語が文字化けしないよう UTF-8 BOM を付ける。
 
 const UTF8_BOM = String.fromCharCode(0xfeff)
 
@@ -15,9 +15,13 @@ export function toCsv(headers: string[], rows: Array<Array<string | number | nul
   return `${UTF8_BOM}${lines.join('\r\n')}\r\n`
 }
 
-/** ブラウザ/Electron 共通のダウンロード（Electron は既定で保存ダイアログが開く） */
 export function downloadCsv(filename: string, csv: string): void {
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' })
+  downloadText(filename, csv, 'text/csv')
+}
+
+/** ブラウザ/Electron 共通のダウンロード（Electron は既定で保存ダイアログが開く） */
+export function downloadText(filename: string, text: string, type: string): void {
+  const blob = new Blob([text], { type: `${type};charset=utf-8` })
   const url = URL.createObjectURL(blob)
   const anchor = document.createElement('a')
   anchor.href = url

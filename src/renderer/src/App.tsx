@@ -1983,7 +1983,7 @@ export function App(): React.JSX.Element {
         <div style={{ flex: 1, minHeight: 0 }}>
           <GanttView
             key={currentUser?.id ?? 'local'}
-            visibleTodos={lensTodos}
+            visibleTodos={sortedLensTodos}
             categories={categories}
             users={users}
             currentUserId={reviewUserId}
@@ -2442,7 +2442,7 @@ export function App(): React.JSX.Element {
           ) : activeView === 'gantt' ? (
             <GanttView
               key={currentUser?.id ?? 'local'}
-              visibleTodos={lensTodos}
+              visibleTodos={sortedLensTodos}
               categories={categories}
               users={users}
               currentUserId={reviewUserId}
