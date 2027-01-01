@@ -6,7 +6,7 @@ import {
   deleteUser,
   getUserDeletePreview,
   getUserById,
-  getUserByUsername,
+  isUsernameTaken,
   listUsers,
   setUserPassword,
   toPublicUser,
@@ -65,7 +65,8 @@ usersRouter.post('/', requireAdmin, (req, res) => {
     res.status(400).json({ error: '権限の指定が不正です' })
     return
   }
-  if (getUserByUsername(username)) {
+  // 大文字と小文字だけが違うIDは、ログインのときに見分けられない
+  if (isUsernameTaken(username.trim())) {
     res.status(400).json({ error: 'そのユーザー名は既に使われています' })
     return
   }

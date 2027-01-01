@@ -15,6 +15,7 @@ import {
   createCategory,
   updateCategory,
   deleteCategory,
+  restoreCategory,
   reorderCategories,
   getAllTodos,
   createTodo,
@@ -145,6 +146,7 @@ export function registerIpcHandlers(
   ipcMain.handle('category:create', handleMutation('category', (name: string, color: string, isPrivate: boolean) => createCategory(name, color, isPrivate)))
   ipcMain.handle('category:update', handleMutation('category', (id: string, name: string, color: string, description: string, isPrivate: boolean) => updateCategory(id, name, color, description, isPrivate)))
   ipcMain.handle('category:delete', handleMutation('category', (id: string) => deleteCategory(id)))
+  ipcMain.handle('category:restore', handleMutation('category', (id: string) => restoreCategory(id)))
   ipcMain.handle('category:reorder', handleMutation('category', (orderedIds: string[]) => reorderCategories(orderedIds)))
 
   // Todos

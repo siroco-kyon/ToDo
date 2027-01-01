@@ -41,6 +41,10 @@ export function getUserById(id: string): UserRecord | undefined {
   return getDb().prepare('SELECT * FROM Users WHERE id = ? AND deleted_at IS NULL').get(id) as UserRecord | undefined
 }
 
+export function isUsernameTaken(username: string): boolean {
+  return Boolean(getDb().prepare('SELECT 1 FROM Users WHERE username = ? COLLATE NOCASE').get(username))
+}
+
 export function getUserByUsername(username: string): UserRecord | undefined {
   return getDb().prepare('SELECT * FROM Users WHERE username = ?').get(username) as UserRecord | undefined
 }

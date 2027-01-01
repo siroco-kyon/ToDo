@@ -140,6 +140,8 @@ const api = {
   categoryUpdate: (id: string, name: string, color: string, description: string, isPrivate: boolean): Promise<Category> =>
     invoke('category:update', id, name, color, description, isPrivate),
   categoryDelete: (id: string): Promise<void> => invoke('category:delete', id),
+  /** 消したカテゴリを、付いていたタスクごと元に戻す */
+  categoryRestore: (id: string): Promise<void> => invoke('category:restore', id),
   categoryReorder: (orderedIds: string[]): Promise<void> => invoke('category:reorder', orderedIds),
 
   // Todos

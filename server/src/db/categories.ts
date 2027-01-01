@@ -1,4 +1,5 @@
 import { checkCategoryName } from '../shared/category-name'
+import { deleteCategoryIn, restoreCategoryIn } from '../shared/category-delete'
 import crypto from 'crypto'
 import { getDb } from './connection'
 import type { Category } from './types'
@@ -14,7 +15,8 @@ export function createCategory(name: string, color: string, isPrivate = false): 
   const id = crypto.randomUUID()
   const now = new Date().toISOString()
   getDb()
-    .prepare('INSERT INTO Categories (id, name, color, is_private, created_at) VALUES (?, ?, ?, ?, ?)')
+    // 新しいカテゴリはいちばん下に並べる
+    .prepare('INSERT INTO Categories (id, name, color, is_private, sort_order, created_at) VALUES (?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM Categories), ?)')
     .run(id, name, color, isPrivate ? 1 : 0, now)
   return getDb().prepare('SELECT * FROM Categories WHERE id = ?').get(id) as Category
 }
@@ -28,9 +30,11 @@ export function updateCategory(id: string, name: string, color: string, descript
 }
 
 export function deleteCategory(id: string): void {
-  const db = getDb()
-  db.prepare('UPDATE Todos SET category_id = NULL WHERE category_id = ?').run(id)
-  db.prepare('DELETE FROM Categories WHERE id = ?').run(id)
+  deleteCategoryIn(getDb(), id)
+}
+
+export function restoreCategory(id: string): void {
+  restoreCategoryIn(getDb(), id)
 }
 
 export function reorderCategories(orderedIds: string[]): void {

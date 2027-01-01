@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 
-/** その場で開く編集の欄で、開いたら最初の欄へ、閉じたら開いたボタンへフォーカスを移す */
-export function useEditorFocus(open: boolean): {
+/** その場で開く編集の欄で、開いたら最初の欄へ、閉じたら開いたボタンへフォーカスを移す。open に ID を渡すと、閉じずに別の行へ替わったときも、その欄へ移す */
+export function useEditorFocus(open: boolean | string | null): {
   inputRef: React.RefObject<HTMLInputElement>
   buttonRef: React.RefObject<HTMLButtonElement>
 } {
@@ -15,7 +15,7 @@ export function useEditorFocus(open: boolean): {
       const active = document.activeElement
       if (!active || active === document.body || active.hasAttribute('data-focus-region')) buttonRef.current?.focus({ preventScroll: true })
     }
-    wasOpen.current = open
+    wasOpen.current = Boolean(open)
   }, [open])
   return { inputRef, buttonRef }
 }

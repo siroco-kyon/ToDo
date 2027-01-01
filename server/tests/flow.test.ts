@@ -322,6 +322,11 @@ test('checklists, dependency-aware batches, response assignments and access boun
     getDb().prepare('UPDATE Notifications SET read_at = created_at WHERE user_id = ?').run(member.id)
     const doomed = await create('/todos', { title: '消すタスク', assignee_id: member.id })
     assert.deepEqual(await signalsOf(() => call('owner', '/todos/' + doomed.id, 'DELETE')), ['todo', 'unread 0'])
+    // 「自分だけ」に変えて見えなくなったタスクの知らせも、相手の未読から引く
+    const hidden = await create('/todos', { title: '自分だけにする', assignee_id: member.id })
+    await post('/todos/' + hidden.id, { assignee_id: owner.id }, 'PUT')
+    await post('/todos/' + hidden.id + '/progress-notes', { body: '@別メンバー 確認してください' })
+    assert.deepEqual((await signalsOf(() => call('owner', '/todos/' + hidden.id, 'PUT', { is_personal: 1 }))).filter((signal) => signal.startsWith('unread')), ['unread 0'])
     const closing = once(socket, 'close')
     socket.close()
     await closing
