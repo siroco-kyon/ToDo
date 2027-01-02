@@ -10,6 +10,7 @@ import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 
 import type { Category, CreateSubTaskInput, DailyPlanItem, ProgressNote, PublicUser, SubTask, SubTaskStatus, Todo, TodoDependency, TodoHistoryEntry, UpdateSubTaskInput, UpdateTodoInput, WorkLog } from '../types'
 import { RunningTimerDisplay } from './TimerDisplay'
 import { useAutosaveText, type AutosaveText } from '../hooks/useAutosaveText'
+import { useTodayKey } from '../hooks/useTodayKey'
 import { keepTyping, useComposerFocus } from '../hooks/useComposerFocus'
 import { DraftGuardContext, useDraftGuard } from '../hooks/useDraftGuard'
 import { useEditorFocus } from '../hooks/useEditorFocus'
@@ -30,7 +31,7 @@ import { mergeText } from '../lib/mergeText'
 import { openOptionsOnKey } from '../lib/selectKeys'
 import { prepareSubTaskRestore } from '../lib/restoreSubTask'
 import { isFocusLost } from '../lib/focusKeeper'
-import { buildEditPatch } from '../lib/editChanges'
+import { baseAfterLostReply, buildEditPatch } from '../lib/editChanges'
 import { ProgressSlider } from './ProgressSlider'
 import { NoteMenu, ProgressNoteThread } from './ProgressNoteThread'
 import { ReminderDialog, ReminderNote, useReminder } from './ReminderDialog'
@@ -285,6 +286,8 @@ export function TodoDetail({
   useEffect(() => { if (!editing) setFieldError(null) }, [editing])
   const editBaseRef = useRef<UpdateTodoInput>({})
   const subTaskBasesRef = useRef(new Map<string, EditableSubTask>())
+  /** 「編集」で送ったが、保存できたか分からない変更（タスクかサブタスクのIDごと） */
+  const sentEditsRef = useRef(new Map<string, object>())
   const [editData, setEditData] = useState<UpdateTodoInput>({})
   const [editableSubTasks, setEditableSubTasks] = useState<EditableSubTask[]>([])
   const [subTaskReorderPending, setSubTaskReorderPending] = useState(false)
@@ -491,6 +494,11 @@ export function TodoDetail({
   ), [])
 
   const startEdited = useRef(false)
+  // 開いたまま日付が変わったら、自分で変えていない開始日も今日に進める
+  const todayKey = useTodayKey()
+  useEffect(() => {
+    if (!startEdited.current) setNewSubTask((previous) => previous.start_date === todayKey ? previous : { ...previous, start_date: todayKey })
+  }, [todayKey])
   const [addQueue] = useState(createSubtaskQueue)
   const { enqueue, pending, failures, dismissFailure } = useSubtaskQueue(todoId ?? '', (created) => {
     setSubTasks((previous) => previous.some((item) => item.id === created.id) ? previous : [...previous, created])
@@ -785,17 +793,18 @@ export function TodoDetail({
     else await changeStatus(todo.progress > 0 ? 'active' : 'not_started', '完了を取り消しました')
   }
 
-  const handleDeleteSubTask = async (subTaskId: string): Promise<void> => {
+  /** 消したら true。確かめでやめたときと、失敗したときは false */
+  const handleDeleteSubTask = async (subTaskId: string): Promise<boolean> => {
     const target = subTasks.find((item) => item.id === subTaskId)
     // ほかの人が先に消していたら、残してある行を片付けるだけ
     if (!target || editingSubTasksRef.current.get(subTaskId) === 'removed') {
       setSubTasks((previous) => previous.filter((item) => item.id !== subTaskId))
       setEditableSubTasks((previous) => previous.filter((item) => item.id !== subTaskId))
-      return
+      return true
     }
     const hasSteps = stepStore.byTodo.get(todoId ?? '')?.some(item=>item.subtask_id===subTaskId)
-    if (!(await confirmAction(`${todo?.list_mode ? '項目' : 'サブタスク'}「${target.title}」を削除しますか？` + (hasSteps?'\nチェック項目は親の直下に残ります（元に戻すと、このサブタスクに戻ります）。':''), { confirmLabel: '削除する', danger: true }))) return
-    if (!todoId) return
+    if (!(await confirmAction(`${todo?.list_mode ? '項目' : 'サブタスク'}「${target.title}」を削除しますか？` + (hasSteps?'\nチェック項目は親の直下に残ります（元に戻すと、このサブタスクに戻ります）。':''), { confirmLabel: '削除する', danger: true }))) return false
+    if (!todoId) return false
     const restore = prepareSubTaskRestore(subTasks, target, Boolean(todo?.list_mode))
     // 「編集」の中で消したときは、書きかけの文ごと欄へ戻せるように控える
     const bases = subTaskBasesRef.current
@@ -805,11 +814,11 @@ export function TodoDetail({
     } catch (error) {
       // 失敗したら、消えていない理由を知らせる（以前は何も出ず、消えないことだけが残った）
       onShowToast(`サブタスク「${target.title}」を削除できませんでした: ${error instanceof Error ? error.message : '通信に失敗しました'}`, 'error')
-      return
+      return false
     }
     setSubTasks((previous) => previous.filter((item) => item.id !== subTaskId))
     setEditableSubTasks((previous) => previous.filter((item) => item.id !== subTaskId))
-    onShowToast(`サブタスク「${target.title}」を削除しました`, 'success', {
+    const undo = {
       label: '元に戻す',
       run: () => void (async () => {
         const { subTask: restored, message, failed } = await restore()
@@ -827,8 +836,10 @@ export function TodoDetail({
           const next = previous.findIndex((item) => order.indexOf(item.id) > order.indexOf(row.id))
           return next < 0 ? [...previous, row] : [...previous.slice(0, next), row, ...previous.slice(next)]
         })
-      })().catch((error: unknown) => onShowToast(`サブタスクを元に戻せませんでした: ${error instanceof Error ? error.message : '通信に失敗しました'}`, 'error'))
-    })
+      })().catch((error: unknown) => onShowToast(`サブタスクを元に戻せませんでした: ${error instanceof Error ? error.message : '通信に失敗しました'}`, 'error', { label: 'もう一度', run: undo.run }))
+    }
+    onShowToast(`サブタスク「${target.title}」を削除しました`, 'success', undo)
+    return true
   }
 
   // サブタスクのチェックと状態。送っているあいだは同じ行の次を受けない（ダブルクリックの2回目が、自分の変更とぶつかって断られていた）
@@ -968,6 +979,26 @@ export function TodoDetail({
     </div>
   )
 
+  /** 前の保存の返事が途切れていたら、届いていた分を変更前の値にする（自分の変更とぶつかって、何度送り直しても終わらなくなるため） */
+  const settleSentEdits = async (id: string): Promise<void> => {
+    const sent = sentEditsRef.current
+    if (sent.size === 0) return
+    const [rows, children] = await Promise.all([window.api.todoGetAll(), window.api.subtaskGetByTodo(id)])
+    const latest = rows.find((row) => row.id === id)
+    const sentTask = sent.get(id)
+    if (latest && sentTask) {
+      const before = editBaseRef.current.description
+      editBaseRef.current = baseAfterLostReply(editBaseRef.current, sentTask, createEditData(latest))
+      const saved = editBaseRef.current.description
+      if (saved !== undefined && saved !== before) { description.setDraft(saved); description.commit(saved) }
+    }
+    for (const child of createEditableSubTasks(children)) {
+      const base = subTaskBasesRef.current.get(child.id)
+      const sentChild = sent.get(child.id)
+      if (base && sentChild) subTaskBasesRef.current.set(child.id, baseAfterLostReply(base, sentChild, child))
+    }
+  }
+
   const handleSave = async (): Promise<void> => {
     if (!todo || savingRef.current) return
     if ([editStartDateInputRef.current?.closest('fieldset'), subTaskListRef.current].some((scope) => stopAtUnfinishedDate(scope))) return
@@ -1000,6 +1031,19 @@ export function TodoDetail({
       onShowToast('説明で残す内容を選んでください', 'error')
       return
     }
+    if (sentEditsRef.current.size > 0) {
+      savingRef.current = true
+      setSaving(true)
+      try { await settleSentEdits(todo.id) } catch (error) {
+        const message = `${error instanceof Error ? error.message : 'タスクを保存できませんでした'} 編集内容は保持しています。`
+        if (mountedRef.current) { setSaveError(message); onShowToast(message, 'error') }
+        return
+      } finally {
+        savingRef.current = false
+        if (mountedRef.current) setSaving(false)
+      }
+      if (!mountedRef.current) return
+    }
     const taskPatch = buildEditPatch(editBaseRef.current, nextEditData)
     // 欄の中では合っていても、開いているあいだにほかで変わった日付と逆さになるなら、欄に見えていない今の日程を添えて止める
     const { start_date: start, due_date: due } = { ...scheduleOf(todo), ...taskPatch }
@@ -1028,17 +1072,27 @@ export function TodoDetail({
     const updatedSubTasks: SubTask[] = []
     try {
       if (Object.keys(taskPatch).length) {
+        sentEditsRef.current.set(todo.id, taskPatch)
         savedTask = await onUpdate(todo.id, taskPatch)
+        sentEditsRef.current.delete(todo.id)
         if (taskPatch.description !== undefined) {
           description.setDraft(taskPatch.description)
           description.commit(taskPatch.description)
         }
-        editBaseRef.current = { ...editBaseRef.current, ...nextEditData }
+        // 欄も変更前の値も、保存された値にする（サブタスクの期限に合わせて延びるなど、送った値と違うことがある）
+        editBaseRef.current = createEditData(savedTask)
+        setEditData(editBaseRef.current)
       }
       // Remember successful parts so a retry only saves the remaining drafts.
       for (const { draft, patch } of changedSubTasks) {
-        updatedSubTasks.push(await window.api.subtaskUpdate(draft.id, await withSteps(todo.id,draft.id,patch)))
-        subTaskBasesRef.current.set(draft.id, draft)
+        sentEditsRef.current.set(draft.id, patch)
+        const updated = await window.api.subtaskUpdate(draft.id, await withSteps(todo.id,draft.id,patch))
+        sentEditsRef.current.delete(draft.id)
+        updatedSubTasks.push(updated)
+        // 欄も変更前の値も、保存された値にする（チェックを外すと進捗が前の値に戻るなど、送った値と違うことがある）
+        const [saved] = createEditableSubTasks([updated])
+        subTaskBasesRef.current.set(draft.id, saved)
+        setEditableSubTasks((previous) => previous.map((item) => item.id === saved.id ? saved : item))
         savedChildren++
       }
       writesComplete = true
@@ -1076,7 +1130,8 @@ export function TodoDetail({
       }
       if (!savedTask && taskPatch.description !== undefined) {
         const remote = await readConflict('description', editBaseRef.current.description ?? '')
-        if (remote !== undefined && mountedRef.current) {
+        // 送った文と同じなら、自分の保存が届いて返事だけが途切れたもの
+        if (remote !== undefined && remote !== taskPatch.description && mountedRef.current) {
           setEditConflict(remote)
           setSaveError('説明をほかの人も変更しました。残す内容を選んでから保存してください。')
           return
@@ -1097,7 +1152,7 @@ export function TodoDetail({
     const titles = newSubTask.title.split(/\r?\n/).map((value) => value.trim()).filter(Boolean)
     if (titles.length === 0) return
     const dueDate = newSubTask.due_date ?? null
-    let startDate = newSubTask.start_date ?? null
+    let startDate = startEdited.current ? newSubTask.start_date ?? null : toDateKey(new Date())
     if (startDate && dueDate && startDate > dueDate) {
       if (startEdited.current || showSubTaskDetails) {
         onShowToast('サブタスクの開始日は期限以前にしてください', 'error')
@@ -1313,6 +1368,7 @@ export function TodoDetail({
     const childBases = createEditableSubTasks(subTasks)
     editBaseRef.current = description.draft !== description.base ? { ...base, description: description.base } : base
     subTaskBasesRef.current = new Map(childBases.map((item) => [item.id, item]))
+    sentEditsRef.current = new Map()
     setEditConflict(null)
     setEditData({ ...base, description: description.draft })
     setEditableSubTasks(childBases)
@@ -1398,7 +1454,7 @@ export function TodoDetail({
               users={users}
               disabled={saving}
               onItemsChange={setSubTasks}
-              onDelete={(id) => void handleDeleteSubTask(id)}
+              onDelete={handleDeleteSubTask}
               onShowToast={onShowToast}
             />
             </div>
@@ -2532,6 +2588,15 @@ interface SubTaskDraft {
   progress: number
 }
 
+const subTaskDraftOf = (subTask: SubTask): SubTaskDraft => ({
+  title: subTask.title,
+  description: subTask.description ?? '',
+  assignee_id: subTask.assignee_id ?? null,
+  start_date: subTask.start_date ?? null,
+  due_date: subTask.due_date ?? null,
+  progress: Boolean(subTask.done) ? 100 : clampProgress(subTask.progress ?? 0)
+})
+
 // 閲覧モードでもサブタスク単体をその場で編集できる項目。
 // ✎ でフォームに切り替わり、保存するとそのサブタスクだけ即時更新される。
 function ReadonlySubTaskItem({ subTask, users, steps, onChangeState, onSave, onDelete, onEditingChange, onShowToast }: {
@@ -2553,6 +2618,8 @@ function ReadonlySubTaskItem({ subTask, users, steps, onChangeState, onSave, onD
   const [saving, setSaving] = useState(false)
   const savingRef = useRef(false)
   const baseRef = useRef<SubTaskDraft>({ title: '', description: '', assignee_id: null, start_date: null, due_date: null, progress: 0 })
+  /** 送ったが、保存できたか分からない変更 */
+  const sentRef = useRef<object | null>(null)
   const [saveError, setSaveError] = useState('')
   const changed = editing !== false && Object.keys(buildEditPatch(baseRef.current, draft)).length > 0
   useDraftGuard(changed)
@@ -2576,15 +2643,9 @@ function ReadonlySubTaskItem({ subTask, users, steps, onChangeState, onSave, onD
   const progress = clampProgress(Boolean(subTask.done) ? 100 : subTask.progress ?? 0)
 
   const startEditing = (field: 'title' | 'assignee' | 'due' = 'title'): void => {
-    const original = {
-      title: subTask.title,
-      description: subTask.description ?? '',
-      assignee_id: subTask.assignee_id ?? null,
-      start_date: subTask.start_date ?? null,
-      due_date: subTask.due_date ?? null,
-      progress: Boolean(subTask.done) ? 100 : clampProgress(subTask.progress ?? 0)
-    }
+    const original = subTaskDraftOf(subTask)
     baseRef.current = original
+    sentRef.current = null
     setDraft(original)
     setSaveError('')
     setEditing(field)
@@ -2623,8 +2684,16 @@ function ReadonlySubTaskItem({ subTask, users, steps, onChangeState, onSave, onD
     setSaveError('')
     try {
       setSaving(true)
+      if (sentRef.current) {
+        // 前の保存の返事が途切れていたら、届いていた分を変更前の値にする（「編集」の保存と同じ）
+        const latest = (await window.api.subtaskGetByTodo(subTask.todo_id)).find((item) => item.id === subTask.id)
+        if (latest) baseRef.current = baseAfterLostReply(baseRef.current, sentRef.current, subTaskDraftOf(latest))
+      }
       const patch = buildEditPatch(baseRef.current, { ...draft, title: draft.title.trim() })
-      if (Object.keys(patch).length) await onSave(patch)
+      if (Object.keys(patch).length) {
+        sentRef.current = patch
+        await onSave(patch)
+      }
       setEditing(false)
     } catch (error) {
       if (isStepsCancelled(error)) return

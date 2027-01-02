@@ -3,6 +3,7 @@ import { DuePicker, StartPicker } from './DatePresets'
 import { StepButton, type useSteps } from './WorkSteps'
 import { isFocusLost } from '../lib/focusKeeper'
 import { isStepsCancelled, withSteps } from '../lib/stepCompletion'
+import { baseAfterLostReply } from '../lib/editChanges'
 import type { CreateSubTaskInput, PublicUser, SubTask, Todo, UpdateSubTaskInput } from '../types'
 import { getDueDateColor, toDateKey } from '../lib/dueDate'
 import { collapseOnBlur, revealAboveAddBar } from '../lib/addBar'
@@ -49,8 +50,8 @@ interface Props {
   /** 項目を追加する名前の欄（詳細の画面が、離れた所からここへ移るときに使う） */
   addInputRef?: React.RefObject<HTMLTextAreaElement>
   onItemsChange: (update: (previous: SubTask[]) => SubTask[]) => void
-  /** 削除（元に戻す付き）は詳細画面の処理をそのまま使う */
-  onDelete: (id: string) => void
+  /** 削除（元に戻す付き）は詳細画面の処理をそのまま使う。消したら true、やめたときと失敗したときは false */
+  onDelete: (id: string) => Promise<boolean>
   onShowToast: (message: string, type?: 'success' | 'error') => void
 }
 
@@ -116,8 +117,19 @@ export function TodoChecklist({ addQueue, stepStore, viewer, todo, items: savedI
   const items = removed ? [...savedItems.slice(0, removed.index), removed.item, ...savedItems.slice(removed.index)] : savedItems
   const shownGroupOf = (item: SubTask): Group => item.id === editingId && edited.current ? edited.current.group : groupOf(item)
   const shownDoneAt = (item: SubTask): string | null | undefined => item.id === editingId && edited.current ? edited.current.doneAt : item.completed_at
+  const deletingId = useRef<string | null>(null)
+  // 消すのをやめたり失敗したりしたときに、書いた文が残るよう、編集の欄は消し終えてから閉じる
+  const deleteEdited = async (id: string): Promise<void> => {
+    if (deletingId.current) return
+    deletingId.current = id
+    try {
+      if (removed || await onDelete(id)) setEditingId((current) => current === id ? null : current)
+    } finally {
+      deletingId.current = null
+    }
+  }
   useEffect(() => {
-    if (removed) onShowToast(`編集中の項目「${removed.item.title}」は、ほかの人が削除しました。入力は、編集を閉じるまで残しています`, 'error')
+    if (removed && deletingId.current !== removed.item.id) onShowToast(`編集中の項目「${removed.item.title}」は、ほかの人が削除しました。入力は、編集を閉じるまで残しています`, 'error')
   }, [Boolean(removed)])
   const sectionRef = useRef<HTMLElement>(null)
   // 行が作り直されたり別のまとまりへ移ったりしたあと、キーの位置を戻す所
@@ -344,7 +356,7 @@ export function TodoChecklist({ addQueue, stepStore, viewer, todo, items: savedI
           onCancel={() => void changeEditor(null)}
           onSave={(data) => update(item, data, '項目を保存できませんでした')}
           onSaved={() => closeEditor(item.id)}
-          onDelete={() => { setEditingId(null); if (!removed) onDelete(item.id) }}
+          onDelete={() => void deleteEdited(item.id)}
           onShowToast={onShowToast}
         />
       )
@@ -749,6 +761,17 @@ export function QuickCheckItem({ steps, item, pending, todayKey, listTitle, onTo
   )
 }
 
+const editableFieldsOf = (item: SubTask) => ({
+  title: item.title,
+  description: item.description ?? '',
+  recurrence: item.recurrence ?? null,
+  recurrence_workdays: item.recurrence_workdays ? 1 : 0,
+  recurrence_day: item.recurrence_day ?? null,
+  start_date: item.start_date?.slice(0, 10) ?? null,
+  due_date: item.due_date?.slice(0, 10) ?? null,
+  assignee_id: item.assignee_id ?? null
+})
+
 function ItemEditor({ item, users, canMoveUp, canMoveDown, onMove, onDirtyChange, onCancel, onSave, onSaved, onDelete, onShowToast }: {
   onDirtyChange: (value: boolean) => void
   item: SubTask
@@ -772,16 +795,9 @@ function ItemEditor({ item, users, canMoveUp, canMoveDown, onMove, onDirtyChange
   const [description, setDescription] = useState(item.description ?? '')
   const [saving, setSaving] = useState(false)
   // 編集を始めたときの値。ほかの人が同時に変えていたら、保存時にサーバーが気づけるように送る
-  const [base, setBase] = useState(() => ({
-    title: item.title,
-    description: item.description ?? '',
-    recurrence: item.recurrence ?? null,
-    recurrence_workdays: item.recurrence_workdays ? 1 : 0,
-    recurrence_day: item.recurrence_day ?? null,
-    start_date: item.start_date?.slice(0, 10) ?? null,
-    due_date: item.due_date?.slice(0, 10) ?? null,
-    assignee_id: item.assignee_id ?? null
-  }))
+  const [base, setBase] = useState(() => editableFieldsOf(item))
+  /** 送ったが、保存できたか分からない変更 */
+  const sent = useRef<UpdateSubTaskInput | null>(null)
 
   // 繰り返す項目は開始日と期限を持たない。欄には前の日付が残っているので、比べない
   const dirty = title !== base.title || description !== base.description
@@ -806,20 +822,35 @@ function ItemEditor({ item, users, canMoveUp, canMoveDown, onMove, onDirtyChange
       onShowToast('開始日は期限以前にしてください', 'error')
       return
     }
+    let before = base
+    if (sent.current) {
+      // 前の保存の返事が途切れていたら、届いていた分を変更前の値にする（自分の変更とぶつかって、何度送り直しても終わらなくなるため）
+      setSaving(true)
+      try {
+        const now = (await window.api.subtaskGetByTodo(item.todo_id)).find((row) => row.id === item.id)
+        if (now) before = baseAfterLostReply(base, sent.current, editableFieldsOf(now))
+        setBase(before)
+      } catch (error) {
+        onShowToast(error instanceof Error ? error.message : '項目を保存できませんでした', 'error')
+        return
+      } finally {
+        setSaving(false)
+      }
+    }
     const nextRepeat = repeatFields(repeat, repeatDay)
     const data: UpdateSubTaskInput = {}
     const expected: Record<string, unknown> = {}
-    const change = <K extends keyof typeof base>(field: K, value: (typeof base)[K]): void => {
-      if (value === base[field]) return
+    const change = <K extends keyof typeof before>(field: K, value: (typeof before)[K]): void => {
+      if (value === before[field]) return
       ;(data as Record<string, unknown>)[field] = value
-      expected[field] = base[field]
+      expected[field] = before[field]
     }
     change('title', title.trim())
     change('description', description)
     change('recurrence', nextRepeat.recurrence)
     change('recurrence_workdays', nextRepeat.recurrence_workdays)
     // 既定（月曜・1日）のままなら null と同じ扱いなので、送らない
-    if (nextRepeat.recurrence_day !== repeatDayOf(repeatChoiceOf(base), base.recurrence_day) || nextRepeat.recurrence !== base.recurrence) {
+    if (nextRepeat.recurrence_day !== repeatDayOf(repeatChoiceOf(before), before.recurrence_day) || nextRepeat.recurrence !== before.recurrence) {
       change('recurrence_day', nextRepeat.recurrence_day)
     }
     // 繰り返しの項目は開始日と期限を持たない
@@ -827,16 +858,19 @@ function ItemEditor({ item, users, canMoveUp, canMoveDown, onMove, onDirtyChange
     change('due_date', repeat === '' ? dueDate || null : null)
     if (users.length > 0) change('assignee_id', assigneeId || null)
     if (Object.keys(data).length === 0) {
-      onCancel()
+      if (!sent.current) onCancel()
+      else if (latest.current === written) onSaved()
       return
     }
     setSaving(true)
+    sent.current = data
     const saved = await onSave({ ...data, expected_values: expected })
     setSaving(false)
     if (!saved) return
+    sent.current = null
     // 応答を待つあいだに書き足していたら、閉じずに続きを書いてもらう
     if (latest.current === written) onSaved()
-    else setBase({ ...base, ...data } as typeof base)
+    else setBase({ ...before, ...data } as typeof before)
   }
 
   return (

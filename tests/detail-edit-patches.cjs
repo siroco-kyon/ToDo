@@ -18,6 +18,17 @@ assert.deepEqual(patch({ recurrence: 'weekly', recurrence_rule: undefined, prior
 const child = { id: 'child', title: '子', description: '説明', progress: 10, done: false }
 assert.deepEqual(patch(child, { ...child, progress: 40 }), { progress: 40, expected_values: { progress: 10 } })
 assert.deepEqual(patch(child, { ...child, done: true, progress: 100 }), { done: true, progress: 100, expected_values: { done: false, progress: 10 } })
+// 返事が途切れた保存を送り直すとき、届いていた自分の変更は変更前の値に繰り入れ、ほかの人が別の値にした欄はぶつかりのまま残す
+const rebase = (base, sent, latest) => JSON.parse(JSON.stringify(moduleValue.exports.baseAfterLostReply(base, sent, latest)))
+const sentDraft = { ...original, title: '自分の名前', priority: 5 }
+const landed = rebase(original, patch(original, sentDraft), { ...sentDraft, status: 'on_hold' })
+assert.deepEqual(landed, { ...original, title: '自分の名前', priority: 5 })
+assert.deepEqual(patch(landed, { ...sentDraft, title: '書き直した名前' }), { title: '書き直した名前', expected_values: { title: '自分の名前' } })
+assert.deepEqual(patch(rebase(original, patch(original, sentDraft), { ...sentDraft, title: 'ほかの人の名前' }), sentDraft), { title: '自分の名前', expected_values: { title: '元の名前' } })
+// 組で1つの繰り返しは、両方とも届いているときだけ
+const repeatSent = { recurrence: 'weekly', recurrence_rule: 'weeks:2:3' }
+assert.deepEqual(rebase({ recurrence: null, recurrence_rule: null }, repeatSent, { recurrence: 'weekly', recurrence_rule: null }), { recurrence: null, recurrence_rule: null })
+assert.deepEqual(rebase({ recurrence: null, recurrence_rule: null }, repeatSent, repeatSent), repeatSent)
 
 const load = (name) => {
   const loaded = { exports: {} }
