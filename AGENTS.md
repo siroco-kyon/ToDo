@@ -86,6 +86,7 @@ src/renderer/src/lib/textSearch.ts            検索の決まり（一覧の検�
 server/src/shared/record-search.ts            過去の記録の検索（Ctrl+K の「記録」。サーバー版・デスクトップ版で共通）
 src/renderer/src/lib/lazyView.ts              分けて読み込む画面。つながらずに読めなかったら、つながったあとに読み直す（ViewBoundary.tsx と組）
 src/renderer/src/lib/taskOpener.ts            開いているタスクの目印・フォーカスの戻し先・押した行の位置（data-open-task を付けたボタンやカードが対象）
+src/renderer/src/components/TaskLink.tsx      文の中に貼ったタスクのリンクを、タスク名の札で出す（見えるタスクだけ。リンクの形の判定は lib/urlState.ts）
 src/renderer/src/components/DateInput.tsx     日付の欄と期間の欄（打ちかけの扱い。打った文字の読み方は lib/typedDate.ts、保存する側の検査は server/src/shared/date-key.ts）
 src/renderer/src/hooks/useWritingHold.ts      書いている途中のカードを、ほかの人の変更で消さない・動かさない（進捗タブ・報告タブ・詳細・まとめて報告で共通）
 src/renderer/src/hooks/useSaveQueue.ts        変えた順に1つずつ保存する待ち行列（ガントの表のセル）。画面を移る前に、残りを送り終える

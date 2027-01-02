@@ -1,10 +1,10 @@
 const assert = require('node:assert/strict')
 const { buildSync } = require('esbuild')
 const path = require('node:path')
-const result = buildSync({ entryPoints: [path.join(__dirname, '../src/renderer/src/components/LinkedText.tsx')], bundle: true, platform: 'node', format: 'cjs', packages: 'external', write: false })
+const result = buildSync({ stdin: { contents: "export * from './LinkedText'; export * from './TaskLink'; export * from './MentionText'; export * from '../lib/urlState'", resolveDir: path.join(__dirname, '../src/renderer/src/components') }, bundle: true, platform: 'node', format: 'cjs', packages: 'external', write: false })
 const componentModule = { exports: {} }
 new Function('require', 'module', 'exports', result.outputFiles[0].text)(require, componentModule, componentModule.exports)
-const { LinkedText, TextLinks } = componentModule.exports
+const { LinkedText, TextLinks, ProgressText, TaskLinkContext, taskLinkFor } = componentModule.exports
 const parser = buildSync({ entryPoints: [path.join(__dirname, '../src/renderer/src/lib/links.ts')], bundle: true, platform: 'node', format: 'cjs', write: false })
 const parserModule = { exports: {} }
 new Function('module', 'exports', parser.outputFiles[0].text)(parserModule, parserModule.exports)
@@ -52,4 +52,29 @@ assert.ok(pathHtml.includes('role="button"') && !pathHtml.includes('href') && !p
 const many = renderToStaticMarkup(React.createElement(TextLinks, { text: Array.from({ length: 8 }, (_, i) => 'C:\\資料' + i).join('\n') }))
 assert.equal((many.match(/role="button"/g) || []).length, 5)
 assert.ok(many.includes('ほか3件を表示'))
+// タスクのリンク: 見えるタスクだけ名前の札にし、ほかは元の URL のまま
+global.window = { location: { origin: 'http://192.168.0.10:4577', pathname: '/' } }
+const link = (id) => taskLinkFor(window.location.origin, window.location.pathname, id)
+const shown = { a: { title: '見積もり <A>', status: 'active' }, b: { title: '終わった件', status: 'done' }, c: { title: '古い件', status: 'archived' } }
+const draw = (Component, props) => renderToStaticMarkup(React.createElement(TaskLinkContext.Provider, { value: { find: (id) => shown[id], subscribe: () => () => {}, open: () => {} } }, React.createElement(Component, props)))
+const plainText = (markup) => markup.replace(/<[^>]*>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
+for (const [before, after] of [['', ''], ['（', '）'], ['先に「', '」を見る'], ['次は ', '。続き'], ['', 'を見てください'], ['', 'の件、'], ['', '）。'], ['(', ').'], ['\n', '\n次の行'], ['', '？'], ['', '　続き']]) {
+  const text = `${before}${link('a')}${after}`
+  assert.deepEqual(urls(text), [link('a')], text)
+  const markup = draw(LinkedText, { text })
+  assert.equal(plainText(markup), `${before}見積もり <A>${after}`, text)
+  assert.ok(markup.includes(`href="${link('a').replace('&', '&amp;')}"`) && markup.includes('aria-label="タスク「見積もり &lt;A&gt;」を開く"'), markup)
+}
+assert.match(draw(LinkedText, { text: link('b') }), /data-status="done" title="終わった件（完了）"/)
+assert.match(draw(LinkedText, { text: link('c') }), /data-status="archived" title="古い件（アーカイブ）"/)
+assert.match(draw(TextLinks, { text: link('a') }), /data-task-link="a"/)
+const person = { id: 'u1', username: 'sato', display_name: '佐藤', is_active: 1 }
+const noted = draw(ProgressText, { item: { body: `@佐藤さん ${link('a')}を@佐藤 へ`, user_id: null }, users: [person] })
+assert.equal(plainText(noted), '@佐藤さん 見積もり <A>を@佐藤 へ')
+assert.equal((noted.match(/<mark /g) || []).length, 2, '札の前後の名前の色は残る')
+// 見えないタスク・別の接続先・ほかの形は、札がないときとまったく同じ（名前も、見えないことも出さない）
+for (const text of [link('hidden'), `${link('hidden')}を見て`, `${link('a')}&x=1`, `${link('a')}#x`, link('a').replace('0.10', '0.11'), link('a').replace('detail', 'gantt')]) {
+  for (const Component of [LinkedText, TextLinks]) assert.equal(draw(Component, { text }), renderToStaticMarkup(React.createElement(Component, { text })), text)
+}
+assert.ok(!renderToStaticMarkup(React.createElement(LinkedText, { text: link('a') })).includes('見積もり'), '囲みがない所では URL のまま')
 console.log('URL parsing and safe link rendering checks passed')

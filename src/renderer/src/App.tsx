@@ -16,6 +16,7 @@ import { Toolbar } from './components/Toolbar'
 import { CategoryList } from './components/CategoryList'
 import { TodoList } from './components/TodoList'
 import { TaskSidePanel } from './components/TaskSidePanel'
+import { TaskLinkProvider } from './components/TaskLink'
 import { TodoDetail } from './components/TodoDetail'
 import { QuickAddModal } from './components/QuickAddModal'
 import { registerNoticeHost } from './lib/notice'
@@ -248,6 +249,7 @@ function scheduleKeyOf(todo: Todo): string {
   return `${todo.start_date?.slice(0, 10) ?? ''}/${todo.due_date?.slice(0, 10) ?? ''}`
 }
 
+const NO_TODOS: Todo[] = []
 const KANBAN_STATUS_LABELS: Record<Todo['status'], string> = { not_started: '未着手', active: '進行中', on_hold: '保留中', done: '完了', archived: 'アーカイブ' }
 
 function getTodayKey(): string {
@@ -1054,6 +1056,11 @@ export function App(): React.JSX.Element {
     () => hiddenPrivateTodoIds.size === 0 ? todos : todos.filter((todo) => !hiddenPrivateTodoIds.has(todo.id)),
     [hiddenPrivateTodoIds, todos]
   )
+  // 文の中のリンクに名前を出すタスク。報告タブは定例で映す画面で、「自分だけ」のタスクはいつも出さないので、リンクの名前も出さない
+  const linkTodos = useMemo(
+    () => activeView === 'report' ? lensTodos.filter((todo) => !todo.is_personal && !todo.legacy_excluded) : lensTodos,
+    [activeView, lensTodos]
+  )
   const lensPlanItems = useMemo(
     () => scopeLens === 'personal'
       ? todayPlanItems
@@ -1335,6 +1342,12 @@ export function App(): React.JSX.Element {
     if (activeView === 'detail') setSelectedTodoId(id)
     else showInPanel(id)
     window.setTimeout(() => requestTaskDetailFocus('title'), 30)
+  }
+  // 文の中のタスクの札。詳細の中では依存関係の相手と同じように開き、ほかは今の画面の右に開く
+  const openTaskFromText = (id: string, link: HTMLElement): void => {
+    if (activeView !== 'detail' && !link.closest('#hakobi-side-panel')) void openTodoDetail(id)
+    else if (id === selectedTodoId) requestTaskDetailFocus('title')
+    else void openLinkedTask(id)
   }
   // 詳細を閉じたら、たどった道筋は忘れる（あとで一覧から同じタスクを開いたときに、前の道筋が生き返らないように）
   const detailShown = activeView === 'detail' || detailPanelOpen
@@ -2634,6 +2647,7 @@ export function App(): React.JSX.Element {
           style={{ ...resizeHandleStyle, display: taskPaneVisible ? 'block' : 'none' }}
         />
 
+        <TaskLinkProvider todos={multiUser ? linkTodos : NO_TODOS} onOpen={openTaskFromText}>
         <main id="hakobi-main" data-focus-region tabIndex={-1} aria-label={VIEW_LABELS[activeView]} style={{ flex: 1, minWidth: 0, overflow: 'hidden', background: 'var(--slate-900)', outline: 'none' }}>
           <ViewBoundary key={activeView}>
           {initialLoadError ? (
@@ -2840,6 +2854,7 @@ export function App(): React.JSX.Element {
             {selectedTodoId && <style>{openTaskMark(selectedTodoId)}</style>}
           </>
         )}
+        </TaskLinkProvider>
       </div>
 
       {showQuickAdd && initialDataLoaded && (
