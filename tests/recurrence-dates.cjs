@@ -191,6 +191,29 @@ assert.deepEqual([june.start_date, june.due_date], ['2027-05-31', '2027-06-02'],
 // 早めた回・翌月へ延ばした回
 assert.equal(ruled({ ...february2027, due_date: '2027-02-20' }, 'last-workday').due_date, '2027-03-31', '早めても同じ月の分を作り直さない')
 assert.equal(ruled({ ...february2027, due_date: '2027-03-02' }, 'last-workday').due_date, '2027-03-31', '翌月へ延ばしても、その月の分は飛ばさない')
+// 手で直した欄があっても、次回分の開始日が期限を、サブタスクが本体の期限を追い越さない
+const order = (first, edits, count, adjust = (day) => day) => {
+  const rows = []
+  for (let row = first; rows.length < count; row = { ...row, ...edits[rows.length] }) { row = shared.nextRecurrenceDates(row, 'monthly', adjust); rows.push([row.start_date, row.due_date]) }
+  return rows
+}
+assert.deepEqual(order({ start_date: '2027-01-31', due_date: '2027-02-01' }, { 1: { due_date: '2027-02-28' } }, 4),
+  [['2027-02-28', '2027-03-01'], ['2027-03-31', '2027-03-31'], ['2027-04-30', '2027-04-30'], ['2027-05-31', '2027-05-31']], '期限を月末の開始日と同じ日に早めたあとも、月末に戻る')
+const skipWeekend = (day) => { while ([0, 6].includes(new Date(day + 'T00:00:00').getDay())) day = rules.addDaysToKey(day, 1); return day }
+assert.deepEqual(order({ start_date: '2027-09-01', due_date: '2027-09-02' }, { 1: { start_date: '2027-10-04' } }, 3, skipWeekend),
+  [['2027-10-01', '2027-10-04'], ['2027-11-02', '2027-11-02'], ['2027-12-02', '2027-12-02']], '開始日を、土日でずれた期限と同じ日にしたとき')
+assert.deepEqual(order({ start_date: '2027-09-01', due_date: '2027-09-02' }, { 1: { start_date: '2027-10-03' } }, 3, skipWeekend),
+  [['2027-10-01', '2027-10-04'], ['2027-11-02', '2027-11-02'], ['2027-12-02', '2027-12-02']], '開始日を、ずれる前と後の間の日にしたとき')
+const october = shared.nextRecurrenceDates({ start_date: null, due_date: '2027-09-02' }, 'monthly', skipWeekend)
+assert.equal(shared.nextRecurrenceDates({ start_date: null, due_date: '2027-10-04' }, 'monthly', skipWeekend, october).due_date, '2027-11-02', 'ずれた期限に合わせて足したサブタスクは、次も本体の期限まで')
+assert.equal(ruled({ start_date: null, due_date: '2027-05-06' }, 'nth:1:3', may, holidays, skipHoliday).due_date, '2027-06-02', '決まりのあるタスクでも')
+// 間隔より長い休業をまたいでも、同じ期限を2回作らない（休業 8/7〜8/22）
+{
+  const off = { has: (key) => key >= '2027-08-07' && key <= '2027-08-22' }
+  const keys = []
+  for (let row = { start_date: null, due_date: '2027-07-26' }; keys.length < 3; keys.push(row.due_date)) row = ruled(row, 'weeks:2:1', row, off, (day) => { while (off.has(day)) day = rules.addDaysToKey(day, 1); return day })
+  assert.deepEqual(keys, ['2027-08-23', '2027-09-06', '2027-09-20'])
+}
 // 決まりを変えたら前の基準を使わない。古い版は毎月としてそのまま続けられる
 assert.equal(shared.nextRecurrenceDates(february2027, 'monthly', (day) => day).due_date, '2027-03-26')
 

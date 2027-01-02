@@ -1499,6 +1499,7 @@ export function TodoDetail({
                   <label style={labelStyle}>繰り返し（完了にすると次回分を自動で作ります）</label>
                   <RecurrencePicker
                     todo={{ ...editData, recurrence_basis: todo.recurrence_basis }}
+                    saved={todo}
                     onChange={(repeat) => setEditData((previous) => ({ ...previous, ...repeat }))}
                     onDueChange={(due) => { setEditData((previous) => ({ ...previous, due_date: due })); if (fieldError?.field === 'dates') setFieldError(null) }}
                     selectStyle={inputStyle}
@@ -3039,6 +3040,7 @@ function QuickProperties({ todo, categories, users, latestSubTaskDue, onUpdate, 
                 <span>繰り返し</span>
                 <RecurrencePicker
                   todo={{ ...todo, ...scheduleDraft }}
+                  saved={todo}
                   onChange={setRepeatDraft}
                   onDueChange={setDueDraft}
                   selectStyle={{ ...compactSelectStyle, width: 'auto' }}

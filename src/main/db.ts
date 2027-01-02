@@ -33,7 +33,7 @@ import { restoredCompletedAt, assertStillArchived, statusBeforeArchive, stopNote
 import type { ScheduleImpact } from '../../server/src/shared/schedule-impact'
 import { CHANGES_BY_RANGE_SQL, migrateChangeHistory } from '../../server/src/shared/change-history'
 import { isCheckStale, isItemRecurrence, normalizeRecurrenceDay, periodStartOf, periodsOverlapping, toLocalDateKey, type ItemRecurrence } from '../../server/src/shared/recurring-period'
-import { installTodoRecurrenceConstraint, isTodoRecurrence, normalizeTodoRecurrence, type TodoRecurrence } from '../../server/src/shared/todo-recurrence'
+import { basisBeforeEdit, installTodoRecurrenceConstraint, isTodoRecurrence, normalizeTodoRecurrence, type TodoRecurrence } from '../../server/src/shared/todo-recurrence'
 import { activeRecurrenceRule, recurrenceRuleLabel, recurrenceRuleToSave } from '../../server/src/shared/recurrence-rule'
 
 let db: Database.Database
@@ -700,6 +700,11 @@ function applyTodoUpdate(id: string, data: UpdateTodoInput, updatedAt: string): 
     ? `${column} = CASE WHEN list_mode = 1 THEN NULL ELSE ? END`
     : `${column} = ?`
   if (listModeAfter !== undefined) { fields.push('list_mode = ?'); values.push(listModeAfter) }
+  if (data.start_date !== undefined || data.due_date !== undefined) {
+    const current = getTodoById(id)
+    const basis = current.recurrence_rule ? basisBeforeEdit(current, recurrenceOffDays(db)) : null
+    if (basis) { fields.push('recurrence_basis = ?'); values.push(basis) }
+  }
   if (data.start_date !== undefined) { fields.push('start_date = ?'); values.push(normalizeDateKey(data.start_date)) }
   if (data.due_date !== undefined) { fields.push('due_date = ?'); values.push(normalizeDateKey(data.due_date)) }
   if (data.recurrence !== undefined) { fields.push(unlessListMode('recurrence')); values.push(listModeAfter === 1 ? null : normalizeTodoRecurrence(data.recurrence)) }

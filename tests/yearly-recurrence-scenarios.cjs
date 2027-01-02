@@ -210,6 +210,14 @@ module.exports = function checkYearlyRecurrence(api) {
   assert.deepEqual(datesOf(closing), ['2028-04-26', '2028-04-28'], '土日と祝日をよけた月の最後の日')
   api.updateTodo(closing.id, { due_date: '2028-04-27' })
   assert.equal(dateOf(completeAndNext(closing).due_date), '2028-05-31', '早めた回のあとも、同じ月の分を作り直さない')
+  // 手で作った初回も同じ。決まりに当たらない日から直したときは、その月の分を作る
+  const early = ruled('初回を早めた締め', 'monthly', 'last-workday', '2027-01-26', '2027-01-29')
+  api.updateTodo(early.id, { due_date: '2027-01-28' })
+  api.updateTodo(early.id, { due_date: '2027-01-27' })
+  assert.deepEqual(datesOf(completeAndNext(early)), ['2027-02-25', '2027-02-26'])
+  const offDay = ruled('決まりの前の日から', 'monthly', 'last-workday', null, '2027-01-27')
+  api.updateTodo(offDay.id, { due_date: '2027-01-28' })
+  assert.equal(dateOf(completeAndNext(offDay).due_date), '2027-01-29')
   const undatedRule = completeAndNext(ruled('日付なしの第2水曜', 'monthly', 'nth:2:3', null, null))
   assert.deepEqual([...datesOf(undatedRule), undatedRule.recurrence_rule], [null, null, 'nth:2:3'])
   // 今までの繰り返しには決まりが付かない

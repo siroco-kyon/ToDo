@@ -18,7 +18,7 @@ import { rememberSchedule } from '../shared/gantt-undo'
 import { editedSchedule } from '../shared/schedule-restore'
 import { restoredCompletedAt, assertStillArchived, statusBeforeArchive, stopNoteOf } from '../shared/completion'
 import type { ScheduleImpact } from '../shared/schedule-impact'
-import { isTodoRecurrence, normalizeTodoRecurrence } from '../shared/todo-recurrence'
+import { basisBeforeEdit, isTodoRecurrence, normalizeTodoRecurrence } from '../shared/todo-recurrence'
 import { activeRecurrenceRule, recurrenceRuleLabel, recurrenceRuleToSave } from '../shared/recurrence-rule'
 import {
   clampDependencyLagDays,
@@ -188,6 +188,11 @@ function applyTodoUpdate(id: string, data: UpdateTodoInput, updatedAt: string): 
     ? `${column} = CASE WHEN list_mode = 1 THEN NULL ELSE ? END`
     : `${column} = ?`
   if (listModeAfter !== undefined) { fields.push('list_mode = ?'); values.push(listModeAfter) }
+  if (data.start_date !== undefined || data.due_date !== undefined) {
+    const current = getTodoById(id)
+    const basis = current.recurrence_rule ? basisBeforeEdit(current, recurrenceOffDays(getDb())) : null
+    if (basis) { fields.push('recurrence_basis = ?'); values.push(basis) }
+  }
   if (data.start_date !== undefined) { fields.push('start_date = ?'); values.push(normalizeDateKey(data.start_date)) }
   if (data.due_date !== undefined) { fields.push('due_date = ?'); values.push(normalizeDateKey(data.due_date)) }
   if (data.recurrence !== undefined) { fields.push(unlessListMode('recurrence')); values.push(listModeAfter === 1 ? null : normalizeTodoRecurrence(data.recurrence)) }
