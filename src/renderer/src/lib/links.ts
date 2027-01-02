@@ -10,6 +10,8 @@ const SPACED = '[^\\\\/:*?"“”<>|\\r\\n]+'
 /** エクスプローラーの「パスのコピー」は "…" で囲んで写るので、囲みの中は空白も含める */
 const QUOTED_PATH = new RegExp(`(["“])((?:\\\\\\\\${SPACED}\\\\|[A-Za-z]:\\\\)${SPACED}(?:\\\\${SPACED})*\\\\?)["”]`, 'y')
 const WHOLE_PATH = new RegExp(`^${PATH_START}${NAME}`)
+/** タスクのリンク（lib/urlState.ts の taskLinkFor）のすぐあとに日本語が続くときは、ID で終わりとみなす */
+const TASK_URL = /^[^?#]+\?view=detail&task=[A-Za-z0-9_-]+(?=[^\x00-\x7F])/
 const BRACKETS = [['(', ')'], ['[', ']'], ['{', '}'], ['（', '）'], ['「', '」'], ['『', '』'], ['【', '】'], ['［', '］'], ['〔', '〕'], ['〈', '〉'], ['《', '》']]
 const START = /https?:\/\/|["“]?(?:\\\\|(?<![A-Za-z0-9])[A-Za-z]:\\)/gi
 
@@ -18,7 +20,7 @@ function readUrl(text: string, at: number): string | null {
   URL_PATTERN.lastIndex = at
   const match = URL_PATTERN.exec(text)
   if (!match) return null
-  let url = match[0].replace(/[.,!?;:、。，．！？；：]+$/u, '')
+  let url = (TASK_URL.exec(match[0]) ?? match)[0].replace(/[.,!?;:、。，．！？；：]+$/u, '')
   for (;;) {
     const before = url
     for (const [open, close] of BRACKETS.slice(0, 4)) {

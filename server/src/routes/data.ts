@@ -5,6 +5,7 @@ import { deletedSubTaskTodo } from '../shared/subtask-delete'
 import { searchRecords } from '../shared/record-search'
 import { createTweet, deleteTweet, getTweet, toggleTweetReaction, tweetTimeline, updateTweet } from '../shared/tweets'
 import { moveNoteToTweet, moveTweetToNote } from '../shared/move-post'
+import { deletedPostTodo, POST_TASK_GONE, postRoot, restorePostIn } from '../shared/post-delete'
 import { deleteCompanyDay, listCompanyDays, saveCompanyDay } from '../shared/company-days'
 import fs from 'fs'
 import os from 'os'
@@ -32,6 +33,8 @@ import {
   updateTodo,
   archiveTodo,
   unarchiveTodo,
+  skipTodoRecurrence,
+  undoSkipTodoRecurrence,
   deleteTodo,
   reorderTodos,
   restoreSchedule,
@@ -54,7 +57,7 @@ import {
 import { startTimer, stopTimer, getRunningState } from '../db/timer'
 import { createQuickProgress, cutExpectedTimer, stopExpectedTimer } from '../db/desktop'
 import { changeWorkLog } from '../shared/worklog-edit'
-import { getWorkLogsByTodo, getAllWorkLogRows, getWorkLogsByDate, getWorkLogsSummary } from '../db/worklogs'
+import { getWorkLogsByTodo, getAllWorkLogRows, getWorkLogsByDate, getWorkLogsSummary, getWorkLogsMonthly } from '../db/worklogs'
 import { getUserById, listUsers } from '../db/users'
 import { getDb } from '../db/connection'
 import { importDesktopDb } from '../import/import-desktop-db'
@@ -471,6 +474,13 @@ dataRouter.post('/todos/:id/unarchive', (req, res) => run(res, () => {
   // 片付けたときに消した担当の知らせも戻す
   notifyUnreadChanged([...assignedUserIds(getTodoById(req.params.id))].filter((userId) => restoreAssignment(null, req.params.id, userId)))
 }, ['todo', 'subtask']))
+dataRouter.post('/todos/:id/skip', (req, res) => run(res, () => {
+  const result = skipTodoRecurrence(req.params.id, req.body?.expected, req.user!.id)
+  // 前に作った次回分が、ほかの人の「自分だけ」になっていることがある
+  return result.next && hiddenTodoIds(req.user!).has(result.next.id) ? { ...result, next: null } : result
+}, ['todo', 'subtask']))
+dataRouter.post('/todos/:id/skip/undo', (req, res) =>
+  run(res, () => undoSkipTodoRecurrence(req.params.id, req.body?.created ?? null, req.user!.id), ['todo', 'subtask']))
 dataRouter.delete('/todos/:id', (req, res) => run(res, () => deleteTodo(req.params.id), 'todo'))
 
 // ─── Dependencies ─────────────────────────────────────────────
@@ -599,6 +609,8 @@ dataRouter.get('/worklogs/by-date', (req, res) =>
   run(res, () => getWorkLogsByDate(req.user!.id, String(req.query.date ?? ''))))
 dataRouter.get('/worklogs/summary', (req, res) =>
   run(res, () => getWorkLogsSummary(req.user!.id, Number(req.query.days ?? 7))))
+dataRouter.get('/worklogs/monthly', (req, res) =>
+  run(res, () => getWorkLogsMonthly(req.user!.id, String(req.query.from ?? ''), String(req.query.to ?? ''))))
 
 // ─── Overview ─────────────────────────────────────────────────
 dataRouter.get('/overview', (req, res) => run(res, () => getOverviewData({
@@ -766,7 +778,7 @@ dataRouter.delete('/progress-notes/:id', (req, res) =>
     if (note.user_id !== req.user!.id) {
       throw new Error('この進捗ログを削除する権限がありません')
     }
-    refreshNoticeReaders('progress_note_id = ?', [note.id], () => deleteProgressNote(req.params.id))
+    refreshNoticeReaders('progress_note_id = ?', [note.id], () => deleteProgressNote(req.params.id, req.user!.id))
   }, 'progress'))
 
 // ─── Progress comments/reactions ──────────────────────────────
@@ -926,6 +938,25 @@ dataRouter.post('/progress-notes/:id/move', (req, res) =>
     notifyUnreadChanged(readers)
     return tweet
   }, 'progress'))
+/** 消した投稿・返信を、消した本人が元に戻す。届いていた知らせも同じ行で戻し、新しくは知らせない */
+dataRouter.post('/posts/:id/restore', (req, res) =>
+  run(res, () => {
+    const db = getDb()
+    const { id } = req.params
+    const todoId = deletedPostTodo(db, id)
+    try {
+      if (todoId) requireTodoAccess(req.user!, todoId, true)
+    } catch (error) {
+      if (error instanceof TodoAccessError && error.status === 404) return { gone: POST_TASK_GONE }
+      throw error
+    }
+    const onlyFor = todoId ? db.prepare('SELECT personal_owner_id FROM Todos WHERE id = ?').pluck().get(todoId) as string | null : null
+    const { gone, readers } = restorePostIn(db, id, req.user!.id, onlyFor)
+    if (gone) return { gone }
+    notifyUnreadChanged(readers)
+    const root = postRoot(db, id)!
+    return 'noteId' in root ? { note: getProgressNote(root.noteId, req.user!.id) } : { tweet: getTweet(db, root.tweetId, req.user!.id) }
+  }, (result) => result.gone ? [] : 'progress'))
 dataRouter.post('/tweets/:id/reactions', (req, res) =>
   run(res, () => {
     const { tweet, added } = toggleTweetReaction(getDb(), req.params.id, req.body.emoji, req.user!.id)

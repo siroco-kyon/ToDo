@@ -1,7 +1,9 @@
-import React, { useState } from 'react'
+import React, { useContext, useState } from 'react'
 import { copyTextToClipboard } from '../lib/clipboard'
 import { splitLinks, type TextPart } from '../lib/links'
 import { showNotice } from '../lib/notice'
+import { taskIdFromLink } from '../lib/urlState'
+import { TaskLink, TaskLinkContext } from './TaskLink'
 
 const linkStyle: React.CSSProperties = { color: 'var(--blue-400)', textDecoration: 'underline', overflowWrap: 'anywhere' }
 
@@ -32,9 +34,16 @@ function PathLink({ path, children }: { path: string; children: React.ReactNode 
   )
 }
 
+function UrlLink({ url, children }: { url: string; children: React.ReactNode }): React.JSX.Element {
+  const links = useContext(TaskLinkContext)
+  const taskId = links && taskIdFromLink(url, window.location.origin, window.location.pathname)
+  const link = <a href={url} target="_blank" rel="noopener noreferrer" onClick={(event) => event.stopPropagation()} style={linkStyle}>{children}</a>
+  return links && taskId ? <TaskLink links={links} id={taskId} url={url} fallback={link} /> : link
+}
+
 /** 表示に色を付けても、開くURL・コピーする場所は原文のままにする。 */
 export function LinkedPart({ part, children = part.text }: React.PropsWithChildren<{ part: TextPart }>): React.JSX.Element {
-  if (part.url) return <a href={part.url} target="_blank" rel="noopener noreferrer" onClick={(event) => event.stopPropagation()} style={linkStyle}>{children}</a>
+  if (part.url) return <UrlLink url={part.url}>{children}</UrlLink>
   if (part.path) return <PathLink path={part.path}>{children}</PathLink>
   return <>{children}</>
 }

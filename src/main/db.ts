@@ -1,11 +1,14 @@
+import { getWorkLogMonths, type WorkLogMonths } from '../../server/src/shared/worklog-months'
 import { installWorkLogVersion, changeWorkLog, type WorkLogChange } from '../../server/src/shared/worklog-edit'
 import { checkCategoryName } from '../../server/src/shared/category-name'
 import { deleteCategoryIn, restoreCategoryIn } from '../../server/src/shared/category-delete'
 import { deleteSubTaskIn, restoreSubTaskIn } from '../../server/src/shared/subtask-delete'
+import { deletePostIn } from '../../server/src/shared/post-delete'
 import { updateCategoryIn, type UpdateCategoryInput } from '../../server/src/shared/category-update'
 import { normalizeTimeKey, shiftTimeKey } from '../../server/src/shared/plan-time'
 import { insertProgressNote, type ProgressPostOptions } from '../../server/src/shared/progress-create'
 import { recurrenceDates, recurrenceOffDays, recurringCopyExists } from '../../server/src/shared/recurrence-copy'
+import { skipRecurrence, undoSkipRecurrence, type SkipCreated, type SkipExpected, type SkippedRecurrence, type SkipUndone } from '../../server/src/shared/recurrence-skip'
 import { runBatch, type BatchRequest, type BatchPreview, type BatchUndo } from '../../server/src/shared/batch'
 import { resetRecurringSteps, applyStepDecision, copyUncheckedSteps, installSteps } from '../../server/src/shared/steps'
 import { completesSubTask, installSubTaskStatus, saveSubTaskState, type SubTaskStatus } from '../../server/src/shared/subtask-status'
@@ -1012,6 +1015,15 @@ export function unarchiveTodo(id: string, status?: 'not_started' | 'active' | 'o
   })()
 }
 
+/** 繰り返しのタスクの今回分を飛ばして、次回分を作る */
+export function skipTodoRecurrence(id: string, expected: SkipExpected): SkippedRecurrence {
+  return skipRecurrence(db, id, expected, { read: getTodoById, archive: archiveTodo, spawn: spawnNextRecurrence })
+}
+
+export function undoSkipTodoRecurrence(id: string, created: SkipCreated | null): SkipUndone {
+  return undoSkipRecurrence(db, id, created, { restore: unarchiveTodo, remove: deleteTodo })
+}
+
 export function deleteTodo(id: string): void {
   db.transaction(() => {
     db.prepare('DELETE FROM TodoDependencies WHERE predecessor_todo_id = ? OR successor_todo_id = ?').run(id, id)
@@ -1637,6 +1649,11 @@ export function getWorkLogsSummary(days: number): WorkLogSummaryRow[] {
     .all(from.toISOString()) as WorkLogSummaryRow[]
 }
 
+/** 月別の合計（YYYY-MM から YYYY-MM まで） */
+export function getWorkLogsMonthly(fromMonth: string, toMonth: string): WorkLogMonths {
+  return getWorkLogMonths(db, null, fromMonth, toMonth)
+}
+
 interface OverviewSubTaskRollup {
   total: number
   done: number
@@ -2156,7 +2173,7 @@ export function updateProgressNote(id: string, body: string): ProgressNote {
 }
 
 export function deleteProgressNote(id: string): void {
-  db.prepare('DELETE FROM ProgressNotes WHERE id = ?').run(id)
+  deletePostIn(db, 'ProgressNotes', id, null)
 }
 
 export function getProgressNoteComment(id: string): ProgressNoteComment | undefined {
@@ -2196,15 +2213,7 @@ export function updateProgressNoteComment(id: string, body: string): ProgressNot
 export function deleteProgressNoteComment(id: string): ProgressNote {
   const comment = getProgressNoteComment(id)
   if (!comment) throw new Error('コメントが見つかりません')
-  db.prepare(
-    `WITH RECURSIVE comment_tree(id) AS (
-       SELECT id FROM ProgressNoteComments WHERE id = ?
-       UNION ALL
-       SELECT c.id FROM ProgressNoteComments c
-       JOIN comment_tree ct ON c.parent_comment_id = ct.id
-     )
-     DELETE FROM ProgressNoteComments WHERE id IN (SELECT id FROM comment_tree)`
-  ).run(id)
+  deletePostIn(db, 'ProgressNoteComments', id, null)
   return getProgressNote(comment.note_id) as ProgressNote
 }
 

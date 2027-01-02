@@ -222,4 +222,11 @@ assert.equal(suggest('nth:2:3', '2027-01-13'), null, '当たっていれば出�
 assert.equal(suggest('nth:2:3', '2027-01-08'), '2027-01-13')
 assert.equal(suggest('nth:2:3', '2026-11-02'), '2027-01-13', '過ぎた日には合わせない')
 assert.equal(suggest('last-workday', null), '2027-01-29')
+
+// 「今回は飛ばす」の予告: もう次の回があれば、計算した日付ではなくその回を出す。飛ばした・終わった回は、その先をたどる
+const copy = (id, recurrence_source_id, status) => ({ id, recurrence_source_id, status })
+const chain = [copy('a', null, 'active'), copy('b', 'a', 'archived'), copy('c', 'b', 'done'), copy('d', 'c', 'not_started')]
+assert.equal(view.openNextCopy('a', chain)?.id, 'd')
+assert.equal(view.openNextCopy('d', chain), null)
+assert.equal(view.openNextCopy('a', chain.slice(0, 3)), null)
 console.log('recurrence date checks passed')

@@ -1,4 +1,5 @@
 import { getDb } from './connection'
+import { getWorkLogMonths, type WorkLogMonths } from '../shared/worklog-months'
 import type { TodayWorkLog, WorkLog, WorkLogSummaryRow } from './types'
 
 /** All time logged against a single todo, across the whole team. */
@@ -75,4 +76,9 @@ export function getWorkLogsSummary(userId: string, days: number): WorkLogSummary
        ORDER BY wl.start_time DESC`
     )
     .all(userId, from.toISOString()) as WorkLogSummaryRow[]
+}
+
+/** 月別の合計（YYYY-MM から YYYY-MM まで）。本人の分だけ */
+export function getWorkLogsMonthly(userId: string, fromMonth: string, toMonth: string): WorkLogMonths {
+  return getWorkLogMonths(getDb(), userId, fromMonth, toMonth)
 }

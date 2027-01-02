@@ -37,3 +37,12 @@ export function buildUrlSearch(currentSearch: string, state: UrlState): string {
 export function taskLinkFor(origin: string, pathname: string, taskId: string): string {
   return `${origin}${pathname}${buildUrlSearch('', { view: 'detail', taskId })}`
 }
+
+/** taskLinkFor で作った、この接続先のタスクのリンクなら、そのタスクの ID。ほかのパラメーターやハッシュが付いたものは別物とする */
+export function taskIdFromLink(url: string, origin: string, pathname: string): string | null {
+  try {
+    const { href, search } = new URL(url)
+    const { taskId } = parseUrlState(search)
+    return taskId && href === taskLinkFor(origin, pathname, taskId) ? taskId : null
+  } catch { return null }
+}

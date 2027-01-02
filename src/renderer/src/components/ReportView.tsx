@@ -70,6 +70,7 @@ import type {
 } from '../types'
 import { dataInk } from '../lib/theme'
 import { confirmAction } from '../lib/confirm'
+import { RESTORE_HINT, tellPostDeleted } from '../lib/restorePost'
 import { useTodayKey } from '../hooks/useTodayKey'
 import { pinHeld, useWritingHold } from '../hooks/useWritingHold'
 import { useSessionDraft } from '../hooks/useSessionDraft'
@@ -132,7 +133,7 @@ interface Props {
   meetingOpenRef?: React.MutableRefObject<boolean>
 }
 
-type ShowToast = (message: string, type?: 'success' | 'error', action?: { label: string; run: () => void; key?: string }) => void
+type ShowToast = (message: string, type?: 'success' | 'error', action?: { label?: string; run?: () => void; key?: string; about?: string }) => void
 
 interface DateRange {
   from: string
@@ -1190,6 +1191,10 @@ export function ReportView({ viewSwitch, todos: listedTodos, subTasks, categorie
     }
   }, [range.from, range.to, preset, wideFrom, wideTo])
 
+  // 知らせの「元に戻す」は、期間を変えたあとに押しても、いまの期間で読み直す
+  const loadRef = useRef(load)
+  loadRef.current = load
+
   useEffect(() => {
     void load()
   }, [load])
@@ -1609,13 +1614,16 @@ export function ReportView({ viewSwitch, todos: listedTodos, subTasks, categorie
     }
   }, [onShowToast, patchNote])
 
+  const shownNotesRef = useRef(notes)
+  shownNotesRef.current = wideData?.notes ?? notes
   const deleteNote = useCallback(async (noteId: string): Promise<void> => {
-    if (!(await confirmAction('この進捗ログを削除しますか？\n付いている返信も一緒に削除されます。元に戻せません。', { confirmLabel: '削除する', danger: true }))) return
+    const body = shownNotesRef.current.find((note) => note.id === noteId)?.body ?? ''
+    if (!(await confirmAction(`この進捗ログを削除しますか？\n付いている返信も一緒に削除されます。${RESTORE_HINT}`, { confirmLabel: '削除する', danger: true }))) return
     try {
       await window.api.progressNoteDelete(noteId)
       // 最終報告日時が変わることがあるので取り直す
       await load()
-      onShowToast('進捗ログを削除しました')
+      tellPostDeleted(noteId, '進捗ログ', body, onShowToast, () => loadRef.current())
     } catch (error) {
       onShowToast(error instanceof Error ? error.message : '進捗ログを削除できませんでした', 'error')
     }

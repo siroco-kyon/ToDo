@@ -1,11 +1,14 @@
 import type { WorkLogChange } from '../../server/src/shared/worklog-edit'
+import type { WorkLogMonths } from '../../server/src/shared/worklog-months'
 import type { PlanMove } from '../../server/src/shared/plan-time'
 import type { GanttChange } from '../../server/src/shared/gantt-undo'
 import type { UpdateCategoryInput } from '../../server/src/shared/category-update'
 import type { BatchRequest, BatchPreview, BatchUndo } from '../../server/src/shared/batch'
 import type { Step, StepEdit } from '../../server/src/shared/steps'
+import type { SkipCreated, SkipExpected, SkippedRecurrence, SkipUndone } from '../../server/src/shared/recurrence-skip'
 import type { RecordSearchResult } from '../../server/src/shared/record-search'
 import type { Tweet } from '../../server/src/shared/tweets'
+import type { PostRestored } from '../../server/src/shared/post-delete'
 import type { CompanyDay, CompanyDayInput } from '../../server/src/shared/company-days'
 import type { MeetingNoteResult, MeetingOverview, MeetingRecord, MeetingSummary } from '../../server/src/shared/meetings'
 import { contextBridge, ipcRenderer } from 'electron'
@@ -151,6 +154,9 @@ const api = {
     invoke('todo:update', id, data),
   todoArchive: (id: string): Promise<Pick<Todo, 'stopped_timer_seconds'>> => invoke('todo:archive', id),
   todoUnarchive: (id: string, status?: 'not_started' | 'active' | 'on_hold' | 'done'): Promise<void> => invoke('todo:unarchive', id, status),
+  /** 繰り返しのタスクの今回分を、完了にせずに飛ばして次の回へ進める */
+  todoSkipRecurrence: (id: string, expected: SkipExpected): Promise<SkippedRecurrence> => invoke('todo:skipRecurrence', id, expected),
+  todoUndoSkipRecurrence: (id: string, created: SkipCreated | null): Promise<SkipUndone> => invoke('todo:undoSkipRecurrence', id, created),
   todoDelete: (id: string): Promise<void> => invoke('todo:delete', id),
   todoReorder: (orderedIds: string[]): Promise<void> => invoke('todo:reorder', orderedIds),
   ganttChange: (action: GanttChange): Promise<string | null> => invoke('gantt:change', action),
@@ -193,6 +199,9 @@ const api = {
     invoke('worklog:getByDate', dateStr),
   worklogGetSummary: (days: number): Promise<WorkLogSummaryRow[]> =>
     invoke('worklog:getSummary', days),
+  /** 月別の合計。自分の記録だけ。月は YYYY-MM で、両端を含む */
+  worklogGetMonthly: (fromMonth: string, toMonth: string): Promise<WorkLogMonths> =>
+    invoke('worklog:getMonthly', fromMonth, toMonth),
   overviewGetData: (query: OverviewQuery = {}): Promise<OverviewData> => invoke('overview:getData', query),
 
   // Daily plan
@@ -302,6 +311,8 @@ const api = {
   /** 書く場所を間違えた投稿を移す。ID・日時・返信・リアクションはそのまま */
   tweetMoveToNote: (id: string, todoId: string): Promise<ProgressNote> => invoke('tweet:moveToNote', id, todoId),
   progressNoteMoveToTweet: (id: string): Promise<Tweet> => invoke('progressNote:moveToTweet', id),
+  /** 消した投稿・返信（進捗ログ・つぶやき）を、消した本人が元に戻す。付いている投稿ごと返す。もう戻せないときは gone に理由が入る */
+  postRestore: (id: string): Promise<PostRestored<ProgressNote, Tweet>> => invoke('post:restore', id),
   tweetReactionToggle: (id: string, emoji: string): Promise<Tweet> => invoke('tweet:toggleReaction', id, emoji),
   /** 過去の記録（進捗ログ・返信・つぶやき・定例のメモ）を文で探す。新しい順に limit 件 */
   recordSearch: (query: string, options: { limit: number; hidePersonal: boolean }): Promise<RecordSearchResult> => invoke('record:search', query, options),

@@ -86,6 +86,7 @@ src/renderer/src/lib/textSearch.ts            検索の決まり（一覧の検�
 server/src/shared/record-search.ts            過去の記録の検索（Ctrl+K の「記録」。サーバー版・デスクトップ版で共通）
 src/renderer/src/lib/lazyView.ts              分けて読み込む画面。つながらずに読めなかったら、つながったあとに読み直す（ViewBoundary.tsx と組）
 src/renderer/src/lib/taskOpener.ts            開いているタスクの目印・フォーカスの戻し先・押した行の位置（data-open-task を付けたボタンやカードが対象）
+src/renderer/src/components/TaskLink.tsx      文の中に貼ったタスクのリンクを、タスク名の札で出す（見えるタスクだけ。リンクの形の判定は lib/urlState.ts）
 src/renderer/src/components/DateInput.tsx     日付の欄と期間の欄（打ちかけの扱い。打った文字の読み方は lib/typedDate.ts、保存する側の検査は server/src/shared/date-key.ts）
 src/renderer/src/hooks/useWritingHold.ts      書いている途中のカードを、ほかの人の変更で消さない・動かさない（進捗タブ・報告タブ・詳細・まとめて報告で共通）
 src/renderer/src/hooks/useSaveQueue.ts        変えた順に1つずつ保存する待ち行列（ガントの表のセル）。画面を移る前に、残りを送り終える
@@ -94,7 +95,7 @@ src/renderer/src/lib/saveTodo.ts              App のタスクの保存（完了
 src/renderer/src/hooks/useAutosaveText.ts     詳細の説明・メモの自動保存（離れる前に保存を終える。文の持ち方は useTextDraft.ts、保存前の入力の知らせは useDraftGuard.ts）
 src/renderer/src/components/PlanView.tsx      計画（その日の一覧と時間割）
 src/renderer/src/components/PlanAgenda.tsx    計画の左の一覧（並びの決まりは lib/planAgenda.ts、「空き」の計算は lib/workHours.ts）
-src/renderer/src/components/WorkLogSummary.tsx 作業ログ
+src/renderer/src/components/WorkLogSummary.tsx 作業ログ（「月別」の表は WorkLogMonthly.tsx、組み立てと CSV は lib/workLogMonths.ts、両版共通の集計は server/src/shared/worklog-months.ts）
 src/renderer/src/components/ReportView.tsx    報告タブ（定例用。担当者別に進捗ログを返信まで全文表示・鮮度判定）
 src/renderer/src/components/ReportAttentionRow.tsx 報告タブの1行表示（並びの区分は lib/reportAttention.ts）
 src/renderer/src/components/BatchReport.tsx    まとめて報告（計算と1件ずつの送信は lib/batchReport.ts）
@@ -117,10 +118,12 @@ src/renderer/src/components/TodoChecklist.tsx ToDoリスト（中の項目をチ
 src/renderer/src/lib/todoList.ts              ToDoリストの項目の繰り返しの選択肢と「今回 3/5・残り2」の集計
 src/renderer/src/lib/todoListReport.ts        報告タブの ToDoリストの実施状況（終わった回と今の回を分けて数える。React 非依存）
 server/src/shared/recurring-period.ts         ToDoリストの項目の周期の計算（サーバー版・デスクトップ版で共通）
+server/src/shared/recurrence-skip.ts          繰り返しのタスクの「今回は飛ばす」と、その取り消し（両版共通。画面は TodoDetail.tsx と App.tsx）
 server/src/shared/recurrence-rule.ts          タスクの繰り返しの細かい決まり（N週ごと・第○曜日・最終営業日）。欄は RecurrencePicker.tsx
 server/src/db/meetings.ts                     定例の記録（メモ・決まったタスク・前回の宿題。チーム用だけ）
 server/src/shared/tweets.ts                   つぶやき（タスクに付かない投稿）の保存（サーバー版・デスクトップ版で共通。報告・集計には入れない）
 server/src/shared/move-post.ts                投稿をつぶやきと進捗ログの間で移す（両版共通。知らせの付け替えは server/src/db/notifications.ts）
+server/src/shared/post-delete.ts              投稿・返信の削除と、返信・リアクション・相談・知らせごとの「元に戻す」（両版共通。画面は src/renderer/src/lib/restorePost.ts）
 server/src/shared/subtask-status.ts           サブタスクの状態（進捗・完了と食い違わない決め方。両版共通）
 server/src/shared/subtask-delete.ts           サブタスクの削除と、記録ごとの「元に戻す」（両版共通。画面は src/renderer/src/lib/restoreSubTask.ts）
 server/src/shared/company-days.ts             会社の休業日・行事の保存（サーバー版・デスクトップ版で共通）

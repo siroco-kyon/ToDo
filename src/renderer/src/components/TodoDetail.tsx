@@ -29,6 +29,7 @@ import { SaveTemplateDialog } from './SaveTemplateDialog'
 import { mergeText } from '../lib/mergeText'
 import { openOptionsOnKey } from '../lib/selectKeys'
 import { prepareSubTaskRestore } from '../lib/restoreSubTask'
+import { RESTORE_HINT, tellPostDeleted } from '../lib/restorePost'
 import { isFocusLost } from '../lib/focusKeeper'
 import { buildEditPatch } from '../lib/editChanges'
 import { ProgressSlider } from './ProgressSlider'
@@ -54,13 +55,14 @@ import { FOCUS_TASK_DETAIL_EVENT, consumeTaskDetailFocus } from '../lib/appEvent
 import { dependencyCandidates } from '../lib/dependencyCandidates'
 import { DependencyPicker } from './DependencyPicker'
 import { GrowingTextarea } from './GrowingTextarea'
-import { recurrenceDoneMessage, recurrenceKindLabel, recurrenceReopenMessage, todoRecurrenceLabel } from '../lib/recurrence'
+import { formatRecurrenceDates, needsHolidays, nextRecurrenceDue, occurrenceDate, openNextCopy, recurrenceDoneMessage, recurrenceKindLabel, recurrenceReopenMessage, todoRecurrenceLabel } from '../lib/recurrence'
 import { tellUndone } from '../lib/recurrenceUndo'
 import { guardedUndo, restoredStatus, scheduleMovedNote, undoTodoUpdate } from '../lib/undoTodo'
 import { suggestedDependencyLag } from '../lib/dependencyLag'
 import { duplicateTask } from '../lib/duplicateTask'
 import { changedScheduleText, latestScheduleText, savedScheduleNotice, scheduleOf, schedulePatchOf } from '../lib/scheduleNotice'
 import { activeRecurrenceRule } from '../../../../server/src/shared/recurrence-rule'
+import { useRecurrenceOffDays } from '../hooks/useOffDays'
 import { RecurrencePicker, type RecurrenceValue } from './RecurrencePicker'
 import { confirmAction } from '../lib/confirm'
 import { mainButtonStyle, plainButtonStyle } from '../lib/buttonStyles'
@@ -86,6 +88,8 @@ interface Props {
   leaveGuardRef?: React.MutableRefObject<(() => Promise<(() => void) | null>) | null>
   /** 「⋯」から片付ける（一覧から外す。あとで戻せる。完全な削除はアーカイブの中から） */
   onArchive?: (id: string) => Promise<void>
+  /** 繰り返しの今回分を、完了にせずに飛ばして次の回へ進める（繰り返しの表示の横から） */
+  onSkipRecurrence?: (todo: Todo) => Promise<void>
   /** アーカイブしたタスクを完全に消す（「⋯」から。確かめてから） */
   onDelete?: (id: string) => Promise<void>
   /** アーカイブから戻す（アーカイブしたタスクの詳細の上に出す） */
@@ -244,6 +248,7 @@ export function TodoDetail({
   onShowToast,
   leaveGuardRef,
   onArchive,
+  onSkipRecurrence,
   onDelete,
   onUnarchive,
   returnTo = null,
@@ -785,6 +790,17 @@ export function TodoDetail({
     else await changeStatus(todo.progress > 0 ? 'active' : 'not_started', '完了を取り消しました')
   }
 
+  // 飛ばした回は終わったものとして数えるので、後続が待たなくなることを先に確かめる
+  const skipRecurrence = async (): Promise<void> => {
+    if (!todo || !onSkipRecurrence) return
+    const waiting = dependencies.filter((dependency) => dependency.predecessor_todo_id === todo.id)
+      .flatMap((dependency) => allTodos.find((item) => item.id === dependency.successor_todo_id && item.status !== 'done' && item.status !== 'archived') ?? [])
+    if (waiting.length > 0 && !(await confirmAction(
+      `後続の「${waiting[0].title}」${waiting.length > 1 ? `ほか${waiting.length - 1}件` : ''}が、この回の終わりを待っています。今回は飛ばしますか？
+飛ばすと、この回を待たずに始められるようになります。次の回には、依存関係は付きません。`, { confirmLabel: '今回は飛ばす' }))) return
+    await onSkipRecurrence(todo)
+  }
+
   const handleDeleteSubTask = async (subTaskId: string): Promise<void> => {
     const target = subTasks.find((item) => item.id === subTaskId)
     // ほかの人が先に消していたら、残してある行を片付けるだけ
@@ -1202,10 +1218,11 @@ export function TodoDetail({
   }
 
   const handleDeleteProgressNote = async (id: string): Promise<void> => {
-    if (!(await confirmAction('この進捗ログを削除しますか？\n付いている返信も一緒に削除されます。元に戻せません。', { confirmLabel: '削除する', danger: true }))) return
+    if (!(await confirmAction(`この進捗ログを削除しますか？\n付いている返信も一緒に削除されます。${RESTORE_HINT}`, { confirmLabel: '削除する', danger: true }))) return
     try {
       await window.api.progressNoteDelete(id)
       setProgressNotes((previous) => previous.filter((note) => note.id !== id))
+      if (todoId) tellPostDeleted(id, '進捗ログ', listedNotesRef.current.find((note) => note.id === id)?.body ?? '', onShowToast, async () => { if (liveTodoIdRef.current === todoId) await loadProgressNotes(todoId) })
     } catch (error) {
       onShowToast(error instanceof Error ? error.message : '進捗ログを削除できませんでした', 'error')
     }
@@ -1377,6 +1394,8 @@ export function TodoDetail({
               latestSubTaskDue={subTasks.map((subTask) => subTask.due_date?.slice(0, 10) ?? '').sort().at(-1) || null}
               onUpdate={onUpdate}
               onChangeStatus={changeStatus}
+              nextCopy={todo.recurrence ? openNextCopy(todo.id, allTodos) : null}
+              onSkip={onSkipRecurrence && skipRecurrence}
               onShowToast={onShowToast}
             />
           )}
@@ -2782,14 +2801,17 @@ function dueRemainingLabel(dueDate: string): string {
 
 // 「編集」を押さなくても、よく変える項目（状態・優先度・カテゴリ・担当・日程）をその場で変えられる欄。
 // 選択肢はその場で保存する。日付は年の入力途中で保存すると依存関係の再計算が走るので、「変更」→「保存」の明示操作にする。
-function QuickProperties({ todo, categories, users, latestSubTaskDue, onUpdate, onChangeStatus, onShowToast }: {
+function QuickProperties({ todo, categories, users, latestSubTaskDue, nextCopy, onUpdate, onChangeStatus, onSkip, onShowToast }: {
   todo: Todo
   categories: Category[]
   users: PublicUser[]
   /** サブタスクのいちばん遅い期限（親の期限はこれより前にならない） */
   latestSubTaskDue: string | null
+  /** もう作ってある次の回（完了を取り消したときなど） */
+  nextCopy: Todo | null
   onUpdate: (id: string, data: UpdateTodoInput) => Promise<Todo>
   onChangeStatus: (status: Todo['status']) => Promise<void>
+  onSkip?: () => Promise<void>
   onShowToast: (message: string, type?: 'success' | 'error' | 'info', action?: { label?: string; run?: () => void; key?: string }) => void
 }): React.JSX.Element {
   const [saving, setSaving] = useState(false)
@@ -2814,6 +2836,12 @@ function QuickProperties({ todo, categories, users, latestSubTaskDue, onUpdate, 
   const statusTone = STATUS_OPTIONS.find((option) => option.value === todo.status)?.color ?? 'var(--slate-400)'
   const dueColor = todo.status === 'done' ? '' : getDueDateColor(todo.due_date)
   const recurrenceLabel = listMode ? null : todoRecurrenceLabel(todo)
+  const canSkip = Boolean(onSkip && recurrenceLabel && occurrenceDate(todo) && todo.status !== 'done' && !isArchived)
+  const offDays = useRecurrenceOffDays(canSkip && needsHolidays(todo))
+  const nextDue = canSkip && !nextCopy ? nextRecurrenceDue(todo, offDays) : null
+  // 祝日を読み終えるまでは、ずれるかもしれない日付を出さない
+  const nextDate = nextCopy ? occurrenceDate(nextCopy) : nextDue && !nextDue.holidayMayShift ? nextDue.dateKey : null
+  const nextText = nextDate && `次は ${formatRecurrenceDates([nextDate])}`
 
   const save = async (
     data: UpdateTodoInput,
@@ -3077,6 +3105,24 @@ function QuickProperties({ todo, categories, users, latestSubTaskDue, onUpdate, 
             {recurrenceLabel && (
               <span title="完了にすると次回分を自動で作ります。変えるときは「変更」から" style={{ fontSize: 'var(--font-caption)', color: 'var(--indigo-300)', border: '1px solid var(--indigo-700)', borderRadius: 99, padding: '1px 8px', whiteSpace: 'nowrap' }}>
                 <LineIcon name="repeat" inline /> {recurrenceLabel}
+              </span>
+            )}
+            {canSkip && (
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={(event) => {
+                    if (event.detail > 1) return
+                    setSaving(true)
+                    void onSkip!().finally(() => setSaving(false))
+                  }}
+                  title={`この回を完了にせずにアーカイブして、次の回へ進みます${nextText ? `（${nextText}）` : ''}。完了の件数には入りません`}
+                  className="hakobi-detail-button"
+                >
+                  今回は飛ばす
+                </button>
+                {nextText && <span style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>{nextText}</span>}
               </span>
             )}
           </div>

@@ -25,6 +25,10 @@ try {
     entryPoints: [path.join(root, 'server/src/shared/todo-recurrence.ts')], outfile: path.join(dir, 'todo-recurrence.cjs'),
     platform: 'node', format: 'cjs', bundle: true
   })
+  buildSync({
+    entryPoints: [path.join(root, 'server/src/shared/reminders.ts')], outfile: path.join(dir, 'reminders.cjs'),
+    platform: 'node', format: 'cjs', bundle: true
+  })
   const runner = path.join(dir, 'run.cjs')
   fs.writeFileSync(runner, `
     const db = require('./db.cjs')
@@ -70,6 +74,12 @@ try {
       db.initDb()
       const reopened = db.getAllTodos().find(item => item.id === weekly.id)
       assert.deepEqual([reopened.recurrence, reopened.recurrence_rule], ['weekly', null])
+      const { setReminder } = require('./reminders.cjs')
+      require(${JSON.stringify(path.join(__dirname, 'recurrence-skip-scenarios.cjs'))})({
+        ...db,
+        writeNote: (id) => db.createProgressNote(id, '書いた'),
+        remind: (id) => setReminder(db.getDb(), id, null, new Date(Date.now() + 3600000).toISOString())
+      })
       console.log('Desktop yearly recurrence checks passed')
     } finally { db.getDb().close() }
   `)

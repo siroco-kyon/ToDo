@@ -15,7 +15,7 @@ try {
       contents: source.replace(
         configImport,
         `const getDataDir = () => ${JSON.stringify(path.join(dir, 'data'))}`
-      ) + "\nexport { searchRecords } from '../../server/src/shared/record-search'\nexport { createTweet, getTweet, toggleTweetReaction } from '../../server/src/shared/tweets'\nexport { moveNoteToTweet, moveTweetToNote } from '../../server/src/shared/move-post'\n",
+      ) + "\nexport { searchRecords } from '../../server/src/shared/record-search'\nexport { createTweet, deleteTweet, getTweet, toggleTweetReaction } from '../../server/src/shared/tweets'\nexport { moveNoteToTweet, moveTweetToNote } from '../../server/src/shared/move-post'\nexport { postRoot, restorePostIn } from '../../server/src/shared/post-delete'\n",
       resolveDir: path.join(root, 'src/main'), loader: 'ts', sourcefile: 'db.ts'
     }, outfile: dbPath,
     platform: 'node', format: 'cjs', bundle: true, packages: 'external',
@@ -60,6 +60,37 @@ try {
       assert.equal(db.getProgressNote(said.id), undefined)
       db.setProgressNoteNeedsDiscussion(note.id, true)
       assert.throws(() => db.moveNoteToTweet(sql, note.id, null), /要相談にしたことのある/)
+      // 消した投稿・返信は、一緒に消えた行ごと元に戻せる
+      const rows = () => ['ProgressNotes', 'ProgressNoteComments', 'ProgressNoteReactions', 'ProgressCommentReactions', 'DiscussionState', 'Tweets', 'TweetReactions']
+        .map((table) => sql.prepare('SELECT rowid AS "#", * FROM ' + table + ' ORDER BY rowid').all())
+      const top = db.createProgressNoteComment(note.id, '返信先').comments.at(-1).id
+      db.createProgressNoteComment(note.id, '返信先への返信', top)
+      db.toggleProgressNoteReaction(note.id, '🎉')
+      db.toggleProgressNoteCommentReaction(top, '👍')
+      db.updateProgressNote(note.id, '控え直した')
+      db.setProgressNoteNeedsDiscussion(note.id, false)
+      const all = rows()
+      const check = (id, remove) => {
+        remove(id)
+        assert.equal(db.postRoot(sql, id), null)
+        assert.notDeepEqual(rows(), all)
+        for (let press = 0; press < 2; press += 1) assert.equal(db.restorePostIn(sql, id, null).gone, undefined)
+        assert.deepEqual(rows(), all)
+      }
+      check(note.id, db.deleteProgressNote)
+      check(top, db.deleteProgressNoteComment)
+      check(said.id, (id) => db.deleteTweet(sql, id, null))
+      check(reply.id, (id) => db.deleteTweet(sql, id, null))
+      db.deleteProgressNoteComment(top)
+      db.deleteProgressNote(note.id)
+      assert.throws(() => db.restorePostIn(sql, top, null), /返信先の投稿が消えているあいだは/)
+      db.restorePostIn(sql, note.id, null)
+      db.restorePostIn(sql, top, null)
+      assert.deepEqual(rows(), all)
+      db.deleteProgressNote(note.id)
+      db.deleteTodo(open.id)
+      assert.match(db.restorePostIn(sql, note.id, null).gone, /タスクが見つからない/)
+      assert.match(db.restorePostIn(sql, 'missing', null).gone, /再起動/)
       console.log('Desktop progress timeline checks passed')
     } finally { db.getDb().close() }
   `)

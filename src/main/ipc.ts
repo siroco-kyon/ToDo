@@ -5,6 +5,7 @@ import { steps, editSteps, type StepEdit } from '../../server/src/shared/steps'
 import { searchRecords } from '../../server/src/shared/record-search'
 import { createTweet, deleteTweet, getTweet, toggleTweetReaction, tweetTimeline, updateTweet } from '../../server/src/shared/tweets'
 import { moveNoteToTweet, moveTweetToNote } from '../../server/src/shared/move-post'
+import { postRoot, restorePostIn } from '../../server/src/shared/post-delete'
 import { getReminder, setReminder } from '../../server/src/shared/reminders'
 import { showDueReminders } from './notifications'
 import { deleteCompanyDay, listCompanyDays, saveCompanyDay, type CompanyDayInput } from '../../server/src/shared/company-days'
@@ -23,6 +24,8 @@ import {
   restoreSchedule,
   archiveTodo,
   unarchiveTodo,
+  skipTodoRecurrence,
+  undoSkipTodoRecurrence,
   deleteTodo,
   getAllTodoDependencies,
   createTodoDependency,
@@ -37,6 +40,7 @@ import {
   getAllWorkLogRows,
   getWorkLogsByDate,
   getWorkLogsSummary,
+  getWorkLogsMonthly,
   getOverviewData,
   getDailyPlanItems,
   addDailyPlanItem,
@@ -166,6 +170,8 @@ export function registerIpcHandlers(
   })
   ipcMain.handle('todo:archive', handleMutation('todo', (id: string) => archiveTodo(id)))
   ipcMain.handle('todo:unarchive', handleMutation(['todo', 'subtask'], (id: string, status?: 'not_started' | 'active' | 'on_hold' | 'done') => unarchiveTodo(id, status)))
+  ipcMain.handle('todo:skipRecurrence', handleMutation(['todo', 'subtask'], skipTodoRecurrence))
+  ipcMain.handle('todo:undoSkipRecurrence', handleMutation(['todo', 'subtask'], undoSkipTodoRecurrence))
   ipcMain.handle('todo:delete', handleMutation('todo', (id: string) => deleteTodo(id)))
   ipcMain.handle('todoReminder:get', (_, id: string) => getReminder(stepDb(), id, null))
   ipcMain.handle('todoReminder:set', handleMutation('todo', (id: string, remindAt: string | null) => setReminder(stepDb(), id, null, remindAt)))
@@ -206,6 +212,7 @@ export function registerIpcHandlers(
   ipcMain.handle('worklog:getAll', () => getAllWorkLogRows())
   ipcMain.handle('worklog:getByDate', (_, dateStr: string) => getWorkLogsByDate(dateStr))
   ipcMain.handle('worklog:getSummary', (_, days: number) => getWorkLogsSummary(days))
+  ipcMain.handle('worklog:getMonthly', (_, fromMonth: string, toMonth: string) => getWorkLogsMonthly(fromMonth, toMonth))
   ipcMain.handle('overview:getData', (_, query: OverviewQuery = {}) => getOverviewData(query))
 
   // Daily plan
@@ -279,6 +286,12 @@ export function registerIpcHandlers(
   ipcMain.handle('progressNote:moveToTweet', handleMutation('progress', (id: string) => {
     moveNoteToTweet(stepDb(), id, null)
     return getTweet(stepDb(), id, null)
+  }))
+  ipcMain.handle('post:restore', handleMutation('progress', (id: string) => {
+    const { gone } = restorePostIn(stepDb(), id, null)
+    if (gone) return { gone }
+    const root = postRoot(stepDb(), id)!
+    return 'noteId' in root ? { note: getProgressNote(root.noteId) } : { tweet: getTweet(stepDb(), root.tweetId, null) }
   }))
   ipcMain.handle('tweet:toggleReaction', handleMutation('progress', (id: string, emoji: string) => toggleTweetReaction(stepDb(), id, emoji, null).tweet))
   ipcMain.handle('record:search', (_, query: string, options: { limit: number; hidePersonal: boolean }) => searchRecords(stepDb(), { query, ...options }, null))

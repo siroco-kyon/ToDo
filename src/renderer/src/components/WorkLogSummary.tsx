@@ -7,9 +7,12 @@ import { dataInk } from '../lib/theme'
 import { WorkLogEditor, type ShowLogToast } from './WorkLogEditor'
 import { workLogRange, workTime } from '../lib/workLog'
 import { ViewHeader } from './ViewHeader'
+import { useWorkLogMonths, WorkLogMonthCsv, WorkLogMonthNav, WorkLogMonthBody } from './WorkLogMonthly'
 
 interface Props {
   showToast: ShowLogToast
+  /** チーム接続。月別に「自分の記録だけ」と添える */
+  multiUser: boolean
   /** タブの中の画面の切り替え（上の段のいちばん左に出す） */
   viewSwitch?: React.ReactNode
   hiddenTodoIds?: Set<string>
@@ -42,11 +45,13 @@ const DAY_OPTIONS = [
 
 const WEEK_DAYS = ['日', '月', '火', '水', '木', '金', '土']
 const NO_HIDDEN_TODOS = new Set<string>()
-/** 選んだ期間（この端末に覚える） */
+/** 選んだ期間（この端末に覚える）。月別は 'month'。知らない古い版では「今日」になる */
 const DAYS_KEY = 'hakobi-work-log-days'
 
+/** 0 は月別 */
 function readDays(): number {
   try {
+    if (window.localStorage.getItem(DAYS_KEY) === 'month') return 0
     const saved = Number(window.localStorage.getItem(DAYS_KEY))
     return DAY_OPTIONS.some((option) => option.value === saved) ? saved : 1
   } catch { return 1 }
@@ -105,17 +110,19 @@ function groupByTask(rows: WorkLogSummaryRow[], running: { todo: Todo; since: st
   return [...map.values()].sort((a, b) => Number(Boolean(b.runningSince)) - Number(Boolean(a.runningSince)) || b.total_seconds - a.total_seconds)
 }
 
-export function WorkLogSummary({ showToast, viewSwitch, hiddenTodoIds = NO_HIDDEN_TODOS, tasks, runningTodo, timerStartTime, onSelectTodo }: Props): React.JSX.Element {
+export function WorkLogSummary({ showToast, multiUser, viewSwitch, hiddenTodoIds = NO_HIDDEN_TODOS, tasks, runningTodo, timerStartTime, onSelectTodo }: Props): React.JSX.Element {
   const [editing, setEditing] = useState<WorkLogSummaryRow | null>(null)
   const [days, setDays] = useState(readDays)
   const chooseDays = (value: number): void => {
     setDays(value)
-    try { window.localStorage.setItem(DAYS_KEY, String(value)) } catch { /* 覚えられなくてもよい */ }
+    try { window.localStorage.setItem(DAYS_KEY, value === 0 ? 'month' : String(value)) } catch { /* 覚えられなくてもよい */ }
   }
+  const monthly = days === 0
   const today = useTodayKey()
   const [result, setResult] = useState<{ days: number; rows: WorkLogSummaryRow[] } | null>(null)
   // 同じ期間の更新では一覧を外さず、公開範囲だけは新しい設定ですぐに絞り直す
   const running = runningTodo && timerStartTime && !hiddenTodoIds.has(runningTodo.id) ? { todo: runningTodo, since: timerStartTime } : null
+  const months = useWorkLogMonths(monthly, today, hiddenTodoIds, running)
   // 記録は始めた日に入るので、期間より前に始めた計測は数えない（止めたとたんに合計から消えないように）
   const runningInRange = running && toDateKey(new Date(running.since)) >= shiftDateKey(today, 1 - days) ? running : null
   const groups = React.useMemo(() => groupByTask(result?.days === days
@@ -136,9 +143,9 @@ export function WorkLogSummary({ showToast, viewSwitch, hiddenTodoIds = NO_HIDDE
     }
   }, [])
 
-  useEffect(() => { void load(days); return () => { requestRef.current++ } }, [days, today, hiddenTodoIds, load])
+  useEffect(() => { if (days > 0) void load(days); return () => { requestRef.current++ } }, [days, today, hiddenTodoIds, load])
 
-  useEffect(() => window.api.onDataChanged((scope) => { if (scope === 'todo') void load(days) }), [days, load])
+  useEffect(() => window.api.onDataChanged((scope) => { if (scope === 'todo' && days > 0) void load(days) }), [days, load])
 
   const toggleExpand = (id: string): void => {
     setExpandedIds((prev) => {
@@ -153,19 +160,21 @@ export function WorkLogSummary({ showToast, viewSwitch, hiddenTodoIds = NO_HIDDE
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
       {editing && <WorkLogEditor log={editing} title={editing.title} tasks={tasks} close={() => setEditing(null)} showToast={showToast} />}
-      <ViewHeader name="作業時間">
+      <ViewHeader name="作業時間" end={monthly && <WorkLogMonthCsv state={months} showToast={showToast} />}>
         {viewSwitch}
         <span role="group" aria-label="集計期間" className="hakobi-head-segment">
           {DAY_OPTIONS.map((option) => (
             <button key={option.value} type="button" onClick={() => chooseDays(option.value)} aria-pressed={days === option.value} title={option.value === 1 ? '今日の作業時間を集計します' : `今日を含む${option.label}間を集計します`}>{option.label}</button>
           ))}
+          <button type="button" onClick={() => chooseDays(0)} aria-pressed={monthly} title="6か月分を、月別・カテゴリ別に集計します">月別</button>
         </span>
-        {!loading && !error && (totalSeconds > 0 || runningInRange) && (
+        {monthly && <WorkLogMonthNav state={months} multiUser={multiUser} />}
+        {!monthly && !loading && !error && (totalSeconds > 0 || runningInRange) && (
           <span className="hakobi-head-text">合計 <b><LiveDuration seconds={totalSeconds} since={runningInRange?.since ?? null} /></b>・{groups.length}タスク</span>
         )}
       </ViewHeader>
 
-      {/* コンテンツ */}
+      {monthly ? <WorkLogMonthBody state={months} thisMonth={today.slice(0, 7)} onSelectTodo={onSelectTodo} /> : (
       <div style={{ flex: 1, overflowY: 'auto', padding: '12px 16px' }}>
         {error && <div role="alert" style={{ padding: 24, border: '1px solid var(--red-500)', borderRadius: 10, color: 'var(--slate-200)' }}>
           <p>作業ログを読み込めませんでした。</p><p style={{ marginTop: 6, fontSize: 'var(--font-control)' }}>{error}</p>
@@ -304,6 +313,7 @@ export function WorkLogSummary({ showToast, viewSwitch, hiddenTodoIds = NO_HIDDE
         })}
         </div>
       </div>
+      )}
     </div>
   )
 }

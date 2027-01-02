@@ -21,7 +21,8 @@ import { NoteMenu, discussionBadgeStyle } from './ProgressNoteThread'
 import { findPost, fromTweet, isTweet, loadTimeline, readShowTweets, timelineApi, writeShowTweets, type TimelineItem } from '../lib/timelineItems'
 import { ProgressEditor } from './ProgressEditor'
 import { changeReplyDraft, replyDraftKey, replyStorageKey, readStoredDrafts, tweetDraftKey, useStoredDrafts } from '../hooks/useStoredDrafts'
-import { dataInk, inkOnData } from '../lib/theme'
+import { dataInk, inkOnData } from '../lib/theme'
+
 import { keepInPlace } from '../lib/taskOpener'
 import { AssigneeFilterPicker } from './AssigneeFilterPicker'
 import { HeaderPopover } from './HeaderPopover'
@@ -29,6 +30,7 @@ import { PeriodPicker } from './PeriodPicker'
 import { ViewHeader } from './ViewHeader'
 
 import { confirmAction } from '../lib/confirm'
+import { replyBody, RESTORE_HINT, tellPostDeleted } from '../lib/restorePost'
 import { mainButtonStyle } from '../lib/buttonStyles'
 import './post-composer.css'
 export interface ProgressTimelineFocusTarget {
@@ -463,6 +465,10 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
     }
   }, [onShowToast, range.from, range.to, showTweets])
 
+  // 知らせの「元に戻す」は、期間や表示を変えたあとに押しても、いまの条件で読み直す
+  const loadRef = useRef(load)
+  loadRef.current = load
+
   useEffect(() => {
     void load('initial')
   }, [load])
@@ -593,10 +599,11 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
   }
 
   const handleDeleteNote = async (note: TimelineItem): Promise<void> => {
-    if (!(await confirmAction(`この${kindLabel(note)}を削除しますか？\n付いている返信も一緒に削除されます。元に戻せません。`, { confirmLabel: '削除する', danger: true }))) return
+    if (!(await confirmAction(`この${kindLabel(note)}を削除しますか？\n付いている返信も一緒に削除されます。${RESTORE_HINT}`, { confirmLabel: '削除する', danger: true }))) return
     try {
       await timelineApi.remove(note)
       setNotes((previous) => previous.filter((item) => item.id !== note.id))
+      tellPostDeleted(note.id, kindLabel(note), note.body, onShowToast, () => loadRef.current())
     } catch (error) {
       onShowToast(error instanceof Error ? error.message : `${kindLabel(note)}を削除できませんでした`, 'error')
     }
@@ -712,10 +719,11 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
   }
 
   const handleDeleteComment = async (note: TimelineItem, commentId: string): Promise<void> => {
-    if (!(await confirmAction('この返信と、その返信への返信を削除しますか？\n元に戻せません。', { confirmLabel: '削除する', danger: true }))) return
+    if (!(await confirmAction(`この返信と、その返信への返信を削除しますか？\n${RESTORE_HINT}`, { confirmLabel: '削除する', danger: true }))) return
     try {
       const updated = await timelineApi.removeReply(note, commentId)
       setNotes((previous) => patchNote(previous, updated))
+      tellPostDeleted(commentId, '返信', replyBody(note.comments, commentId), onShowToast, () => loadRef.current())
     } catch (error) {
       onShowToast(error instanceof Error ? error.message : '返信を削除できませんでした', 'error')
     }
