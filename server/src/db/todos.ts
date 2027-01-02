@@ -5,6 +5,7 @@ import { createSubTask,updateSubTask,deleteSubTask } from './subtasks'
 import { assertAssignableUser } from './users'
 import { nextReady, type ReadySuccessor } from '../shared/ready-successors'
 import { notifyTaskState, touchNotified } from './task-events'
+import { forgetDelay, trackDelay } from './delay-notices'
 import crypto from 'crypto'
 import { assertCanMakePersonal, isPersonalTodo } from './todo-access'
 import { getRunningState, stopTimer } from './timer'
@@ -126,8 +127,10 @@ function todoChangeSnapshot(todo: Todo): Record<string, string | null> {
 
 function recordTodoChanges(
   before: Todo, after: Todo, userId: string | null, createdAt: string,
-  operationId: string = crypto.randomUUID(), reason: 'direct' | 'dependency' | 'subtask' = 'direct'
+  operationId: string = crypto.randomUUID(), reason: 'direct' | 'dependency' | 'subtask' = 'direct',
+  datesAsked = reason !== 'dependency'
 ): void {
+  trackDelay(before, userId, datesAsked)
   const beforeValues = todoChangeSnapshot(before)
   const afterValues = todoChangeSnapshot(after)
   const insert = getDb().prepare(
@@ -502,7 +505,9 @@ export function updateTodo(id: string, data: UpdateTodoInput, changedByUserId: s
       // （ToDoリストをタスクに変えて、項目に合わせて延びた本人の期限は数えない）
       if (data.start_date === undefined && data.due_date === undefined) scheduleMovedCount = moved.tasks.filter((row) => row.id !== id || !before.list_mode || listMode).length
     }
-    recordTodoChanges(before, updated, changedByUserId, now, operationId, subTaskOperationId ? 'subtask' : 'direct')
+    // 完了の取り消しなどで、先行の日程に合わせて動いただけのときは、人が期限を変えたものに数えない
+    const datesAsked = (['start_date', 'due_date'] as const).some((field) => data[field] !== undefined && normalizeDateKey(data[field]) !== normalizeDateKey(before[field]))
+    recordTodoChanges(before, updated, changedByUserId, now, operationId, subTaskOperationId ? 'subtask' : 'direct', datesAsked)
     if (before.status !== 'done' && updated.status === 'done') {
       if (changedByUserId && getRunningState(changedByUserId)?.todo_id === id) {
         stoppedSeconds = stopTimer(changedByUserId, stopNoteOf(data)).duration_seconds
@@ -573,6 +578,7 @@ export function deleteTodo(id: string): void {
   // タスクと一緒に通知も消えるので、受け取っていた人の未読の件数を送り直す
   const notified = db.prepare('SELECT DISTINCT user_id FROM Notifications WHERE todo_id = ?').all(id) as Array<{ user_id: string }>
   db.transaction(() => {
+    forgetDelay(id)
     db.prepare('DELETE FROM TodoDependencies WHERE predecessor_todo_id = ? OR successor_todo_id = ?').run(id, id)
     db.prepare('DELETE FROM WorkLogs WHERE todo_id = ?').run(id)
     db.prepare('DELETE FROM RunningState WHERE todo_id = ?').run(id)

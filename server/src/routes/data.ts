@@ -114,6 +114,7 @@ import {
 } from '../db/notifications'
 import { getReminder, setReminder } from '../shared/reminders'
 import { takeTouchedUsers } from '../db/task-events'
+import { markUndo, settleDelays } from '../db/delay-notices'
 import { databaseErrorMessage } from '../db-error'
 import type { ProgressNote, ProgressNoteComment, Todo } from '../db/types'
 
@@ -177,9 +178,12 @@ function run<T>(res: Response, fn: () => T, scope?: DataScope | DataScope[] | ((
       const scopes = Array.isArray(changed) ? changed : [changed]
       scopes.forEach(broadcastDataChanged)
     }
+    settleDelays()
     notifyUnreadChanged(takeTouchedUsers())
     res.json(result === undefined ? { ok: true } : result)
   } catch (e) {
+    // 途中まで保存できていることもある。今の期限と比べて決めるので、巻き戻った分は知らせない
+    settleDelays()
     const databaseError = databaseErrorMessage(e)
     if (databaseError) {
       console.error('[server] データベースのエラー', e)
@@ -476,6 +480,7 @@ dataRouter.delete('/todos/:id', (req, res) => run(res, () => deleteTodo(req.para
 // ─── Dependencies ─────────────────────────────────────────────
 dataRouter.post('/gantt/change', (req, res) => run(res, () => applyGanttChange(req.user!, req.body), ['todo', 'subtask']))
 function applyGanttChange(actor: NonNullable<Request['user']>, action: GanttChange): string | null {
+  if (action.kind === 'undo') markUndo()
   return changeGantt(getDb(), actor.id, action, {
     access: id => requireTodoAccess(actor, id, true),
     create: (from, to, lag) => createTodoDependency(from, to, lag, actor.id),
@@ -503,6 +508,7 @@ dataRouter.delete('/dependencies/:id', (req, res) => run(res, () => deleteTodoDe
 dataRouter.post('/batch-todos',(req,res)=>run(res,()=>{
   const actor=req.user!
   const assigned=new Map<string, Set<string>>()
+  if(req.body.undo)markUndo()
   const result=batchTodos(req.body,actor.id,id=>{
     requireTodoAccess(actor,id,true)
     if(req.body.undo || req.body.expected && req.body.kind==='assign')assigned.set(id,assignedUserIds(getTodoById(id)))

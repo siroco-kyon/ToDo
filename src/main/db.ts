@@ -2443,7 +2443,7 @@ export interface UpdateUserInput {
 }
 
 /** User-specific notification shown in the server build. Desktop returns none. */
-export type NotificationType = 'progress_reply' | 'task_assigned' | 'progress_reaction' | 'task_due' | 'mention' | 'report_reminder' | 'tweet' | 'task_ready' | 'request_done' | 'reminder'
+export type NotificationType = 'progress_reply' | 'task_assigned' | 'progress_reaction' | 'task_due' | 'mention' | 'report_reminder' | 'tweet' | 'task_ready' | 'request_done' | 'request_delayed' | 'reminder'
 /** 通知の受け取り方。off=受け取らない、list=一覧だけ、popup=デスクトップ版のポップアップも */
 export type NotificationLevel = 'off' | 'list' | 'popup'
 

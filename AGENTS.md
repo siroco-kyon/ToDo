@@ -144,6 +144,7 @@ server/src/auth.ts         bcrypt 認証・セッション・管理者シード
 server/src/realtime.ts     WebSocket リアルタイム同期
 server/src/db/             マルチユーザー対応の SQLite アクセス層
 server/src/db/task-events.ts 先行のタスク・頼んだタスクが終わったときの通知（始められる後続の計算は server/src/shared/ready-successors.ts で両版共通）
+server/src/db/delay-notices.ts 頼んだタスクの期限が延びたときの通知（操作の終わりに、変える前の期限と比べて作る）
 server/src/shared/schedule-restore.ts 日程の「元に戻す」（控えた日付を後続・サブタスクまでそのまま書く。両版共通。画面は src/renderer/src/lib/undoTodo.ts）
 server/src/shared/reminders.ts 「あとで知らせる」の保存と、時刻になった分の取り出し（両版共通。画面は ReminderDialog.tsx）
 server/src/routes/         auth / data / users の REST ルート

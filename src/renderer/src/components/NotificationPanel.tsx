@@ -16,6 +16,7 @@ const kinds: Record<UserNotification['type'], [LineIconName, string]> = {
   tweet: ['comment', 'つぶやき'],
   task_ready: ['play', '次のタスク'],
   request_done: ['check', '頼んだタスク'],
+  request_delayed: ['clock', '頼んだタスク'],
   reminder: ['bell', 'あとで知らせる']
 }
 
@@ -177,7 +178,7 @@ function NotificationRow({ notification, reading, onSelect, onMarkRead }: {
     : notification.type === 'task_ready' ? notification.body.replace(`${prefix}を`, '').replace(`${prefix}は`, '')
     : notification.body
   // 書かれた文があれば、それだけで用件が分かる
-  const showDetail = !notification.excerpt && (!notification.todo_title || ['task_due', 'progress_reaction', 'task_ready', 'request_done'].includes(notification.type))
+  const showDetail = !notification.excerpt && (!notification.todo_title || ['task_due', 'progress_reaction', 'task_ready', 'request_done', 'request_delayed'].includes(notification.type))
   return (
     <div style={itemStyle}>
       <button onClick={() => onSelect(notification)} style={itemButtonStyle} title={notification.excerpt ?? notification.body}>

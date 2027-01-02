@@ -26,7 +26,7 @@ test('通知は種類ごとに、なし・一覧・ポップアップを選べ�
     runMigrations(db)
     runMigrations(db)
 
-    const initial = { task_assigned: 'popup', mention: 'popup', progress_reply: 'popup', progress_reaction: 'list', task_due: 'popup', report_reminder: 'popup', tweet: 'off', task_ready: 'list', request_done: 'list', reminder: 'popup' }
+    const initial = { task_assigned: 'popup', mention: 'popup', progress_reply: 'popup', progress_reaction: 'list', task_due: 'popup', report_reminder: 'popup', tweet: 'off', task_ready: 'list', request_done: 'list', request_delayed: 'list', reminder: 'popup' }
     assert.deepEqual(getNotificationLevels(ken), initial)
     assert.deepEqual(getNotificationLevels(aoi), { ...initial, mention: 'off', progress_reaction: 'popup' }, '前の版で決めたことは変えない')
 

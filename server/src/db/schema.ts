@@ -275,6 +275,7 @@ export function createSchema(db: Database.Database): void {
       progress_comment_id TEXT,
       tweet_id TEXT,
       cause_todo_id TEXT,
+      delayed_tasks TEXT,
       title TEXT NOT NULL,
       body TEXT NOT NULL,
       created_at TEXT NOT NULL,
@@ -478,6 +479,10 @@ export function runMigrations(db: Database.Database): void {
   // 「始められます」「頼んだタスクが終わりました」の、もとになった終わったタスク
   if (!notificationColumns.some((c) => c.name === 'cause_todo_id')) {
     db.prepare('ALTER TABLE Notifications ADD COLUMN cause_todo_id TEXT').run()
+  }
+  // 「頼んだタスクの期限が延びました」に入っているタスクと、延びる前の期限（delay-notices.ts）
+  if (!notificationColumns.some((c) => c.name === 'delayed_tasks')) {
+    db.prepare('ALTER TABLE Notifications ADD COLUMN delayed_tasks TEXT').run()
   }
   const preferenceColumns = db.prepare('PRAGMA table_info(NotificationPreferences)').all() as { name: string }[]
   if (!preferenceColumns.some((c) => c.name === 'popup')) {
