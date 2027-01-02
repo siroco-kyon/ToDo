@@ -64,6 +64,15 @@ try {
   // 期間の前に完了したものは、変化なし
   assert.equal(rowOf({ ...done, completed_at: '2026-12-20T01:00:00.000Z' }, [], now, []).progressStart, null)
 
+  // 期間のあとに作ったタスクに、報告は求めない。期間の最後の日に作ったものは求める
+  const born = (created_at, patch = {}) => rowOf(todo({ created_at, ...patch }), [], range, [])
+  assert.equal(born('2026-12-27T14:59:00.000Z').needsReport, true)
+  assert.equal(born('2026-12-27T15:00:00.000Z').needsReport, false)
+  assert.equal(born('2026-12-30T01:00:00.000Z', { status: 'not_started' }).needsReport, false)
+  const newer = exported(born('2026-12-30T01:00:00.000Z'), range)
+  assert.match(newer.md, /### 設計（80%・進行中・期間のあとに作成）/)
+  assert.equal(newer.csv[0][4], '進行中 / 期間のあとに作成')
+
   // ─── サブタスクの状態 ───
   const states = exported(rowOf(todo(), [sub({ status: 'on_hold' }), sub({ id: 's2', status: 'not_started', progress: 0 }), sub({ id: 's3', status: 'done', done: 1, progress: 60, completed_at: '2026-12-01T00:00:00.000Z' })], now, []), now)
   assert.deepEqual(states.csv.slice(1).map((line) => [line[4], line[PROGRESS]]), [['保留中', '70'], ['未着手', '0'], ['完了', '100']])

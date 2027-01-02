@@ -383,6 +383,16 @@ async function runElectron() {
     assert.equal(await js('document.querySelector("[role=tab][aria-selected=true]").textContent'),'報告')
     await main.loadURL(fixture.origin+'/?view=progress')
     await until('Boolean(document.querySelector(".post-start"))','Timeline ready')
+    // 読み込めなかったときは「投稿はまだありません」「0件」と出さず、読み直せる
+    await js('window.originalTimeline=window.api.progressNoteGetTimeline;window.api.progressNoteGetTimeline=async()=>{throw new Error("UX進捗取得失敗")};void 0')
+    await openTab('ガント')
+    await until('!document.querySelector(".post-start")','Timeline left')
+    await openTab('進捗')
+    await until('Boolean(document.querySelector(".post-start"))&&document.body.innerText.includes("読み込めませんでした。")','Timeline failure is shown')
+    assert.equal(await js('/投稿はまだありません|投稿 0件/.test(document.body.innerText)'),false,'A failed timeline is not empty data')
+    await js('window.api.progressNoteGetTimeline=window.originalTimeline;void 0')
+    await click('再読み込み')
+    await until('/投稿 \\d+件/.test(document.body.innerText)&&!document.body.innerText.includes("読み込めませんでした。")','Timeline retry')
     const nextDay = `window.RealDate=Date;window.Date=class extends RealDate{
       constructor(...args){super(...(args.length?args:[RealDate.now()+86400000]))}
     };window.dispatchEvent(new Event("focus"));void 0`
@@ -773,6 +783,13 @@ async function runElectron() {
     await until('window.api.todoGetAll().then(rows=>rows.find(r=>r.id==='+JSON.stringify(batchIds[2])+').status==="done")','Complete a reported task')
     await delay(150)
     assert.equal(await js(batchDiscussion+'?.checked&&document.querySelector("'+batchRow+' textarea")?.value==="完了後にも残す"'),true,'Completing a task must not remove its report')
+    // 完了した行は100%で出して動かせなくする。この行で完了にしたときだけ、そう書いて戻せるようにする
+    const batchDone = id => js('(()=>{const row=document.querySelector("[data-batch-row=\\"'+id+'\\"]");const s=row.querySelector("[role=slider]");return [s.getAttribute("aria-valuenow"),s.getAttribute("aria-disabled"),row.innerText.includes("100%にしたので、完了になりました"),row.innerText.includes("完了しています"),Array.from(row.querySelectorAll("button")).some(b=>b.textContent==="元に戻す")].join()})()')
+    await until('document.querySelector("'+batchRow+'").innerText.includes("元に戻す")','The row offers to undo the completion')
+    assert.equal(await batchDone(batchIds[2]),'100,true,true,false,true','Completed by this row')
+    await js('window.api.todoUpdate('+JSON.stringify(batchIds[0])+',{progress:60}).then(t=>window.api.todoUpdate(t.id,{status:"done"})).then(()=>{})')
+    await until('document.querySelector("[data-batch-row=\\"'+batchIds[0]+'\\"]").innerText.includes("完了")','Completed elsewhere')
+    assert.equal(await batchDone(batchIds[0]),'100,true,false,true,false','Not completed by this row')
     await batchType(batchIds[2],'')
     await js(batchDiscussion+'.click();void 0')
     // 前回の報告が遅れて入って上の行が伸びても、書いている行は動かない

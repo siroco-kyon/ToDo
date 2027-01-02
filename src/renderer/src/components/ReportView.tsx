@@ -155,7 +155,7 @@ type GroupMode = 'assignee' | 'category'
 type ReportOrder = 'attention' | GroupMode
 type AssigneeFilter = 'all' | 'mine' | 'mineWithSubTasks' | `user:${string}`
 /** list: ToDoリスト（中の項目をチェックして使うタスク）。報告の有無では判定しない */
-type Freshness = 'onHold' | 'fresh' | 'quiet' | 'stale' | 'none' | 'done' | 'notStarted' | 'list'
+type Freshness = 'onHold' | 'fresh' | 'quiet' | 'stale' | 'none' | 'done' | 'notStarted' | 'later' | 'list'
 
 interface ReportRow extends ChangeSummary {
   todo: Todo
@@ -528,6 +528,9 @@ function buildRow(
     || diffDaysFromToday(todo.start_date) >= 0
   )) {
     freshness = 'notStarted'
+  } else if (isoToDateKey(todo.created_at) > range.to) {
+    // 過去の期間を選んだとき、そのころまだなかったタスクに報告は求めない
+    freshness = 'later'
   } else if (!lastReportAt) {
     freshness = 'none'
   } else if (-diffDaysFromToday(isoToDateKey(lastReportAt)) >= STALE_DAYS) {
@@ -720,6 +723,8 @@ function freshnessText(row: ReportRow): string {
       return '完了'
     case 'notStarted':
       return '未着手'
+    case 'later':
+      return '期間のあとに作成'
     case 'list':
       return 'ToDoリスト'
   }

@@ -11,6 +11,7 @@ import { mainButtonStyle, plainButtonStyle } from '../lib/buttonStyles'
 import { forgetSend, noteSend } from '../lib/sendOnce'
 import { serverNow } from '../lib/serverClock'
 import { keepInPlace, rowInView } from '../lib/taskOpener'
+import { shownProgress } from '../lib/periodProgress'
 import { formatMinutes } from '../lib/workHours'
 import type { ProgressNote, PublicUser, SubTask, Todo, TodoChangeEntry, UpdateTodoInput, WorkLogSummaryRow } from '../types'
 import { MentionTextarea } from './MentionTextarea'
@@ -350,7 +351,9 @@ export function BatchReport({ rows, startAt, userId, mentionUsers, periodFrom, p
           const needsTopic = missingTopic.includes(row)
           const sendingInPanel = !sending && isProgressDraftSending(draftKey(userId, id))
           const locked = sending || sendingInPanel
-          const undo = todo.status === 'done' ? completedFrom[id] : undefined
+          const done = todo.status === 'done'
+          // 戻したあとに、詳細やほかの人が完了にしたものは、この行で完了にしたことにしない
+          const undo = done && completedFrom[id]?.saved.completed_at === todo.completed_at ? completedFrom[id] : undefined
           return (
             <article key={id} aria-label={todo.title} data-batch-row={id} style={rowStyle}>
               <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -361,10 +364,11 @@ export function BatchReport({ rows, startAt, userId, mentionUsers, periodFrom, p
                   {row.isCoAssignee && <span>副担当</span>}
                   {!byId.has(id) && <span role="status" style={{ color: 'var(--amber-200)' }}>報告の対象から外れました（担当の変更など）</span>}
                 </div>
-                <ProgressSlider value={todo.progress} label={`${todo.title}の進捗`} disabled={sending || !byId.has(id)} onCommit={(value) => commitProgress(row, value)} />
-                {todo.status === 'done' && (
+                {/* 完了は100%で出し、動かせなくする（報告タブのカードと同じ） */}
+                <ProgressSlider value={shownProgress({ progress: todo.progress, done })} label={`${todo.title}の進捗`} disabled={sending || done || !byId.has(id)} onCommit={(value) => commitProgress(row, value)} />
+                {done && (
                   <div role="status" style={{ fontSize: 'var(--font-note)', color: 'var(--green-200)', display: 'flex', alignItems: 'center', gap: 8 }}>
-                    100%にしたので、完了になりました
+                    {undo ? '100%にしたので、完了になりました' : '完了しています'}
                     {undo && <button type="button" disabled={sending} onClick={() => onUndoTask(todo, undo.undo, undo.saved)} style={linkStyle}>元に戻す</button>}
                   </div>
                 )}
