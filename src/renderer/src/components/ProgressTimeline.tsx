@@ -1074,7 +1074,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
                     label="進捗を書くタスク"
                     placeholder={taskOptions.length === 0 ? 'タスクがありません' : keepGoneDraft ? '別のタスクを選ぶ・検索する' : '進捗を書くタスクを選ぶ・検索する'}
                     tasks={taskOptions} value={selectedTodoId} onChange={pickTask} afterPick={writeNote}
-                    clearable={false} doneOnSearch disabled={taskOptions.length === 0}
+                    clearable={false} oldDoneOnSearch disabled={taskOptions.length === 0}
                   />
                   {keepGoneDraft && (
                     <div id="progress-task-gone" role="alert" style={{ margin: '0 0 8px', color: 'var(--amber-300)', fontSize: 'var(--font-control)' }}>

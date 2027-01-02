@@ -1,5 +1,7 @@
 import React, { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Todo } from '../types'
+import { formatShortDate, isoToDateKey } from '../lib/dueDate'
+import { isRecentlyDone } from '../lib/kanbanOrder'
 import { taskOptionLabel, taskScheduleLabel } from '../lib/taskLabel'
 import { hasTerms, normalizeText, searchTerms } from '../lib/textSearch'
 import { HeaderPopover } from './HeaderPopover'
@@ -15,14 +17,14 @@ interface Props {
   clearable?: boolean
   /** まだ選んでいないときにボタンへ出す文。なければ label */
   placeholder?: string
-  /** 完了したタスクは、検索したときだけ出す */
-  doneOnSearch?: boolean
+  /** 最近2週間より前に完了したタスクは、検索したときだけ出す。完了した行には、完了した日も添える */
+  oldDoneOnSearch?: boolean
   disabled?: boolean
   /** 選んだあとにフォーカスを移す先。なければボタンへ戻す */
   afterPick?: () => void
 }
 
-export function DependencyPicker({ tasks, value, onChange, label, clearable, placeholder = label, doneOnSearch, disabled, afterPick }: Props): React.JSX.Element {
+export function DependencyPicker({ tasks, value, onChange, label, clearable, placeholder = label, oldDoneOnSearch, disabled, afterPick }: Props): React.JSX.Element {
   const host = useRef<HTMLDivElement>(null)
   const selected = tasks.find((todo) => todo.id === value)
   const title = selected ? taskOptionLabel(selected) : placeholder
@@ -33,7 +35,7 @@ export function DependencyPicker({ tasks, value, onChange, label, clearable, pla
         name={label} width={24} title={title} disabled={disabled}
       >
         {(close) => (
-          <TaskOptions tasks={tasks} value={value} label={label} clearable={clearable} doneOnSearch={doneOnSearch} onChange={(id) => {
+          <TaskOptions tasks={tasks} value={value} label={label} clearable={clearable} oldDoneOnSearch={oldDoneOnSearch} onChange={(id) => {
             onChange(id)
             close()
             if (afterPick) afterPick()
@@ -45,7 +47,13 @@ export function DependencyPicker({ tasks, value, onChange, label, clearable, pla
   )
 }
 
-function TaskOptions({ tasks, value, onChange, label, clearable = true, doneOnSearch = false }: Props): React.JSX.Element {
+/** 行に添える期限と完了。完了の新しい順に並べるときは、順番が分かるように完了した日も書く */
+function rowSchedule(task: Todo, withDoneDate: boolean): string {
+  const schedule = taskScheduleLabel(task)
+  return withDoneDate && task.status === 'done' && task.completed_at ? `${formatShortDate(isoToDateKey(task.completed_at))} ${schedule}` : schedule
+}
+
+function TaskOptions({ tasks, value, onChange, label, clearable = true, oldDoneOnSearch = false }: Props): React.JSX.Element {
   const id = useId()
   const list = useRef<HTMLDivElement>(null)
   const [query, setQuery] = useState('')
@@ -53,12 +61,12 @@ function TaskOptions({ tasks, value, onChange, label, clearable = true, doneOnSe
   const options = useMemo(() => {
     const words = searchTerms(query)
     const matches = tasks.filter((task) => {
-      if (doneOnSearch && words.length === 0 && task.status === 'done') return false
+      if (oldDoneOnSearch && words.length === 0 && task.status === 'done' && !isRecentlyDone(task)) return false
       const text = normalizeText([taskOptionLabel(task), task.assignee_name, task.category_name, task.due_date].join(' '))
       return hasTerms(text, words)
     })
     return matches.sort((a, b) => Number(a.status === 'done') - Number(b.status === 'done'))
-  }, [doneOnSearch, query, tasks])
+  }, [oldDoneOnSearch, query, tasks])
   const active = Math.min(index, options.length - 1)
   useLayoutEffect(() => {
     const box = list.current
@@ -93,17 +101,18 @@ function TaskOptions({ tasks, value, onChange, label, clearable = true, doneOnSe
         {options.map((task, i) => (
           <div
             key={task.id} id={id + '-' + i} role="option" aria-selected={value === task.id}
-            data-current={active === i || undefined} onMouseDown={(event) => event.preventDefault()}
+            data-current={active === i || undefined} data-done={(oldDoneOnSearch && task.status === 'done') || undefined}
+            onMouseDown={(event) => event.preventDefault()}
             onClick={() => onChange(task.id)}
           >
             <span>{task.title}</span>
-            <small>{[task.assignee_name, task.category_name, taskScheduleLabel(task)].filter(Boolean).join(' ・ ')}</small>
+            <small>{[task.assignee_name, task.category_name, rowSchedule(task, oldDoneOnSearch)].filter(Boolean).join(' ・ ')}</small>
           </div>
         ))}
       </div>
       {options.length === 0 && <div role="status" className="hakobi-head-text" style={{ padding: 8 }}>候補がありません</div>}
-      {doneOnSearch && !query.trim() && tasks.some((task) => task.status === 'done') && (
-        <div className="hakobi-head-text" style={{ padding: '4px 8px' }}>完了したタスクは、検索すると出ます</div>
+      {oldDoneOnSearch && !query.trim() && tasks.some((task) => task.status === 'done' && !isRecentlyDone(task)) && (
+        <div className="hakobi-head-text" style={{ padding: '4px 8px' }}>2週間より前に完了したタスクは、検索すると出ます</div>
       )}
       {clearable && value && <button type="button" className="hakobi-head-button" onClick={() => onChange('')}>選択を外す</button>}
     </>

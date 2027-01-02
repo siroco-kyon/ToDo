@@ -6,6 +6,8 @@
 .dependency-options [role="option"]:hover { background: var(--surface-overlay-hover); }
 .dependency-options [data-current] { background: var(--surface-overlay-hover); box-shadow: inset 3px 0 var(--blue-400); }
 .dependency-options [aria-selected="true"] { color: var(--blue-300); }
+/* 完了したタスクの始まり */
+.dependency-options :not([data-done]) + [data-done] { margin-top: 4px; border-top: 1px solid var(--slate-700); border-radius: 0 0 6px 6px; }
 .dependency-options small { font-size: var(--font-caption); color: var(--text-subtle); }
 /* 進捗タブの、投稿先の候補 */
 .progress-targets { margin-bottom: 8px; }
