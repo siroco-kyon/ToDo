@@ -45,6 +45,27 @@ export interface AdminBackupInfo {
   latestAt: string | null
 }
 
+/** 個人用の自動バックアップ1つ */
+export interface LocalBackupFile {
+  name: string
+  /** daily: 1日1回の自動の分。before_restore: 戻す直前のデータ */
+  kind: 'daily' | 'before_restore'
+  /** 取った日時（ISO）。時刻が分からなければ日付だけ（YYYY-MM-DD） */
+  takenAt: string
+  bytes: number
+}
+
+/** 個人用の自動バックアップの状態 */
+export interface LocalBackupInfo {
+  directory: string
+  /** 自動の分を残す数 */
+  keep: number
+  /** 新しい順 */
+  files: LocalBackupFile[]
+  /** 直近の自動バックアップを取れなかったとき */
+  failure: { at: string; reason: string } | null
+}
+
 export interface PublicUser {
   id: string
   username: string

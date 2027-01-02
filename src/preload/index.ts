@@ -31,6 +31,7 @@ import type {
   PublicUser,
   UserDeletePreview,
   AdminBackupInfo,
+  LocalBackupInfo,
   DesktopDownloadStat,
   UserRole,
   CreateUserInput,
@@ -344,6 +345,11 @@ const api = {
   dataPickDir: (): Promise<string | null> => invoke('data:pickDir'),
   dataChangeDir: (newDir: string): Promise<{ moved: boolean }> =>
     invoke('data:changeDir', newDir),
+  /** 個人用の自動バックアップ（サーバー版は null。サーバーの分は adminBackupInfo） */
+  dataBackupInfo: (): Promise<LocalBackupInfo | null> => invoke('dataBackup:info'),
+  /** バックアップから戻してアプリを開き直す。書きかけがあって入力を続けるなら false */
+  dataBackupRestore: (name: string): Promise<boolean> => invoke('dataBackup:restore', name),
+  dataBackupOpenFolder: (): Promise<void> => invoke('dataBackup:openFolder'),
 
   // App setup
   appIsFirstLaunch: (): Promise<boolean> => invoke('app:isFirstLaunch'),

@@ -63,6 +63,7 @@ src/main/db.ts             SQLite アクセスと依存関係の連鎖処理
 src/main/ipc.ts            IPC ハンドラ
 src/main/config.ts         データ保存先
 src/main/local-data.ts     個人用のデータを開く（開けない・見つからないときの案内）
+src/main/local-backup.ts   個人用の1日1回の自動バックアップと、そこから戻す処理（画面は LocalBackupSettings.tsx）
 src/main/main-window-bounds.ts メイン画面の大きさ・位置・最大化を覚える（個人用・チーム接続で共通）
 src/main/shortcuts.ts      グローバルショートカット（キーの決まりは src/shared/accelerator.ts。チーム接続と共通）
 src/main/desktop-controller.ts チーム接続のウィンドウ・タイマー・トレイ・OS 通知・タスクバー

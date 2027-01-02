@@ -5,6 +5,7 @@ import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import { openLocalData } from './local-data'
 import { runArchiveCleanupSafely } from './archive'
+import { prepareRestore, runDailyBackup, takeRestoreNotice } from './local-backup'
 import { registerIpcHandlers } from './ipc'
 import { createTray, destroyTray, updateTrayIcon } from './tray'
 import { registerShortcuts, unregisterShortcuts } from './shortcuts'
@@ -21,6 +22,8 @@ let taskReportWindow: BrowserWindow | null = null
 let desktopController: DesktopController | null = null
 /** 個人用のデータを開けた（または、これから初めて設定する）。案内を出しているあいだや終了のときは画面を作らない */
 let localReady = false
+/** バックアップから戻しているあいだ。窓を閉じてデータを入れ替えるので、画面を作らない */
+let restoring = false
 const DEV_USER_DATA_DIR = join(app.getPath('appData'), 'ToDo-dev')
 const DEV_RENDERER_RETRY_LIMIT = 20
 const DEV_RENDERER_RETRY_DELAY_MS = 500
@@ -283,6 +286,35 @@ function openTaskReportWindow(): void {
   loadRendererWindow(taskReportWindow, 'task-report-only')
 }
 
+/** バックアップから戻して、アプリを開き直す。書きかけがあって入力を続けるなら、何も変えずに false */
+async function restoreBackup(name: unknown): Promise<boolean> {
+  if (!desktopController) return false
+  const restore = prepareRestore(name)
+  try {
+    return await desktopController.restart(() => {
+      restore.keepCurrent()
+      restoring = true
+      localReady = false
+      unregisterShortcuts()
+      destroyTray()
+      // 画面の自動保存が、古い画面の文を戻したデータに書かないよう、先に窓を閉じる
+      // ここから先は窓がないので、何があっても開き直すところまで進める
+      try {
+        for (const window of BrowserWindow.getAllWindows()) window.destroy()
+        const problem = restore.replace()
+        if (problem) {
+          dialog.showMessageBoxSync({
+            type: 'error', title: 'HAKOBI — バックアップ', message: 'バックアップから戻せませんでした',
+            detail: `${problem}\n\nアプリを開き直します。`, buttons: ['閉じる'], noLink: true
+          })
+        }
+      } catch (error) { console.error('[HAKOBI] バックアップから戻す途中で失敗しました', error) }
+    })
+  } finally {
+    if (!restoring) restore.cancel()
+  }
+}
+
 /** メイン画面を前に出して、読み込みが済んでから移り先を伝える */
 function navigateMainWindow(channel: 'navigation:openTodo' | 'navigation:openPlan', todoId?: string): void {
   const revealMainWindow = (): void => {
@@ -293,6 +325,7 @@ function navigateMainWindow(channel: 'navigation:openTodo' | 'navigation:openPla
     mainWindow.webContents.send(channel, todoId)
   }
 
+  if (restoring) return
   if (!mainWindow || mainWindow.isDestroyed()) {
     createWindow()
     if (!mainWindow) return
@@ -359,11 +392,15 @@ if (!gotSingleInstanceLock) {
 
     desktopController = new DesktopController(() => {
       let cleanupWarning: string | null = null
+      let restored: ReturnType<typeof takeRestoreNotice> = null
       if (!isFirstLaunch()) {
         if (!openLocalData()) {
           app.quit()
           return false
         }
+        restored = takeRestoreNotice()
+        // 保持期間の整理で消える分も残るように、整理より前に取る
+        runDailyBackup()
         cleanupWarning = runArchiveCleanupSafely()
         watchDueNotifications()
       }
@@ -371,8 +408,15 @@ if (!gotSingleInstanceLock) {
       createWindow()
       if (mainWindow) {
         createTray(mainWindow, loadAppIcon(), () => desktopController?.showConnectionSettings())
-        registerIpcHandlers(mainWindow, updateTrayIcon, openGanttWindow, openTodoInMainWindow, openTaskReportWindow, watchDueNotifications)
+        registerIpcHandlers(mainWindow, updateTrayIcon, openGanttWindow, openTodoInMainWindow, openTaskReportWindow, watchDueNotifications, restoreBackup)
         registerShortcuts(mainWindow)
+        if (restored) {
+          const { message, detail } = restored
+          const target = mainWindow
+          target.once('ready-to-show', () => {
+            if (!target.isDestroyed()) void dialog.showMessageBox(target, { type: 'info', title: 'HAKOBI — バックアップ', message, detail, buttons: ['閉じる'] }).catch(console.error)
+          })
+        }
         if (cleanupWarning) {
           const warning = cleanupWarning
           const target = mainWindow
@@ -418,7 +462,7 @@ app.on('will-quit', () => {
 
 app.on('window-all-closed', () => {
   debugLog('window-all-closed')
-  if (is.dev) {
+  if (is.dev && !restoring) {
     app.quit()
   }
 })
