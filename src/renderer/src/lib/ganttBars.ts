@@ -117,7 +117,8 @@ export const NO_DUE_BAR_TONE = { fill: 'color-mix(in srgb, var(--slate-400) 35%,
 export const OVERDUE_HATCH = 'repeating-linear-gradient(135deg, color-mix(in srgb, var(--red-500) 45%, transparent) 0 4px, transparent 4px 8px)'
 // 予定の進捗の計算は lib/scheduleHealth.ts と共有する（報告タブの「進捗の遅れ」と同じ判定にする）
 export function getScheduleHealth(todo: Todo, todoBar: TodoBar | null, todayKey: string, options: ScheduleOptions): ScheduleHealthInfo | null {
-  if (!todoBar) return null
+  // アーカイブしたタスクは、表示していても遅れ・期限超過に数えない
+  if (!todoBar || todo.status === 'archived') return null
 
   const progress = clamp(todo.status === 'done' ? 100 : todo.progress, 0, 100)
   const { expectedProgress, totalDays } = calculateSchedule(todoBar, todayKey, options)

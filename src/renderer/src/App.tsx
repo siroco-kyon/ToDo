@@ -299,7 +299,7 @@ export function App(): React.JSX.Element {
   const [categoryFilter, setCategoryFilter] = useState<string[]>([])
   const [assigneeFilter, setAssigneeFilter] = useState<AssigneeFilterValue>(null)
   // チームの数字からほかの人のタスクをガントで見るときは、絞り込みを一時的に借りる。ここには借りる前の条件を控える
-  const borrowedFiltersRef = useRef<{ assignee: AssigneeFilterValue; categories: string[]; query: string } | null>(null)
+  const borrowedFiltersRef = useRef<{ view: CenterView; assignee: AssigneeFilterValue; categories: string[]; query: string } | null>(null)
   const [selectedTodoId, setSelectedTodoId] = useState<string | null>(initialUrlState.taskId)
   // 詳細から離れる前に呼ぶ。説明・メモと追加の保存を待ち、未保存の入力があれば破棄を確定する関数を返す
   const detailLeaveGuardRef = useRef<(() => Promise<(() => void) | null>) | null>(null)
@@ -904,6 +904,12 @@ export function App(): React.JSX.Element {
     if (isFirstLaunch === false) loadFirstData()
   }, [isFirstLaunch, loadFirstData])
 
+  // 読み込めないまま、つながり直したら（client.ts が 'todo' を知らせる）、自動でもう一度読み込む
+  useEffect(() => {
+    if (!initialLoadError) return
+    return window.api.onDataChanged((scope) => { if (scope === 'todo') loadFirstData() })
+  }, [initialLoadError, loadFirstData])
+
   // カテゴリの絞り込みも、見ている人ごとに端末へ覚える。
   // 以前のガントが覚えていた絞り込みは、ガントが設定を書き直す前に読んでおく
   const [oldGanttSettings] = useState(() => { try { return window.localStorage.getItem(GANTT_VIEW_SETTINGS_STORAGE_KEY) } catch { return null } })
@@ -1172,22 +1178,23 @@ export function App(): React.JSX.Element {
   // ほかの画面から全画面の詳細に移ったときは、詳細にその画面へ戻るボタンを出す。タブで画面を変えたら消す
   const [detailReturnView, setDetailReturnView] = useState<CenterView | null>(null)
   // チームの数（超過・遅れ・報告なし）から開いたときに、開いた画面へ一度だけ渡す絞り込み（画面は開いたときにだけ読む）
-  const [ganttInitialHealthFilter, setGanttInitialHealthFilter] = useState<'overdue' | 'behind' | null>(null)
+  const [ganttInitialHealthFilter, setGanttInitialHealthFilter] = useState<{ metric: 'overdue' | 'behind'; userId: string } | null>(null)
   const [reportFocusAssigneeId, setReportFocusAssigneeId] = useState<string | null>(null)
   // 定例の前日の通知から「まとめて報告」を開く合図（押すたびに変わる値）
   const [reportBatchRequest, setReportBatchRequest] = useState<number | null>(null)
   // Ctrl+K の「記録」から開く、過去の定例のメモ
   const [meetingRecordRequest, setMeetingRecordRequest] = useState<MeetingRecordRequest | null>(null)
   // チームからほかの人のタスクをガントで見るときは、その人だけに絞る。カテゴリと検索は外す（押した件数と、出る件数をそろえるため）。
-  // ガントを離れたら元の絞り込みに戻す
-  const borrowFiltersFor = (userId: string): void => {
-    borrowedFiltersRef.current ??= { assignee: assigneeFilter, categories: categoryFilter, query: searchQuery }
-    setAssigneeFilter([userId])
+  // 開いた画面（ガント・報告）を離れたら元の絞り込みに戻す
+  const borrowFiltersFor = (userId: string, view: 'gantt' | 'report' = 'gantt'): void => {
+    borrowedFiltersRef.current ??= { view, assignee: assigneeFilter, categories: categoryFilter, query: searchQuery }
+    // 報告は、担当の絞り込みを画面の中で持つ
+    if (view === 'gantt') setAssigneeFilter([userId])
     setCategoryFilter([])
     setSearchQuery('')
   }
   useEffect(() => {
-    if (activeView === 'gantt' || !borrowedFiltersRef.current) return
+    if (!borrowedFiltersRef.current || activeView === borrowedFiltersRef.current.view) return
     const previous = borrowedFiltersRef.current
     borrowedFiltersRef.current = null
     setAssigneeFilter(previous.assignee)
@@ -1745,7 +1752,7 @@ export function App(): React.JSX.Element {
       const key = `status:${todo.id}`
       if (newStatus === 'done') {
         showToast(`「${todo.title}」を完了にしました${timerStopNotice(saved)}${await openSubTaskNote(todo)}${scheduleMovedNote(saved)}${recurrenceMessage ? `。${recurrenceMessage}` : ''}`, 'success', {
-          label: '元に戻す',
+          label: saved.steps_finished ? undefined : '元に戻す',
           key,
           run: () => undoStatus(todo, saved, () => notifyReopenedRecurrence(todo, saved.recurrence_created_id, showToast, loadTodos))
         })
@@ -1792,7 +1799,7 @@ export function App(): React.JSX.Element {
       // 列を移したことを知らせ、その場で戻せるようにする（キーボードで移したときの読み上げにもなる）
       const recurrenceMessage = status === 'done' ? recurrenceDoneMessage(saved) : status && todo.status === 'done' ? recurrenceReopenMessage(todo) : null
       showToast(`「${todo.title}」を${places(saved)}にしました${timerStopNotice(saved)}${status === 'done' ? await openSubTaskNote(todo) : ''}${scheduleMovedNote(saved)}${recurrenceMessage ? `。${recurrenceMessage}` : ''}`, 'success', {
-        label: '元に戻す',
+        label: saved.steps_finished ? undefined : '元に戻す',
         // 同じカードを続けて動かしたときは、前の「元に戻す」を置き換える（古い方を押すと逆の操作になる）
         key: `status:${todo.id}`,
         run: () => undoStatus(todo, saved, () => tellUndone(todo, saved, `「${todo.title}」を${places(todo)}に戻しました`, showToast, loadTodos), { status: Boolean(status), category: categoryId !== undefined })
@@ -1812,14 +1819,14 @@ export function App(): React.JSX.Element {
       let automatic = false
       try {
         const patch = await withSteps<UpdateSubTaskInput>(subTask.todo_id, subTask.id, { status, expected_values: { status: subTask.status } })
-        automatic = Boolean(patch.stepDecision) && (JSON.parse(patch.stepDecision!.expected) as Step[]).some((step) => step.subtask_id === subTask.id && step.auto)
+        automatic = Boolean(patch.stepDecision?.finish) || Boolean(patch.stepDecision) && (JSON.parse(patch.stepDecision!.expected) as Step[]).some((step) => step.subtask_id === subTask.id && step.auto)
         saved = await window.api.subtaskUpdate(subTask.id, patch)
       } catch (error) {
         if (!isStepsCancelled(error)) showToast(conflictMessage(error, 'サブタスクの状態を変えられませんでした'), 'error')
         return
       }
       showToast(`サブタスク「${subTask.title}」を${KANBAN_STATUS_LABELS[status]}にしました`, 'success', {
-        // チェック項目から進捗を自動で計算しているときは、項目をまとめて済みにすると進捗だけを戻せず、手動に戻すと自動の計算までは戻せない
+        // 残ったチェック項目もまとめて済みにしたときは、状態だけを戻すと食い違う。自動の計算を手動に戻したときは、自動までは戻せない
         label: automatic ? undefined : '元に戻す',
         key: `subtask-status:${subTask.id}`,
         run: () => {
@@ -1846,7 +1853,8 @@ export function App(): React.JSX.Element {
     const next = lane?.nextElementSibling ?? lane?.previousElementSibling
     // 聞いているあいだに変わっていれば、いまの状態から完了にする
     const latest = todosRef.current.find((todo) => todo.id === parent.id) ?? parent
-    if (latest.status !== 'done') await handleKanbanMove(latest, { status: 'done' })
+    if (latest.status === 'archived') showToast(`「${parent.title}」はアーカイブされたので、完了にしていません`, 'info')
+    else if (latest.status !== 'done') await handleKanbanMove(latest, { status: 'done' })
     // 完了したタスクの段は隠れるので、続けてキーで進められるよう、次の段の見出しへ移る
     window.requestAnimationFrame(() => {
       if (!lane || lane.isConnected || !isFocusLost()) return
@@ -2609,7 +2617,8 @@ export function App(): React.JSX.Element {
               groupByCategory={categoryFilter.length !== 1}
               textScale={(Number.parseFloat(fontScale) || 100) / 100}
               onShowToast={showToast}
-              initialHealthFilter={ganttInitialHealthFilter}
+              initialHealthFilter={ganttInitialHealthFilter?.metric}
+              initialHealthAssigneeId={ganttInitialHealthFilter?.userId}
             />
           ) : activeView === 'kanban' ? (
             <KanbanView
@@ -2742,12 +2751,17 @@ export function App(): React.JSX.Element {
                 const name = users.find((user) => user.id === userId)?.display_name ?? 'メンバー'
                 if (metric === 'unreported') {
                   // 報告タブはタスク一覧の担当の絞り込みを使わないので、報告タブの中でその人の「報告なし」だけを出す
-                  void toggleCenterView('report', () => setReportFocusAssigneeId(userId))
+                  const narrowed = categoryFilter.length > 0 || searchQuery.trim() !== ''
+                  void toggleCenterView('report', () => {
+                    borrowFiltersFor(userId, 'report')
+                    setReportFocusAssigneeId(userId)
+                    if (narrowed) showToast('カテゴリと検索の絞り込みを外して表示しています。報告を離れると元の絞り込みに戻ります', 'info')
+                  })
                   return
                 }
                 void toggleCenterView('gantt', () => {
                   borrowFiltersFor(userId)
-                  setGanttInitialHealthFilter(metric)
+                  setGanttInitialHealthFilter({ metric, userId })
                   showToast(`${name}さんの${metric === 'overdue' ? '期限超過' : '遅れている'}タスクを表示しています。ガントを離れると元の絞り込みに戻ります`, 'info')
                 })
               }}

@@ -13,7 +13,7 @@ export function retryFailedViews(): void {
 let retries = 0
 
 /** Chrome は読めなかったファイルを覚えていて同じ URL では読み直さないので、失敗の知らせにある URL に印を付けて読む */
-function reload<M>(load: () => Promise<M>, error: unknown): Promise<M> {
+export function reload<M>(load: () => Promise<M>, error: unknown): Promise<M> {
   const url = error instanceof Error ? /https?:\/\/\S+$/.exec(error.message)?.[0] : undefined
   if (!url || new URL(url).origin !== window.location.origin) return load()
   retries += 1

@@ -1705,6 +1705,17 @@ async function runElectron() {
     assert.deepEqual(await subTask(lanes.last),['on_hold',40,0],'進捗と状態の両方が戻る')
     await dropCard('段の子2',placeOf('t:'+lanes.parent,'done'))
     await until('Boolean(document.querySelector("[role=alertdialog]"))','もう一度聞く')
+    // 聞いているあいだにアーカイブされたら、完了にして戻さない
+    await js('window.api.todoArchive('+JSON.stringify(lanes.parent)+').then(()=>new Promise(done=>setTimeout(done,500)))')
+    await click('完了にする')
+    await until('Array.from(document.querySelectorAll("[data-toast]")).some(t=>t.textContent.includes("アーカイブされたので、完了にしていません"))','アーカイブしたことを知らせる')
+    assert.equal(await js('window.api.todoGetAll().then(all=>all.find(t=>t.id==='+JSON.stringify(lanes.parent)+').status)'),'archived')
+    await js('window.api.todoUnarchive('+JSON.stringify(lanes.parent)+').then(()=>undefined)')
+    await until(inPlace('段の子2','t:'+lanes.parent+'|done'),'段へ戻る')
+    await dropCard('段の子2',placeOf('t:'+lanes.parent,'on_hold'))
+    await until(inPlace('段の子2','t:'+lanes.parent+'|on_hold'),'保留中へ移す')
+    await dropCard('段の子2',placeOf('t:'+lanes.parent,'done'))
+    await until('Boolean(document.querySelector("[role=alertdialog]"))','戻したあとも聞く')
     await click('完了にする')
     await until('!('+cardOf('段の子2')+')&&document.body.innerText.includes("完了したタスクも出す")','完了したタスクの段は隠す')
     // カテゴリごと。段と列の両方を1回で変え、1回で戻す。畳んだ段は覚える
@@ -1730,6 +1741,35 @@ async function runElectron() {
     await main.loadURL(fixture.origin+'/?view=kanban&task='+lanes.parent)
     await until(inPlace('段の親','c:'+lanes.a+'|done'),'開くタスクの段は、畳んであっても開く')
     await js('localStorage.removeItem("hakobi-kanban-grouping");localStorage.removeItem("hakobi-kanban-folded");void 0')
+    // 残ったチェック項目もまとめて済みにしたら、状態だけを戻す「元に戻す」は出さない（カンバンのタスクとサブタスク・詳細）
+    for (const [grouping, title] of [['task','別の段の子'],['none','別の段の親']]) {
+      await js('(async()=>{const todo='+JSON.stringify(lanes.other)+',sub='+(grouping==='task'?'(await window.api.subtaskGetAll()).find(s=>s.title==="別の段の子").id':'null')+';await (sub?window.api.subtaskUpdate(sub,{status:"on_hold"}):window.api.todoUpdate(todo,{status:"on_hold"}));await window.api.stepsEdit({todo,sub,expected:JSON.stringify(await window.api.stepsGet(todo)),action:{kind:"add",titles:["残り"+(sub??"")]}});localStorage.setItem("hakobi-kanban-grouping",'+JSON.stringify(grouping)+')})()')
+      await main.loadURL(fixture.origin+'/?view=kanban')
+      await until('Boolean('+cardOf(title)+')','チェック項目のあるカード')
+      await js('(()=>{const card='+cardOf(title)+';card.focus();card.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowRight",altKey:true,bubbles:true,cancelable:true}))})()')
+      await until('Boolean(document.querySelector("dialog.hakobi-flow"))','残りのチェック項目を聞く')
+      await click('まとめて完了')
+      const finished='Array.from(document.querySelectorAll("[data-toast]")).findLast(t=>t.textContent.includes('+JSON.stringify('「'+title+'」を完了にしました')+'))'
+      await until('Boolean('+finished+')','完了を知らせる')
+      assert.equal(await js(finished+'.textContent.includes("元に戻す")'),false,title)
+    }
+    await js('localStorage.removeItem("hakobi-kanban-grouping");void 0')
+    // メンバーの「報告なし」の数から開いた報告は、カテゴリの絞り込みを外して出し、離れたら戻す
+    await js('(async()=>{const me=(await window.api.authGetCurrentUser()).id;await window.api.todoCreate({title:"報告のない作業",assignee_id:me,start_date:"2026-01-01",status:"active"});localStorage.setItem("hakobi-list-category:"+me,'+JSON.stringify(JSON.stringify([lanes.b]))+')})()')
+    await main.loadURL(fixture.origin+'/?view=team')
+    await until('Boolean(document.querySelector("button[aria-label*=報告なしのタスク]"))','報告なしの数')
+    const countedReports=await js('document.querySelector("button[aria-label*=報告なしのタスク]").textContent.trim()')
+    await js('document.querySelector("button[aria-label*=報告なしのタスク]").click();void 0')
+    await until('document.querySelector("#hakobi-main").innerText.replace(/\\s+/g," ").includes('+JSON.stringify('報告なし '+countedReports+' ')+')','押した数と同じ件数')
+    await openTab('ガント')
+    await until('Boolean(document.querySelector(".hakobi-view-header [aria-label=絞り込みを外す]"))','元の絞り込みへ戻る')
+    // 始めに読み込めなくても、つながったら自動で読み直す
+    main.webContents.session.webRequest.onBeforeRequest({urls:[fixture.origin+'/api/todos']},(_details,callback)=>callback({cancel:true}))
+    await main.loadURL(fixture.origin+'/?view=gantt')
+    await until('document.querySelector("#hakobi-main").innerText.includes("データを読み込めませんでした")','読み込めない')
+    main.webContents.session.webRequest.onBeforeRequest(null)
+    await js('window.api.todoUpdate('+JSON.stringify(lanes.other)+',{memo:"つながった"}).then(()=>undefined)')
+    await until('!document.querySelector("#hakobi-main").innerText.includes("データを読み込めませんでした")','再試行を押さなくても出る')
     console.log('HAKOBI UX checks passed: visible save, Ctrl+Enter, yearly preserved, record error/retry/order, column add failure/retention/single request/retry/focus, radio arrows, narrow plan menu, collapsible unscheduled, inline title error, keyboard plan placement, list roving tab, large-font list width and tab hint, recurring undo cleanup, empty title reason, overlapping block titles, gantt fill/scale event/settings escape, gantt row arrows, app confirm dialog')
     main.destroy(); app.exit(0)
   } catch(error) {

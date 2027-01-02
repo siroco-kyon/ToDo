@@ -132,7 +132,7 @@ interface Props {
   meetingOpenRef?: React.MutableRefObject<boolean>
 }
 
-type ShowToast = (message: string, type?: 'success' | 'error', action?: { label: string; run: () => void; key?: string }) => void
+type ShowToast = (message: string, type?: 'success' | 'error', action?: { label?: string; run: () => void; key?: string }) => void
 
 interface DateRange {
   from: string
@@ -1729,7 +1729,7 @@ export function ReportView({ viewSwitch, todos: listedTodos, subTasks, categorie
       const completed = saved.status === 'done' && todo.status !== 'done' && (data.status === 'done' || data.progress === 100)
       const next = completed ? recurrenceDoneMessage(saved) : null
       onShowToast((completed ? `「${saved.title}」を完了にしました` : successMessage) + timerStopNotice(saved) + scheduleMovedNote(saved) + (next ? `。${next}` : ''), 'success', {
-        label: '元に戻す',
+        label: saved.steps_finished ? undefined : '元に戻す',
         // 同じタスクの同じ項目を続けて変えたときは、知らせを1枚にまとめる
         key: `report:${todo.id}:${fields.sort().join(',')}`,
         run: () => undoTask(todo, previous, saved)

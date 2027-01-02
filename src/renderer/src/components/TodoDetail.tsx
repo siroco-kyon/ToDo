@@ -720,9 +720,9 @@ export function TodoDetail({
       const base = recentBase && recentBase.todoId === todoId && recentBase.after === previous.progress && recentBase.afterStatus === previous.status && Date.now() - recentBase.at < 12000
         ? recentBase
         : { todoId, progress: previous.progress, status: previous.status, completed_at: previous.completed_at, on_hold_since: previous.on_hold_since }
-      progressUndoBaseRef.current = { ...base, after: progress, afterStatus, at: Date.now() }
+      progressUndoBaseRef.current = updated.steps_finished ? null : { ...base, after: progress, afterStatus, at: Date.now() }
       const undo = {
-        label: '元に戻す',
+        label: updated.steps_finished ? undefined : '元に戻す',
         key: `progress:${todoId}`,
         run: () => {
           progressUndoBaseRef.current = null
@@ -760,7 +760,7 @@ export function TodoDetail({
       }
       const reopenMessage = source.status === 'done' ? recurrenceReopenMessage(source) : null
       onShowToast(text + statusNotes(saved) + (reopenMessage ? `。${reopenMessage}` : ''), 'success', {
-        label: '元に戻す',
+        label: saved.steps_finished ? undefined : '元に戻す',
         // 完了と取り消しを続けたとき、前の知らせ（古い「元に戻す」）を置き換える
         key: `status:${source.id}`,
         run: () => {
@@ -841,11 +841,11 @@ export function TodoDetail({
       // チェックを外すと、チェックする前の進捗に戻る（server/src/shared/subtask-status.ts）
       const expected = data.status !== undefined ? { status: subTask.status } : { done: Boolean(subTask.done) }
       const patch = await withSteps<UpdateSubTaskInput>(subTask.todo_id, subTask.id, { ...data, expected_values: expected })
-      const automatic = Boolean(patch.stepDecision) && stepStore.byTodo.get(subTask.todo_id)?.some((step) => step.subtask_id === subTask.id && step.auto)
+      const automatic = Boolean(patch.stepDecision?.finish) || Boolean(patch.stepDecision) && stepStore.byTodo.get(subTask.todo_id)?.some((step) => step.subtask_id === subTask.id && step.auto)
       const updated = await window.api.subtaskUpdate(subTask.id, patch)
       replace(updated)
       onShowToast(`サブタスク「${subTask.title}」を${statusLabel(updated.status)}にしました`, 'success', {
-        // 自動計算のサブタスクで項目の扱いを選んだときは、自動計算まで戻せないので出さない
+        // 残ったチェック項目もまとめて済みにしたときと、自動計算を手動に戻したときは、そこまで戻せないので出さない
         label: automatic ? undefined : '元に戻す',
         key: `subtask-status:${subTask.id}`,
         run: () => void window.api.subtaskUpdate(subTask.id, {
@@ -1058,7 +1058,7 @@ export function TodoDetail({
       const extension = extendedTo ? '。親期限を' + extendedTo + 'まで延長しました' : ''
       // 日付も一緒に直したときは、知らせの「元に戻す」で日付まで戻さない
       const datesEdited = taskPatch.start_date !== undefined || taskPatch.due_date !== undefined
-      onShowToast(message + (savedTask ? statusNotes(savedTask) : '') + extension, 'success', completed && savedTask ? {
+      onShowToast(message + (savedTask ? statusNotes(savedTask) : '') + extension, 'success', completed && savedTask && !savedTask.steps_finished ? {
         label: '元に戻す', key: 'status:' + todo.id,
         run: () => void undoTodoUpdate(datesEdited ? {} : savedTask!, guardedUndo({ ...restoredStatus(todo), progress: todo.progress }, savedTask!),
           (patch) => onUpdate(todo.id, patch)).then(

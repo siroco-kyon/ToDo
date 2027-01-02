@@ -9,6 +9,8 @@ const root = path.resolve(__dirname, '..')
 const temporary = fs.mkdtempSync(path.join(root, 'node_modules', '.view-load-test-'))
 
 async function main() {
+  // 画面ごとに分けた CSS は、読めなかったあとに読み直せない（カンバンと進捗が出なくなる）
+  assert.match(fs.readFileSync(path.join(root, 'vite.web.config.ts'), 'utf8'), /cssCodeSplit: false/)
   fs.writeFileSync(path.join(temporary, 'shared.ts'), "export const text = '読めた画面'")
   for (const name of ['One', 'Two']) fs.writeFileSync(path.join(temporary, `${name}.tsx`), `import React from 'react'; import { text } from './shared'; export function ${name}() { return <p>{text}${name}</p> }`)
   const component = (file) => JSON.stringify(path.join(root, 'src/renderer/src', file))
@@ -20,6 +22,11 @@ async function main() {
     import { RootErrorBoundary, useErrorNotices } from ${component('components/RootErrorBoundary')}
     import { lazyView } from ${component('lib/lazyView')}
     import { registerNoticeHost } from ${component('lib/notice')}
+    import { useOffDays } from ${component('hooks/useOffDays')}
+    window.changed = []
+    window.api = { onDataChanged: (callback) => { window.changed.push(callback); return () => undefined }, companyDayList: async () => [] }
+    function Holidays() { return <p>{useOffDays().names.get('2027-01-11') ?? '祝日はまだ'}</p> }
+    window.holidays = () => root.render(<Holidays />)
     const views = { One: lazyView(() => import('./One'), (module) => module.One), Two: lazyView(() => import('./Two'), (module) => module.Two) }
     const root = createRoot(document.getElementById('root'))
     window.show = (name) => { const View = views[name]; root.render(<ServerModeContext.Provider value={true}><ViewBoundary key={name}><View /></ViewBoundary></ServerModeContext.Provider>) }
@@ -56,6 +63,13 @@ async function main() {
       await listen(0)
       const port = server.address().port
       await window.loadURL('http://127.0.0.1:' + port + '/')
+      server.closeAllConnections(); await new Promise((resolve) => server.close(resolve))
+      await js('window.holidays()')
+      await until('祝日はまだ')
+      await js('new Promise(resolve=>setTimeout(resolve,300))')
+      await listen(port)
+      await js('window.changed.forEach((callback)=>callback("todo"))')
+      await until('成人の日')
       server.closeAllConnections(); await new Promise((resolve) => server.close(resolve))
       await js('window.show("One")')
       await until('サーバーにつながらないため')

@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { buildOffDays, type CompanyDay, type OffDays } from '../lib/companyDays'
+import { reload } from '../lib/lazyView'
 
 // 休みの日（祝日と会社の休業日）と、会社の行事。
 // 読み込みは画面全体で1回だけにし、ほかの人が登録・変更したら、使っている所すべてに伝わる
@@ -20,19 +21,24 @@ function publish(): void {
 }
 
 let holidaysAsked = false
+/** 読めなかったときの失敗。Chrome は失敗を覚えるので、次は別の URL で読む（lib/lazyView.ts） */
+let holidaysError: unknown = null
+const importHolidays = () => import('../lib/holidayNames')
 /** 祝日のライブラリは大きいので、使う画面が出てから読み込む */
 function loadHolidays(): void {
   if (holidaysAsked) return
   holidaysAsked = true
-  void import('@holiday-jp/holiday_jp')
+  const loading = holidaysError ? reload(importHolidays, holidaysError) : importHolidays()
+  holidaysError = null
+  void loading
     .then((module) => {
-      const library = ((module as { default?: unknown }).default ?? module) as { holidays: Record<string, { name: string }> }
-      holidays = new Map(Object.entries(library.holidays).map(([date, holiday]) => [date, holiday.name]))
+      holidays = module.holidayNames
       publish()
     })
-    .catch(() => {
-      // 祝日が読めなくても、土日と休業日だけで表示・計算する。次に使う画面が出たときに読み直す
+    .catch((error: unknown) => {
+      // 祝日が読めなくても、土日と休業日だけで表示・計算する。つながったときか、次に使う画面が出たときに読み直す
       holidaysAsked = false
+      holidaysError = error
     })
 }
 
@@ -49,7 +55,10 @@ export function loadCompanyDays(): void {
 function watchCompanyDays(): void {
   if (!watching) {
     watching = true
-    window.api.onDataChanged((scope) => { if (scope === 'calendar' || (scope === 'todo' && companyDays === NO_DAYS)) loadCompanyDays() })
+    window.api.onDataChanged((scope) => {
+      if (scope === 'calendar' || (scope === 'todo' && companyDays === NO_DAYS)) loadCompanyDays()
+      if (scope === 'todo' && holidaysError) loadHolidays()
+    })
   } else if (companyDays !== NO_DAYS) return
   loadCompanyDays()
 }

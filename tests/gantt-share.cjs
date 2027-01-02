@@ -147,6 +147,7 @@ const find = (share, task) => tasksOf(share).find((item) => item.title === task.
   assert.deepEqual([find(withStartOnly, onTrack).subTasks[0].due, find(withStartOnly, onTrack).subTasks[0].delay], [null, null], '開始日だけのサブタスクは超過にしない')
   assert.deepEqual(find(share, held).delay, { text: '26日超過', kind: 'overdue' }, '保留中でも、期限を過ぎていれば画面の「超過」と同じに数える')
   assert.equal(find(share, noDue).delay, null)
+  assert.equal(getScheduleHealth(archived, getTodoBar(archived), '2027-02-01', schedule), null, 'アーカイブしたタスクは期限超過に数えない')
   const working = { ...schedule, workingDaysOnly: true }
   assert.equal(find(buildGanttShare(source({ schedule: working }), options()), behind).delay.text, getScheduleHealth(behind, getTodoBar(behind), todayKey, working).shortLabel, '土日・祝日を数えない設定も同じ')
 }

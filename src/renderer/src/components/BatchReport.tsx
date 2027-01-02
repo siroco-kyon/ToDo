@@ -313,7 +313,7 @@ export function BatchReport({ rows, startAt, userId, mentionUsers, periodFrom, p
     const { todo } = row
     const saved = await onUpdateTask(todo, { progress: value }, `「${todo.title}」の進捗を${value}%にしました`)
     // 100% にすると完了になる。押し間違えたときのために、行にも戻すボタンを残す
-    if (saved && value >= 100 && todo.status !== 'done') setCompletedFrom((current) => ({ ...current, [todo.id]: { undo: { progress: todo.progress, status: todo.status }, saved } }))
+    if (saved && !saved.steps_finished && value >= 100 && todo.status !== 'done') setCompletedFrom((current) => ({ ...current, [todo.id]: { undo: { progress: todo.progress, status: todo.status }, saved } }))
   }
 
   return (

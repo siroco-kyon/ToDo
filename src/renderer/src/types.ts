@@ -110,6 +110,8 @@ export interface Todo {
   stopped_timer_seconds?: number
   /** 日付を送っていない保存（完了の取り消しなど）で、依存関係に合わせて日程が動いたタスクの数。gantt_undo_id で戻せる */
   schedule_moved_count?: number
+  /** 完了にするときに、残ったチェック項目も済みにした（lib/saveTodo.ts が付ける）。状態だけを戻すと食い違うので、「元に戻す」を出さない */
+  steps_finished?: boolean
   /** この更新で終えて、次に始められるようになったタスク（チーム用では自分の担当だけ） */
   next_ready?: { title: string; from: string | null; count: number }
   id: string
