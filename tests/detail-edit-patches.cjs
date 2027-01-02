@@ -33,7 +33,7 @@ assert.equal(lag(dates(null, null), dates('2027-06-01', null)), 0)
 assert.equal(lag(undefined, dates('2027-06-01', null)), 0)
 
 // 日程を保存したあとの知らせは、保存された値で書く
-const { savedScheduleNotice: notice, changedScheduleText } = load('scheduleNotice.ts')
+const { savedScheduleNotice: notice, changedScheduleText, schedulePatchOf } = load('scheduleNotice.ts')
 const year = new Date().getFullYear()
 const base = { start_date: `${year}-03-01`, due_date: `${year}-03-20`, recurrence: null, recurrence_rule: null }
 const sent = (values) => ({ ...values, expected_values: Object.fromEntries(Object.keys(values).map((key) => [key, base[key]])) })
@@ -51,6 +51,15 @@ assert.deepEqual(notice(sent({ recurrence: 'weekly' }), base, { ...base, recurre
   { message: '繰り返しを「毎週」にしました', undo: { recurrence: null, expected_values: { recurrence: 'weekly' } } })
 assert.equal(changedScheduleText(sent({ due_date: `${year}-03-10` }), base, { ...base, start_date: `${year}-03-02`, due_date: `${year}-03-23` }), '期限 3/23')
 assert.equal(changedScheduleText(sent({ due_date: `${year}-03-10` }), base, base), '')
+
+// 日程の欄からは、開いたときから自分が変えた分だけを送る
+const weekly = { ...base, recurrence: 'weekly' }
+const everyOther = { ...weekly, recurrence_rule: 'weeks:2:3' }
+assert.deepEqual(schedulePatchOf(base, base, { ...base, due_date: `${year}-03-25` }), {})
+assert.deepEqual(schedulePatchOf(base, { ...base, due_date: `${year}-03-25` }, { ...base, due_date: `${year}-03-25` }), {})
+assert.deepEqual(schedulePatchOf(base, weekly, weekly), {})
+// 繰り返しは細かい決まりとの組で比べる（「毎週」を選んだあとに、ほかの人が「2週ごと」にしたら、送ってぶつかりを知らせる）
+assert.deepEqual(schedulePatchOf(base, weekly, everyOther), { recurrence: 'weekly', expected_values: { recurrence: null } })
 
 // 複製はサブ担当・サブタスク・チェック項目を写し、途中で失敗したら足りない分を返す
 const { addChildren, duplicateTask } = load('duplicateTask.ts')

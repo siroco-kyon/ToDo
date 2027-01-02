@@ -1,6 +1,7 @@
-// 詳細の日程の変更を保存したあとの知らせ（React に依存しない）。
+// 詳細と報告のカードの日程の欄: 自分が変えた分の取り出しと、保存したあとの知らせ（React に依存しない）。
 // 期限はサブタスクの期限より前にならず、開始日は先行のタスクに合わせて動くので、送った値ではなく保存された値で書く
 import type { Todo, UpdateTodoInput } from '../types'
+import { buildEditPatch } from './editChanges'
 import { formatShortDate } from './dueDate'
 import { todoRecurrenceLabel } from './recurrence'
 
@@ -13,6 +14,16 @@ export function scheduleOf(todo: Schedule): Schedule {
     recurrence: todo.recurrence ?? null,
     recurrence_rule: todo.recurrence_rule ?? null
   }
+}
+
+/**
+ * 欄を開いたとき（base）から自分が変えた分。開いているあいだにほかで変わった欄は、前の値に戻さない。
+ * もう今の値と同じ欄は省く。繰り返しは、細かい決まりとの組で比べる（片方だけ同じなら、違う繰り返し）
+ */
+export function schedulePatchOf(base: Schedule, draft: Schedule, todo: Schedule): Partial<Schedule> & { expected_values?: Record<string, unknown> } {
+  const now = scheduleOf(todo)
+  const sameRepeat = now.recurrence === draft.recurrence && now.recurrence_rule === draft.recurrence_rule
+  return buildEditPatch(base, draft, sameRepeat ? now : { ...now, recurrence: base.recurrence, recurrence_rule: base.recurrence_rule })
 }
 
 /** sent は送った変更、base は変える前の日程。何も変わらなかったときは undo を付けない */
@@ -59,4 +70,10 @@ export function changedScheduleText(sent: UpdateTodoInput, base: Schedule, lates
     parts.push(`繰り返し ${todoRecurrenceLabel({ ...now, start_date: null, due_date: null }) ?? 'なし'}`)
   }
   return parts.join('・')
+}
+
+/** 保存できなかったときに、最新の日程を読んで changedScheduleText を返す */
+export async function latestScheduleText(id: string, sent: UpdateTodoInput, base: Schedule): Promise<string> {
+  const latest = (await window.api.todoGetAll().catch(() => [])).find((todo) => todo.id === id)
+  return latest ? changedScheduleText(sent, base, latest) : ''
 }

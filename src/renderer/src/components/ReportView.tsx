@@ -16,6 +16,7 @@ import { tellUndone } from '../lib/recurrenceUndo'
 import { guardedUndo, restoredStatus, scheduleMovedNote, undoTodoUpdate } from '../lib/undoTodo'
 import { recurrenceDoneMessage } from '../lib/recurrence'
 import { holdScheduleDraft } from '../lib/saveTodo'
+import { latestScheduleText, scheduleOf, schedulePatchOf } from '../lib/scheduleNotice'
 import { conflictMessage } from '../lib/ganttNotice'
 import { isStepsCancelled } from '../lib/stepCompletion'
 import type { MeetingGroup } from './MeetingMode'
@@ -79,7 +80,6 @@ import { batchPendingScope, latestOwnNote } from '../lib/batchReport'
 import { clearReportReturn, findReportRow, readReportReturn, type ReportReturn } from '../lib/reportReturn'
 import { keepInPlace } from '../lib/taskOpener'
 import { openOptionsOnKey } from '../lib/selectKeys'
-import { focusField } from '../lib/openDialog'
 import { ATTENTION_SECTIONS, attentionSectionOf, groupByAttention, missingInOtherSections, type AttentionSection } from '../lib/reportAttention'
 import { readLocalCheckpoint, type LateOf } from '../lib/meetingChanges'
 import { isAfterPeriodStart, isInPeriod, meetingPeriod, type ReportPeriod } from '../lib/meetingRange'
@@ -2819,6 +2819,7 @@ function ReportTaskCard({
   const { text: draft, change: setDraft, discussion: draftNeedsDiscussion } = reportDraft
   const [posting, setPosting] = useState(false)
   const [editingSchedule, setEditingSchedule] = useState(false)
+  const [scheduleBase, setScheduleBase] = useState(() => scheduleOf(todo))
   const [startDraft, setStartDraft] = useState('')
   const [dueDraft, setDueDraft] = useState('')
   // 保存できない日付は欄の下に出し、開始日の欄へフォーカスを移す
@@ -2865,8 +2866,10 @@ function ReportTaskCard({
   }
 
   const openScheduleEditor = (): void => {
-    setStartDraft(todo.start_date?.slice(0, 10) ?? '')
-    setDueDraft(todo.due_date?.slice(0, 10) ?? '')
+    const base = scheduleOf(todo)
+    setScheduleBase(base)
+    setStartDraft(base.start_date ?? '')
+    setDueDraft(base.due_date ?? '')
     setScheduleError('')
     setEditingSchedule(true)
   }
@@ -2874,24 +2877,28 @@ function ReportTaskCard({
   const scheduleFormRef = useRef<HTMLFormElement>(null)
   const sendSchedule = async (): Promise<boolean> => {
     if (stopAtUnfinishedDate(scheduleFormRef.current)) return false
-    if (startDraft && dueDraft && startDraft > dueDraft) {
+    // 開いたときから自分が変えた欄だけを送る（開いているあいだに、詳細やほかの人が変えた日付を戻さない）
+    const data = schedulePatchOf(scheduleBase, { ...scheduleBase, start_date: startDraft || null, due_date: dueDraft || null }, todo)
+    const { start_date: start, due_date: due } = { ...scheduleOf(todo), ...data }
+    if (data.expected_values && start && due && start > due) {
       setScheduleError('開始日は期限以前にしてください')
-      focusField(scheduleStartInputRef.current)
+      scheduleStartInputRef.current?.focus()
       return false
     }
-    const data: UpdateTodoInput = {}
-    const nextStart = startDraft || null
-    const nextDue = dueDraft || null
-    if (nextStart !== (todo.start_date?.slice(0, 10) ?? null)) data.start_date = nextStart
-    if (nextDue !== (todo.due_date?.slice(0, 10) ?? null)) data.due_date = nextDue
-    if (Object.keys(data).length > 0 && !(await updateField(data, '日程を更新しました'))) return false
+    if (data.expected_values && !(await updateField(data, '日程を更新しました'))) {
+      const now = await latestScheduleText(todo.id, data, scheduleBase)
+      if (now) setScheduleError(`ほかの人か別の画面で変更されています。今は ${now} です。「キャンセル」を押して開き直すと、今の日程から変えられます`)
+      // 右側の詳細などから完了にしたときも、直す所が見えるようにする
+      scheduleFormRef.current?.scrollIntoView({ block: 'nearest' })
+      return false
+    }
     setEditingSchedule(false)
     return true
   }
   // 詳細と同じく、書きかけのまま完了にしたら先に保存する。送っているあいだに完了にしたときは、その結果を待つ
   const scheduleRequest = useRef<Promise<boolean> | null>(null)
   const saveSchedule = (): Promise<boolean> => scheduleRequest.current ??= sendSchedule().finally(() => { scheduleRequest.current = null })
-  useEffect(() => editingSchedule ? holdScheduleDraft({ todoId: todo.id, place: '報告のカード', onHold: todo.status === 'on_hold', save: saveSchedule }) : undefined)
+  useEffect(() => editingSchedule ? holdScheduleDraft({ todoId: todo.id, place: '報告のカード', form: scheduleFormRef, onHold: todo.status === 'on_hold', save: saveSchedule }) : undefined)
 
   const openMemoEditor = (): void => {
     setEditingMemo(true)

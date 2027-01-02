@@ -1,7 +1,7 @@
 import { useUnloadGuard } from '../hooks/useUnloadGuard'
 import { useEditorFocus } from '../hooks/useEditorFocus'
 import { confirmAction } from '../lib/confirm'
-import React, { useState, useRef } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import type { Category } from '../types'
 import type { UpdateCategoryInput } from '../../../../server/src/shared/category-update'
 import { buildEditPatch } from '../lib/editChanges'
@@ -18,6 +18,7 @@ interface Props {
   onReorder: (orderedIds: string[]) => Promise<void>
 }
 
+const FIELD_NAMES = { name: 'カテゴリ名', color: '色', description: '説明' }
 export const CATEGORY_COLORS = ['#6366f1', '#ec4899', '#f59e0b', '#10b981', '#3b82f6', '#ef4444', '#8b5cf6']
 
 export function CategoryList({ categories, selectedIds, onSelect, onAdd, onUpdate, onDelete, onReorder }: Props): React.JSX.Element {
@@ -40,8 +41,9 @@ export function CategoryList({ categories, selectedIds, onSelect, onAdd, onUpdat
     latest && fieldsOf(latest)
   ) : {}
   const editChanged = Boolean(latest && editPatch.expected_values)
-  /** 自分が変えた欄を、ほかの人が先に変えている */
-  const overtaken = Object.entries(editPatch.expected_values ?? {}).some(([field, value]) => latest && (latest[field as 'name' | 'color' | 'description'] ?? '') !== value)
+  /** 自分が変えた欄のうち、ほかの人が先に変えた欄 */
+  const overtaken = (Object.keys(FIELD_NAMES) as Array<keyof typeof FIELD_NAMES>).filter((field) => latest && editPatch.expected_values
+    && field in editPatch.expected_values && fieldsOf(latest)[field] !== editPatch.expected_values[field])
   useUnloadGuard(() => editChanged || Boolean(adding && newName.trim()))
   // 欄を閉じたら、開いたボタンへキーの位置を戻す（続けてもう1つ足せる）
   const addFocus = useEditorFocus(adding)
@@ -67,10 +69,17 @@ export function CategoryList({ categories, selectedIds, onSelect, onAdd, onUpdat
       setSaving(null)
     }
   }
-  const errorLine = (form: 'add' | 'edit'): React.ReactNode => formError?.form === form && <p role="alert" style={{ margin: '4px 0', color: 'var(--red-400)', fontSize: 'var(--font-caption)', overflowWrap: 'anywhere' }}>
+  // 理由の分だけ欄が伸びても、「保存」が一覧の下に隠れないようにする
+  const errorRef = useRef<HTMLParagraphElement>(null)
+  useEffect(() => { errorRef.current?.closest('form')?.scrollIntoView({ block: 'nearest' }) }, [formError])
+  const errorLine = (form: 'add' | 'edit'): React.ReactNode => formError?.form === form && <p ref={errorRef} role="alert" style={{ margin: '4px 0', color: 'var(--red-400)', fontSize: 'var(--font-caption)', overflowWrap: 'anywhere' }}>
     {/* 今の中身は編集の欄に隠れて見えないので、文に添える */}
-    {form === 'edit' && latest && overtaken
-      ? <>ほかの人か別の画面で変更されています。今は <span aria-hidden="true" style={{ display: 'inline-block', width: 8, height: 8, borderRadius: '50%', background: latest.color }} /> {latest.name}{latest.description && `（${latest.description}）`} です。「×」で閉じて開き直すと、今の内容から変えられます</>
+    {form === 'edit' && latest && overtaken.length > 0
+      ? <>ほかの人か別の画面で変更されています。今は、{overtaken.map((field, index) => <React.Fragment key={field}>
+        {index > 0 && '、'}{FIELD_NAMES[field]}が{field === 'color'
+          ? <span role="img" aria-label={latest.color} style={{ display: 'inline-block', width: 12, height: 12, margin: '0 3px', borderRadius: '50%', background: latest.color, verticalAlign: 'middle' }} />
+          : latest[field] ? `「${latest[field]}」` : '空'}
+      </React.Fragment>)}です。「×」で閉じて開き直すと、今の内容から変えられます（編集中の内容は消えます）</>
       : formError.message}
   </p>
 
