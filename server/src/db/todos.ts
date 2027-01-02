@@ -454,6 +454,8 @@ export function updateTodo(id: string, data: UpdateTodoInput, changedByUserId: s
     if (constrainedData.co_assignee_ids !== undefined) {
       replaceCoAssignees(id, constrainedData.co_assignee_ids, now)
     }
+    // ToDoリストの項目は、済みかどうかだけを持つ
+    if (data.list_mode && !before.list_mode) db.prepare('UPDATE SubTasks SET work_state = NULL WHERE todo_id = ?').run(id)
     if (before.list_mode && data.list_mode !== undefined && !data.list_mode) {
       db.prepare('UPDATE SubTasks SET recurrence = NULL, recurrence_workdays = 0, recurrence_day = NULL WHERE todo_id = ?').run(id)
     }

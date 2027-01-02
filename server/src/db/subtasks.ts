@@ -1,4 +1,5 @@
 import { resetRecurringSteps, applyStepDecision } from '../shared/steps'
+import { completesSubTask, saveSubTaskState } from '../shared/subtask-status'
 import { assertAssignableUser } from './users'
 import crypto from 'crypto'
 import HolidayJp from '@holiday-jp/holiday_jp'
@@ -220,8 +221,9 @@ export function createSubTask(todoId: string, data: CreateSubTaskInput, createdB
     db.prepare(
       'INSERT INTO SubTasks (id, todo_id, title, description, assignee_id, start_date, due_date, progress, done, completed_at, sort_order, created_at, created_by, recurrence, recurrence_workdays, recurrence_day) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
     ).run(id, todoId, data.title, data.description ?? '', data.assignee_id ?? null, startDate, dueDate, progress, done, done ? now : null, maxOrder + 1, now, createdByUserId, recurrence, recurrence && data.recurrence_workdays ? 1 : 0, normalizeRecurrenceDay(recurrence, data.recurrence_day))
+    if (data.status !== undefined) saveSubTaskState(db, { id, todo_id: todoId, progress, done, completed_at: null }, { status: data.status })
     const created = db.prepare(`${SUBTASK_SELECT} WHERE st.id = ?`).get(id) as SubTask
-    if (done) recordRecurringCheck(created, true, createdByUserId)
+    if (created.done) recordRecurringCheck(created, true, createdByUserId)
     const extendedTo = syncTodoDueDateWithSubTasks(todoId, createdByUserId)
     return { ...created, parent_due_date_extended_to: extendedTo }
   })()
@@ -238,7 +240,7 @@ export function updateSubTask(id: string, data: UpdateSubTaskInput, changedByUse
     if (!current) throw new Error('サブタスクが見つかりません。再読み込みしてください')
     assertPersonalSubTaskAssignee(current.todo_id, data.assignee_id)
     assertExpectedValues(current, data, 'subtask')
-    if(data.stepDecision && (data.done || data.progress===100)) applyStepDecision(db,changedByUserId ?? '',current.todo_id,id,data.stepDecision,{create:createSubTask,update:(key,patch)=>updateSubTask(key,patch,changedByUserId),remove:deleteSubTask})
+    if(data.stepDecision && completesSubTask(data)) applyStepDecision(db,changedByUserId ?? '',current.todo_id,id,data.stepDecision,{create:createSubTask,update:(key,patch)=>updateSubTask(key,patch,changedByUserId),remove:deleteSubTask})
 
     if (data.title !== undefined) {
       db.prepare('UPDATE SubTasks SET title = ? WHERE id = ?').run(data.title, id)
@@ -269,21 +271,7 @@ export function updateSubTask(id: string, data: UpdateSubTaskInput, changedByUse
         : recurrenceAfter === (current.recurrence ?? null) ? current.recurrence_day : null
       db.prepare('UPDATE SubTasks SET recurrence_day = ? WHERE id = ?').run(normalizeRecurrenceDay(recurrenceAfter, requestedDay), id)
     }
-    if ((data.done !== undefined || data.progress !== undefined) && current) {
-      const progressFromInput = data.progress !== undefined
-        ? clampProgress(Number(data.progress))
-        : current.progress
-      const nextProgress = data.done !== undefined
-        ? data.done ? 100 : Math.min(progressFromInput, 99)
-        : progressFromInput
-      const nextDone = data.done !== undefined
-        ? data.done
-        : nextProgress >= 100
-      const nextCompletedAt = nextDone
-        ? current.done ? current.completed_at ?? new Date().toISOString() : new Date().toISOString()
-        : null
-      db.prepare('UPDATE SubTasks SET progress = ?, done = ?, completed_at = ? WHERE id = ?').run(nextProgress, nextDone ? 1 : 0, nextCompletedAt, id)
-    }
+    saveSubTaskState(db, current, data)
     const updated = db.prepare(`${SUBTASK_SELECT} WHERE st.id = ?`).get(id) as SubTask
     // 周期を変えたら、これまでのチェックを新しい周期に付け直してから、今回のチェックを残す
     if ((current.recurrence ?? null) !== (updated.recurrence ?? null)

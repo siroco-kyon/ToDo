@@ -1624,6 +1624,71 @@ async function runElectron() {
     await openHead('絞り込み')
     await click('直前の条件に戻す')
     await until(savedRows+'===3','Previous category and search are restored')
+    // カンバンの「まとめ方」。タスクごとではサブタスクを自分の段の中だけで動かせ、最後の1件で親も完了にするか聞く
+    const lanes = await js(`(async()=>{
+      const categories=[];for(const name of ['段の試験A','段の試験B'])categories.push(await window.api.categoryCreate(name,'#22c55e',false));
+      const parent=await window.api.todoCreate({title:'段の親',category_id:categories[0].id});
+      const other=await window.api.todoCreate({title:'別の段の親'});
+      const first=await window.api.subtaskCreate(parent.id,{title:'段の子1'});const last=await window.api.subtaskCreate(parent.id,{title:'段の子2',progress:40});
+      await window.api.subtaskCreate(other.id,{title:'別の段の子'});
+      return {a:categories[0].id,b:categories[1].id,parent:parent.id,other:other.id,first:first.id,last:last.id}})()`)
+    const cardOf = title => 'Array.from(document.querySelectorAll("#hakobi-main [draggable=true]")).find(e=>e.getAttribute("aria-label").startsWith('+JSON.stringify(title)+'))'
+    const dropCard = (title, selector) => js(`(()=>{const from=${cardOf(title)};const to=document.querySelector(${JSON.stringify(selector)});
+      const send=(name,target)=>target.dispatchEvent(new DragEvent(name,{bubbles:true,cancelable:true,dataTransfer:new DataTransfer()}));
+      return new Promise(done=>{send('dragstart',from);requestAnimationFrame(()=>{const allowed=!send('dragover',to);send('drop',to);send('dragend',from);done(allowed)})})})()`)
+    const placeOf = (key, status) => '[data-place="'+key+'|'+status+'"]'
+    const inPlace = (title, place) => '('+cardOf(title)+')?.closest("[data-place]")?.dataset.place==='+JSON.stringify(place)
+    const subTask = id => js('window.api.subtaskGetAll().then(all=>{const s=all.find(s=>s.id==='+JSON.stringify(id)+');return [s.status,s.progress,s.done]})')
+    const undoToast = text => js('Array.from(document.querySelectorAll("[data-toast]")).findLast(t=>t.textContent.includes('+JSON.stringify(text)+')).querySelector("button").click();void 0')
+    await js('localStorage.setItem("hakobi-kanban-grouping","task");void 0')
+    await main.loadURL(fixture.origin+'/?view=kanban')
+    await until(inPlace('段の子2','t:'+lanes.parent+'|active'),'進めたサブタスクは、状態を選んでいなくても進行中に並ぶ')
+    await js('('+cardOf('段の子1')+').focus();('+cardOf('段の子1')+').click();void 0')
+    await until('Boolean(document.getElementById("hakobi-side-panel"))&&document.body.innerText.includes("段の親")','サブタスクのカードから親の詳細を開く')
+    await js('document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true,cancelable:true}));void 0')
+    await until('!document.getElementById("hakobi-side-panel")','サブタスクのカードからも Esc で閉じる')
+    assert.equal(await dropCard('段の子1',placeOf('t:'+lanes.other,'active')),false,'サブタスクはほかのタスクの段へ移せない')
+    assert.equal(await dropCard('段の子2',placeOf('t:'+lanes.parent,'on_hold')),true)
+    await until(inPlace('段の子2','t:'+lanes.parent+'|on_hold'),'保留中へ移る')
+    assert.deepEqual(await subTask(lanes.last),['on_hold',40,0],'保留にしても進捗は残る')
+    await dropCard('段の子1',placeOf('t:'+lanes.parent,'done'))
+    await until(inPlace('段の子1','t:'+lanes.parent+'|done'),'完了へ移る')
+    assert.equal(await js('Boolean(document.querySelector("[role=alertdialog]"))'),false,'残りがあるうちは聞かない')
+    await dropCard('段の子2',placeOf('t:'+lanes.parent,'done'))
+    await until('document.querySelector("[role=alertdialog]")?.textContent.includes("タスクも完了にしますか？")','最後のサブタスクで聞く')
+    await click('まだ続ける')
+    await until('!document.querySelector("[role=alertdialog]")','聞いた小窓を閉じる')
+    assert.equal(await js('window.api.todoGetAll().then(all=>all.find(t=>t.id==='+JSON.stringify(lanes.parent)+').status)'),'not_started','断ったら親はそのまま')
+    await undoToast('段の子2')
+    await until(inPlace('段の子2','t:'+lanes.parent+'|on_hold'),'元の列へ戻る')
+    assert.deepEqual(await subTask(lanes.last),['on_hold',40,0],'進捗と状態の両方が戻る')
+    await dropCard('段の子2',placeOf('t:'+lanes.parent,'done'))
+    await until('Boolean(document.querySelector("[role=alertdialog]"))','もう一度聞く')
+    await click('完了にする')
+    await until('!('+cardOf('段の子2')+')&&document.body.innerText.includes("完了したタスクも出す")','完了したタスクの段は隠す')
+    // カテゴリごと。段と列の両方を1回で変え、1回で戻す。畳んだ段は覚える
+    await click('カテゴリごと')
+    await until(inPlace('段の親','c:'+lanes.a+'|done'),'カテゴリの段')
+    // サブタスクはカードにせず、何件済んだかをタスクのカードに出す。サブタスクのないタスクには出さない
+    const subBadge = title => js('('+cardOf(title)+').querySelector(".hakobi-kanban-subs")?.textContent??null')
+    assert.equal(await js('Boolean('+cardOf('段の子1')+')'),false,'カテゴリごとではサブタスクのカードを出さない')
+    assert.deepEqual([await subBadge('段の親'),await subBadge('別の段の親')],['サブタスク 2/2','サブタスク 0/1'])
+    assert.match(await js('('+cardOf('別の段の親')+').getAttribute("aria-label")'),/サブタスク 1件中0件完了/)
+    assert.equal(await js('Array.from(document.querySelectorAll("#hakobi-main [data-open-task]")).filter(c=>!c.getAttribute("aria-label").includes("サブタスク")).some(c=>c.querySelector(".hakobi-kanban-subs"))'),false)
+    await dropCard('段の親',placeOf('c:'+lanes.b,'active'))
+    await until(inPlace('段の親','c:'+lanes.b+'|active'),'別のカテゴリの進行中へ移る')
+    await undoToast('カテゴリ「段の試験B」')
+    await until(inPlace('段の親','c:'+lanes.a+'|done'),'カテゴリも列も戻る')
+    await js('document.querySelector("button[aria-label=段の試験Bの段をたたむ]").click();void 0')
+    await main.loadURL(fixture.origin+'/?view=kanban')
+    await until('Boolean(document.querySelector("button[aria-label=段の試験Bの段を開く]"))&&!document.querySelector(\''+placeOf('c:'+lanes.b,'active')+'\')','まとめ方と畳んだ段を覚える')
+    await main.loadURL(fixture.origin+'/?view=kanban&task='+lanes.parent)
+    await until(inPlace('段の親','c:'+lanes.a+'|done'),'開くタスクのある段')
+    await js('document.querySelector("button[aria-label=段の試験Aの段をたたむ]").click();void 0')
+    await until('!('+cardOf('段の親')+')','詳細を開いたままでも自分でたためる')
+    await main.loadURL(fixture.origin+'/?view=kanban&task='+lanes.parent)
+    await until(inPlace('段の親','c:'+lanes.a+'|done'),'開くタスクの段は、畳んであっても開く')
+    await js('localStorage.removeItem("hakobi-kanban-grouping");localStorage.removeItem("hakobi-kanban-folded");void 0')
     console.log('HAKOBI UX checks passed: visible save, Ctrl+Enter, yearly preserved, record error/retry/order, column add failure/retention/single request/retry/focus, radio arrows, narrow plan menu, collapsible unscheduled, inline title error, keyboard plan placement, list roving tab, large-font list width and tab hint, recurring undo cleanup, empty title reason, overlapping block titles, gantt fill/scale event/settings escape, gantt row arrows, app confirm dialog')
     main.destroy(); app.exit(0)
   } catch(error) {

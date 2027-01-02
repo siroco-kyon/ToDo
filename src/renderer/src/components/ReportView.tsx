@@ -2494,6 +2494,7 @@ function SubTaskRow({ subTask, summary, actions }: { subTask: SubTask; summary: 
         />
         <span style={{ flex: 1, minWidth: 0, color: done ? 'var(--text-subtle)' : 'var(--slate-300)', textDecoration: done ? 'line-through' : 'none', wordBreak: 'break-word' }}>
           {subTask.title}
+          {subTask.status === 'on_hold' && <span style={{ marginLeft: 6, fontSize: 'var(--font-caption)', color: 'var(--purple-300)', display: 'inline-block' }}>保留中</span>}
           {subTask.assignee_name && (
             <span style={{ marginLeft: 6, fontSize: 'var(--font-caption)', color: dataInk(subTask.assignee_color ?? 'var(--slate-400)'), display: 'inline-block' }}>
               {subTask.assignee_name}

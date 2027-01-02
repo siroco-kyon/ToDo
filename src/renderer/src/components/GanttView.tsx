@@ -794,7 +794,7 @@ function subTaskTone(subTask: SubTask, todayKey: string): {
       background: 'color-mix(in srgb, var(--blue-900) 50.2%, transparent)',
       border: 'var(--blue-400)',
       text: 'var(--blue-50)',
-      statusLabel: '進行中',
+      statusLabel: subTask.status === 'on_hold' ? '保留中' : subTask.status === 'not_started' ? '未着手' : '進行中',
       borderStyle: 'solid'
     }
 }
@@ -1909,7 +1909,8 @@ function GanttViewContent({
         const { progress } = update
         const before = clamp(subTask.done ? 100 : subTask.progress ?? 0, 0, 100)
         announceUndoable(`サブタスク「${subTask.title}」の進捗を${progress}%にしました（${before}%から）`, { label: '進捗の変更　' + subTask.title, toastKey: 'progress:' + subTask.id, run: async () => {
-          await window.api.subtaskUpdate(subTask.id, { progress: before, expected_values: { progress } })
+          // 100% にすると保留中などの状態も消えるので、状態も一緒に戻す（ToDoリストの項目は状態を持たない）
+          await window.api.subtaskUpdate(subTask.id, { progress: before, ...(!todoById.get(subTask.todo_id)?.list_mode && { status: subTask.status }), expected_values: { progress } })
           await loadGanttData()
         } })
       } else if (update.title !== undefined || update.assignee_id !== undefined) {
@@ -4989,6 +4990,7 @@ function GanttViewContent({
                                 <span aria-hidden="true" style={{ color: 'var(--text-subtle)', fontSize: 'var(--font-caption)', flexShrink: 0, width: 12, textAlign: 'center' }}>
                                   {isLastSubTask ? '└' : '├'}
                                 </span>
+                                {subTask.status === 'on_hold' && <span role="img" aria-label="保留中" title="保留中のサブタスク" style={{ display: 'inline-flex', flexShrink: 0 }}><TaskStateIcon decorative status="on_hold" /></span>}
                                 <button
                                   onClick={() => beginSubTaskCellEdit(subTask, 'title')}
                                   title={subTask.title}

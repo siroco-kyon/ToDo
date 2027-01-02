@@ -7,7 +7,7 @@ import { isStepsCancelled, withSteps } from '../lib/stepCompletion'
 import { StepButton, useSteps } from './WorkSteps'
 import { LinkedText, TextLinks } from './LinkedText'
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
-import type { Category, CreateSubTaskInput, DailyPlanItem, ProgressNote, PublicUser, SubTask, Todo, TodoDependency, TodoHistoryEntry, UpdateSubTaskInput, UpdateTodoInput, WorkLog } from '../types'
+import type { Category, CreateSubTaskInput, DailyPlanItem, ProgressNote, PublicUser, SubTask, SubTaskStatus, Todo, TodoDependency, TodoHistoryEntry, UpdateSubTaskInput, UpdateTodoInput, WorkLog } from '../types'
 import { RunningTimerDisplay } from './TimerDisplay'
 import { useAutosaveText, type AutosaveText } from '../hooks/useAutosaveText'
 import { keepTyping, useComposerFocus } from '../hooks/useComposerFocus'
@@ -699,7 +699,6 @@ export function TodoDetail({
   type ProgressState = Pick<Todo, 'progress' | 'status' | 'completed_at' | 'on_hold_since'>
   const lastSavedProgressRef = useRef<(ProgressState & { source: typeof progressSource }) | null>(null)
   // サブタスクをチェックする前の進捗（チェックを外したときに戻す）
-  const progressBeforeDoneRef = useRef(new Map<string, number>())
   // 続けて進捗を変えたときは、知らせを1枚にまとめ、「元に戻す」で最初の値まで戻す
   const progressUndoBaseRef = useRef<(ProgressState & { todoId: string; at: number; after: number; afterStatus: Todo['status'] }) | null>(null)
   const handleProgressCommit = (progress: number): Promise<void> => {
@@ -823,6 +822,7 @@ export function TodoDetail({
             start_date: target.start_date,
             due_date: target.due_date,
             progress: target.progress,
+            ...(!todo?.list_mode && { status: target.status }),
             recurrence: target.recurrence,
             recurrence_workdays: target.recurrence_workdays,
             recurrence_day: target.recurrence_day
@@ -1782,12 +1782,8 @@ export function TodoDetail({
                         users={users}
                         steps={<StepButton store={stepStore} todo={todo} sub={subTask.id} childrenList={subTasks} viewer={currentUser?.id} compact />}
                         onToggle={() => {
-                          // チェックを外したときは、チェックする前の進捗に戻す（覚えていないときは、これまでどおり 99%）
-                          const nextDone = !subTask.done
-                          const restoreProgress = nextDone ? undefined : progressBeforeDoneRef.current.get(subTask.id)
-                          if (nextDone) progressBeforeDoneRef.current.set(subTask.id, subTask.progress)
-                          else progressBeforeDoneRef.current.delete(subTask.id)
-                          void withSteps(todo.id,subTask.id, { done: nextDone, ...(restoreProgress !== undefined ? { progress: restoreProgress } : {}), expected_values: { done: Boolean(subTask.done) } }).then(data=>window.api.subtaskUpdate(subTask.id,data))
+                          // チェックを外すと、チェックする前の進捗に戻る（server/src/shared/subtask-status.ts）
+                          void withSteps(todo.id,subTask.id, { done: !subTask.done, expected_values: { done: Boolean(subTask.done) } }).then(data=>window.api.subtaskUpdate(subTask.id,data))
                             .then((updated) => setSubTasks((previous) => previous.map((item) => item.id === updated.id ? updated : item)))
                             .catch((error) => { if (!isStepsCancelled(error)) onShowToast(error instanceof Error ? error.message : 'サブタスクを更新できませんでした', 'error') })
                         }}
@@ -2614,20 +2610,23 @@ function ReadonlySubTaskItem({ subTask, users, steps, onToggle, onSave, onDelete
     }
   }
 
-  // 進捗はタスク本体と同じスライダー。離したときに1回だけ保存する
-  const handleProgressCommit = async (nextProgress: number): Promise<void> => {
+  const saveAtOnce = async (data: UpdateSubTaskInput, failure: string): Promise<void> => {
     if (savingRef.current) return
     savingRef.current = true
     setSaving(true)
     try {
-      await onSave({ progress: nextProgress, expected_values: { progress: subTask.progress ?? 0 } })
+      await onSave(data)
     } catch (error) {
-      if (!isStepsCancelled(error)) onShowToast(error instanceof Error ? error.message : 'サブタスクの進捗を更新できませんでした', 'error')
+      if (!isStepsCancelled(error)) onShowToast(error instanceof Error ? error.message : failure, 'error')
     } finally {
       savingRef.current = false
       setSaving(false)
     }
   }
+
+  // 進捗はタスク本体と同じスライダー。離したときに1回だけ保存する
+  const handleProgressCommit = (nextProgress: number): Promise<void> =>
+    saveAtOnce({ progress: nextProgress, expected_values: { progress: subTask.progress ?? 0 } }, 'サブタスクの進捗を更新できませんでした')
 
   const assigneeName = subTask.assignee_name ?? (subTask.assignee_id ? users.find((user) => user.id === subTask.assignee_id)?.display_name ?? null : null)
 
@@ -2683,6 +2682,19 @@ function ReadonlySubTaskItem({ subTask, users, steps, onToggle, onSave, onDelete
       {/* 担当・日付・進捗は1段に並べる（狭いパネルでは進捗のバーだけ下へ折り返す）。終えたものはバーを出さない */}
       {(assigneeName || dates || !done) && (
         <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '2px 10px', paddingLeft: 24, fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>
+          {!done && (
+            <select
+              className="hakobi-subtask-status"
+              aria-label={`${subTask.title}の状態`}
+              title="状態を変える（カンバンの「タスクごと」の列と同じ）"
+              value={subTask.status}
+              disabled={saving}
+              onChange={(event) => void saveAtOnce({ status: event.target.value as SubTaskStatus, expected_values: { status: subTask.status } }, 'サブタスクの状態を更新できませんでした')}
+              style={{ color: STATUS_OPTIONS.find((option) => option.value === subTask.status)?.color }}
+            >
+              {STATUS_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+            </select>
+          )}
           {assigneeName && (
             <button type="button" onClick={() => startEditing('assignee')} title={`担当: ${assigneeName}（押すと変えられます）`} style={subTaskTextButtonStyle}>
               <AssigneeChip name={assigneeName} color={subTask.assignee_color ?? null} />

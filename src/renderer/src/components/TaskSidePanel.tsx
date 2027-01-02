@@ -22,7 +22,7 @@ export function TaskSidePanel({ width, position, onMove, onOpenFull, onClose, ch
     const handleKeyDown = (event: KeyboardEvent): void => {
       // 入力欄の Esc・編集中の Esc は、そちらが先に使う
       if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || !(event.target instanceof HTMLElement)) return
-      if (!event.target.closest('#hakobi-side-panel, [data-open-task]')) return
+      if (!event.target.closest('#hakobi-side-panel, [data-open-task], [data-open-card]')) return
       if (event.target.closest('input, textarea, select, [role="menu"], [role="dialog"], [role="alertdialog"]')) return
       event.preventDefault()
       onCloseRef.current()

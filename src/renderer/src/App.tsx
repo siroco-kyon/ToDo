@@ -1,11 +1,12 @@
 import { timerStopNotice } from './lib/workLog'
 import { shiftTimeKey, type PlanMove } from '../../../server/src/shared/plan-time'
+import type { Step } from '../../../server/src/shared/steps'
 import type { UpdateCategoryInput } from '../../../server/src/shared/category-update'
 import { useUnloadGuard } from './hooks/useUnloadGuard'
 import { isStepsCancelled, withSteps } from './lib/stepCompletion'
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import type { AddDailyPlanItemOptions, Category, CreateSubTaskInput, CreateTodoInput, DailyPlanItem, PublicUser, SubTask, Todo, UpdateDailyPlanItemInput, UpdateSubTaskInput, UpdateTodoInput, UserNotification } from './types'
+import type { AddDailyPlanItemOptions, Category, CreateSubTaskInput, CreateTodoInput, DailyPlanItem, PublicUser, SubTask, SubTaskStatus, Todo, UpdateDailyPlanItemInput, UpdateSubTaskInput, UpdateTodoInput, UserNotification } from './types'
 import { useTimer } from './hooks/useTimer'
 import { useTimerActions } from './hooks/useTimerActions'
 import { WorkLogEditor } from './components/WorkLogEditor'
@@ -26,7 +27,8 @@ import './styles/theme.css'
 import { installButtonFeedback } from './lib/buttonFeedback'
 import { isFocusLost, keepFocusInPlace } from './lib/focusKeeper'
 import { finishSaveQueues } from './hooks/useSaveQueue'
-import type { KanbanAddDraft } from './components/KanbanView'
+import type { KanbanAddDraft, KanbanChange } from './components/KanbanView'
+import type { KanbanPlace } from './lib/kanbanLanes'
 import type { ProgressTimelineFocusTarget } from './components/ProgressTimeline'
 import type { MeetingRecordRequest } from './components/ReportMeeting'
 import { createGanttAddSession, GanttView } from './components/GanttView'
@@ -1530,7 +1532,7 @@ export function App(): React.JSX.Element {
     const nextDone = item.done ? 0 : 1
     setPendingListItemIds((previous) => new Set(previous).add(item.id))
     setAllSubTasks((previous) => previous.map((subTask) => subTask.id === item.id
-      ? { ...subTask, done: nextDone, progress: nextDone ? 100 : 0, completed_at: nextDone ? new Date().toISOString() : null }
+      ? { ...subTask, done: nextDone, status: nextDone ? 'done' : 'not_started', progress: nextDone ? 100 : 0, completed_at: nextDone ? new Date().toISOString() : null }
       : subTask))
     void withSteps(item.todo_id, item.id, { done: Boolean(nextDone), expected_values: { done: Boolean(item.done) } })
       .then((patch) => window.api.subtaskUpdate(item.id, patch))
@@ -1667,8 +1669,13 @@ export function App(): React.JSX.Element {
   }, [loadTodos, selectedTodoId, showToast])
 
   /** 状態の変更を戻す。あとからほかの人が変えた状態は消さず、保存で動いた日程も一緒に戻す */
-  const undoStatus = useCallback((todo: Todo, saved: Todo, done: () => unknown): void => {
-    undoTodoUpdate(saved, guardedUndo(restoredStatus(todo), saved), (data) => window.api.todoUpdate(todo.id, data)).then(
+  const undoStatus = useCallback((todo: Todo, saved: Todo, done: () => unknown, changed = { status: true, category: false }): void => {
+    const undo = guardedUndo(changed.status ? restoredStatus(todo) : {}, saved)
+    if (changed.category) {
+      undo.category_id = todo.category_id
+      undo.expected_values = { ...undo.expected_values, category_id: saved.category_id }
+    }
+    undoTodoUpdate(saved, undo, (data) => window.api.todoUpdate(todo.id, data)).then(
       () => { void loadTodos(); void done() },
       (error: unknown) => showToast(conflictMessage(error, '元に戻せませんでした'), 'error')
     )
@@ -1730,26 +1737,30 @@ export function App(): React.JSX.Element {
   const handleToggleDoneRef = useRef(handleToggleDone)
   handleToggleDoneRef.current = handleToggleDone
 
-  // カンバンの列間ドラッグでステータスを変更。完了化したら handleToggleDone と同じく
+  // カンバンでカードを別の列・カテゴリの段へ移す。完了化したら handleToggleDone と同じく
   // 繰り返しタスクの次回分作成（DB層が自動生成）を通知する。
-  const handleKanbanMove = useCallback(async (todo: Todo, status: Todo['status']) => {
-    if (todo.status === status || togglingDoneRef.current.has(todo.id)) return
+  const handleKanbanMove = useCallback(async (todo: Todo, { status, categoryId }: KanbanChange) => {
+    if (togglingDoneRef.current.has(todo.id)) return
     togglingDoneRef.current.add(todo.id)
     try {
       let saved: Todo
       try {
-        saved = await saveTodo(todo.id, { status })
+        saved = await saveTodo(todo.id, { ...(status && { status }), ...(categoryId !== undefined && { category_id: categoryId }) })
       } catch (error) {
-        if (!isStepsCancelled(error)) showToast(error instanceof Error ? error.message : '状態を変えられませんでした', 'error')
+        if (!isStepsCancelled(error)) showToast(error instanceof Error ? error.message : `${status ? '状態' : 'カテゴリ'}を変えられませんでした`, 'error')
         return
       }
+      const places = (to: Todo): string => [
+        categoryId !== undefined ? `カテゴリ「${to.category_name ?? '未分類'}」` : '',
+        status ? KANBAN_STATUS_LABELS[to.status] : ''
+      ].filter(Boolean).join('の')
       // 列を移したことを知らせ、その場で戻せるようにする（キーボードで移したときの読み上げにもなる）
       const recurrenceMessage = status === 'done' ? recurrenceDoneMessage(saved) : null
-      showToast(`「${todo.title}」を${KANBAN_STATUS_LABELS[status]}にしました${timerStopNotice(saved)}${scheduleMovedNote(saved)}${recurrenceMessage ? `。${recurrenceMessage}` : ''}`, 'success', {
+      showToast(`「${todo.title}」を${places(saved)}にしました${timerStopNotice(saved)}${scheduleMovedNote(saved)}${recurrenceMessage ? `。${recurrenceMessage}` : ''}`, 'success', {
         label: '元に戻す',
         // 同じカードを続けて動かしたときは、前の「元に戻す」を置き換える（古い方を押すと逆の操作になる）
         key: `status:${todo.id}`,
-        run: () => undoStatus(todo, saved, () => tellUndone(todo, saved, `「${todo.title}」を${KANBAN_STATUS_LABELS[todo.status]}に戻しました`, showToast, loadTodos))
+        run: () => undoStatus(todo, saved, () => tellUndone(todo, saved, `「${todo.title}」を${places(todo)}に戻しました`, showToast, loadTodos), { status: Boolean(status), category: categoryId !== undefined })
       })
       await loadTodos()
     } finally {
@@ -1757,11 +1768,61 @@ export function App(): React.JSX.Element {
     }
   }, [loadTodos, showToast, undoStatus])
 
-  const handleKanbanCreate = async (title: string, status: Todo['status']): Promise<void> => {
+  // カンバンの「タスクごと」で、サブタスクを別の列へ移す。最後の1件が終わったら、親も完了にするか聞く
+  const handleKanbanSubTaskMove = useCallback(async (subTask: SubTask, status: SubTaskStatus) => {
+    if (togglingDoneRef.current.has(subTask.id)) return
+    togglingDoneRef.current.add(subTask.id)
+    try {
+      let saved: SubTask
+      let automatic = false
+      try {
+        const patch = await withSteps<UpdateSubTaskInput>(subTask.todo_id, subTask.id, { status, expected_values: { status: subTask.status } })
+        automatic = Boolean(patch.stepDecision?.finish) && (JSON.parse(patch.stepDecision!.expected) as Step[]).some((step) => step.subtask_id === subTask.id && step.auto)
+        saved = await window.api.subtaskUpdate(subTask.id, patch)
+      } catch (error) {
+        if (!isStepsCancelled(error)) showToast(conflictMessage(error, 'サブタスクの状態を変えられませんでした'), 'error')
+        return
+      }
+      showToast(`サブタスク「${subTask.title}」を${KANBAN_STATUS_LABELS[status]}にしました`, 'success', {
+        // チェック項目から進捗を自動で計算しているときは、項目をまとめて済みにすると、進捗だけを戻せない
+        label: automatic ? undefined : '元に戻す',
+        key: `subtask-status:${subTask.id}`,
+        run: () => {
+          void window.api.subtaskUpdate(subTask.id, {
+            status: subTask.status, progress: subTask.progress,
+            ...(subTask.completed_at && { restore_completed_at: subTask.completed_at }),
+            expected_values: { status: saved.status, progress: saved.progress }
+          }).then(
+            () => { void loadAllSubTasks(); showToast(`サブタスク「${subTask.title}」を${KANBAN_STATUS_LABELS[subTask.status]}に戻しました`) },
+            (error: unknown) => showToast(conflictMessage(error, '元に戻せませんでした'), 'error')
+          )
+        }
+      })
+      await loadAllSubTasks()
+    } finally {
+      togglingDoneRef.current.delete(subTask.id)
+    }
+    if (status !== 'done') return
+    const siblings = await window.api.subtaskGetByTodo(subTask.todo_id).catch((): SubTask[] => [])
+    const parent = todosRef.current.find((todo) => todo.id === subTask.todo_id)
+    if (!parent || parent.status === 'done' || parent.status === 'archived' || siblings.length === 0 || siblings.some((item) => !item.done)) return
+    if (await confirmAction(`「${parent.title}」のサブタスクがすべて終わりました。\nタスクも完了にしますか？`, { confirmLabel: '完了にする', cancelLabel: 'まだ続ける' })) {
+      await handleKanbanMove(parent, { status: 'done' })
+    }
+  }, [handleKanbanMove, loadAllSubTasks, showToast])
+
+  const handleKanbanCreate = async (title: string, { status, categoryId, todoId }: KanbanPlace): Promise<void> => {
+    if (todoId !== undefined) {
+      // 担当の初期値は親タスクの主担当（詳細・報告タブのサブタスク追加と同じ）
+      const parent = todosRef.current.find((todo) => todo.id === todoId)
+      await window.api.subtaskCreate(todoId, { title, status, assignee_id: parent?.assignee_id ?? null, start_date: getTodayKey() })
+      await Promise.all([loadAllSubTasks(), loadTodos()]).catch(() => showToast(`「${title}」は追加済みです。一覧を再読み込みしてください`, 'error'))
+      return
+    }
     const created = await window.api.todoCreate({
       title,
-      status: status === 'archived' ? 'not_started' : status,
-      category_id: defaultNewTaskCategoryId,
+      status,
+      category_id: categoryId !== undefined ? categoryId : defaultNewTaskCategoryId,
       assignee_id: defaultNewTaskAssigneeId,
       start_date: getTodayKey()
     })
@@ -2502,13 +2563,15 @@ export function App(): React.JSX.Element {
               focusTodoId={showDetailPanel ? selectedTodoId : null}
               singleAssignee={Boolean(assigneeFilter?.length === 1 && assigneeFilter[0] && !isRequested(assigneeFilter[0]))}
               todos={filteredTodos}
+              subTasks={allSubTasks}
               categories={categories}
               runningTodoId={runningTodoId}
               filters={taskFilters}
               addDraft={kanbanDraftRef}
               onSelectTodo={openTodoDetail}
-              onChangeStatus={handleKanbanMove}
-              onCreateInColumn={handleKanbanCreate}
+              onMoveTodo={handleKanbanMove}
+              onMoveSubTask={handleKanbanSubTaskMove}
+              onCreate={handleKanbanCreate}
               checklistSummaries={checklistSummaries}
               dataLoading={!initialDataLoaded}
               onShowAll={assigneeFilter !== null ? () => setAssigneeFilter(null) : undefined}
