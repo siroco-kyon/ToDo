@@ -7,6 +7,7 @@ import { updateCategoryIn, type UpdateCategoryInput } from '../../server/src/sha
 import { normalizeTimeKey, shiftTimeKey } from '../../server/src/shared/plan-time'
 import { insertProgressNote, type ProgressPostOptions } from '../../server/src/shared/progress-create'
 import { recurrenceDates, recurrenceOffDays, recurringCopyExists } from '../../server/src/shared/recurrence-copy'
+import { skipRecurrence, undoSkipRecurrence, type SkipCreated, type SkipExpected, type SkippedRecurrence, type SkipUndone } from '../../server/src/shared/recurrence-skip'
 import { runBatch, type BatchRequest, type BatchPreview, type BatchUndo } from '../../server/src/shared/batch'
 import { resetRecurringSteps, applyStepDecision, copyUncheckedSteps, installSteps } from '../../server/src/shared/steps'
 import { completesSubTask, installSubTaskStatus, saveSubTaskState, type SubTaskStatus } from '../../server/src/shared/subtask-status'
@@ -1011,6 +1012,15 @@ export function unarchiveTodo(id: string, status?: 'not_started' | 'active' | 'o
     db.prepare(`UPDATE Todos SET status = ?, archived_at = NULL, completed_at = CASE WHEN ? = 'done' THEN completed_at ELSE NULL END, on_hold_since = CASE WHEN ? = 'on_hold' THEN COALESCE(on_hold_since, ?) ELSE NULL END, updated_at = ? WHERE id = ?`).run(restoreStatus, restoreStatus, restoreStatus, now, now, id)
     recordTodoChanges(before, getTodoById(id), now)
   })()
+}
+
+/** 繰り返しのタスクの今回分を飛ばして、次回分を作る */
+export function skipTodoRecurrence(id: string, expected: SkipExpected): SkippedRecurrence {
+  return skipRecurrence(db, id, expected, { read: getTodoById, archive: archiveTodo, spawn: spawnNextRecurrence })
+}
+
+export function undoSkipTodoRecurrence(id: string, created: SkipCreated | null): SkipUndone {
+  return undoSkipRecurrence(db, id, created, { restore: unarchiveTodo, remove: deleteTodo })
 }
 
 export function deleteTodo(id: string): void {

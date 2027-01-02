@@ -54,7 +54,8 @@ import { findTaskOpener, focusedTaskId, holdMain, isTaskHidden, openTaskMark, re
 import { taskPosition, type TaskPosition } from './lib/taskSequence'
 import { buildUrlSearch, parseUrlState } from './lib/urlState'
 import { parseStartView, START_VIEW_KEY, tabOf, VIEW_LABELS, viewTabs, viewToOpen, type CenterView, type ViewTab } from './lib/viewTabs'
-import { recurrenceDoneMessage, recurrenceReopenMessage } from './lib/recurrence'
+import { readDraftText } from './hooks/useStoredDrafts'
+import { formatRecurrenceDates, occurrenceDate, recurrenceDoneMessage, recurrenceReopenMessage } from './lib/recurrence'
 import { notifyReopenedRecurrence, tellUndone } from './lib/recurrenceUndo'
 import { saveTodo } from './lib/saveTodo'
 import { openOptionsOnKey } from './lib/selectKeys'
@@ -1679,6 +1680,74 @@ export function App(): React.JSX.Element {
     })
   }, [confirmLeaveDetail, detailReturnView, loadTodos, showInPanel, showToast, todos])
 
+  // 繰り返しの今回分を飛ばす・元に戻す。見ていた回の代わりに、次の回（戻したら元の回）を同じ場所で開く
+  const swapOccurrence = useCallback((from: string, to: string): void => {
+    const shown = navigationStateRef.current
+    if (shown.selectedTodoId !== from) return
+    // 「次のタスク」で続きを見られるように、並びの同じ位置に置く
+    setTaskOrder((order) => order && { ...order, ids: order.ids.map((id) => id === from ? to : id) })
+    // 「← 元のタスク」でも、たどってきたタスクへ戻れるようにする
+    setLinkTrail((trail) => trail && trail.at === from ? { ...trail, at: to } : trail)
+    // 「戻る」で、もう出せない回に戻らないように、履歴は置き換える
+    if (shown.activeView === 'detail') {
+      replaceUrlForRef.current = urlKey('detail', to)
+      setSelectedTodoId(to)
+    } else if (shown.detailPanelOpen) showInPanel(to)
+    window.setTimeout(() => requestTaskDetailFocus('title'), 30)
+  }, [showInPanel])
+  const skippingRef = useRef(false)
+  const handleSkipRecurrence = useCallback(async (todo: Todo) => {
+    if (skippingRef.current) return
+    skippingRef.current = true
+    const date = occurrenceDate(todo)
+    const name = `「${todo.title}」${date ? `の${formatShortDate(date)}の回` : ''}`
+    const reload = (): Promise<void> => loadTodos().catch((error: unknown) => showToast(`変更は保存しましたが、表示を更新できませんでした: ${error instanceof Error ? error.message : '再読み込みしてください'}`, 'error'))
+    try {
+      if (!(await confirmLeaveDetail('今回は飛ばしますか？', '飛ばす', false))) return
+      let skipped: Awaited<ReturnType<typeof window.api.todoSkipRecurrence>>
+      try {
+        skipped = await window.api.todoSkipRecurrence(todo.id, {
+          start_date: todo.start_date, due_date: todo.due_date, recurrence: todo.recurrence ?? null, recurrence_rule: todo.recurrence_rule ?? null,
+          recurrence_skip_weekends: todo.recurrence_skip_weekends, recurrence_skip_holidays: todo.recurrence_skip_holidays
+        })
+      } catch (error) {
+        showToast(error instanceof Error ? error.message : '今回を飛ばせませんでした', 'error')
+        void loadTodos().catch(() => undefined)
+        return
+      }
+      const { next, created } = skipped
+      const nextDate = next && occurrenceDate(next)
+      await reload()
+      if (next) swapOccurrence(todo.id, next.id)
+      const undo = async (): Promise<void> => {
+        const shown = navigationStateRef.current
+        const nextShown = created !== null && shown.selectedTodoId === created.id && (shown.activeView === 'detail' || shown.detailPanelOpen)
+        try {
+          // 次の回に書きかけがあれば、先に保存する（保存した分は手が付いたものとして残る）
+          if (nextShown && !(await confirmLeaveDetail('飛ばす前に戻しますか？', '元に戻す', false))) return
+          // 端末に残っている進捗ログの書きかけも、行き先を消さない
+          const draft = created ? readDraftText(`progress-note-draft:${currentUser?.id ? `${currentUser.id}:` : ''}${created.id}`).trim() : ''
+          const { next_kept } = await window.api.todoUndoSkipRecurrence(todo.id, created && draft ? { ...created, mark: '' } : created)
+          // 消えた次の回を見せたままにしないように、読み直すより先に移る
+          if (created && !next_kept) swapOccurrence(created.id, todo.id)
+          await reload()
+          showToast(next_kept
+            ? `${name}を元に戻しました。次の回${nextDate ? `（${formatShortDate(nextDate)}）` : ''}は、もう先へ進んでいるか、変更か書きかけがあるので、そのままにしています`
+            : `${name}を元に戻しました`, 'success', { key: `status:${todo.id}` })
+        } catch (error) {
+          showToast(error instanceof Error ? error.message : '元に戻せませんでした', 'error')
+        }
+      }
+      showToast(`${name}を飛ばしました${timerStopNotice(skipped)}。${nextDate ? `次は ${formatRecurrenceDates([nextDate])}です` : '次の回は、もう終わっているか作ってあります'}`, 'success', {
+        label: '元に戻す',
+        key: `status:${todo.id}`,
+        run: () => void undo()
+      })
+    } finally {
+      skippingRef.current = false
+    }
+  }, [confirmLeaveDetail, currentUser, loadTodos, showToast, swapOccurrence])
+
   const handleUnarchive = useCallback(async (id: string) => {
     try {
       // 状態を渡さなければ、アーカイブする前の状態（完了・保留中など）に戻る
@@ -2377,6 +2446,7 @@ export function App(): React.JSX.Element {
     onShowToast: showToast,
     leaveGuardRef: detailLeaveGuardRef,
     onArchive: handleArchive,
+    onSkipRecurrence: handleSkipRecurrence,
     onDelete: handleDelete,
     onUnarchive: handleUnarchive,
     onOpenLinked: (id) => void openLinkedTask(id),

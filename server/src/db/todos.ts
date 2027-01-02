@@ -1,4 +1,5 @@
 import { recurrenceDates, recurrenceOffDays, recurringCopyExists } from '../shared/recurrence-copy'
+import { skipRecurrence, undoSkipRecurrence, type SkipCreated, type SkipExpected, type SkippedRecurrence, type SkipUndone } from '../shared/recurrence-skip'
 import { runBatch, type BatchRequest, type BatchPreview, type BatchUndo } from '../shared/batch'
 import { copyUncheckedSteps, applyStepDecision } from '../shared/steps'
 import { createSubTask,updateSubTask,deleteSubTask } from './subtasks'
@@ -537,7 +538,8 @@ export function syncTodoDueDateWithSubTasks(todoId: string, changedByUserId: str
   return dueDate
 }
 
-export function archiveTodo(id: string, changedByUserId: string | null = null): Pick<Todo, 'stopped_timer_seconds'> {
+/** tell を false にすると、後続の担当に知らせない */
+export function archiveTodo(id: string, changedByUserId: string | null = null, tell = true): Pick<Todo, 'stopped_timer_seconds'> {
   const db = getDb()
   const result: Pick<Todo, 'stopped_timer_seconds'> = {}
   const now = new Date().toISOString()
@@ -550,7 +552,7 @@ export function archiveTodo(id: string, changedByUserId: string | null = null): 
       result.stopped_timer_seconds = stopTimer(changedByUserId).duration_seconds
     }
   })()
-  tellTaskState(before, getTodoById(id), changedByUserId)
+  if (tell) tellTaskState(before, getTodoById(id), changedByUserId)
   return result
 }
 
@@ -566,6 +568,15 @@ export function unarchiveTodo(id: string, changedByUserId: string | null = null,
     recordTodoChanges(before, getTodoById(id), changedByUserId, now)
   })()
   tellTaskState(before, getTodoById(id), changedByUserId)
+}
+
+/** 繰り返しのタスクの今回分を飛ばして、次回分を作る。終わったわけではないので、後続の担当や頼んだ人には知らせない */
+export function skipTodoRecurrence(id: string, expected: SkipExpected, userId: string | null = null): SkippedRecurrence {
+  return skipRecurrence(getDb(), id, expected, { read: getTodoById, archive: () => archiveTodo(id, userId, false), spawn: spawnNextRecurrence })
+}
+
+export function undoSkipTodoRecurrence(id: string, created: SkipCreated | null, userId: string | null = null): SkipUndone {
+  return undoSkipRecurrence(getDb(), id, created, { restore: () => unarchiveTodo(id, userId), remove: deleteTodo })
 }
 
 export function deleteTodo(id: string): void {

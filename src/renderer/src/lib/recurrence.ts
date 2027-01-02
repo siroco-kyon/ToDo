@@ -83,6 +83,23 @@ export function upcomingRecurrenceDates(todo: RecurrenceSource, offDays: OffDays
   return keys
 }
 
+/** この回から作られて、まだ終わっていない次の回（完了を取り消したときなど、もうあるとき）。探す順は、作る側の openRecurringCopy と同じ */
+export function openNextCopy(id: string, todos: readonly Todo[]): Todo | null {
+  const seen = new Set([id])
+  for (const from of seen) {
+    for (const copy of todos.filter((todo) => todo.recurrence_source_id === from)) {
+      if (copy.status !== 'done' && copy.status !== 'archived') return copy
+      seen.add(copy.id)
+    }
+  }
+  return null
+}
+
+/** 「1/8の回」の日付。期限、なければ開始日 */
+export function occurrenceDate(todo: Pick<Todo, 'start_date' | 'due_date'>): string | null {
+  return todo.due_date ?? todo.start_date
+}
+
 /** 1/13（水）。前の日付と年が変わるところだけ年を付ける */
 export function formatRecurrenceDates(keys: string[], today = new Date()): string {
   return keys.map((key, index) => {

@@ -24,6 +24,8 @@ import {
   restoreSchedule,
   archiveTodo,
   unarchiveTodo,
+  skipTodoRecurrence,
+  undoSkipTodoRecurrence,
   deleteTodo,
   getAllTodoDependencies,
   createTodoDependency,
@@ -167,6 +169,8 @@ export function registerIpcHandlers(
   })
   ipcMain.handle('todo:archive', handleMutation('todo', (id: string) => archiveTodo(id)))
   ipcMain.handle('todo:unarchive', handleMutation(['todo', 'subtask'], (id: string, status?: 'not_started' | 'active' | 'on_hold' | 'done') => unarchiveTodo(id, status)))
+  ipcMain.handle('todo:skipRecurrence', handleMutation(['todo', 'subtask'], skipTodoRecurrence))
+  ipcMain.handle('todo:undoSkipRecurrence', handleMutation(['todo', 'subtask'], undoSkipTodoRecurrence))
   ipcMain.handle('todo:delete', handleMutation('todo', (id: string) => deleteTodo(id)))
   ipcMain.handle('todoReminder:get', (_, id: string) => getReminder(stepDb(), id, null))
   ipcMain.handle('todoReminder:set', handleMutation('todo', (id: string, remindAt: string | null) => setReminder(stepDb(), id, null, remindAt)))

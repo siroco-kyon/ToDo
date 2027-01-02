@@ -4,6 +4,7 @@ import type { GanttChange } from '../../server/src/shared/gantt-undo'
 import type { UpdateCategoryInput } from '../../server/src/shared/category-update'
 import type { BatchRequest, BatchPreview, BatchUndo } from '../../server/src/shared/batch'
 import type { Step, StepEdit } from '../../server/src/shared/steps'
+import type { SkipCreated, SkipExpected, SkippedRecurrence, SkipUndone } from '../../server/src/shared/recurrence-skip'
 import type { RecordSearchResult } from '../../server/src/shared/record-search'
 import type { Tweet } from '../../server/src/shared/tweets'
 import type { PostRestored } from '../../server/src/shared/post-delete'
@@ -152,6 +153,9 @@ const api = {
     invoke('todo:update', id, data),
   todoArchive: (id: string): Promise<Pick<Todo, 'stopped_timer_seconds'>> => invoke('todo:archive', id),
   todoUnarchive: (id: string, status?: 'not_started' | 'active' | 'on_hold' | 'done'): Promise<void> => invoke('todo:unarchive', id, status),
+  /** 繰り返しのタスクの今回分を、完了にせずに飛ばして次の回へ進める */
+  todoSkipRecurrence: (id: string, expected: SkipExpected): Promise<SkippedRecurrence> => invoke('todo:skipRecurrence', id, expected),
+  todoUndoSkipRecurrence: (id: string, created: SkipCreated | null): Promise<SkipUndone> => invoke('todo:undoSkipRecurrence', id, created),
   todoDelete: (id: string): Promise<void> => invoke('todo:delete', id),
   todoReorder: (orderedIds: string[]): Promise<void> => invoke('todo:reorder', orderedIds),
   ganttChange: (action: GanttChange): Promise<string | null> => invoke('gantt:change', action),

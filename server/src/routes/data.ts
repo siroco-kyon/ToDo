@@ -33,6 +33,8 @@ import {
   updateTodo,
   archiveTodo,
   unarchiveTodo,
+  skipTodoRecurrence,
+  undoSkipTodoRecurrence,
   deleteTodo,
   reorderTodos,
   restoreSchedule,
@@ -472,6 +474,13 @@ dataRouter.post('/todos/:id/unarchive', (req, res) => run(res, () => {
   // 片付けたときに消した担当の知らせも戻す
   notifyUnreadChanged([...assignedUserIds(getTodoById(req.params.id))].filter((userId) => restoreAssignment(null, req.params.id, userId)))
 }, ['todo', 'subtask']))
+dataRouter.post('/todos/:id/skip', (req, res) => run(res, () => {
+  const result = skipTodoRecurrence(req.params.id, req.body?.expected, req.user!.id)
+  // 前に作った次回分が、ほかの人の「自分だけ」になっていることがある
+  return result.next && hiddenTodoIds(req.user!).has(result.next.id) ? { ...result, next: null } : result
+}, ['todo', 'subtask']))
+dataRouter.post('/todos/:id/skip/undo', (req, res) =>
+  run(res, () => undoSkipTodoRecurrence(req.params.id, req.body?.created ?? null, req.user!.id), ['todo', 'subtask']))
 dataRouter.delete('/todos/:id', (req, res) => run(res, () => deleteTodo(req.params.id), 'todo'))
 
 // ─── Dependencies ─────────────────────────────────────────────
