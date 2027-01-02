@@ -16,14 +16,9 @@ export function scheduleOf(todo: Schedule): Schedule {
   }
 }
 
-/**
- * 欄を開いたとき（base）から自分が変えた分。開いているあいだにほかで変わった欄は、前の値に戻さない。
- * もう今の値と同じ欄は省く。繰り返しは、細かい決まりとの組で比べる（片方だけ同じなら、違う繰り返し）
- */
+/** 欄を開いたとき（base）から自分が変えた分。開いているあいだにほかで変わった欄は、前の値に戻さない。もう今の値と同じ欄は省く */
 export function schedulePatchOf(base: Schedule, draft: Schedule, todo: Schedule): Partial<Schedule> & { expected_values?: Record<string, unknown> } {
-  const now = scheduleOf(todo)
-  const sameRepeat = now.recurrence === draft.recurrence && now.recurrence_rule === draft.recurrence_rule
-  return buildEditPatch(base, draft, sameRepeat ? now : { ...now, recurrence: base.recurrence, recurrence_rule: base.recurrence_rule })
+  return buildEditPatch(base, draft, scheduleOf(todo))
 }
 
 /** sent は送った変更、base は変える前の日程。何も変わらなかったときは undo を付けない */
@@ -31,15 +26,10 @@ export function savedScheduleNotice(
   sent: UpdateTodoInput, base: Schedule, saved: Todo, latestSubTaskDue: string | null
 ): { message: string; undo?: UpdateTodoInput } {
   const after = scheduleOf(saved)
-  const undo: UpdateTodoInput = {}
-  const expected: Record<string, unknown> = {}
   // 自分が送った欄だけを戻す。ほかの欄は、開いているあいだにほかの人が変えたものかもしれない
-  for (const field of ['start_date', 'due_date', 'recurrence', 'recurrence_rule'] as const) {
-    if (sent[field] === undefined || after[field] === base[field]) continue
-    Object.assign(undo, { [field]: base[field] })
-    expected[field] = after[field]
-  }
-  const undoable = saved.gantt_undo_id || Object.keys(expected).length > 0
+  const sentFields = Object.entries(base).filter(([field]) => sent[field as keyof Schedule] !== undefined)
+  const undo = buildEditPatch(after, { ...after, ...Object.fromEntries(sentFields) })
+  const undoable = saved.gantt_undo_id || undo.expected_values
   const datesSent = sent.start_date !== undefined || sent.due_date !== undefined
   const repeatSent = sent.recurrence !== undefined || sent.recurrence_rule !== undefined
   const dueAdjusted = sent.due_date !== undefined && after.due_date !== (sent.due_date || null)
@@ -55,20 +45,18 @@ export function savedScheduleNotice(
   } else if (!undoable && !repeatSent) {
     message = `${sent.due_date !== undefined && after.due_date ? `期限は${formatShortDate(after.due_date)}のままです` : '日程は変わりませんでした'}${reason}`
   }
-  return { message, ...(undoable && { undo: Object.keys(expected).length ? { ...undo, expected_values: expected } : {} }) }
+  return { message, ...(undoable && { undo }) }
 }
 
-/** ほかの人の変更とぶつかって保存できなかったときに添える、いまの値（例: 期限 1/3）。ぶつかっていなければ空 */
+/** 開いているあいだにほかで変わった欄の、いまの値（例: 期限 1/3）。送った値がもう入っている欄は、自分の変更なので書かない。なければ空 */
 export function changedScheduleText(sent: UpdateTodoInput, base: Schedule, latest: Schedule): string {
   const now = scheduleOf(latest)
+  const moved = buildEditPatch(base, now, { ...base, ...sent })
   const date = (value: string | null): string => value ? formatShortDate(value) : 'なし'
   const parts: string[] = []
-  if (sent.start_date !== undefined && now.start_date !== base.start_date) parts.push(`開始 ${date(now.start_date)}`)
-  if (sent.due_date !== undefined && now.due_date !== base.due_date) parts.push(`期限 ${date(now.due_date)}`)
-  if ((sent.recurrence !== undefined || sent.recurrence_rule !== undefined)
-    && (now.recurrence !== base.recurrence || now.recurrence_rule !== base.recurrence_rule)) {
-    parts.push(`繰り返し ${todoRecurrenceLabel({ ...now, start_date: null, due_date: null }) ?? 'なし'}`)
-  }
+  if (sent.start_date !== undefined && moved.start_date !== undefined) parts.push(`開始 ${date(now.start_date)}`)
+  if (sent.due_date !== undefined && moved.due_date !== undefined) parts.push(`期限 ${date(now.due_date)}`)
+  if (sent.recurrence !== undefined && moved.recurrence !== undefined) parts.push(`繰り返し ${todoRecurrenceLabel({ ...now, start_date: null, due_date: null }) ?? 'なし'}`)
   return parts.join('・')
 }
 

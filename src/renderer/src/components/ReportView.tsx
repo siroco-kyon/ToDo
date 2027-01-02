@@ -16,7 +16,7 @@ import { tellUndone } from '../lib/recurrenceUndo'
 import { guardedUndo, restoredStatus, scheduleMovedNote, undoTodoUpdate } from '../lib/undoTodo'
 import { recurrenceDoneMessage } from '../lib/recurrence'
 import { holdScheduleDraft } from '../lib/saveTodo'
-import { latestScheduleText, scheduleOf, schedulePatchOf } from '../lib/scheduleNotice'
+import { changedScheduleText, latestScheduleText, scheduleOf, schedulePatchOf } from '../lib/scheduleNotice'
 import { conflictMessage } from '../lib/ganttNotice'
 import { isStepsCancelled } from '../lib/stepCompletion'
 import type { MeetingGroup } from './MeetingMode'
@@ -2878,16 +2878,20 @@ function ReportTaskCard({
   const sendSchedule = async (): Promise<boolean> => {
     if (stopAtUnfinishedDate(scheduleFormRef.current)) return false
     // 開いたときから自分が変えた欄だけを送る（開いているあいだに、詳細やほかの人が変えた日付を戻さない）
-    const data = schedulePatchOf(scheduleBase, { ...scheduleBase, start_date: startDraft || null, due_date: dueDraft || null }, todo)
+    const draft = { ...scheduleBase, start_date: startDraft || null, due_date: dueDraft || null }
+    const data = schedulePatchOf(scheduleBase, draft, todo)
+    const conflict = (now: string): string => `ほかの人か別の画面で変更されています。今は ${now} です。「キャンセル」を押して開き直すと、今の日程から変えられます`
     const { start_date: start, due_date: due } = { ...scheduleOf(todo), ...data }
     if (data.expected_values && start && due && start > due) {
-      setScheduleError('開始日は期限以前にしてください')
+      // 欄の中では合っているのに逆さになるのは、開いているあいだにほかで変わったとき
+      const ownMistake = startDraft && dueDraft && startDraft > dueDraft
+      setScheduleError(ownMistake ? '開始日は期限以前にしてください' : conflict(changedScheduleText(draft, scheduleBase, todo)))
       scheduleStartInputRef.current?.focus()
       return false
     }
     if (data.expected_values && !(await updateField(data, '日程を更新しました'))) {
       const now = await latestScheduleText(todo.id, data, scheduleBase)
-      if (now) setScheduleError(`ほかの人か別の画面で変更されています。今は ${now} です。「キャンセル」を押して開き直すと、今の日程から変えられます`)
+      if (now) setScheduleError(conflict(now))
       // 右側の詳細などから完了にしたときも、直す所が見えるようにする
       scheduleFormRef.current?.scrollIntoView({ block: 'nearest' })
       return false

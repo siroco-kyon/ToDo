@@ -71,14 +71,15 @@ export function CategoryList({ categories, selectedIds, onSelect, onAdd, onUpdat
   }
   // 理由の分だけ欄が伸びても、「保存」が一覧の下に隠れないようにする
   const errorRef = useRef<HTMLParagraphElement>(null)
-  useEffect(() => { errorRef.current?.closest('form')?.scrollIntoView({ block: 'nearest' }) }, [formError])
+  useEffect(() => { errorRef.current?.closest('form')?.scrollIntoView({ block: 'nearest' }) }, [formError, overtaken.join()])
+  const shorten = (text: string): string => text.length > 40 ? `${Array.from(text).slice(0, 40).join('')}…` : text
   const errorLine = (form: 'add' | 'edit'): React.ReactNode => formError?.form === form && <p ref={errorRef} role="alert" style={{ margin: '4px 0', color: 'var(--red-400)', fontSize: 'var(--font-caption)', overflowWrap: 'anywhere' }}>
     {/* 今の中身は編集の欄に隠れて見えないので、文に添える */}
     {form === 'edit' && latest && overtaken.length > 0
       ? <>ほかの人か別の画面で変更されています。今は、{overtaken.map((field, index) => <React.Fragment key={field}>
         {index > 0 && '、'}{FIELD_NAMES[field]}が{field === 'color'
           ? <span role="img" aria-label={latest.color} style={{ display: 'inline-block', width: 12, height: 12, margin: '0 3px', borderRadius: '50%', background: latest.color, verticalAlign: 'middle' }} />
-          : latest[field] ? `「${latest[field]}」` : '空'}
+          : latest[field] ? `「${shorten(latest[field])}」` : '空'}
       </React.Fragment>)}です。「×」で閉じて開き直すと、今の内容から変えられます（編集中の内容は消えます）</>
       : formError.message}
   </p>

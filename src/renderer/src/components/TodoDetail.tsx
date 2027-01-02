@@ -57,7 +57,7 @@ import { tellUndone } from '../lib/recurrenceUndo'
 import { guardedUndo, restoredStatus, scheduleMovedNote, undoTodoUpdate } from '../lib/undoTodo'
 import { suggestedDependencyLag } from '../lib/dependencyLag'
 import { duplicateTask } from '../lib/duplicateTask'
-import { latestScheduleText, savedScheduleNotice, scheduleOf, schedulePatchOf } from '../lib/scheduleNotice'
+import { changedScheduleText, latestScheduleText, savedScheduleNotice, scheduleOf, schedulePatchOf } from '../lib/scheduleNotice'
 import { activeRecurrenceRule } from '../../../../server/src/shared/recurrence-rule'
 import { RecurrencePicker, type RecurrenceValue } from './RecurrencePicker'
 import { confirmAction } from '../lib/confirm'
@@ -2805,6 +2805,9 @@ function QuickProperties({ todo, categories, users, latestSubTaskDue, onUpdate, 
   const start = schedulePatch.start_date === undefined ? todo.start_date : schedulePatch.start_date
   const due = schedulePatch.due_date === undefined ? todo.due_date : schedulePatch.due_date
   const scheduleInvalid = Boolean(start && due && start > due)
+  // 欄の中では合っているのに逆さになるのは、開いているあいだにほかで変わったとき。欄に見えていない今の日程を添える
+  const ownMistake = Boolean(startDraft && dueDraft && startDraft > dueDraft)
+  const conflictNow = (scheduleInvalid && !ownMistake && changedScheduleText(scheduleDraft, scheduleBase, todo)) || scheduleNow
 
   const scheduleFormRef = useRef<HTMLFormElement>(null)
   const sendSchedule = async (): Promise<boolean> => {
@@ -2991,14 +2994,14 @@ function QuickProperties({ todo, categories, users, latestSubTaskDue, onUpdate, 
                 />
               </div>
             )}
-            {scheduleInvalid && (
+            {scheduleInvalid && ownMistake && (
               <span id={scheduleErrorId} role="alert" style={{ width: '100%', fontSize: 'var(--font-caption)', color: 'var(--red-300)', fontWeight: 700 }}>
                 開始日が期限より後になっています。期限か開始日を直してください
               </span>
             )}
-            {scheduleNow && (
-              <span role="alert" style={{ width: '100%', fontSize: 'var(--font-caption)', color: 'var(--red-300)', fontWeight: 700 }}>
-                ほかの人か別の画面で変更されています。今は {scheduleNow} です。「取消」を押して開き直すと、今の日程から変えられます
+            {conflictNow && (
+              <span id={ownMistake ? undefined : scheduleErrorId} role="alert" style={{ width: '100%', fontSize: 'var(--font-caption)', color: 'var(--red-300)', fontWeight: 700 }}>
+                ほかの人か別の画面で変更されています。今は {conflictNow} です。「取消」を押して開き直すと、今の日程から変えられます
               </span>
             )}
             <button type="button" onClick={() => setEditingSchedule(false)} className="hakobi-detail-button">取消</button>
