@@ -1,5 +1,6 @@
 import { useUnloadGuard } from './useUnloadGuard'
 import { useCallback, useSyncExternalStore } from 'react'
+import { newSendId } from '../lib/sendOnce'
 
 interface SavedDraft {
   text: string
@@ -38,29 +39,41 @@ function parse(value: string | null): SavedDraft | null {
   } catch { return null }
 }
 
+const draftKey = (userId: string | null, kind: DraftKind, id: string): string => 'hakobi-edit:' + JSON.stringify([userId, kind, id])
+/** 投稿は、つぶやきと進捗ログの間で移しても ID が同じ。書いている途中に移されても続けられるよう、同じキーにそろえる */
+const FAMILY: Partial<Record<DraftKind, DraftKind>> = { tweet: 'note', 'tweet-reply': 'comment' }
+const BEFORE: Partial<Record<DraftKind, DraftKind>> = { note: 'tweet', comment: 'tweet-reply' }
+
 /** 共有PCで別の人へ渡さず、同じウィンドウの詳細と報告では書きかけを共有する。 */
 export function useSessionDraft(userId: string | null, kind: DraftKind, id: string, original = '') {
-  const key = 'hakobi-edit:' + JSON.stringify([userId, kind, id])
+  const family = FAMILY[kind] ?? kind
+  const key = draftKey(userId, family, id)
+  // そろえる前の版が残した、つぶやきの書きかけ
+  const oldKind = BEFORE[family]
+  const oldKey = oldKind && draftKey(userId, oldKind, id)
+  const readSaved = (): string | null => read(key) ?? (oldKey ? read(oldKey) : null)
   const subscribe = useCallback((listener: () => void) => {
     changes.addEventListener(key, listener)
     return () => changes.removeEventListener(key, listener)
   }, [key])
-  const raw = useSyncExternalStore(subscribe, () => read(key))
+  const raw = useSyncExternalStore(subscribe, readSaved)
   const saved = parse(raw)
   const text = saved?.text ?? original
   const base = text === original ? original : saved?.base ?? original
   const discussion = saved?.discussion ?? false
   useUnloadGuard(() => text !== original || discussion)
+  const save = (value: string | null): void => {
+    if (oldKey && read(oldKey) !== null) write(oldKey, null)
+    write(key, value)
+  }
   const change = (next: string, flag = discussion, from = base): void => {
     const clean = next === original && !flag
-    // LAN の HTTP でも使える送信番号。書き直すまでは同じ番号で再試行する
-    const requestId = !clean && kind === 'report'
-      ? Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('')
-      : undefined
-    write(key, clean ? null : JSON.stringify({ text: next, base: from, discussion: flag, requestId }))
+    // 書き直すまでは同じ番号で再試行する
+    const requestId = !clean && kind === 'report' ? newSendId() : undefined
+    save(clean ? null : JSON.stringify({ text: next, base: from, discussion: flag, requestId }))
   }
   // 保存を待つ間に別の欄から書き直した場合、古い応答で消さない
-  const clear = (): void => { if (read(key) === raw) write(key, null) }
+  const clear = (): void => { if (readSaved() === raw) save(null) }
   return {
     text, base, discussion, change, clear, requestId: saved?.requestId,
     dirty: text !== original || discussion,

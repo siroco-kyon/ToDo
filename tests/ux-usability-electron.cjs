@@ -1571,10 +1571,37 @@ async function runElectron() {
     await escape()
     await until('document.activeElement?.dataset.rowAction?.startsWith("edit:")','Escape closes only the row')
     assert.equal(await js('Boolean('+userDialog+')&&!'+userDialog+'.querySelector("[aria-label=表示名]")'),true)
+    // 小窓の後ろでは Ctrl+K を開かない（見えないまま Enter で操作が動く）。文字を選ぶドラッグが幕の上で終わっても閉じない
+    await js('document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"k",ctrlKey:true,bubbles:true,cancelable:true}));void 0')
+    await until('Array.from(document.querySelectorAll("[data-toast]")).some(t=>t.textContent.includes("小窓を閉じると"))','The reason is told')
+    assert.equal(await js('Boolean(document.getElementById("hakobi-command-palette-list"))'),false,'The palette stays closed behind a dialog')
+    await js(userDialog+'.querySelector("h2").dispatchEvent(new MouseEvent("mousedown",{bubbles:true}));'+userDialog+'.parentElement.click()')
+    await delay(100)
+    assert.equal(await js('Boolean('+userDialog+')'),true,'A drag that ends on the backdrop keeps the dialog')
+    // 名前を直しているあいだにほかの管理者が無効にした人を、古い欄のまま有効に戻さない
+    const renamed = await js('window.api.authGetCurrentUser().then(async me=>(await window.api.userList()).find(u=>u.id!==me.id&&u.is_active===1))')
+    await js(userDialog+'.querySelector("[data-row-action=\\"edit:'+renamed.id+'\\"]").click()')
+    await until('Boolean('+userDialog+'.querySelector("[aria-label=表示名]"))','The row opens')
+    await js('window.api.userUpdate('+JSON.stringify(renamed.id)+',{is_active:false}).then(()=>{})')
+    await until(userDialog+'.querySelector("[aria-label=状態]").value==="inactive"','The untouched field follows the change')
+    await js('(()=>{const input='+userDialog+'.querySelector("[aria-label=表示名]");Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(input,"名前だけ直す");input.dispatchEvent(new Event("input",{bubbles:true}))})()')
+    await js(userDialog+'.querySelector("form").requestSubmit()')
+    await until('!'+userDialog+'.querySelector("form [aria-label=状態]")','Saved')
+    assert.deepEqual(await js('window.api.userList().then(list=>{const u=list.find(u=>u.id==='+JSON.stringify(renamed.id)+');return [u.display_name,u.is_active]})'),['名前だけ直す',0])
+    await js('window.api.userUpdate('+JSON.stringify(renamed.id)+','+JSON.stringify({display_name:renamed.display_name,is_active:true})+').then(()=>{})')
     // 新しいメンバーの色は、まだだれも使っていない色から始める
     const colors = await js('window.api.userList().then(list=>list.map(u=>u.color.toLowerCase()))')
     const picked = await js('Array.from('+userDialog+'.querySelectorAll("button[title^=\\"#\\"]")).find(b=>b.style.boxShadow!=="none").title')
     assert.equal(colors.includes(picked),false,'A new member starts with an unused color')
+    // カンバンで動かすときも、動かす前の状態を照合する（ほかの人が完了にしたばかりのタスクを、黙って戻さない）
+    const movedCard = await js('window.api.authGetCurrentUser().then(me=>window.api.todoCreate({title:"カンバンの照合UX",assignee_id:me.id}))')
+    await main.loadURL(fixture.origin+'/?view=kanban')
+    const kanbanCard = 'document.querySelector("main [data-open-card][data-open-task=\\"'+movedCard.id+'\\"]")'
+    await until('Boolean('+kanbanCard+')','Kanban card')
+    await js('(()=>{const update=window.api.todoUpdate;window.api.todoUpdate=async(id,data)=>{window.api.todoUpdate=update;await update(id,{status:"on_hold"});return update(id,data)};const card='+kanbanCard+';card.focus();card.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowRight",altKey:true,bubbles:true,cancelable:true}))})()')
+    await until('Array.from(document.querySelectorAll("[data-toast][role=alert]")).some(t=>t.textContent.includes("「状態」が変更されています"))','The conflict is told')
+    assert.equal(await js('window.api.todoGetAll().then(list=>list.find(t=>t.id==='+JSON.stringify(movedCard.id)+').status)'),'on_hold')
+    await js('window.api.todoArchive('+JSON.stringify(movedCard.id)+').then(()=>{})')
     // カテゴリと検索を組み合わせた条件を端末に保存して、再読み込み後に復元する。
     // 同名の別カテゴリのタスクと、同じカテゴリの日付なしのタスクはプレビューの行数に含めない。
     const savedCase = await js(`(async()=>{
@@ -1743,7 +1770,7 @@ async function runHost() {
     let output = ''
     electron.stdout.on('data', (chunk) => { output += chunk })
     electron.stderr.on('data', (chunk) => { output += chunk })
-    const timeout = setTimeout(() => electron.kill(), 90000)
+    const timeout = setTimeout(() => electron.kill(), 180000)
     const result = await new Promise((resolve, reject) => { electron.once('error', reject); electron.once('exit', (code, signal) => resolve({ code, signal })) })
     clearTimeout(timeout)
     const cleanOutput = output.replaceAll(fixture.password, '[test password]')

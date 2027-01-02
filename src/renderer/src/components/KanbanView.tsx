@@ -52,7 +52,8 @@ interface Props {
   onSelectTodo: (id: string) => void
   onMoveTodo: (todo: Todo, change: KanbanChange) => void | Promise<void>
   onMoveSubTask: (subTask: SubTask, status: SubTaskStatus) => void | Promise<void>
-  onCreate: (title: string, place: KanbanPlace) => void | Promise<void>
+  /** 作ったタスクかサブタスクの ID を返す */
+  onCreate: (title: string, place: KanbanPlace) => Promise<string>
   /** 読み込み中は「タスクはありません」を出さない */
   dataLoading?: boolean
   /** 担当の絞り込みを外す。効いていないときは渡さない */
@@ -77,6 +78,17 @@ export function KanbanView({
   }
   const [dragged, setDragged] = useState<KanbanItem | null>(null)
   const [dragOver, setDragOver] = useState<string | null>(null)
+  // 動かしているカードをほかの人の変更で描き直すと、カードに dragend が届かない。ドラッグ中はマウスの移動が届かないので、届いたら終わっている
+  useEffect(() => {
+    if (!dragged) return
+    const end = (event: PointerEvent): void => {
+      if (event.buttons !== 0) return
+      setDragged(null)
+      setDragOver(null)
+    }
+    window.addEventListener('pointermove', end)
+    return () => window.removeEventListener('pointermove', end)
+  }, [dragged])
   // 書きかけがあった欄だけ、戻ったときに開いておく
   const [addingKey, setAddingKey] = useState(() => {
     const { open, titles } = addDraft.current
@@ -104,6 +116,8 @@ export function KanbanView({
 
   // 最後に移したカードは、並びの後ろのほうに入っても「ほか N件」に隠さない
   const [movedId, setMovedId] = useState<string | null>(null)
+  // この画面で「＋」から足したカードも、多いマスの「ほか N件」に隠さない
+  const [addedIds, setAddedIds] = useState<string[]>([])
   /** place へ移す。動かしているあいだにほかの人が変えていても、いまの状態と比べて、変わるものだけを送る */
   const move = (held: KanbanItem, place: Partial<KanbanPlace>): void | Promise<void> => {
     const sub = held.kind === 'sub' ? subTasks.find((candidate) => candidate.id === held.id) : undefined
@@ -219,8 +233,9 @@ export function KanbanView({
     if (sending) return
     try {
       while (draft.unsent.length) {
-        await onCreate(draft.unsent[0].title, draft.unsent[0].place)
+        const createdId = await onCreate(draft.unsent[0].title, draft.unsent[0].place)
         draft.unsent.shift()
+        setAddedIds((previous) => [...previous, createdId])
       }
     } catch (error) {
       // 送れなかった名前は、それぞれの欄の打ちかけの前に、1行ずつ戻す（最後も改行し、これから打つ名前とつなげない）
@@ -290,7 +305,7 @@ export function KanbanView({
     )
   }
 
-  const board: LaneBoard = { dragged, dragOver, dropProps, renderCard, renderAddButton, renderAddForm, moveByKeyboard, focusAfterMoveId, movedId, focusTodoId, runningTodoId, onSelectTodo }
+  const board: LaneBoard = { dragged, dragOver, dropProps, renderCard, renderAddButton, renderAddForm, moveByKeyboard, focusAfterMoveId, keepIds: [movedId, focusTodoId, ...addedIds], focusTodoId, runningTodoId, onSelectTodo }
   const header = (tools?: React.ReactNode): React.JSX.Element => (
     <ViewHeader name="カンバン">
       {filters.assignee}<FilterPopover parts={filters} />

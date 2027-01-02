@@ -1,5 +1,6 @@
 import { useUnloadGuard } from '../hooks/useUnloadGuard'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
+import { useBackdropClose } from '../hooks/useBackdropClose'
 import { useDialogFocus } from '../hooks/useDialogFocus'
 import type { Category, CreateTodoInput, PublicUser, SubTask, Todo } from '../types'
 import { addChildren } from '../lib/duplicateTask'
@@ -198,6 +199,7 @@ export function QuickAddModal({
 }: Props): React.JSX.Element {
   const dialogRef = useRef<HTMLDivElement>(null)
   useDialogFocus(dialogRef, !away)
+  const backdrop = useBackdropClose(() => void requestClose())
   // 画面共有中は個人表示の下書き・自分だけのテンプレートを復元しない。
   const draftKey = taskEditorStorageKey('quick-add-draft', userId) + (teamView ? ':team' : '')
   const [templateRevision, setTemplateRevision] = useState(0)
@@ -811,9 +813,7 @@ export function QuickAddModal({
         padding: 12,
         boxSizing: 'border-box'
       }}
-      onClick={(event) => {
-        if (event.target === event.currentTarget) void requestClose()
-      }}
+      {...backdrop}
     >
       <div
         ref={dialogRef}

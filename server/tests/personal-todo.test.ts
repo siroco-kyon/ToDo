@@ -89,6 +89,29 @@ test('personal tasks are visible only to their owner and read-only to admins', a
     assert.equal((await call('owner', `/todos/${task.id}`, 'PUT', { is_personal: 0, expected_values: { is_personal: 1 } })).status, 200)
     assert.ok((await (await call('member', '/todos')).text()).includes('task-secret'))
 
+    // 頼まれた人や、ほかの人が「自分だけ」にして、作った人の一覧から黙って消すことはできない
+    const refuse = async (role: 'owner' | 'member', id: string, reason: RegExp): Promise<void> => {
+      const response = await call(role, `/todos/${id}`, 'PUT', { is_personal: 1 })
+      assert.equal(response.status, 400)
+      assert.match((await response.json()).error, reason)
+    }
+    const asked = await create('/todos', { title: '頼んだ件', assignee_id: member.id })
+    const unassigned = await create('/todos', { title: '担当なし' })
+    await refuse('member', asked.id, /持ち主さんが作ったタスク/)
+    await refuse('member', unassigned.id, /持ち主さんが作ったタスク/)
+    const decided = await create('/todos', { title: '定例で決めた件' })
+    getDb().prepare("INSERT INTO Meetings (id, started_at, ended_at, discarded) VALUES ('m1', '2026-12-07T00:00:00.000Z', '2026-12-07T01:00:00.000Z', 1)").run()
+    getDb().prepare("INSERT INTO MeetingTodos (meeting_id, todo_id, member_id, created_at) VALUES ('m1', ?, '', '2026-12-07T00:00:00.000Z')").run(decided.id)
+    await refuse('owner', decided.id, /定例で決まったタスク/)
+    // 主担当にした人がサブ担当にもいたら、二重に見せない。担当を戻すとサブ担当にも戻る
+    const coIds = async (): Promise<string[]> => (await (await call('owner', '/todos')).json()).find((row: { id: string }) => row.id === shared.id).co_assignees.map((row: { user_id: string }) => row.user_id)
+    await call('owner', `/todos/${shared.id}`, 'PUT', { co_assignee_ids: [member.id] })
+    await call('owner', `/todos/${shared.id}`, 'PUT', { assignee_id: member.id })
+    assert.deepEqual(await coIds(), [])
+    await call('owner', `/todos/${shared.id}`, 'PUT', { assignee_id: null })
+    assert.deepEqual(await coIds(), [member.id])
+    await call('owner', `/todos/${shared.id}`, 'PUT', { co_assignee_ids: [] })
+
     const category = await create('/categories', { name: '旧集計外', color: '#123456', isPrivate: true })
     const legacy = await create('/todos', { title: '移行候補', category_id: category.id })
     const linked = await create('/todos', { title: '共有維持', category_id: category.id })

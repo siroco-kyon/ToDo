@@ -1,7 +1,7 @@
 import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, net, Notification, powerMonitor, screen, session, shell, Tray } from 'electron'
 import type { IpcMainInvokeEvent } from 'electron'
 import { join } from 'path'
-import { hasDraft } from './unload'
+import { confirmQuit, confirmReconnect, hasDraft } from './unload'
 import { is } from '@electron-toolkit/utils'
 import { activityStore, AWAY_CHECK_MS, AwayWatch } from './away'
 import { generateDefaultIconBuffer } from './icon'
@@ -25,6 +25,7 @@ const REMOTE_LOAD_TIMEOUT_MS = 30000
 const LOGIN_RETRY_MS = 60000
 const POPUP_PAUSE_MS = 60 * 60 * 1000
 const UNREACHABLE = 'サーバーに接続できません。LAN接続、URL、サーバーの起動状態を確認してください。'
+const KEPT_INPUT = '入力中の画面があるので、接続先はそのままです。'
 const WINDOW_LABELS: Record<WindowKind, string> = { main: 'メイン画面', timer: 'タイマー', progress: '進捗入力画面', gantt: 'ガントチャート', report: 'タスク別レポート' }
 const EMPTY_STATE: DesktopState = { userId: null, taskId: null, taskTitle: '', startTime: null, online: false }
 const NOTIFICATION_BURST = { limit: 5, windowMs: 10000 }
@@ -182,6 +183,8 @@ export class DesktopController {
       this.pushLauncherState()
       return
     }
+    // 前に開いたときの「入力中」は、もう当てはまらないことがある
+    if (this.message === KEPT_INPUT) this.message = ''
     this.launcher = new BrowserWindow({
       width: 800, height: 710, minWidth: 540, minHeight: 560,
       show: false, autoHideMenuBar: true, title: 'HAKOBI — 接続設定', icon: defaultIcon(),
@@ -258,15 +261,25 @@ export class DesktopController {
         if (health.webReady === false) throw new Error('サーバーの画面が準備されていません。管理者に npm run build:web の実行を依頼してください。')
       } finally { clearTimeout(timeout) }
       if (generation !== this.connectGeneration || this.shuttingDown) return
-      this.serverVersion = Number.isInteger(health.desktopProtocol) ? health.desktopProtocol! : 0
-      const sameProfile = this.config.mode === 'server' && this.config.profile?.id === profile.id
-      this.flushTimerGeometry()
-      this.config = { ...this.config, mode: 'server', profile, timerPosition: sameProfile ? this.config.timerPosition : undefined }
-      writeDesktopConfig(this.config)
+      const adopt = (): void => {
+        const sameProfile = this.config.mode === 'server' && this.config.profile?.id === profile.id
+        this.flushTimerGeometry()
+        const next = { ...this.config, mode: 'server' as const, profile, timerPosition: sameProfile ? this.config.timerPosition : undefined }
+        writeDesktopConfig(next)
+        this.config = next
+      }
+      // 接続先の変更も画面の作り直しも、入力を続けると答えたら何も変えない
       if (this.openedLocal) {
-        this.restart()
+        if (!await this.restart(adopt)) this.message = KEPT_INPUT
         return
       }
+      if (!await confirmReconnect([...this.windows.values()])) {
+        this.message = KEPT_INPUT
+        return
+      }
+      if (generation !== this.connectGeneration || this.shuttingDown) return
+      this.serverVersion = Number.isInteger(health.desktopProtocol) ? health.desktopProtocol! : 0
+      adopt()
       this.closeRemoteWindows(false)
       this.state = { ...EMPTY_STATE }
       loadingRemote = true
@@ -288,10 +301,13 @@ export class DesktopController {
     }
   }
 
-  private restart(): void {
-    // PC の起動時の印を引き継ぐとメイン画面が出ず、ジャンプリストの指示を引き継ぐともう一度行ってしまう
-    app.relaunch({ args: process.argv.slice(1).filter((argument) => !argument.startsWith('--hakobi-')) })
-    app.quit()
+  /** change は、書きかけを捨ててよいと決まってから行う。始め直さなかったら false */
+  private restart(change: () => void): Promise<boolean> {
+    return confirmQuit(() => {
+      change()
+      // PC の起動時の印を引き継ぐとメイン画面が出ず、ジャンプリストの指示を引き継ぐともう一度行ってしまう
+      app.relaunch({ args: process.argv.slice(1).filter((argument) => !argument.startsWith('--hakobi-')) })
+    })
   }
 
   private closeRemoteWindows(persistTimer = true): void {
@@ -781,9 +797,17 @@ export class DesktopController {
             if (globalShortcut.register(entry.key, entry.callback)) registered.push(entry)
             else unavailable.push(entry)
           } catch { unavailable.push(entry) }
-        } else if (!globalShortcut.register(entry.key, entry.callback)) throw new Error('別のアプリで使われているか、他の操作と重複しています。')
+        } else {
+          // 変えていないキーがほかのアプリに取られていても、変えたキーの登録は止めない
+          const changed = entry.key !== this.config.preferences[entry.action]
+          if (changed && entries.some((other) => other !== entry && other.key === entry.key)) throw new Error('他の操作と重複しています。')
+          let ok = false
+          try { ok = globalShortcut.register(entry.key, entry.callback) } catch { /* 使えない形式のキー */ }
+          if (ok) registered.push(entry)
+          else if (changed) throw new Error('別のアプリで使われているか、他の操作と重複しています。')
+        }
       }
-      this.activeShortcuts = allowPartial ? registered : entries
+      this.activeShortcuts = registered
       if (unavailable.length) { failed = unavailable[0]; throw new Error('起動時に一部のキーを登録できませんでした。') }
     } catch {
       const unrestored: string[] = []
@@ -1015,16 +1039,23 @@ export class DesktopController {
     launcher('hakobi-launcher:connect', (profile) => this.connect(profile))
     launcher('hakobi-launcher:retry', () => this.config.profile ? this.connect(this.config.profile) : undefined)
     launcher('hakobi-launcher:cancel', () => { if (this.launcherState().canCancel && !this.connecting) this.launcher?.close() })
-    launcher('hakobi-launcher:local', () => {
+    launcher('hakobi-launcher:local', async () => {
       if (this.connecting) return
       const previousMode = this.config.mode
-      this.config.mode = 'local'
-      writeDesktopConfig(this.config)
-      // 個人用の設定には「PCの起動時に始める」がなく、残すと外せなくなる
-      try { if (launchesAtLogin()) setLaunchAtLogin(false) } catch (error) { console.error('[HAKOBI] PCの起動時に始める設定を外せませんでした', error) }
+      const adopt = (): void => {
+        const next = { ...this.config, mode: 'local' as const }
+        writeDesktopConfig(next)
+        this.config = next
+        // 個人用の設定には「PCの起動時に始める」がなく、残すと外せなくなる
+        try { if (launchesAtLogin()) setLaunchAtLogin(false) } catch (error) { console.error('[HAKOBI] PCの起動時に始める設定を外せませんでした', error) }
+      }
       // つながる前にトレイで待っていたときも始め直して、チーム用のトレイを残さない
-      if (this.windows.size || this.tray || this.openedLocal) this.restart()
-      else {
+      if (this.windows.size || this.tray || this.openedLocal) {
+        if (await this.restart(adopt)) return
+        this.message = KEPT_INPUT
+        this.pushLauncherState()
+      } else {
+        adopt()
         this.openedLocal = true
         applyWindowsJumpList(false)
         // 個人用のデータを開けずに終わるときは、次もチームの接続画面から始められるようにする

@@ -142,6 +142,9 @@ const find = (share, task) => tasksOf(share).find((item) => item.title === task.
     assert.equal(find(share, task).delay?.text, health.shortLabel)
   }
   assert.deepEqual([find(share, overdue).delay, find(share, behind).delay, find(share, onTrack).delay], [{ text: '3日超過', kind: 'overdue' }, { text: '8日遅れ', kind: 'behind' }, null])
+  const startOnly = sub(onTrack, '開始だけ', { start_date: '2027-01-04' })
+  const withStartOnly = buildGanttShare(source({ subTasksByTodo: new Map([[onTrack.id, [startOnly]]]) }), options())
+  assert.deepEqual([find(withStartOnly, onTrack).subTasks[0].due, find(withStartOnly, onTrack).subTasks[0].delay], [null, null], '開始日だけのサブタスクは超過にしない')
   assert.deepEqual(find(share, held).delay, { text: '26日超過', kind: 'overdue' }, '保留中でも、期限を過ぎていれば画面の「超過」と同じに数える')
   assert.equal(find(share, noDue).delay, null)
   const working = { ...schedule, workingDaysOnly: true }

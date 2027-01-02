@@ -64,7 +64,7 @@ src/main/ipc.ts            IPC ハンドラ
 src/main/config.ts         データ保存先
 src/main/local-data.ts     個人用のデータを開く（開けない・見つからないときの案内）
 src/main/main-window-bounds.ts メイン画面の大きさ・位置・最大化を覚える（個人用・チーム接続で共通）
-src/main/shortcuts.ts      グローバルショートカット
+src/main/shortcuts.ts      グローバルショートカット（キーの決まりは src/shared/accelerator.ts。チーム接続と共通）
 src/main/desktop-controller.ts チーム接続のウィンドウ・タイマー・トレイ・OS 通知・タスクバー
 src/main/desktop-config.ts 接続先・デスクトップ設定
 src/main/away.ts           計測したまま操作がなかった時間の検出（チーム接続だけ。質問の画面は web/desktop/AwayQuestion.tsx）
@@ -122,6 +122,7 @@ server/src/db/meetings.ts                     定例の記録（メモ・決ま�
 server/src/shared/tweets.ts                   つぶやき（タスクに付かない投稿）の保存（サーバー版・デスクトップ版で共通。報告・集計には入れない）
 server/src/shared/move-post.ts                投稿をつぶやきと進捗ログの間で移す（両版共通。知らせの付け替えは server/src/db/notifications.ts）
 server/src/shared/subtask-status.ts           サブタスクの状態（進捗・完了と食い違わない決め方。両版共通）
+server/src/shared/subtask-delete.ts           サブタスクの削除と、記録ごとの「元に戻す」（両版共通。画面は src/renderer/src/lib/restoreSubTask.ts）
 server/src/shared/company-days.ts             会社の休業日・行事の保存（サーバー版・デスクトップ版で共通）
 src/renderer/src/hooks/useOffDays.ts          祝日・休業日・行事の読み込み（画面全体で1回。計算は lib/companyDays.ts、登録の画面は CompanyDaysSettings.tsx）
 src/renderer/src/lib/desktopRelease.ts        配布中のデスクトップ版の取得・検証とバージョン比較（React 非依存）
@@ -172,7 +173,7 @@ server/scripts/publish-desktop.ts npm run publish:desktop の本体（dist/ を�
 - 現在ユーザーの取得は `window.api.authGetCurrentUser()` を使う（個人用では `null`、チーム接続では認証済みユーザーを返す）。`web/auth` の `useCurrentUser()` は Web エントリ専用なので共通の `App.tsx` からは使わない
 - マルチユーザー判定は `users.length > 0`、管理者判定は `currentUser?.role === 'admin'`。個人用ではどちらも false、デスクトップ版のチーム接続ではブラウザと同じ判定を使う
 - 依存連鎖ロジックはサーバー版 `server/src/db/todos.ts` に同じものを移植している（両方を直す）
-- タスクの「自分だけ」は、チーム接続では持ち主と管理者だけが閲覧できる。管理者は閲覧のみ。持ち主のアカウントが削除済みの場合だけ、管理者によるアーカイブと削除も許可する。チームの報告・集計から既定で除く。進捗レポートでは、本人は自分の分、管理者はチームの分を明示的に含めて集計できる。旧カテゴリに元からあったタスクは移行の判断が済むまで報告・集計から除外する。画面の「自分だけのタスクを隠す」でも非表示になる
+- タスクの「自分だけ」は、チーム接続では持ち主と管理者だけが閲覧できる。管理者は閲覧のみ。持ち主のアカウントが削除済みの場合だけ、管理者によるアーカイブと削除も許可する。チームの報告・集計から既定で除く。ほかの人が作ったタスクと、定例で決まったタスクは「自分だけ」にできない（作った人の一覧から黙って消えるため）。進捗レポートでは、本人は自分の分、管理者はチームの分を明示的に含めて集計できる。旧カテゴリに元からあったタスクは移行の判断が済むまで報告・集計から除外する。画面の「自分だけのタスクを隠す」でも非表示になる
 - 旧「集計外」のサーバーDBを移行するときは、新しいスキーマで起動後に `npm --prefix server run migrate:personal-todos` で候補を確認する。確認したDBに適用するときだけ `npm --prefix server run migrate:personal-todos -- --apply` を実行する。共有・集計対象に戻すタスクは `--keep-shared タスクID` を指定する
 - 用語は「期限」（締切と書かない）、「進捗ログ」（進捗メモと書かない）に揃える。説明＝目的、メモ＝今の状況（上書き）、進捗ログ＝日付つきで積み上がる報告
 - 色は直書きせず、`src/renderer/src/styles/theme.css` のトークンを使う（詳細は `docs/dev-notes/ui.md`）

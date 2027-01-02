@@ -1,6 +1,7 @@
 import { movePlanTimes } from '../shared/plan-time'
 import { changeGantt, moveGanttChild, undoScheduleAnd, type GanttChange } from '../shared/gantt-undo'
 import { steps, editSteps } from '../shared/steps'
+import { deletedSubTaskTodo } from '../shared/subtask-delete'
 import { searchRecords } from '../shared/record-search'
 import { createTweet, deleteTweet, getTweet, toggleTweetReaction, tweetTimeline, updateTweet } from '../shared/tweets'
 import { moveNoteToTweet, moveTweetToNote } from '../shared/move-post'
@@ -47,6 +48,7 @@ import {
   createSubTask,
   updateSubTask,
   deleteSubTask,
+  restoreSubTask,
   getSubTaskCheckSummaries
 } from '../db/subtasks'
 import { startTimer, stopTimer, getRunningState } from '../db/timer'
@@ -102,6 +104,8 @@ import {
   setNotificationLevel,
   moveNoticesToNote,
   moveNoticesToTweet,
+  toldOfPost, withdrawPostNotices,
+  type PostRef,
   oneLine,
   QUOTE_LENGTH,
   SUBSCRIBED_TITLE,
@@ -268,10 +272,30 @@ function mentionNotices(written: string, title: string, body: string, before = '
 }
 
 // 編集時は追加の宛先だけ。元の投稿者・購読者には返信の通知を送り直さない。
-function notifyAddedMentions(actor: string, note: ProgressNote, before: string, written: string, commentId?: string): void {
-  notifyUnreadChanged(sendNotices(actor, {
-    todoId: note.todo_id, progressNoteId: note.id, progressCommentId: commentId
-  }, mentionNotices(written, '進捗でメンションされました', `「${note.todo_title}」の進捗であなたがメンションされました`, before)))
+function notifyAddedMentions(actor: string, note: ProgressNote, before: string, written: string, reply?: ProgressReply): void {
+  const target = { todoId: note.todo_id, progressNoteId: note.id, progressCommentId: reply?.commentId }
+  const post: PostRef = reply ? { commentId: reply.commentId } : { noteId: note.id }
+  const gone = withdrawMentions(post, before, written, reply ? null : note.responder)
+  notifyUnreadChanged(new Set([
+    ...gone,
+    ...sendNotices(actor, target, mentionNotices(written, '進捗でメンションされました', `「${note.todo_title}」の進捗であなたがメンションされました`, before)),
+    ...sendNotices(actor, target, otherReasons(post, gone, progressNotices(note, written, reply)))
+  ]))
+}
+
+/** 直して名前を消した人の、まだ読んでいないメンションの知らせを消す。メンションで回答者になった人（1件で済ませている）と、回答の依頼は残す */
+function withdrawMentions(post: PostRef, before: string, written: string, responder: string | null | undefined): string[] {
+  const users = listUsers()
+  const named = mentionedIds(written, users)
+  const removed = new Set([...mentionedIds(before, users)].filter((id) => !named.has(id) && id !== responder))
+  return removed.size ? withdrawPostNotices(post, 'mention', (row) => !removed.has(row.user_id) || row.title === RESPONDER_TITLE) : []
+}
+
+/** メンションの1件で済ませていた人には、ほかの理由（返信先・更新通知）の知らせを代わりに出す */
+function otherReasons(post: PostRef, gone: string[], notices: Notice[]): Notice[] {
+  // 名前をあとから足して消したときなど、初めの知らせがもう届いていれば重ねない
+  const told = toldOfPost(post)
+  return notices.filter((notice) => notice.type !== 'mention' && gone.includes(notice.userId ?? '') && !told.has(notice.userId ?? ''))
 }
 
 /** 更新通知をオンにした人への知らせ */
@@ -280,18 +304,23 @@ function subscriberNotices(note: ProgressNote): Notice[] {
   return rows.map((row) => ({ userId: row.user_id, type: 'progress_reply', title: SUBSCRIBED_TITLE, body: `「${note.todo_title}」に進捗が追加されました` }))
 }
 
+type ProgressReply = { commentId: string; parent: ProgressNoteComment | undefined }
+
 /** 進捗ログの投稿・返信を、返信先の人・「@名前」で呼ばれた人・更新通知をオンにした人に知らせる */
-function notifyProgress(actorUserId: string, note: ProgressNote, written: string, reply?: { commentId: string; parent: ProgressNoteComment | undefined }): void {
+function notifyProgress(actorUserId: string, note: ProgressNote, written: string, reply?: ProgressReply): void {
+  notifyUnreadChanged(sendNotices(actorUserId, { todoId: note.todo_id, progressNoteId: note.id, progressCommentId: reply?.commentId }, progressNotices(note, written, reply)))
+}
+
+function progressNotices(note: ProgressNote, written: string, reply?: ProgressReply): Notice[] {
   const task = `「${note.todo_title}」`
-  const notified = sendNotices(actorUserId, { todoId: note.todo_id, progressNoteId: note.id, progressCommentId: reply?.commentId }, [
+  return [
     ...(reply ? [
       { userId: reply.parent?.user_id, type: 'progress_reply' as const, title: '返信に返信がありました', body: `${task}の返信に返信がありました` },
       { userId: note.user_id, type: 'progress_reply' as const, title: '進捗に返信がありました', body: `${task}の進捗に返信がありました` }
     ] : []),
     ...mentionNotices(written, '進捗でメンションされました', `${task}の進捗であなたがメンションされました`),
     ...subscriberNotices(note)
-  ])
-  notifyUnreadChanged(notified)
+  ]
 }
 
 /** 「要相談」の本文で @ した相手が1人だけなら、その人を回答者にする（すでに決まっていれば変えない）。決めた相手を返す。
@@ -348,6 +377,13 @@ function reactionWord(emoji: string): string {
   return emoji === '👍' ? 'いいね' : `${emoji} のリアクション`
 }
 
+/** リアクションを外したら、まだ読んでいないその知らせも消す（付け直すたびに増えないように） */
+function withdrawReaction(actorUserId: string, post: PostRef, emoji: string): void {
+  // 投稿を移すと「進捗に」が「つぶやきに」に変わるので、そのあとの文だけで比べる
+  const title = `に${reactionWord(emoji)}がありました`
+  notifyUnreadChanged(withdrawPostNotices(post, 'progress_reaction', (row) => row.actor_user_id !== actorUserId || !row.title.endsWith(title)))
+}
+
 function notifyProgressReaction(actorUserId: string, note: ProgressNote | undefined, emoji: string): void {
   if (!note?.user_id || note.user_id === actorUserId) return
   try {
@@ -401,9 +437,7 @@ dataRouter.get('/todos', (req, res) => run(res, () => {
 }))
 dataRouter.post('/todos', (req, res) =>
   run(res, () => {
-    const created = createTodo(req.body, req.user!.id)
-    notifyNewAssignments(req.user!.id, new Set(), created)
-    return created
+    return createTodo(req.body, req.user!.id, (created) => notifyNewAssignments(req.user!.id, new Set(), created))
   }, 'todo'))
 dataRouter.put('/todos/:id', (req, res) =>
   run(res, () => {
@@ -416,8 +450,9 @@ dataRouter.put('/todos/:id', (req, res) =>
     retractAssignments(req.user!.id, before, updated)
     notifyNewAssignments(req.user!.id, before, updated)
     return updated
-    // 日程が動くと後続の子も動き、繰り返しの次回分は子を引き継ぐ
-  }, (updated) => req.body.undo_schedule || updated.gantt_undo_id || updated.recurrence_created_id || req.body.stepDecision || req.body.list_mode !== undefined ? ['todo', 'subtask'] : 'todo'))
+    // 日程が動くと後続の子も動き、繰り返しの次回分は子を引き継ぐ。共有にすると子も見えるようになり、終えた ToDoリストを再開すると前の周期のチェックが戻る
+  }, (updated) => req.body.undo_schedule || updated.gantt_undo_id || updated.recurrence_created_id || req.body.stepDecision || req.body.list_mode !== undefined
+    || req.body.is_personal !== undefined || (updated.list_mode && req.body.status !== undefined) ? ['todo', 'subtask'] : 'todo'))
 dataRouter.post('/todos/reorder', (req, res) => run(res, () => {
   for (const id of req.body.orderedIds) requireTodoAccess(req.user!, id, true)
   return reorderTodos(req.body.orderedIds)
@@ -435,7 +470,7 @@ dataRouter.post('/todos/:id/unarchive', (req, res) => run(res, () => {
   unarchiveTodo(req.params.id, req.user!.id, restoreStatus)
   // 片付けたときに消した担当の知らせも戻す
   notifyUnreadChanged([...assignedUserIds(getTodoById(req.params.id))].filter((userId) => restoreAssignment(null, req.params.id, userId)))
-}, 'todo'))
+}, ['todo', 'subtask']))
 dataRouter.delete('/todos/:id', (req, res) => run(res, () => deleteTodo(req.params.id), 'todo'))
 
 // ─── Dependencies ─────────────────────────────────────────────
@@ -521,6 +556,13 @@ dataRouter.put('/subtasks/:id', (req, res) => run(res, () => {
   return req.body?.gantt_move ? moveGanttChild(getDb(), req.user!.id, req.params.id, save) : save()
 }, ['subtask', 'todo']))
 dataRouter.delete('/subtasks/:id', (req, res) => run(res, () => deleteSubTask(req.params.id), 'subtask'))
+dataRouter.post('/subtasks/:id/restore', (req, res) => run(res, () => {
+  const todoId = deletedSubTaskTodo(getDb(), req.params.id)
+    ?? (getDb().prepare('SELECT todo_id FROM SubTasks WHERE id = ?').pluck().get(req.params.id) as string | undefined)
+  if (!todoId) return null
+  requireTodoAccess(req.user!, todoId, true)
+  return restoreSubTask(req.params.id, req.user!.id)
+}, ['subtask', 'todo']))
 
 // ─── Timer (per-user) ─────────────────────────────────────────
 dataRouter.post('/timer/start', (req, res) => run(res, () => startTimer(req.user!.id, req.body.todoId), 'todo'))
@@ -707,14 +749,15 @@ dataRouter.put('/progress-notes/:id', (req, res) =>
       throw new Error('この進捗ログを編集する権限がありません')
     }
     const updated = refreshNoticeReaders('progress_note_id = ?', [note.id], () => updateProgressNote(req.params.id, req.body.body, req.user!.id))
-    notifyAddedMentions(req.user!.id, updated, note.body, updated.body)
     const added = mentionNotices(updated.body, '', '', note.body).length > 0
     // @ の相手を間違えて直したときは、回答者も直した相手に替える（手で選んだ回答者は、本文の @ と違うので変わらない）
     const corrected = updated.responder && onlyMentioned(note) === updated.responder && !mentionedIds(updated.body, listUsers()).has(updated.responder)
     const responder = added && assignMentionedResponder(corrected ? { ...updated, responder: null } : updated)
-    if (!responder) return updated
-    retractResponder(updated.id, responder)
-    return getProgressNote(updated.id, req.user!.id)
+    // 回答者を替えてから知らせる（外れた人には、メンションの知らせも残さない）
+    const saved = responder ? getProgressNote(updated.id, req.user!.id)! : updated
+    notifyAddedMentions(req.user!.id, saved, note.body, saved.body)
+    if (responder) retractResponder(updated.id, responder)
+    return saved
   }, 'progress'))
 dataRouter.delete('/progress-notes/:id', (req, res) =>
   run(res, () => {
@@ -735,12 +778,15 @@ dataRouter.post('/progress-notes/:id/comments', (req, res) =>
       : undefined
     const created = getDb().transaction(()=>{
       const actor=req.user!.id
-      if(req.body.resolve && !note?.needs_discussion)throw new Error('相談はすでに解決済みです')
-      const result=createProgressNoteCommentWithId(req.params.id, actor, req.body.body, req.body.parentCommentId)
-      if(req.body.resolve)result.note=setProgressNoteNeedsDiscussion(req.params.id,false,actor)
+      const {requestId}=req.body
+      // 送り直しなら、解決まで前の1回で済んでいる
+      const posted=typeof requestId==='string' && getProgressNoteComment(requestId)
+      if(req.body.resolve && !posted && !note?.needs_discussion)throw new Error('相談はすでに解決済みです')
+      const result=createProgressNoteCommentWithId(req.params.id, actor, req.body.body, req.body.parentCommentId, requestId)
+      if(req.body.resolve && result.inserted)result.note=setProgressNoteNeedsDiscussion(req.params.id,false,actor)
       return result
     })()
-    if (note) notifyProgress(req.user!.id, note, req.body.body, { commentId: created.commentId, parent: parentComment })
+    if (note && created.inserted) notifyProgress(req.user!.id, note, req.body.body, { commentId: created.commentId, parent: parentComment })
     return created.note
   }, 'progress'))
 dataRouter.put('/progress-note-comments/:id', (req, res) =>
@@ -751,7 +797,8 @@ dataRouter.put('/progress-note-comments/:id', (req, res) =>
       throw new Error('このコメントを編集する権限がありません')
     }
     const updated = refreshNoticeReaders('progress_comment_id = ?', [comment.id], () => updateProgressNoteComment(req.params.id, req.body.body, req.user!.id))
-    notifyAddedMentions(req.user!.id, updated, comment.body, req.body.body.trim(), comment.id)
+    notifyAddedMentions(req.user!.id, updated, comment.body, req.body.body.trim(),
+      { commentId: comment.id, parent: comment.parent_comment_id ? getProgressNoteComment(comment.parent_comment_id) : undefined })
     return updated
   }, 'progress'))
 dataRouter.delete('/progress-note-comments/:id', (req, res) =>
@@ -768,16 +815,18 @@ dataRouter.delete('/progress-note-comments/:id', (req, res) =>
 dataRouter.post('/progress-notes/:id/reactions', (req, res) =>
   run(res, () => {
     const updated = toggleProgressNoteReaction(req.params.id, req.user!.id, req.body.emoji)
-    const liked = updated.reactions.find((reaction) => reaction.emoji === req.body.emoji)?.reacted_by_me
-    if (liked) notifyProgressReaction(req.user!.id, updated, String(req.body.emoji).trim())
+    const emoji = String(req.body.emoji).trim()
+    if (updated.reactions.find((reaction) => reaction.emoji === emoji)?.reacted_by_me) notifyProgressReaction(req.user!.id, updated, emoji)
+    else withdrawReaction(req.user!.id, { noteId: updated.id }, emoji)
     return updated
   }, 'progress'))
 dataRouter.post('/progress-note-comments/:id/reactions', (req, res) =>
   run(res, () => {
     const updated = toggleProgressNoteCommentReaction(req.params.id, req.user!.id, req.body.emoji)
     const comment = findCommentInTree(updated.comments, req.params.id)
-    const liked = comment?.reactions.find((reaction) => reaction.emoji === req.body.emoji)?.reacted_by_me
-    if (liked) notifyCommentReaction(req.user!.id, updated, comment, String(req.body.emoji).trim())
+    const emoji = String(req.body.emoji).trim()
+    if (comment?.reactions.find((reaction) => reaction.emoji === emoji)?.reacted_by_me) notifyCommentReaction(req.user!.id, updated, comment, emoji)
+    else withdrawReaction(req.user!.id, { commentId: req.params.id }, emoji)
     return updated
   }, 'progress'))
 
@@ -785,21 +834,21 @@ dataRouter.post('/progress-note-comments/:id/reactions', (req, res) =>
 /** 通知に出す、つぶやきの冒頭 */
 const tweetExcerpt = (body: string): string => oneLine(body, QUOTE_LENGTH)
 
-const tweetRow = (id: string): { user_id: string | null; body: string } | undefined =>
-  getDb().prepare('SELECT user_id, body FROM Tweets WHERE id = ?').get(id) as { user_id: string | null; body: string } | undefined
+const tweetRow = (id: string): { user_id: string | null; body: string; parent_id: string | null } | undefined =>
+  getDb().prepare('SELECT user_id, body, parent_id FROM Tweets WHERE id = ?').get(id) as { user_id: string | null; body: string; parent_id: string | null } | undefined
 
 /** 返信先の人・元のつぶやきの人・「@名前」で呼ばれた人に知らせる。新しいつぶやきは、受け取ると選んだ人だけに届く */
-function notifyTweet(actorUserId: string, tweetId: string, threadId: string, parentId: string | null): Set<string> {
+function tweetNotices(tweetId: string, threadId: string, parentId: string | null): Notice[] {
   const written = tweetRow(tweetId)?.body ?? ''
   const parent = parentId && parentId !== threadId ? tweetRow(parentId) : undefined
   const thread = parentId ? tweetRow(threadId) : undefined
-  return sendNotices(actorUserId, { tweetId }, [
+  return [
     { userId: parent?.user_id, type: 'progress_reply', title: '返信に返信がありました', body: `「${tweetExcerpt(parent?.body ?? '')}」に返信がありました` },
     { userId: thread?.user_id, type: 'progress_reply', title: 'つぶやきに返信がありました', body: `「${tweetExcerpt(thread?.body ?? '')}」に返信がありました` },
     ...mentionNotices(written, 'つぶやきでメンションされました', `「${tweetExcerpt(written)}」であなたがメンションされました`),
     ...(parentId ? [] : listUsers().filter((user) => user.is_active)
       .map((user) => ({ userId: user.id, type: 'tweet' as const, title: '新しいつぶやき', body: `「${tweetExcerpt(written)}」` })))
-  ])
+  ]
 }
 
 dataRouter.get('/tweets', (req, res) =>
@@ -810,8 +859,8 @@ dataRouter.post('/tweets', (req, res) =>
   run(res, () => {
     const parentId: string | null = req.body.parentId ?? null
     const { tweet, notified } = getDb().transaction(() => {
-      const created = createTweet(getDb(), req.body.body, parentId, req.user!.id)
-      return { tweet: created.tweet, notified: notifyTweet(req.user!.id, created.id, created.tweet.id, parentId) }
+      const created = createTweet(getDb(), req.body.body, parentId, req.user!.id, req.body.requestId)
+      return { tweet: created.tweet, notified: created.inserted ? sendNotices(req.user!.id, { tweetId: created.id }, tweetNotices(created.id, created.tweet.id, parentId)) : [] }
     })()
     notifyUnreadChanged(notified)
     return tweet
@@ -821,8 +870,13 @@ dataRouter.put('/tweets/:id', (req, res) =>
     const before = tweetRow(req.params.id)
     const updated = refreshNoticeReaders('tweet_id = ?', [req.params.id], () => updateTweet(getDb(), req.params.id, req.body.body, req.user!.id))
     const written = req.body.body.trim()
-    notifyUnreadChanged(sendNotices(req.user!.id, { tweetId: req.params.id },
-      mentionNotices(written, 'つぶやきでメンションされました', `「${tweetExcerpt(written)}」であなたがメンションされました`, before?.body)))
+    const gone = withdrawMentions({ tweetId: req.params.id }, before?.body ?? '', written, null)
+    notifyUnreadChanged(new Set([
+      ...gone,
+      ...sendNotices(req.user!.id, { tweetId: req.params.id },
+        mentionNotices(written, 'つぶやきでメンションされました', `「${tweetExcerpt(written)}」であなたがメンションされました`, before?.body)),
+      ...sendNotices(req.user!.id, { tweetId: req.params.id }, otherReasons({ tweetId: req.params.id }, gone, tweetNotices(req.params.id, updated.id, before?.parent_id ?? null)))
+    ]))
     return updated
   }, 'progress'))
 dataRouter.delete('/tweets/:id', (req, res) =>
@@ -883,7 +937,7 @@ dataRouter.post('/tweets/:id/reactions', (req, res) =>
         title: `${req.params.id === tweet.id ? 'つぶやき' : '返信'}に${word}がありました`, body: `「${tweetExcerpt(target.body)}」に${word}がありました`
       })
       if (notification) notifyUnreadChanged([target.user_id])
-    }
+    } else if (!added) withdrawReaction(req.user!.id, { tweetId: req.params.id }, String(req.body.emoji).trim())
     return tweet
   }, 'progress'))
 

@@ -182,7 +182,8 @@ export function buildGanttShare(source: GanttShareSource, options: GanttShareOpt
         ...(todo.co_assignees ?? []).filter((person) => person.user_id !== todo.assignee_id).map((person) => personIndex(person.user_id, person.display_name))
       ],
       subTasks: subs.map(({ subTask, bar: subBar }) => {
-        const overdue = !subTask.done && subBar.endDate < todayKey
+        // 開始日だけのサブタスクは、開始日を過ぎても期限超過にしない（画面と同じ）
+        const overdue = !subTask.done && Boolean(subTask.due_date) && subBar.endDate < todayKey
         return {
           title: subTask.title,
           start: dateOf(subTask.start_date),

@@ -73,4 +73,28 @@ unsubscribe()
 onCommand({ type: 'progress-target', todoId: 'while-unmounted' })
 targetModule.exports.subscribeProgressTarget(({ todoId }) => received.push(todoId))()
 assert.equal(received.at(-1), 'while-unmounted')
+// 端末がいっぱいで残せないときは、残っている古い文ではなく、最後に書いた文を読む。残せたら、端末の文に戻す
+{
+  const full = new MemoryStorage()
+  const before = globalThis.window
+  globalThis.window = Object.assign(new EventTarget(), { localStorage: full })
+  const stored = { exports: {} }
+  new Function('module', 'exports', 'require', bundled('src/renderer/src/hooks/useStoredDrafts.ts'))(stored, stored.exports, require)
+  const { readDraftText, readStoredDrafts, writeDraftText } = stored.exports
+  writeDraftText('note', '最初の文')
+  writeDraftText('notes', JSON.stringify({ task: '最初の文' }))
+  full.failWrites = true
+  writeDraftText('note', '最初の文の続き')
+  writeDraftText('notes', JSON.stringify({ task: '最初の文の続き' }))
+  assert.equal(full.getItem('note'), '最初の文')
+  assert.equal(readDraftText('note'), '最初の文の続き')
+  assert.deepEqual(readStoredDrafts('notes'), { task: '最初の文の続き' })
+  full.failWrites = false
+  writeDraftText('note', '')
+  writeDraftText('notes', '{}')
+  assert.equal(readDraftText('note'), '', '投稿したあとは、古い文も残らない')
+  full.setItem('notes', JSON.stringify({ task: '別の窓の文' }))
+  assert.deepEqual(readStoredDrafts('notes'), { task: '別の窓の文' })
+  globalThis.window = before
+}
 console.log('HAKOBI progress draft checks passed: account isolation, deleted drafts, frozen requests, safe transfers, size/storage failures and pre-auth target queue')

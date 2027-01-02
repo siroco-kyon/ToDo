@@ -214,6 +214,8 @@ export interface CreateSubTaskInput {
   due_date?: string | null
   /** 初めの状態。省略すると進捗率から決まる */
   status?: SubTaskStatus
+  /** 削除を「元に戻す」で作り直すときの、前に完了した日時 */
+  restore_completed_at?: string
   progress?: number
   recurrence?: 'daily' | 'weekly' | 'monthly' | 'yearly' | null
   recurrence_workdays?: number
@@ -733,5 +735,7 @@ export interface DesktopImportResult {
   subTaskChanges: number
   categoryConflicts: string[]
   skippedOrphans: number
+  /** 取り込まずに残したもの。古いサーバーは返さない */
+  notImported?: { tweets: number; reminders: number; companyDays: number }
   dryRun: boolean
 }

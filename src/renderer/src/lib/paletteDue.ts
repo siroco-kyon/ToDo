@@ -1,6 +1,6 @@
 // Ctrl+K で「期限」と打ったときに出す、期限の候補（React 非依存）
 import { formatShortDate, shiftDateKey } from './dueDate'
-import { hasTerms, normalizeText, searchTerms } from './textSearch'
+import { hasTerms, normalizeText, searchTerms, searchText } from './textSearch'
 import { readTypedDate } from './typedDate'
 
 export interface DueChoice {
@@ -25,7 +25,7 @@ export function dueChoices(query: string, todo: { start_date: string | null; due
     { date: today, label: `今日（${formatShortDate(today)}）` },
     { date: shiftDateKey(today, 1), label: `明日（${formatShortDate(shiftDateKey(today, 1))}）` },
     { date: shiftDateKey(today, 7), label: `1週間後（${formatShortDate(shiftDateKey(today, 7))}）` }
-  ].filter((choice) => hasTerms(normalizeText(choice.label), searchTerms(rest)))
+  ].filter((choice) => hasTerms(searchText(choice.label), searchTerms(rest)))
   return choices.map((choice) => ({
     ...choice,
     blocked: choice.date === todo.due_date?.slice(0, 10) ? '今の期限と同じです'

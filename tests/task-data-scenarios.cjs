@@ -203,6 +203,8 @@ module.exports = function checkTaskData(api) {
   checkReopen(api)
   checkArchive(api)
   checkUndatedBatch(api)
+  checkSubTaskRestore(api)
+  checkInputs(api)
 }
 
 const ganttOps = (api) => ({
@@ -357,6 +359,20 @@ function checkGanttUndo(api) {
   const removed = edit({ kind: 'remove', id: edgeOf().id, previous: 2 })
   for (const [key, expected] of [[removed, spans[2]], [waited, spans[1]], [added, spans[0]]]) { undo(key); assert.deepEqual(spanOf(api, to.id), expected) }
   assert.equal(edgeOf(), undefined)
+  // 依存関係を変えたあとに先行が動いていたら、控えの日程は先行と食い違うので戻さない
+  const [near, far, held] = [['2027-06-01', '2027-06-02'], ['2027-06-01', '2027-06-10'], ['2027-06-11', '2027-06-12']]
+    .map(([start_date, due_date], index) => api.createTodo({ title: '動く先行' + index, start_date, due_date }))
+  const stays = (key, predecessor, due_date) => {
+    api.updateTodo(predecessor, { due_date })
+    const now = spanOf(api, held.id)
+    assert.throws(() => undo(key), /日程または依存関係/)
+    assert.deepEqual(spanOf(api, held.id), now)
+  }
+  api.createTodoDependency(near.id, held.id, 0)
+  stays(edit({ kind: 'create', from: far.id, to: held.id, lag: 0 }), near.id, '2027-06-05')
+  const farEdge = () => api.getAllTodoDependencies().find(row => row.predecessor_todo_id === far.id)
+  stays(edit({ kind: 'lag', id: farEdge().id, previous: 0, lag: 5 }), near.id, '2027-06-08')
+  stays(edit({ kind: 'remove', id: farEdge().id, previous: 5 }), far.id, '2027-06-20')
 
   // 一括変更は、後続とサブタスクまで元の日程に戻せる
   const batch = (request) => api.batchTodos(request, null, () => {})
@@ -420,7 +436,7 @@ function checkFollowerChildren(api) {
 }
 
 function checkStartOnlyEdit(api) {
-  // 先行のあるタスクの開始だけを後ろへずらすと、開始は先行に合わせて戻る。期限は動かさない
+  // 先行のあるタスクの開始だけを変えると、開始は先行に合わせて戻る。期限は動かさない
   const make = () => {
     const first = api.createTodo({ title: '左端の先行', start_date: '2028-01-01', due_date: '2028-01-02' })
     const next = api.createTodo({ title: '左端の後続', start_date: '2028-01-03', due_date: '2028-01-12' })
@@ -432,11 +448,24 @@ function checkStartOnlyEdit(api) {
   assert.deepEqual(spanOf(api, typed), ['2028-01-03', '2028-01-12'])
   const plan = api.buildPreview(api.getAllTodos(), api.getAllTodoDependencies(), api.getAllSubTasks(), { targetId: typed, mode: 'resizeStart', previewStartDate: '2028-01-05', previewEndDate: '2028-01-12' })
   assert.equal(plan.tasks.size, 0, '画面の予告も「動かない」')
-  // 左端を前へ・両方の欄を変えたときは、変えた長さのまま先行に合わせる
-  dragBar(api, make(), 'resizeStart', '2028-01-01', '2028-01-12')
-  const longer = make()
-  api.updateTodo(longer, { start_date: '2028-01-01' })
-  assert.deepEqual(spanOf(api, longer), ['2028-01-03', '2028-01-14'])
+  // 左端を前へ動かしたときも同じ。期限と後続を、動かした日数だけ先へ延ばさない
+  const dragged = make()
+  const follower = api.createTodo({ title: '左端のさらに後続', start_date: '2028-01-13', due_date: '2028-01-14' })
+  api.createTodoDependency(dragged, follower.id, 0)
+  dragBar(api, dragged, 'resizeStart', '2028-01-01', '2028-01-12')
+  api.updateTodo(dragged, { start_date: '2028-01-01' })
+  assert.deepEqual([spanOf(api, dragged), spanOf(api, follower.id)], [['2028-01-03', '2028-01-12'], ['2028-01-13', '2028-01-14']])
+  // アーカイブしているあいだに先行が期限より後まで延びていたら、元の長さのまま後ろへずらす
+  const late = api.createTodo({ title: '延びた先行', start_date: '2028-01-01', due_date: '2028-01-02' })
+  const stored = api.createTodo({ title: 'しまっていた後続', start_date: '2028-01-03', due_date: '2028-01-12' })
+  api.createTodoDependency(late.id, stored.id, 0)
+  api.archiveTodo(stored.id)
+  api.updateTodo(late.id, { due_date: '2028-01-20' })
+  api.unarchiveTodo(stored.id)
+  assert.deepEqual(spanOf(api, stored.id), ['2028-01-03', '2028-01-12'])
+  api.updateTodo(stored.id, { start_date: '2028-01-05' })
+  assert.deepEqual(spanOf(api, stored.id), ['2028-01-21', '2028-01-30'])
+  // 両方の欄を変えたときは、変えた長さのまま先行に合わせる
   const both = make()
   api.updateTodo(both, { start_date: '2028-01-05', due_date: '2028-01-10' })
   assert.deepEqual(spanOf(api, both), ['2028-01-03', '2028-01-08'])
@@ -542,4 +571,89 @@ function checkUndatedBatch(api) {
   assert.equal(batch({ undo: saved.undo_id }).skipped, 0)
   assert.deepEqual(spanOf(api, dated), ['2028-03-01', '2028-03-02'])
   assert.throws(() => batch({ ...shift, ids: [undated] }), /日付のない「日付なし」/)
+}
+
+function checkSubTaskRestore(api) {
+  // 削除を「元に戻す」と、同じ行が記録ごと元の位置に戻る
+  const db = api.getDb()
+  const parent = api.createTodo({ title: '戻す親', due_date: '2028-04-10' })
+  const [a, b, c] = ['A', 'B', 'C'].map((title) => api.createSubTask(parent.id, { title, due_date: '2028-04-05' }))
+  api.updateSubTask(b.id, { progress: 40 })
+  api.updateSubTask(b.id, { status: 'done' })
+  db.prepare("UPDATE SubTasks SET completed_at = '2026-10-05T01:02:03.000Z', created_at = '2026-10-01T00:00:00.000Z' WHERE id = ?").run(b.id)
+  db.prepare('INSERT INTO WorkSteps (id, todo_id, subtask_id, title, done, rank) VALUES (?, ?, ?, ?, 1, 1)').run('restore-step', parent.id, b.id, '手順')
+  db.prepare('INSERT INTO StepAuto VALUES (?)').run(b.id)
+  const rows = () => api.getSubTasksByTodo(parent.id)
+  const logs = () => db.prepare('SELECT * FROM SubTaskChangeLogs WHERE subtask_id = ? ORDER BY rowid').all(b.id)
+  const original = [rows(), logs()]
+  for (const order of [[a, b], [b, a], [c, b, a]]) {
+    for (const [removing, restoring] of [[order, order], [order, [...order].reverse()]]) {
+      for (const { id } of removing) api.deleteSubTask(id)
+      assert.equal(rows().length, 3 - order.length)
+      for (const { id } of restoring) assert.equal(api.restoreSubTask(id).id, id)
+      assert.deepEqual([rows(), logs()], original, '続けて消して、どの順に戻しても同じになる')
+    }
+  }
+  assert.equal(api.restoreSubTask(b.id).id, b.id, '二度押しても増えない')
+  assert.equal(rows().length, 3)
+  assert.equal(db.prepare('SELECT subtask_id FROM WorkSteps WHERE id = ?').get('restore-step').subtask_id, b.id, 'チェック項目も戻る')
+  assert.ok(db.prepare('SELECT 1 FROM StepAuto WHERE sub = ?').get(b.id))
+  assert.equal(api.restoreSubTask('missing'), null, '控えがなければ、画面が作り直す')
+
+  // 消しているあいだに並べ替えても、後ろにあった行の前に戻る。親の期限が早くなっていたら延ばす
+  api.deleteSubTask(b.id)
+  api.reorderSubTasks(parent.id, [c.id, a.id])
+  api.updateTodo(parent.id, { due_date: null })
+  db.prepare("UPDATE SubTasks SET due_date = NULL WHERE todo_id = ?").run(parent.id)
+  api.updateTodo(parent.id, { due_date: '2028-04-01' })
+  assert.equal(api.restoreSubTask(b.id).parent_due_date_extended_to, '2028-04-05')
+  assert.deepEqual(rows().map((row) => row.title), ['B', 'C', 'A'])
+
+  // ToDoリストに変わっていたら、リストの項目が持てない状態は戻さない
+  const held = api.createTodo({ title: '種類を変える親' })
+  const waiting = api.createSubTask(held.id, { title: '保留の子', status: 'on_hold' })
+  api.deleteSubTask(waiting.id)
+  api.updateTodo(held.id, { list_mode: 1 })
+  assert.equal(api.restoreSubTask(waiting.id).status, 'not_started')
+  // 控えがないときに作り直しても、前に完了した日時は残せる
+  assert.equal(api.createSubTask(parent.id, { title: '作り直し', status: 'done', restore_completed_at: '2026-10-05T01:02:03.000Z' }).completed_at, '2026-10-05T01:02:03.000Z')
+}
+
+function checkInputs(api) {
+  const task = api.createTodo({ title: '値の検査' })
+  const now = () => { const row = api.getTodoById(task.id); return [row.title, row.status, row.progress] }
+  // 知らない状態は画面が描けなくなる。空の名前は一覧で押せなくなる
+  for (const patch of [{ status: 'foo' }, { status: null }, { title: '  ' }, { title: null }, { progress: NaN }, { progress: 'abc' }, { progress: null }]) {
+    assert.throws(() => api.updateTodo(task.id, patch), /状態が不正|タスク名を入力|進捗率が不正/, JSON.stringify(patch))
+  }
+  assert.throws(() => api.createTodo({ title: '' }), /タスク名を入力/)
+  assert.throws(() => api.createTodo({ title: 'x', status: 'foo' }), /状態が不正/)
+  assert.deepEqual(now(), ['値の検査', 'not_started', 0])
+  assert.equal(api.updateTodo(task.id, { progress: -5 }).progress, 0)
+  assert.equal(api.updateTodo(task.id, { progress: 33.7 }).progress, 34)
+  assert.equal(api.updateTodo(task.id, { progress: 150, status: 'active' }).progress, 100)
+  assert.equal(api.createTodo({ title: '省略と同じ', status: null, progress: null }).status, 'not_started')
+
+  // アーカイブの日時は、状態の変更で出入りしたときもそろえる
+  const at = () => { const row = api.getTodoById(task.id); return [row.status, Boolean(row.archived_at)] }
+  api.updateTodo(task.id, { status: 'archived' })
+  assert.deepEqual(at(), ['archived', true])
+  api.updateTodo(task.id, { progress: 100 })
+  assert.deepEqual(at(), ['archived', true], '進捗だけでアーカイブから出さない')
+  api.updateTodo(task.id, { status: 'active' })
+  assert.deepEqual(at(), ['active', false])
+
+  // アーカイブのあとに、ほかの画面で戻して進めたものを、遅れた「元に戻す」で上書きしない
+  api.archiveTodo(task.id)
+  api.unarchiveTodo(task.id)
+  api.updateTodo(task.id, { status: 'done' })
+  assert.throws(() => api.unarchiveTodo(task.id), /もうアーカイブから戻されています/)
+  assert.equal(api.getTodoById(task.id).status, 'done')
+  assert.throws(() => api.unarchiveTodo('missing'), /見つかりません/)
+
+  // 完了で作った繰り返しのタスクも、次回分を作る
+  const born = api.createTodo({ title: '済みで作る', status: 'done', start_date: '2028-05-01', due_date: '2028-05-02', recurrence: 'weekly' })
+  assert.deepEqual(spanOf(api, born.recurrence_created_id), ['2028-05-08', '2028-05-09'])
+  assert.equal(api.getTodoById(born.recurrence_created_id).status, 'not_started')
+  assert.equal(api.createTodo({ title: '済みのリスト', status: 'done', list_mode: 1, recurrence: 'weekly' }).recurrence_created_id, undefined)
 }

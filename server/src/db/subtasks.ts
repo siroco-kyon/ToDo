@@ -1,9 +1,12 @@
 import { resetRecurringSteps, applyStepDecision } from '../shared/steps'
 import { completesSubTask, saveSubTaskState } from '../shared/subtask-status'
+import { deleteSubTaskIn, restoreSubTaskIn } from '../shared/subtask-delete'
+import { restoredCompletedAt } from '../shared/completion'
 import { assertAssignableUser } from './users'
 import crypto from 'crypto'
 import HolidayJp from '@holiday-jp/holiday_jp'
 import { getDb } from './connection'
+import { REQUEST_MISMATCH, requestedId } from '../shared/request-id'
 import { assertDateInputs } from '../shared/date-key'
 import { assertExpectedValues, assertListDestination } from '../shared/todo-update-guard'
 import { isCheckStale, isItemRecurrence, normalizeRecurrenceDay, periodStartOf, periodsOverlapping, toLocalDateKey, type ItemRecurrence } from '../shared/recurring-period'
@@ -52,44 +55,31 @@ export function resetRecurringSubTasks(now: Date = new Date()): number {
   return stale.length
 }
 
-/** 繰り返しの項目のチェックを、いまの周期の記録として残す（外したときは消す） */
-function recordRecurringCheck(subTask: SubTask, checked: boolean, userId: string | null): void {
-  const recurrence = normalizeItemRecurrence(subTask.recurrence)
-  if (!recurrence) return
-  const now = new Date()
-  const periodKey = periodStartOf(recurrence, Boolean(subTask.recurrence_workdays), toLocalDateKey(now), isHoliday, subTask.recurrence_day)
-  const db = getDb()
-  if (checked) {
-    db.prepare(
-      'INSERT OR IGNORE INTO SubTaskChecks (id, subtask_id, todo_id, period_key, user_id, checked_at) VALUES (?, ?, ?, ?, ?, ?)'
-    ).run(crypto.randomUUID(), subTask.id, subTask.todo_id, periodKey, userId, now.toISOString())
-  } else {
-    db.prepare('DELETE FROM SubTaskChecks WHERE subtask_id = ? AND period_key = ?').run(subTask.id, periodKey)
-  }
+/**
+ * チェックした日が、いまの決まり（毎日・毎週など）のどの周期に入るか。
+ * 記録の period_key は付けたときの決まりのものなので、数えるときは使わない（決まりを変えても記録を書き換えず、戻せば元の数に戻る）
+ */
+function periodOfCheck(item: { recurrence?: string | null; recurrence_workdays?: number; recurrence_day?: number | null }, checkedAt: string): string {
+  return periodStartOf(item.recurrence as ItemRecurrence, Boolean(item.recurrence_workdays), toLocalDateKey(new Date(checkedAt)), isHoliday, item.recurrence_day)
 }
 
-/**
- * 繰り返しの周期（毎日/毎週/毎月・平日だけ・曜日/日付）を変えたとき、これまでのチェックを新しい周期に付け直す。
- * 付け直さないと、前の周期で付けたチェックが報告で取りこぼしに見える（例: 月曜→水曜に変えると、月曜のチェックが数えられない）。
- * チェックした日を含む新しい周期の記録にし、同じ周期に重なったものは最初の1件だけ残す。
- */
-function rekeyRecurringChecks(subTask: SubTask): void {
-  const recurrence = normalizeItemRecurrence(subTask.recurrence)
-  if (!recurrence) return
+/** 繰り返しの項目のチェックを、いまの周期の記録として残す（外したときは消す） */
+function recordRecurringCheck(subTask: SubTask, checked: boolean, userId: string | null, now: Date = new Date()): void {
+  if (!normalizeItemRecurrence(subTask.recurrence)) return
+  const periodKey = periodOfCheck(subTask, now.toISOString())
   const db = getDb()
-  const checks = db.prepare(
-    'SELECT id, subtask_id, todo_id, period_key, user_id, checked_at FROM SubTaskChecks WHERE subtask_id = ? ORDER BY checked_at ASC'
-  ).all(subTask.id) as Array<{ id: string; subtask_id: string; todo_id: string; period_key: string; user_id: string | null; checked_at: string }>
-  if (checks.length === 0) return
-  const kept = new Map<string, (typeof checks)[number]>()
-  for (const check of checks) {
-    const key = periodStartOf(recurrence, Boolean(subTask.recurrence_workdays), toLocalDateKey(new Date(check.checked_at)), isHoliday, subTask.recurrence_day)
-    if (!kept.has(key)) kept.set(key, { ...check, period_key: key })
+  const checks = db.prepare('SELECT id, period_key, checked_at FROM SubTaskChecks WHERE subtask_id = ?').all(subTask.id) as Array<{ id: string; period_key: string; checked_at: string }>
+  const inPeriod = checks.filter((check) => periodOfCheck(subTask, check.checked_at) === periodKey)
+  if (checked && inPeriod.length === 0) {
+    // 決まりを変える前の記録が同じ period_key を使っていたら、時刻まで入れて分ける（重なると残らない。数えるのは checked_at）
+    const key = checks.some((check) => check.period_key === periodKey) ? now.toISOString() : periodKey
+    db.prepare(
+      'INSERT OR IGNORE INTO SubTaskChecks (id, subtask_id, todo_id, period_key, user_id, checked_at) VALUES (?, ?, ?, ?, ?, ?)'
+    ).run(crypto.randomUUID(), subTask.id, subTask.todo_id, key, userId, now.toISOString())
+  } else if (!checked) {
+    const remove = db.prepare('DELETE FROM SubTaskChecks WHERE id = ?')
+    for (const check of inPeriod) remove.run(check.id)
   }
-  // UNIQUE(subtask_id, period_key) にぶつからないよう、いったん消してから入れ直す
-  db.prepare('DELETE FROM SubTaskChecks WHERE subtask_id = ?').run(subTask.id)
-  const insert = db.prepare('INSERT INTO SubTaskChecks (id, subtask_id, todo_id, period_key, user_id, checked_at) VALUES (?, ?, ?, ?, ?, ?)')
-  for (const check of kept.values()) insert.run(check.id, check.subtask_id, check.todo_id, check.period_key, check.user_id, check.checked_at)
 }
 
 /** ToDoリストの繰り返しの項目ごとに、期間に重なる周期の数とチェックした数を返す（報告タブの実施状況） */
@@ -108,8 +98,8 @@ export function getSubTaskCheckSummaries(from: string, to: string): SubTaskCheck
   const lookbackDays = items.some((item) => item.recurrence === 'yearly') ? 366 : 40
   const earliest = new Date(Number(from.slice(0, 4)), Number(from.slice(5, 7)) - 1, Number(from.slice(8, 10)) - lookbackDays)
   const checks = db.prepare(
-    'SELECT subtask_id, period_key, checked_at FROM SubTaskChecks WHERE period_key BETWEEN ? AND ?'
-  ).all(toLocalDateKey(earliest), to) as Array<{ subtask_id: string; period_key: string; checked_at: string }>
+    'SELECT subtask_id, checked_at FROM SubTaskChecks WHERE checked_at >= ?'
+  ).all(earliest.toISOString()) as Array<{ subtask_id: string; checked_at: string }>
   const checksByItem = new Map<string, typeof checks>()
   for (const check of checks) {
     const list = checksByItem.get(check.subtask_id)
@@ -124,7 +114,7 @@ export function getSubTaskCheckSummaries(from: string, to: string): SubTaskCheck
     const end = today < to ? today : to
     const periods = new Set(start <= end ? periodsOverlapping(item.recurrence, Boolean(item.recurrence_workdays), start, end, isHoliday, item.recurrence_day) : [])
     const itemChecks = checksByItem.get(item.id) ?? []
-    const checkedKeys = [...new Set(itemChecks.filter((check) => periods.has(check.period_key)).map((check) => check.period_key))].sort()
+    const checkedKeys = [...new Set(itemChecks.map((check) => periodOfCheck(item, check.checked_at)))].filter((key) => periods.has(key)).sort()
     const currentKey = periodStartOf(item.recurrence, Boolean(item.recurrence_workdays), today, isHoliday, item.recurrence_day)
     return [{
       subtask_id: item.id,
@@ -209,19 +199,25 @@ export function createSubTask(todoId: string, data: CreateSubTaskInput, createdB
   assertDateInputs(data)
   const db = getDb()
   return db.transaction(() => {
+    const id = requestedId(data.requestId)
+    const posted = db.prepare(`${SUBTASK_SELECT} WHERE st.id = ?`).get(id) as (SubTask & { created_by: string | null }) | undefined
+    if (posted) {
+      if (posted.todo_id !== todoId || posted.created_by !== createdByUserId) throw new Error(REQUEST_MISMATCH)
+      return posted
+    }
     if (data.expected_list_personal !== undefined) assertListDestination(getTodoById(todoId), data.expected_list_personal)
-    const id = crypto.randomUUID()
     const now = new Date().toISOString()
     const maxOrder = (db.prepare('SELECT COALESCE(MAX(sort_order), -1) AS m FROM SubTasks WHERE todo_id = ?').get(todoId) as { m: number }).m
     const startDate = normalizeDateKey(data.start_date)
     const dueDate = normalizeDateKey(data.due_date)
     const progress = clampProgress(data.progress)
     const done = progress >= 100 ? 1 : 0
+    const completedAt = restoredCompletedAt(data.restore_completed_at, now) ?? now
     const recurrence = isListTodoId(todoId) ? normalizeItemRecurrence(data.recurrence) : null
     db.prepare(
       'INSERT INTO SubTasks (id, todo_id, title, description, assignee_id, start_date, due_date, progress, done, completed_at, sort_order, created_at, created_by, recurrence, recurrence_workdays, recurrence_day) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-    ).run(id, todoId, data.title, data.description ?? '', data.assignee_id ?? null, startDate, dueDate, progress, done, done ? now : null, maxOrder + 1, now, createdByUserId, recurrence, recurrence && data.recurrence_workdays ? 1 : 0, normalizeRecurrenceDay(recurrence, data.recurrence_day))
-    if (data.status !== undefined) saveSubTaskState(db, { id, todo_id: todoId, progress, done, completed_at: null }, { status: data.status })
+    ).run(id, todoId, data.title, data.description ?? '', data.assignee_id ?? null, startDate, dueDate, progress, done, done ? completedAt : null, maxOrder + 1, now, createdByUserId, recurrence, recurrence && data.recurrence_workdays ? 1 : 0, normalizeRecurrenceDay(recurrence, data.recurrence_day))
+    if (data.status !== undefined) saveSubTaskState(db, { id, todo_id: todoId, progress, done, completed_at: done ? completedAt : null }, { status: data.status, restore_completed_at: data.restore_completed_at })
     const created = db.prepare(`${SUBTASK_SELECT} WHERE st.id = ?`).get(id) as SubTask
     if (created.done) recordRecurringCheck(created, true, createdByUserId)
     const extendedTo = syncTodoDueDateWithSubTasks(todoId, createdByUserId)
@@ -273,11 +269,12 @@ export function updateSubTask(id: string, data: UpdateSubTaskInput, changedByUse
     }
     saveSubTaskState(db, current, data)
     const updated = db.prepare(`${SUBTASK_SELECT} WHERE st.id = ?`).get(id) as SubTask
-    // 周期を変えたら、これまでのチェックを新しい周期に付け直してから、今回のチェックを残す
-    if ((current.recurrence ?? null) !== (updated.recurrence ?? null)
-      || Boolean(current.recurrence_workdays) !== Boolean(updated.recurrence_workdays)
-      || (current.recurrence_day ?? null) !== (updated.recurrence_day ?? null)) rekeyRecurringChecks(updated)
     if (Boolean(current.done) !== Boolean(updated.done)) recordRecurringCheck(updated, Boolean(updated.done), changedByUserId)
+    // 済みの項目を繰り返しにしたら、画面では済みのままなので、チェックした日の記録も残す
+    else if (updated.done && !current.recurrence && isItemRecurrence(updated.recurrence) && updated.completed_at
+      && !isCheckStale(updated.recurrence, Boolean(updated.recurrence_workdays), updated.completed_at, new Date(), isHoliday, updated.recurrence_day)) {
+      recordRecurringCheck(updated, true, changedByUserId, new Date(updated.completed_at))
+    }
     const operationId = crypto.randomUUID()
     recordSubTaskChanges(current, updated, changedByUserId, operationId)
     const extendedTo = syncTodoDueDateWithSubTasks(updated.todo_id, changedByUserId, operationId)
@@ -308,5 +305,19 @@ function recordSubTaskChanges(
 }
 
 export function deleteSubTask(id: string): void {
-  getDb().prepare('DELETE FROM SubTasks WHERE id = ?').run(id)
+  deleteSubTaskIn(getDb(), id)
+}
+
+/** 消したサブタスクを、実施の記録・変更履歴ごと同じ行に戻す。控えがなければ null */
+export function restoreSubTask(id: string, changedByUserId: string | null = null): SubTask | null {
+  const db = getDb()
+  return db.transaction(() => {
+    if (!restoreSubTaskIn(db, id)) return null
+    // 消しているあいだに削除されたメンバーは、担当から外す
+    db.prepare('UPDATE SubTasks SET assignee_id = NULL WHERE id = ? AND assignee_id IN (SELECT id FROM Users WHERE deleted_at IS NOT NULL)').run(id)
+    const restored = db.prepare(`${SUBTASK_SELECT} WHERE st.id = ?`).get(id) as SubTask
+    assertPersonalSubTaskAssignee(restored.todo_id, restored.assignee_id)
+    const extendedTo = syncTodoDueDateWithSubTasks(restored.todo_id, changedByUserId)
+    return { ...restored, parent_due_date_extended_to: extendedTo }
+  })()
 }

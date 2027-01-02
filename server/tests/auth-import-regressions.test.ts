@@ -67,6 +67,12 @@ function createDesktopFixture(file: string, legacy = false): void {
       CREATE TABLE ProgressCommentReactions (id TEXT PRIMARY KEY, comment_id TEXT, user_id TEXT, actor_key TEXT, emoji TEXT, created_at TEXT);
       CREATE TABLE TodoChangeLogs (id TEXT PRIMARY KEY, todo_id TEXT, field TEXT, old_value TEXT, new_value TEXT, created_at TEXT);
       CREATE TABLE SubTaskChangeLogs (id TEXT PRIMARY KEY, subtask_id TEXT, todo_id TEXT, field TEXT, old_value TEXT, new_value TEXT, created_at TEXT);
+      CREATE TABLE Tweets (id TEXT PRIMARY KEY, thread_id TEXT, parent_id TEXT, user_id TEXT, body TEXT, created_at TEXT, updated_at TEXT);
+      INSERT INTO Tweets VALUES('own-tweet','own-tweet',NULL,NULL,'自分だけの文','2025-04-01','2025-04-01');
+      CREATE TABLE TodoReminders (todo_id TEXT, user_id TEXT, remind_at TEXT);
+      INSERT INTO TodoReminders VALUES('import-task','','2027-02-01T00:00:00.000Z');
+      CREATE TABLE CompanyDays (id TEXT PRIMARY KEY, kind TEXT, name TEXT, start_date TEXT, end_date TEXT, created_at TEXT, updated_at TEXT);
+      INSERT INTO CompanyDays VALUES('day','closed','冬休み','2027-01-04','2027-01-05','2025-04-01','2025-04-01');
     `)
     const insertNote = source.prepare('INSERT INTO ProgressNotes VALUES (?, ?, NULL, ?, ?, ?, ?)')
     insertNote.run('import-note', 'import-task', 'Saved progress', 1, created, '2025-04-02T01:02:03.000Z')
@@ -113,6 +119,7 @@ test('WebSocket authentication, account lifecycle and legacy imports', { timeout
     const { authRouter } = await import('../src/routes/auth')
     const { dataRouter } = await import('../src/routes/data')
     const realtime = await import('../src/realtime')
+    const { moveNoteToTweet, moveTweetToNote } = await import('../src/shared/move-post')
     const { SESSION_COOKIE } = await import('../src/config')
     connection.initDb()
     db = connection.getDb()
@@ -256,6 +263,42 @@ test('WebSocket authentication, account lifecycle and legacy imports', { timeout
       assert.equal(login.status, 200)
     })
 
+    await t.test('a new password ends the other sessions of that member, and only keeps the one that changed it', async () => {
+      const own = [auth.createSession(member.id), auth.createSession(member.id)]
+      const [kept, ended] = own.map((token) => newSocket(cookie(token)))
+      await Promise.all([once(kept, 'open'), once(ended, 'open')])
+      const endedClose = once(ended, 'close')
+      assert.equal((await call('POST', '/users/me/password', { currentPassword: 'wrong', newPassword: 'own-password' }, own[0])).status, 400)
+      assert.equal((await call('GET', '/auth/me', undefined, own[1])).status, 200)
+      assert.equal((await call('POST', '/users/me/password', { currentPassword: 'test-password', newPassword: 'own-password' }, own[0])).status, 200)
+      assert.equal((await endedClose)[0], 4401)
+      assert.equal((await call('GET', '/auth/me', undefined, own[1])).status, 401)
+      assert.equal((await call('GET', '/auth/me', undefined, own[0])).status, 200)
+      assert.equal(kept.readyState, WebSocket.OPEN)
+      const keptClose = once(kept, 'close')
+      assert.equal((await call('POST', '/users/' + member.id + '/password', { password: 'test-password' })).status, 200)
+      assert.equal((await keptClose)[0], 4401)
+      assert.equal((await call('GET', '/auth/me', undefined, own[0])).status, 401)
+      assert.equal((await call('POST', '/users/' + admin.id + '/password', { password: 'test-password' })).status, 200)
+      assert.equal((await call('GET', '/auth/me')).status, 200, 'an admin who resets their own password stays signed in')
+    })
+
+    await t.test('login IDs are stored half-width, and old full-width IDs accept half-width input', async () => {
+      const create = (username: string): Promise<Response> => call('POST', '/users', { username, display_name: 'x', password: 'test-password' })
+      const loginId = async (username: string): Promise<string | number> => {
+        const response = await call('POST', '/auth/login', { username, password: 'test-password' })
+        return response.ok ? (await response.json()).user.username : response.status
+      }
+      assert.equal((await (await create(' Ｔａｒｏ０１ ')).json()).username, 'Taro01')
+      for (const taken of ['ｔａｒｏ０１', 'taro01']) assert.equal((await create(taken)).status, 400)
+      users.createUser({ username: 'ｈａｎａ', display_name: 'x', password_hash: passwordHash })
+      assert.deepEqual([await loginId('hana'), await loginId('HANA'), await loginId('ｈａｎａ')], ['ｈａｎａ', 'ｈａｎａ', 'ｈａｎａ'])
+      assert.equal((await create('hana')).status, 400, 'a full-width ID is already taken by its half-width form')
+      // 前の版で、全角と半角の両方が登録されていても、どちらもいままでどおりログインできる
+      users.createUser({ username: 'hana', display_name: 'x', password_hash: passwordHash })
+      assert.deepEqual([await loginId('hana'), await loginId('HANA'), await loginId('ｈａｎａ')], ['hana', 'hana', 'ｈａｎａ'])
+    })
+
     await t.test('file imports preserve notes, nested replies, reactions, history and private flags', async () => {
       const file = path.join(ownedDir, 'desktop.db')
       createDesktopFixture(file)
@@ -313,6 +356,14 @@ test('WebSocket authentication, account lifecycle and legacy imports', { timeout
       const repeatedCounts = await repeated.json()
       for (const count of ['categories', 'todos', 'subTasks', 'dependencies', 'workLogs', 'planItems', 'progressNotes', 'progressComments', 'progressReactions', 'todoChanges', 'subTaskChanges']) assert.equal(repeatedCounts[count], 0, count + ' remains idempotent')
       assert.equal(progress.getProgressNotesByTodo('import-task', member.id)[0].body, 'Edited on server')
+      assert.deepEqual(repeatedCounts.notImported, { tweets: 1, reminders: 1, companyDays: 1 })
+      assert.equal(db!.prepare("SELECT 1 FROM Tweets WHERE id = 'own-tweet'").get(), undefined)
+      // サーバーでつぶやきに移した投稿は、もう一度取り込んでも進捗ログとして増えない
+      moveNoteToTweet(db!, 'import-note-2', member.id)
+      const afterMove = await (await upload()).json()
+      assert.deepEqual([afterMove.progressNotes, afterMove.skippedOrphans], [0, repeatedCounts.skippedOrphans])
+      assert.equal(db!.prepare("SELECT 1 FROM ProgressNotes WHERE id = 'import-note-2'").get(), undefined)
+      moveTweetToNote(db!, 'import-note-2', 'import-task-2', member.id)
       assert.equal(db!.pragma('foreign_key_check').length, 0)
 
       // A failure late in a reply tree rolls back the entire import.

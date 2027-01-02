@@ -121,6 +121,7 @@ type Child = {
   start_date: string | null
   due_date: string | null
   assignee_id: string | null
+  work_state: string | null
 }
 const invalid = (): never => {
   throw new Error('項目が変わりました。確認してからやり直してください')
@@ -183,10 +184,11 @@ export function editSteps(db: Database.Database, actor: string, edit: StepEdit, 
         task.start_date ||
         task.due_date ||
         task.assignee_id ||
+        task.work_state ||
         (task.progress !== 0 && task.progress !== 100) ||
         db.prepare('SELECT 1 FROM SubTaskChangeLogs WHERE subtask_id=?').get(sub)
       ) {
-        throw new Error('日程・担当・説明・途中の進捗・履歴・項目があるサブタスクは変換できません')
+        throw new Error('日程・担当・説明・進行中などの状態・途中の進捗・履歴・項目があるサブタスクは変換できません')
       }
       add(null, task.title, task.done)
       hooks.remove(sub)

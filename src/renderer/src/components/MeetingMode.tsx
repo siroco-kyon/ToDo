@@ -151,7 +151,7 @@ export function MeetingMode({ groups, moveLabels, progress, onProgressChange, li
   }
 
   return (
-    <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="定例モード" tabIndex={-1} style={{ outline: 'none', position: 'fixed', inset: 0, zIndex: 950, background: 'var(--c-0b1220)', color: 'var(--slate-200)', fontSize: 'var(--font-control)', display: 'flex', flexDirection: 'column' }}>
+    <div ref={dialogRef} role="dialog" aria-modal="true" data-full-screen="" aria-label="定例モード" tabIndex={-1} style={{ outline: 'none', position: 'fixed', inset: 0, zIndex: 950, background: 'var(--c-0b1220)', color: 'var(--slate-200)', fontSize: 'var(--font-control)', display: 'flex', flexDirection: 'column' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', minHeight: 56, padding: '10px 20px', background: 'var(--slate-900)' }}>
         <span style={{ fontSize: 'var(--font-note)', color: 'var(--slate-400)' }}>定例モード</span>
         {!showHistory && group && <span aria-hidden="true" style={{ width: 12, height: 12, borderRadius: '50%', background: group.color ?? 'var(--slate-600)', flexShrink: 0 }} />}

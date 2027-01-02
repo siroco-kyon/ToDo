@@ -21,7 +21,8 @@ export const ATTENTION_SECTIONS: ReadonlyArray<{ key: AttentionSection; title: s
   { key: 'onHold', title: '保留中' },
   { key: 'onTrack', title: '順調' },
   { key: 'upcoming', title: 'これから始まる', folded: true },
-  { key: 'done', title: 'この期間に完了', folded: true },
+  // 過去の期間では、期間のあとに完了したものも入る
+  { key: 'done', title: '完了', folded: true },
   { key: 'undated', title: '日付なし・ToDoリスト', folded: true }
 ]
 

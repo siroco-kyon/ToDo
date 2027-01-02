@@ -61,9 +61,9 @@ test('過去の記録を文で探す: 見られるものだけを、新しい順
       assert.deepEqual(await search(other, '個人メモ'), { hits: [], total: 0 })
     }
 
-    const found = (await search('sato', 'ＧＲＡＦＡＮＡ　サーバー')).hits
+    const found = (await search('sato', 'ＧＲＡＦＡＮＡ　さーばー')).hits
     assert.deepEqual(found.map(({ kind, id, author_name, todo_id, todo_title }) => ({ kind, id, author_name, todo_id, todo_title })),
-      [{ kind: 'note', id: note.id, author_name: '佐藤 健', todo_id: shared.id, todo_title: '監視の見直し' }], '全角・半角をそろえ、すべての語を含むもの')
+      [{ kind: 'note', id: note.id, author_name: '佐藤 健', todo_id: shared.id, todo_title: '監視の見直し' }], '全角・半角とひらがな・カタカナをそろえ、すべての語を含むもの')
     const replied = (await search('sato', 'grafana 田中 監視')).hits
     assert.equal(replied[0].kind, 'reply', '書いた人とタスク名でも絞れる')
     assert.equal(replied[0].note_id, note.id)

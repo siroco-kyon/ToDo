@@ -5,7 +5,7 @@ import type { SubTask, Todo } from '../types'
 import { formatShortDate } from '../lib/dueDate'
 import { parseRecentTasks } from '../lib/recentTasks'
 import { FIRST_RECORDS, MORE_RECORDS, recordItems, type RecordTarget } from '../lib/recordSearch'
-import { findTodoHit, hasTerms, markTerms, normalizeText, searchTerms, type TextPart } from '../lib/textSearch'
+import { findTodoHit, hasTerms, markTerms, searchTerms, searchText, type TextPart } from '../lib/textSearch'
 import { MarkedText } from './MarkedText'
 
 /** パレットの1項目（画面の切り替え・操作）。タスクは別に並べる */
@@ -91,7 +91,7 @@ export function CommandPalette({ commands, commandsFor, todos, subTasks, recentT
   const records = useMemo(() => found && recordItems(found, { todos, subTasksByTodo, terms, userId, limit: recordLimit }), [found, recordLimit, subTasksByTodo, terms, todos, userId])
   const mainItems = useMemo<PaletteItem[]>(() => {
     const q = terms.length > 0
-    const matches = (text: string): boolean => hasTerms(normalizeText(text), terms)
+    const matches = (text: string): boolean => hasTerms(searchText(text), terms)
     const commandItems: PaletteItem[] = commands
       .filter((command) => matches(`${command.label} ${command.keywords ?? ''}`))
       .map(({ key, group, label, run }) => ({ key, group, label, run }))

@@ -2,9 +2,15 @@
 
 const UTF8_BOM = String.fromCharCode(0xfeff)
 
+// Excel は = + - @ で始まる文を数式として読む（「- 配線」のような箇条書きも #NAME? になり、文が見えなくなる）。
+// 先頭に ' を付けて文字のまま開けるようにする。「-5」のような数は、計算に使えるようそのまま出す
+function asText(value: string): string {
+  return /^[=+\-@\t]/.test(value) && !/^[+-]?\d+(\.\d+)?%?$/.test(value) ? `'${value}` : value
+}
+
 function escapeCell(value: string | number | null | undefined): string {
   if (value === null || value === undefined) return ''
-  const text = String(value)
+  const text = typeof value === 'string' ? asText(value) : String(value)
   if (/[",\r\n]/.test(text)) return `"${text.replace(/"/g, '""')}"`
   return text
 }

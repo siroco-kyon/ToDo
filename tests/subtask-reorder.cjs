@@ -60,4 +60,49 @@ assert.deepEqual(list(lib.mergeSubsetOrder(all, ['v2', 'gone', 'v1', 'v3'])), ['
 assert.deepEqual(list(lib.mergeSubsetOrder(all, [])), all)
 assert.equal(new Set(lib.mergeSubsetOrder(all, ['v3', 'v2', 'v1'])).size, all.length, '重複も欠けもない')
 
-console.log('subtask-reorder: ok')
+const loadLib = (name, api) => {
+  const code = buildSync({ entryPoints: [path.join(__dirname, `../src/renderer/src/lib/${name}.ts`)], bundle: true, write: false, format: 'cjs', platform: 'node' }).outputFiles[0].text
+  const scope = { module: { exports: {} }, window: { api } }
+  vm.runInNewContext(code, scope)
+  return scope.module.exports
+}
+
+/** 削除の「元に戻す」。控えがあれば同じ行を戻し、なければ（前の版のサーバー・再起動のあと）作り直して元の位置に置く */
+async function checkRestore() {
+  const items = ['A', 'B', 'C'].map((id, sort_order) => ({ id, todo_id: 't', title: id, sort_order, status: 'not_started', progress: 0, done: 0, completed_at: null }))
+  Object.assign(items[0], { status: 'done', progress: 100, done: 1, completed_at: '2026-10-05T01:02:03.000Z' })
+  for (const [first, second] of [[0, 1], [1, 0]]) {
+    let rows = [items[2]]
+    let keeps = false
+    const creates = []
+    const { prepareSubTaskRestore } = loadLib('restoreSubTask', {
+      subtaskRestore: async (id) => keeps ? items.find((item) => item.id === id) : null,
+      subtaskCreate: async (_todo, data) => { creates.push(data); const row = { ...data, id: 'new-' + data.title, done: data.status === 'done' ? 1 : 0 }; rows = [...rows, row]; return row },
+      subtaskGetByTodo: async () => rows,
+      subtaskReorder: async (_todo, ids) => { rows = ids.map((id) => rows.find((row) => row.id === id)) }
+    })
+    // 続けて2つ消してから、どちらの順に戻しても元の並びになる
+    const [a, b] = [prepareSubTaskRestore(items, items[0], false), prepareSubTaskRestore(items.slice(1), items[1], false)]
+    await Promise.all([[a, b][first](), [a, b][second](), a()])
+    assert.deepEqual(rows.map((row) => row.title), ['A', 'B', 'C'])
+    assert.equal(creates.length, 2, '二度押しても1つだけ作る')
+    assert.equal(creates.find((data) => data.title === 'A').restore_completed_at, '2026-10-05T01:02:03.000Z', '今日の完了として数え直さない')
+    keeps = true
+    assert.equal((await prepareSubTaskRestore(items, items[1], false)()).subTask.id, 'B')
+    assert.equal(creates.length, 2, '控えがあれば作り直さない')
+  }
+}
+
+/** チェックリストの「自分のテンプレート」は、別の窓で足した分を消さない */
+async function checkTemplates() {
+  let saved = JSON.stringify([{ name: '前から', titles: ['1'] }])
+  const { changeStepTemplates, readStepTemplates } = loadLib('stepTemplates', { settingsGet: async () => saved, settingsSet: async (_key, value) => { saved = value } })
+  const old = await readStepTemplates()
+  await changeStepTemplates({ add: { name: '窓1', titles: ['a'] } })
+  await changeStepTemplates({ add: { name: '窓2', titles: ['b'] } })
+  await changeStepTemplates({ remove: old[0] })
+  assert.deepEqual(JSON.parse(saved).map((item) => item.name), ['窓1', '窓2'])
+  await assert.rejects(changeStepTemplates({ add: { name: '窓1', titles: ['c'] } }), /もうあります/)
+}
+
+checkRestore().then(checkTemplates).then(() => console.log('subtask-reorder: ok'), (error) => { console.error(error); process.exitCode = 1 })

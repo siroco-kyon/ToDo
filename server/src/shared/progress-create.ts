@@ -15,6 +15,8 @@ export function insertProgressNote(
   const key = options?.requestId
   if (key !== undefined && (typeof key !== 'string' || !/^[a-f0-9]{32}$/.test(key))) throw new Error('報告の送信番号が不正です')
   const id = key ? 'report-' + key : randomUUID()
+  // 届いたあとでつぶやきに移した投稿の送り直しで、同じ ID を2か所に作らない
+  if (key && db.prepare('SELECT 1 FROM Tweets WHERE id = ?').get(id)) throw new Error('この報告はもう投稿されていて、つぶやきに移されています')
   const now = new Date().toISOString()
   const result = db.prepare(`INSERT INTO ProgressNotes (id, todo_id, user_id, body, needs_discussion, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`)

@@ -1,6 +1,7 @@
 import { installWorkLogVersion, changeWorkLog, type WorkLogChange } from '../../server/src/shared/worklog-edit'
 import { checkCategoryName } from '../../server/src/shared/category-name'
 import { deleteCategoryIn, restoreCategoryIn } from '../../server/src/shared/category-delete'
+import { deleteSubTaskIn, restoreSubTaskIn } from '../../server/src/shared/subtask-delete'
 import { updateCategoryIn, type UpdateCategoryInput } from '../../server/src/shared/category-update'
 import { normalizeTimeKey, shiftTimeKey } from '../../server/src/shared/plan-time'
 import { insertProgressNote, type ProgressPostOptions } from '../../server/src/shared/progress-create'
@@ -24,10 +25,11 @@ import HolidayJp from '@holiday-jp/holiday_jp'
 import { getDataDir } from './config'
 import { assertDateInputs, normalizeDateKey } from '../../server/src/shared/date-key'
 import { assertExpectedValues, assertListDestination } from '../../server/src/shared/todo-update-guard'
+import { checkTodoInput } from '../../server/src/shared/todo-input'
 import { dueFromChildren, moveChildren, needsCascade, saveSchedule } from '../../server/src/shared/save-schedule'
 import { rememberSchedule } from '../../server/src/shared/gantt-undo'
 import { editedSchedule } from '../../server/src/shared/schedule-restore'
-import { restoredCompletedAt, statusBeforeArchive, stopNoteOf } from '../../server/src/shared/completion'
+import { restoredCompletedAt, assertStillArchived, statusBeforeArchive, stopNoteOf } from '../../server/src/shared/completion'
 import type { ScheduleImpact } from '../../server/src/shared/schedule-impact'
 import { CHANGES_BY_RANGE_SQL, migrateChangeHistory } from '../../server/src/shared/change-history'
 import { isCheckStale, isItemRecurrence, normalizeRecurrenceDay, periodStartOf, periodsOverlapping, toLocalDateKey, type ItemRecurrence } from '../../server/src/shared/recurring-period'
@@ -662,6 +664,9 @@ function applyTodoUpdate(id: string, data: UpdateTodoInput, updatedAt: string): 
   if (data.status !== undefined) {
     fields.push('status = ?')
     values.push(data.status)
+    // アーカイブの日時は状態とそろえる（ないとどの一覧にも出ず、戻したのに残っていると定例で取りやめに見える）
+    if (data.status === 'archived') { fields.push("archived_at = CASE WHEN status = 'archived' THEN COALESCE(archived_at, ?) ELSE ? END"); values.push(updatedAt, updatedAt) }
+    else fields.push('archived_at = NULL')
     if (data.status === 'on_hold') {
       fields.push("on_hold_since = CASE WHEN status = 'on_hold' THEN on_hold_since ELSE COALESCE(on_hold_since, ?) END")
       values.push(restoredCompletedAt(data.restore_on_hold_since, updatedAt) ?? updatedAt)
@@ -678,9 +683,9 @@ function applyTodoUpdate(id: string, data: UpdateTodoInput, updatedAt: string): 
   if (data.priority !== undefined) { fields.push('priority = ?'); values.push(data.priority) }
   if (data.progress !== undefined) {
     fields.push('progress = ?'); values.push(data.progress)
-    // 進捗100%で自動完了（status を明示指定しておらず、保留中ではない時のみ）。
+    // 進捗100%で自動完了（status を明示指定しておらず、保留中・アーカイブではない時のみ）。
     // updateTodo 側が done 遷移を検知して繰り返し次回分も生成する。
-    if (data.status === undefined && data.progress >= 100 && getTodoById(id).status !== 'on_hold') {
+    if (data.status === undefined && data.progress >= 100 && !['on_hold', 'archived'].includes(getTodoById(id).status)) {
       fields.push('status = ?'); values.push('done')
       fields.push('completed_at = COALESCE(completed_at, ?)'); values.push(updatedAt)
     } else if (data.status === undefined && data.progress > 0 && getTodoById(id).status === 'not_started') {
@@ -719,7 +724,10 @@ function getMaxSubTaskDueDate(todoId: string): string | null {
   return normalizeDateKey(row.max_due_date)
 }
 
-function keepTodoDueDateAfterSubTasks(id: string, data: UpdateTodoInput, listMode: boolean, startDate: string | null): UpdateTodoInput {
+function keepTodoDueDateAfterSubTasks(before: Todo, data: UpdateTodoInput, listMode: boolean): UpdateTodoInput {
+  const { id, start_date: startDate } = before
+  // ToDoリストは項目より前の期限も持てる。タスクに変えるときは、ここでそろえる（あとで子の名前を直しただけのときに、日程が動かないように）
+  if (data.due_date === undefined && before.list_mode && !listMode) data = { ...data, due_date: before.due_date }
   if (data.due_date === undefined || listMode) return data
   const maxSubTaskDueDate = getMaxSubTaskDueDate(id)
   const requestedDueDate = normalizeDateKey(data.due_date)
@@ -775,6 +783,15 @@ function dependencyCreatesCycle(predecessorTodoId: string, successorTodoId: stri
 }
 
 export function createTodo(data: CreateTodoInput): Todo {
+  return db.transaction(() => {
+    const todo = insertTodo(checkTodoInput(data, true))
+    // 完了で作ったときも、完了にしたときと同じく次回分を作る
+    const nextId = todo.status === 'done' ? spawnNextRecurrence(todo) : undefined
+    return nextId ? { ...todo, recurrence_created_id: nextId } : todo
+  })()
+}
+
+function insertTodo(data: CreateTodoInput): Todo {
   assertDateInputs(data)
   const id = crypto.randomUUID()
   const now = new Date().toISOString()
@@ -838,7 +855,7 @@ function spawnNextRecurrence(source: Todo): string | undefined {
   const dates = calculate(source)
   if (recurringCopyExists(db, false, source, recurrence, dates)) return
 
-  const next = createTodo({
+  const next = insertTodo({
     title: source.title,
     description: source.description,
     memo: source.memo,
@@ -890,6 +907,7 @@ function spawnNextRecurrence(source: Todo): string | undefined {
 }
 
 export function updateTodo(id: string, data: UpdateTodoInput, subTaskOperationId?: string): Todo {
+  data = checkTodoInput(data)
   assertDateInputs(data)
   const now = new Date().toISOString()
   let stoppedSeconds: number | undefined
@@ -910,7 +928,7 @@ export function updateTodo(id: string, data: UpdateTodoInput, subTaskOperationId
     const listMode = data.list_mode !== undefined ? Boolean(data.list_mode) : Boolean(before.list_mode)
     // ToDoリストにするときは、繰り返し（次回分の作成）を外す。期限はそのまま（なしにするかは画面で選ぶ）
     const listModeData: UpdateTodoInput = data.list_mode && !before.list_mode ? { ...data, recurrence: null, recurrence_rule: null } : data
-    const constrainedData = keepTodoDueDateAfterSubTasks(id, listModeData, listMode, before.start_date)
+    const constrainedData = keepTodoDueDateAfterSubTasks(before, listModeData, listMode)
     applyTodoUpdate(id, constrainedData, now)
     if (constrainedData.status === 'on_hold' && getRunningState()?.todo_id === id) {
       stopTimer(stopNoteOf(data) || 'タスクを保留しました')
@@ -918,6 +936,8 @@ export function updateTodo(id: string, data: UpdateTodoInput, subTaskOperationId
     // ToDoリストの項目は、済みかどうかだけを持つ
     if (data.list_mode && !before.list_mode) db.prepare('UPDATE SubTasks SET work_state = NULL WHERE todo_id = ?').run(id)
     if (before.list_mode && data.list_mode !== undefined && !data.list_mode) {
+      // 前の版は、繰り返しの項目のチェックを外すと 99% にしていた
+      db.prepare('UPDATE SubTasks SET progress = 0 WHERE todo_id = ? AND recurrence IS NOT NULL AND done = 0 AND progress = 99').run(id)
       db.prepare('UPDATE SubTasks SET recurrence = NULL, recurrence_workdays = 0, recurrence_day = NULL WHERE todo_id = ?').run(id)
     }
     const operationId = subTaskOperationId ?? crypto.randomUUID()
@@ -929,7 +949,8 @@ export function updateTodo(id: string, data: UpdateTodoInput, subTaskOperationId
       const moved = editedSchedule(before, updated, cascade)
       scheduleUndoId = rememberSchedule(db, 'local', moved)
       // 日付を送っていないのに動いたとき（完了の取り消しなど）だけ、件数を知らせる
-      if (data.start_date === undefined && data.due_date === undefined) scheduleMovedCount = moved.tasks.length
+      // （ToDoリストをタスクに変えて、項目に合わせて延びた本人の期限は数えない）
+      if (data.start_date === undefined && data.due_date === undefined) scheduleMovedCount = moved.tasks.filter((row) => row.id !== id || !before.list_mode || listMode).length
     }
     recordTodoChanges(before, updated, now, operationId, subTaskOperationId ? 'subtask' : 'direct')
     if (before.status !== 'done' && updated.status === 'done') {
@@ -969,6 +990,7 @@ export function archiveTodo(id: string): Pick<Todo, 'stopped_timer_seconds'> {
   const result: Pick<Todo, 'stopped_timer_seconds'> = {}
   const now = new Date().toISOString()
   const before = getTodoById(id)
+  if (!before) throw new Error('タスクが見つかりません。再読み込みしてください')
   db.transaction(() => {
     db.prepare(`UPDATE Todos SET status = 'archived', archived_at = ?, updated_at = ? WHERE id = ?`).run(now, now, id)
     recordTodoChanges(before, getTodoById(id), now)
@@ -982,6 +1004,7 @@ export function archiveTodo(id: string): Pick<Todo, 'stopped_timer_seconds'> {
 export function unarchiveTodo(id: string, status?: 'not_started' | 'active' | 'on_hold' | 'done'): void {
   const now = new Date().toISOString()
   const before = getTodoById(id)
+  assertStillArchived(before)
   const restoreStatus = status ?? statusBeforeArchive(db, before)
   db.transaction(() => {
     db.prepare(`UPDATE Todos SET status = ?, archived_at = NULL, completed_at = CASE WHEN ? = 'done' THEN completed_at ELSE NULL END, on_hold_since = CASE WHEN ? = 'on_hold' THEN COALESCE(on_hold_since, ?) ELSE NULL END, updated_at = ? WHERE id = ?`).run(restoreStatus, restoreStatus, restoreStatus, now, now, id)
@@ -1185,7 +1208,9 @@ export function updateDailyPlanItem(id: string, data: UpdateDailyPlanItemInput):
   }
 
   values.push(id)
-  db.prepare(`UPDATE DailyPlanItems SET ${fields.join(', ')} WHERE id = ?`).run(...values)
+  if (db.prepare(`UPDATE DailyPlanItems SET ${fields.join(', ')} WHERE id = ?`).run(...values).changes === 0) {
+    throw new Error('予定が見つかりません。別の画面で外した可能性があります')
+  }
 
   return db.prepare(
     `SELECT
@@ -1257,42 +1282,30 @@ export function resetRecurringSubTasks(now: Date = new Date()): number {
   return stale.length
 }
 
-/** 繰り返しの項目のチェックを、いまの周期の記録として残す（外したときは消す） */
-function recordRecurringCheck(subTask: SubTask, checked: boolean): void {
-  const recurrence = normalizeItemRecurrence(subTask.recurrence)
-  if (!recurrence) return
-  const now = new Date()
-  const periodKey = periodStartOf(recurrence, Boolean(subTask.recurrence_workdays), toLocalDateKey(now), isHoliday, subTask.recurrence_day)
-  if (checked) {
-    db.prepare(
-      'INSERT OR IGNORE INTO SubTaskChecks (id, subtask_id, todo_id, period_key, user_id, checked_at) VALUES (?, ?, ?, ?, NULL, ?)'
-    ).run(crypto.randomUUID(), subTask.id, subTask.todo_id, periodKey, now.toISOString())
-  } else {
-    db.prepare('DELETE FROM SubTaskChecks WHERE subtask_id = ? AND period_key = ?').run(subTask.id, periodKey)
-  }
+/**
+ * チェックした日が、いまの決まり（毎日・毎週など）のどの周期に入るか。
+ * 記録の period_key は付けたときの決まりのものなので、数えるときは使わない（決まりを変えても記録を書き換えず、戻せば元の数に戻る）
+ */
+function periodOfCheck(item: { recurrence?: string | null; recurrence_workdays?: number; recurrence_day?: number | null }, checkedAt: string): string {
+  return periodStartOf(item.recurrence as ItemRecurrence, Boolean(item.recurrence_workdays), toLocalDateKey(new Date(checkedAt)), isHoliday, item.recurrence_day)
 }
 
-/**
- * 繰り返しの周期（毎日/毎週/毎月・平日だけ・曜日/日付）を変えたとき、これまでのチェックを新しい周期に付け直す。
- * 付け直さないと、前の周期で付けたチェックが報告で取りこぼしに見える（例: 月曜→水曜に変えると、月曜のチェックが数えられない）。
- * チェックした日を含む新しい周期の記録にし、同じ周期に重なったものは最初の1件だけ残す。
- */
-function rekeyRecurringChecks(subTask: SubTask): void {
-  const recurrence = normalizeItemRecurrence(subTask.recurrence)
-  if (!recurrence) return
-  const checks = db.prepare(
-    'SELECT id, subtask_id, todo_id, period_key, user_id, checked_at FROM SubTaskChecks WHERE subtask_id = ? ORDER BY checked_at ASC'
-  ).all(subTask.id) as Array<{ id: string; subtask_id: string; todo_id: string; period_key: string; user_id: string | null; checked_at: string }>
-  if (checks.length === 0) return
-  const kept = new Map<string, (typeof checks)[number]>()
-  for (const check of checks) {
-    const key = periodStartOf(recurrence, Boolean(subTask.recurrence_workdays), toLocalDateKey(new Date(check.checked_at)), isHoliday, subTask.recurrence_day)
-    if (!kept.has(key)) kept.set(key, { ...check, period_key: key })
+/** 繰り返しの項目のチェックを、いまの周期の記録として残す（外したときは消す） */
+function recordRecurringCheck(subTask: SubTask, checked: boolean, now: Date = new Date()): void {
+  if (!normalizeItemRecurrence(subTask.recurrence)) return
+  const periodKey = periodOfCheck(subTask, now.toISOString())
+  const checks = db.prepare('SELECT id, period_key, checked_at FROM SubTaskChecks WHERE subtask_id = ?').all(subTask.id) as Array<{ id: string; period_key: string; checked_at: string }>
+  const inPeriod = checks.filter((check) => periodOfCheck(subTask, check.checked_at) === periodKey)
+  if (checked && inPeriod.length === 0) {
+    // 決まりを変える前の記録が同じ period_key を使っていたら、時刻まで入れて分ける（重なると残らない。数えるのは checked_at）
+    const key = checks.some((check) => check.period_key === periodKey) ? now.toISOString() : periodKey
+    db.prepare(
+      'INSERT OR IGNORE INTO SubTaskChecks (id, subtask_id, todo_id, period_key, user_id, checked_at) VALUES (?, ?, ?, ?, NULL, ?)'
+    ).run(crypto.randomUUID(), subTask.id, subTask.todo_id, key, now.toISOString())
+  } else if (!checked) {
+    const remove = db.prepare('DELETE FROM SubTaskChecks WHERE id = ?')
+    for (const check of inPeriod) remove.run(check.id)
   }
-  // UNIQUE(subtask_id, period_key) にぶつからないよう、いったん消してから入れ直す
-  db.prepare('DELETE FROM SubTaskChecks WHERE subtask_id = ?').run(subTask.id)
-  const insert = db.prepare('INSERT INTO SubTaskChecks (id, subtask_id, todo_id, period_key, user_id, checked_at) VALUES (?, ?, ?, ?, ?, ?)')
-  for (const check of kept.values()) insert.run(check.id, check.subtask_id, check.todo_id, check.period_key, check.user_id, check.checked_at)
 }
 
 /** ToDoリストの繰り返しの項目ごとに、期間に重なる周期の数とチェックした数を返す（報告タブの実施状況） */
@@ -1310,8 +1323,8 @@ export function getSubTaskCheckSummaries(from: string, to: string): SubTaskCheck
   const lookbackDays = items.some((item) => item.recurrence === 'yearly') ? 366 : 40
   const earliest = new Date(Number(from.slice(0, 4)), Number(from.slice(5, 7)) - 1, Number(from.slice(8, 10)) - lookbackDays)
   const checks = db.prepare(
-    'SELECT subtask_id, period_key, checked_at FROM SubTaskChecks WHERE period_key BETWEEN ? AND ?'
-  ).all(toLocalDateKey(earliest), to) as Array<{ subtask_id: string; period_key: string; checked_at: string }>
+    'SELECT subtask_id, checked_at FROM SubTaskChecks WHERE checked_at >= ?'
+  ).all(earliest.toISOString()) as Array<{ subtask_id: string; checked_at: string }>
   const checksByItem = new Map<string, typeof checks>()
   for (const check of checks) {
     const list = checksByItem.get(check.subtask_id)
@@ -1326,7 +1339,7 @@ export function getSubTaskCheckSummaries(from: string, to: string): SubTaskCheck
     const end = today < to ? today : to
     const periods = new Set(start <= end ? periodsOverlapping(item.recurrence, Boolean(item.recurrence_workdays), start, end, isHoliday, item.recurrence_day) : [])
     const itemChecks = checksByItem.get(item.id) ?? []
-    const checkedKeys = [...new Set(itemChecks.filter((check) => periods.has(check.period_key)).map((check) => check.period_key))].sort()
+    const checkedKeys = [...new Set(itemChecks.map((check) => periodOfCheck(item, check.checked_at)))].filter((key) => periods.has(key)).sort()
     const currentKey = periodStartOf(item.recurrence, Boolean(item.recurrence_workdays), today, isHoliday, item.recurrence_day)
     return [{
       subtask_id: item.id,
@@ -1388,6 +1401,7 @@ export function reorderSubTasks(todoId: string, orderedIds: string[]): void {
 
 export function createSubTask(todoId: string, data: CreateSubTaskInput): SubTask {
   assertDateInputs(data)
+  if (!getTodoById(todoId)) throw new Error('タスクが見つかりません。再読み込みしてください')
   return db.transaction(() => {
     if (data.expected_list_personal !== undefined) assertListDestination(getTodoById(todoId), data.expected_list_personal)
     const id = crypto.randomUUID()
@@ -1397,11 +1411,12 @@ export function createSubTask(todoId: string, data: CreateSubTaskInput): SubTask
     const dueDate = normalizeDateKey(data.due_date)
     const progress = clampProgress(data.progress)
     const done = progress >= 100 ? 1 : 0
+    const completedAt = restoredCompletedAt(data.restore_completed_at, now) ?? now
     const recurrence = isListTodoId(todoId) ? normalizeItemRecurrence(data.recurrence) : null
     db.prepare(
       'INSERT INTO SubTasks (id, todo_id, title, description, assignee_id, start_date, due_date, progress, done, completed_at, sort_order, created_at, recurrence, recurrence_workdays, recurrence_day) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-    ).run(id, todoId, data.title, data.description ?? '', data.assignee_id ?? null, startDate, dueDate, progress, done, done ? now : null, maxOrder + 1, now, recurrence, recurrence && data.recurrence_workdays ? 1 : 0, normalizeRecurrenceDay(recurrence, data.recurrence_day))
-    if (data.status !== undefined) saveSubTaskState(db, { id, todo_id: todoId, progress, done, completed_at: null }, { status: data.status })
+    ).run(id, todoId, data.title, data.description ?? '', data.assignee_id ?? null, startDate, dueDate, progress, done, done ? completedAt : null, maxOrder + 1, now, recurrence, recurrence && data.recurrence_workdays ? 1 : 0, normalizeRecurrenceDay(recurrence, data.recurrence_day))
+    if (data.status !== undefined) saveSubTaskState(db, { id, todo_id: todoId, progress, done, completed_at: done ? completedAt : null }, { status: data.status, restore_completed_at: data.restore_completed_at })
     const created = db.prepare('SELECT st.*, NULL AS assignee_name, NULL AS assignee_color FROM SubTasks st WHERE st.id = ?').get(id) as SubTask
     if (created.done) recordRecurringCheck(created, true)
     const extendedTo = syncTodoDueDateWithSubTasks(todoId)
@@ -1450,11 +1465,12 @@ export function updateSubTask(id: string, data: UpdateSubTaskInput): SubTask {
     }
     saveSubTaskState(db, current, data)
     const updated = db.prepare('SELECT st.*, NULL AS assignee_name, NULL AS assignee_color FROM SubTasks st WHERE st.id = ?').get(id) as SubTask
-    // 周期を変えたら、これまでのチェックを新しい周期に付け直してから、今回のチェックを残す
-    if ((current.recurrence ?? null) !== (updated.recurrence ?? null)
-      || Boolean(current.recurrence_workdays) !== Boolean(updated.recurrence_workdays)
-      || (current.recurrence_day ?? null) !== (updated.recurrence_day ?? null)) rekeyRecurringChecks(updated)
     if (Boolean(current.done) !== Boolean(updated.done)) recordRecurringCheck(updated, Boolean(updated.done))
+    // 済みの項目を繰り返しにしたら、画面では済みのままなので、チェックした日の記録も残す
+    else if (updated.done && !current.recurrence && isItemRecurrence(updated.recurrence) && updated.completed_at
+      && !isCheckStale(updated.recurrence, Boolean(updated.recurrence_workdays), updated.completed_at, new Date(), isHoliday, updated.recurrence_day)) {
+      recordRecurringCheck(updated, true, new Date(updated.completed_at))
+    }
     const operationId = crypto.randomUUID()
     recordSubTaskChanges(current, updated, operationId)
     const extendedTo = syncTodoDueDateWithSubTasks(updated.todo_id, operationId)
@@ -1480,7 +1496,17 @@ function recordSubTaskChanges(before: { progress: number; due_date: string | nul
 }
 
 export function deleteSubTask(id: string): void {
-  db.prepare('DELETE FROM SubTasks WHERE id = ?').run(id)
+  deleteSubTaskIn(db, id)
+}
+
+/** 消したサブタスクを、実施の記録・変更履歴ごと同じ行に戻す。控えがなければ null */
+export function restoreSubTask(id: string): SubTask | null {
+  return db.transaction(() => {
+    if (!restoreSubTaskIn(db, id)) return null
+    const restored = db.prepare('SELECT st.*, NULL AS assignee_name, NULL AS assignee_color FROM SubTasks st WHERE st.id = ?').get(id) as SubTask
+    const extendedTo = syncTodoDueDateWithSubTasks(restored.todo_id)
+    return { ...restored, parent_due_date_extended_to: extendedTo }
+  })()
 }
 
 // ─── Timer ────────────────────────────────────────────────────
@@ -2122,7 +2148,10 @@ export function createProgressNote(todoId: string, body: string, options?: Progr
 export function updateProgressNote(id: string, body: string): ProgressNote {
   const trimmed = body.trim()
   if (!trimmed) throw new Error('進捗ログの内容を入力してください')
-  db.prepare('UPDATE ProgressNotes SET body = ?, updated_at = ? WHERE id = ?').run(trimmed, new Date().toISOString(), id)
+  // 別の窓で消した投稿を「保存できた」ことにすると、書いた文がなくなる
+  if (!db.prepare('UPDATE ProgressNotes SET body = ?, updated_at = ? WHERE id = ?').run(trimmed, new Date().toISOString(), id).changes) {
+    throw new Error('進捗ログが見つかりません。削除された可能性があります')
+  }
   return getProgressNote(id) as ProgressNote
 }
 
@@ -2653,6 +2682,8 @@ export interface DesktopImportResult {
   subTaskChanges: number
   categoryConflicts: string[]
   skippedOrphans: number
+  /** 取り込まずに残したもの。古いサーバーは返さない */
+  notImported?: { tweets: number; reminders: number; companyDays: number }
   dryRun: boolean
 }
 
@@ -2769,6 +2800,8 @@ export interface CreateSubTaskInput {
   due_date?: string | null
   /** 初めの状態。省略すると進捗率から決まる */
   status?: SubTaskStatus
+  /** 削除を「元に戻す」で作り直すときの、前に完了した日時 */
+  restore_completed_at?: string
   progress?: number
   recurrence?: 'daily' | 'weekly' | 'monthly' | 'yearly' | null
   recurrence_workdays?: number

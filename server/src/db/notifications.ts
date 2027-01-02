@@ -356,6 +356,29 @@ export function moveNoticesToTweet(id: string): string[] {
   return [...new Set(rows.map((row) => row.user_id))]
 }
 
+/** 投稿・返信・つぶやきの1件に届いた知らせの探し方 */
+export type PostRef = { noteId: string } | { commentId: string } | { tweetId: string }
+
+const postWhere = (post: PostRef): [string, string] => 'tweetId' in post ? ['tweet_id = ?', post.tweetId] : 'commentId' in post ? ['progress_comment_id = ?', post.commentId]
+  : ['progress_note_id = ? AND progress_comment_id IS NULL', post.noteId]
+
+/** この1件の返信・更新の知らせが、もう届いている人（読んだ分も含む） */
+export function toldOfPost(post: PostRef): Set<string> {
+  const [where, id] = postWhere(post)
+  return new Set(getDb().prepare(`SELECT user_id FROM Notifications WHERE type = 'progress_reply' AND ${where}`).pluck().all(id) as string[])
+}
+
+/** まだ読んでいないリアクション・メンションの知らせのうち、keep が false を返したものを消す。消えた人の ID を返す */
+export function withdrawPostNotices(post: PostRef, type: 'progress_reaction' | 'mention', keep: (row: Pick<UserNotification, 'user_id' | 'actor_user_id' | 'title'>) => boolean): string[] {
+  const db = getDb()
+  const [where, id] = postWhere(post)
+  const rows = (db.prepare(`SELECT id, user_id, actor_user_id, title FROM Notifications WHERE read_at IS NULL AND type = ? AND ${where}`)
+    .all(type, id) as Array<Pick<UserNotification, 'id' | 'user_id' | 'actor_user_id' | 'title'>>).filter((row) => !keep(row))
+  const remove = db.prepare('DELETE FROM Notifications WHERE id = ?')
+  for (const row of rows) remove.run(row.id)
+  return [...new Set(rows.map((row) => row.user_id))]
+}
+
 /** 知らせを消してから、同じ人が間違いを戻したときに、消した分だけを元に戻すための控え */
 interface Withdrawn { actor: string; at: number; rows: Array<Record<string, unknown>> }
 const withdrawn = new Map<string, Withdrawn>()

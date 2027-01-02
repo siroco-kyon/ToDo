@@ -3,13 +3,7 @@ import { clipboard, dialog } from 'electron'
 import fs from 'fs'
 import { getTodayWorkLogs, getSetting } from './db'
 import type { TodayWorkLog } from './db'
-
-function applyTemplate(tpl: string, vars: Record<string, string>): string {
-  return Object.entries(vars).reduce(
-    (s, [k, v]) => s.replace(new RegExp(`\\{\\{${k}\\}\\}`, 'g'), v),
-    tpl
-  )
-}
+import { applyTemplate } from '../../server/src/shared/markdown-template'
 
 export function generateDailyMarkdown(): string {
   const logs = getTodayWorkLogs()

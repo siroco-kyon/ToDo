@@ -40,6 +40,10 @@ function load(file) {
   const long = lib.findTodoHit({ ...todo, memo: `${'あ'.repeat(40)}鍵${'い'.repeat(200)}` }, [], ['鍵']).content.parts
   assert.deepEqual(long.map((part) => part.text.length), [15, 1, 75], '前後だけを抜き出す')
 
+  // ひらがなで打ってもカタカナの言葉に当たる（逆も）。色は元の文の位置に付ける
+  assert.deepEqual(find('ねっとわーく あどれす'), { rank: 1, content: null })
+  assert.equal(shown(find('すいっち')), 'メモ：[ｽｲｯﾁ]のﾎﾟｰﾄは確認済み')
+  assert.deepEqual(lib.markTerms('サーバーのヴェール', lib.searchTerms('ヴぇーる さーばー')).filter((part) => part.hit).map((part) => part.text), ['サーバー', 'ヴェール'])
   const parts = lib.markTerms('ABCabc', ['ab', 'bc'])
   assert.deepEqual(parts, [{ text: 'ABCabc', hit: true }], '重なった所は1つにする')
   assert.deepEqual(lib.markTerms('', ['a']), [{ text: '', hit: false }])

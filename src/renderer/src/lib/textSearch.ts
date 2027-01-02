@@ -1,9 +1,9 @@
 // 検索の決まり（一覧の検索と Ctrl+K で共通。React 非依存）。
-// 全角・半角と大文字・小文字をそろえ、空白で区切った語をすべて含むものを当たりとする
-import { hasTerms, normalizeText, searchTerms } from '../../../../server/src/shared/text-match'
+// 全角・半角、大文字・小文字、ひらがな・カタカナをそろえ、空白で区切った語をすべて含むものを当たりとする
+import { hasTerms, normalizeText, searchTerms, searchText } from '../../../../server/src/shared/text-match'
 import type { SubTask, Todo } from '../types'
 
-export { hasTerms, normalizeText, searchTerms }
+export { hasTerms, normalizeText, searchTerms, searchText }
 
 type SearchTodo = Pick<Todo, 'title' | 'description' | 'memo' | 'category_name' | 'assignee_name'> & { co_assignees?: Array<{ display_name: string }> }
 type SearchSubTask = Pick<SubTask, 'title' | 'description' | 'assignee_name'>
@@ -26,7 +26,7 @@ const nameFields = (todo: SearchTodo): string[] => [todo.title, todo.category_na
 
 /** 検索の対象をまとめた、そろえ済みの文字列。語が2つの欄にまたがって当たらないよう、改行で区切る */
 export function todoSearchText(todo: SearchTodo, subTasks: readonly SearchSubTask[] = []): string {
-  return normalizeText([...nameFields(todo), ...contentFields(todo, subTasks).map((field) => field.text)].join('\n'))
+  return searchText([...nameFields(todo), ...contentFields(todo, subTasks).map((field) => field.text)].join('\n'))
 }
 
 export interface TextPart {
@@ -41,7 +41,7 @@ export function markTerms(text: string, terms: readonly string[]): TextPart[] {
   const from: number[] = []
   const to: number[] = []
   for (const match of text.matchAll(/[\s\S][\p{M}\u3099\u309A\uFF9E\uFF9F]*/gu)) {
-    const piece = normalizeText(match[0])
+    const piece = searchText(match[0])
     for (let i = 0; i < piece.length; i += 1) {
       from.push(match.index!)
       to.push(match.index! + match[0].length)
@@ -103,15 +103,15 @@ export interface TodoHit {
 /** 当たっていなければ null */
 export function findTodoHit(todo: SearchTodo, subTasks: readonly SearchSubTask[], terms: readonly string[]): TodoHit | null {
   if (!hasTerms(todoSearchText(todo, subTasks), terms)) return null
-  if (hasTerms(normalizeText(todo.title), terms)) return { rank: 0, content: null }
-  const names = normalizeText(nameFields(todo).join('\n'))
+  if (hasTerms(searchText(todo.title), terms)) return { rank: 0, content: null }
+  const names = searchText(nameFields(todo).join('\n'))
   const rest = terms.filter((term) => !names.includes(term))
   if (rest.length === 0) return { rank: 1, content: null }
   // 残りの語をいちばん多く含む欄を見せる（同じなら並びの先の欄）
   let best: { label: string; text: string } | null = null
   let count = 0
   for (const field of contentFields(todo, subTasks)) {
-    const text = normalizeText(field.text)
+    const text = searchText(field.text)
     const found = rest.filter((term) => text.includes(term)).length
     if (found > count) { best = field; count = found }
   }

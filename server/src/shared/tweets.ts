@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3'
-import crypto from 'node:crypto'
+import { REQUEST_MISMATCH, requestedId } from './request-id'
 
 // つぶやき: タスクに付けない短い投稿（進捗タブ）。進捗ログとは表を分け、報告・定例・進捗レポート・集計の SQL には入らないようにしている。
 // 返信も同じ表の1件で、thread_id が元のつぶやき、parent_id がすぐ上のつぶやき（または返信）を指す。
@@ -141,16 +141,23 @@ export function getTweet(db: Database.Database, id: string, viewer: string | nul
   return loadThreads(db, 'SELECT thread_id FROM Tweets WHERE id = ?', [id], viewer)[0] ?? null
 }
 
-/** parentId を渡すと、そのつぶやき・返信への返信になる。id は今書いた1件の ID */
-export function createTweet(db: Database.Database, body: unknown, parentId: string | null, viewer: string | null): { tweet: Tweet; id: string } {
+/** parentId を渡すと、そのつぶやき・返信への返信になる。id は今書いた1件の ID。送り直しで前の1件を返したときは inserted が false */
+export function createTweet(db: Database.Database, body: unknown, parentId: string | null, viewer: string | null, requestId?: unknown): { tweet: Tweet; id: string; inserted: boolean } {
   const text = cleanBody(body)
-  const id = crypto.randomUUID()
+  const id = requestedId(requestId)
+  const posted = db.prepare('SELECT user_id, parent_id FROM Tweets WHERE id = ?').get(id) as { user_id: string | null; parent_id: string | null } | undefined
+  if (posted) {
+    if (posted.user_id !== viewer || posted.parent_id !== parentId) throw new Error(REQUEST_MISMATCH)
+    return { tweet: getTweet(db, id, viewer)!, id, inserted: false }
+  }
+  // 届いたあとで進捗ログに移した投稿の送り直しで、同じ ID を2か所に作らない
+  if (requestId && db.prepare('SELECT 1 FROM ProgressNotes WHERE id = @id UNION ALL SELECT 1 FROM ProgressNoteComments WHERE id = @id').get({ id })) throw new Error('このつぶやきはもう投稿されていて、進捗ログに移されています')
   const parent = parentId ? db.prepare('SELECT thread_id FROM Tweets WHERE id = ?').get(parentId) as { thread_id: string } | undefined : undefined
   if (parentId && !parent) throw new Error('返信先のつぶやきは削除されています')
   const now = new Date().toISOString()
   db.prepare('INSERT INTO Tweets (id, thread_id, parent_id, user_id, body, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
     .run(id, parent?.thread_id ?? id, parentId, viewer, text, now, now)
-  return { tweet: getTweet(db, id, viewer)!, id }
+  return { tweet: getTweet(db, id, viewer)!, id, inserted: true }
 }
 
 export function updateTweet(db: Database.Database, id: string, body: unknown, viewer: string | null): Tweet {

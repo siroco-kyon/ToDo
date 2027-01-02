@@ -41,18 +41,20 @@ import { moveBetweenRows } from './AssigneeFilterPicker'
 import { FilterPopover, type TaskFilterParts } from './TaskFilterBar'
 import { ViewHeader } from './ViewHeader'
 import { GANTT_ORDERS, compareGanttRows, keepGanttOrderKeys, readGanttOrder, type GanttOrder, type GanttOrderKey } from '../lib/ganttOrder'
-import { addDays, addUnits, barSpan, diffCalendarDays, diffUnits, draggedDates, dueAfterStart, endOfUnit, parseDateKey, shiftDateByScale, startOfUnit, unitPosition, type TimeScale } from '../lib/ganttScale'
+import { addDays, addUnits, barSpan, diffCalendarDays, diffUnits, draggedDates, dueAfterStart, endOfUnit, newSubTaskDates, parseDateKey, shiftDateByScale, startOfUnit, unitPosition, type TimeScale } from '../lib/ganttScale'
 import { barTextWidth, clamp, formatUnitLabels, getListTodoBar, getScheduleHealth, getSubTaskBar, getTodoBar, HEALTH_BAR_TONE, intersectsRange, NO_DUE_BAR_TONE, OVERDUE_HATCH, shortDateLabel, STATUS_TONE, UNIT_WIDTH, type ScheduleHealthInfo, type TodoBar, type ZoomMode } from '../lib/ganttBars'
 import { PERIOD_END, PERIOD_START, scrollLeftToShowBar, STEP_UNITS, timelineRoom } from '../lib/ganttScroll'
 import { GANTT_VIEW_EVENT, type GanttViewRequest } from '../lib/appEvents'
-import { batchNotice, batchUndoNotice, cascadeNotice, conflictMessage, followersNote, movedTasks, scheduleNotice } from '../lib/ganttNotice'
+import { batchNotice, batchUndoNotice, cascadeNotice, conflictMessage, followersNote, movedTasks, noticeDate, scheduleNotice } from '../lib/ganttNotice'
 import { recurrenceDoneMessage } from '../lib/recurrence'
 import { guardedUndo, restoredStatus, scheduleMovedNote, undoTodoUpdate } from '../lib/undoTodo'
 import { suggestedDependencyLag } from '../lib/dependencyLag'
 import { joinLatest } from '../lib/joinLatest'
+import { isDialogOpen } from '../lib/openDialog'
 import { notifyReopenedRecurrence } from '../lib/recurrenceUndo'
 import { timerStopNotice } from '../lib/workLog'
 import type { BatchPreview, BatchRequest } from '../../../../server/src/shared/batch'
+import type { Step } from '../../../../server/src/shared/steps'
 import { BEHIND_THRESHOLD_OPTIONS, DEFAULT_BEHIND_THRESHOLD_DAYS, GANTT_VIEW_SETTINGS_STORAGE_KEY } from '../lib/scheduleHealth'
 
 const GanttSharePanel = lazyView(() => import('./GanttSharePanel'), (module) => module.GanttSharePanel)
@@ -92,6 +94,8 @@ interface Props {
   onShowToast?: (message: string, type?: 'success' | 'error' | 'info', action?: { label?: string; run?: () => void; key?: string; about?: string }) => void
   /** 開いたときにかける「期限超過」「遅れ」の絞り込み（チームの数字から開いたとき） */
   initialHealthFilter?: 'overdue' | 'behind' | null
+  /** ガントだけの絞り込み（状態・「期限超過」など）で、そのタスクが出るか。追加したタスクが隠れることを App が知らせるのに使う */
+  showsRef?: React.MutableRefObject<((todo: Todo) => boolean) | null>
 }
 
 /** チャートの最小の高さ（これより低い窓では、ガントの画面ごとスクロールする） */
@@ -132,6 +136,9 @@ interface InteractionState {
   ownerTodoId: string
   mode: 'move' | 'resizeStart' | 'resizeEnd'
   originClientX: number
+  /** つかんだときの横のスクロール位置と、時間軸の左端。動かしながら横に送っても、つかんだ所の日付からずれないように */
+  originScrollLeft: number
+  originTimelineStart: string
   /** つかんだときの日付。離すまでにほかの人が変えていたら、上書きせずに知らせる */
   grabbedDates?: { start_date: string | null; due_date: string | null }
   originalStartDate: string
@@ -461,6 +468,19 @@ function returnToCell(editor: HTMLElement): void {
   })
 }
 
+/** 端の欄の Tab。移る途中で欄が消えるとフォーカスが画面の先頭へ飛ぶので、ブラウザーが選んだ行き先へ移し直す */
+function keepTabTarget(editor: HTMLElement): void {
+  editor.addEventListener('blur', ({ relatedTarget }) => {
+    window.requestAnimationFrame(() => {
+      if (relatedTarget instanceof HTMLElement && relatedTarget.isConnected && isFocusLost()) relatedTarget.focus()
+    })
+  }, { once: true })
+}
+
+/** 左の表の何列目の部品か。表の外なら -1 */
+const cellColumnOf = (target: Element): number =>
+  Array.from(target.closest('.tarbo-gantt-left-grid')?.children ?? []).findIndex((cell) => cell.contains(target))
+
 /** Tab・Shift+Tab で移る、同じ行のとなりの欄のボタン。押すと直せない欄（タスク名・ToDoリストの進捗）は飛ばす */
 function nextCellButton(editor: HTMLElement, back: boolean, hasEditableTitle: boolean): HTMLButtonElement | null {
   const cells = Array.from(editor.closest('.tarbo-gantt-left-grid')?.children ?? [])
@@ -574,12 +594,21 @@ function normalizeBar(startDate: string, endDate: string): TodoBar {
   return startDate <= endDate ? { startDate, endDate } : { startDate: endDate, endDate: startDate }
 }
 
-function interactionAt(drag: InteractionState, clientX: number, width: number, scale: TimeScale): InteractionState {
-  const units = Math.round((clientX - drag.originClientX) / width)
+function interactionAt(drag: InteractionState, clientX: number, width: number, scale: TimeScale, scrollLeft: number, timelineStart: string): InteractionState {
+  const scrolled = scrollLeft - drag.originScrollLeft + diffUnits(timelineStart, drag.originTimelineStart, scale) * width
+  const units = Math.round((clientX - drag.originClientX + scrolled) / width)
   const { originalStartDate: start, originalEndDate: end, mode } = drag
   const { startDate: previewStartDate, endDate: previewEndDate } = draggedDates(mode, start, end, scale, units)
   if (drag.previewStartDate === previewStartDate && drag.previewEndDate === previewEndDate) return drag
   return { ...drag, previewStartDate, previewEndDate, moved: true }
+}
+
+/** ドラッグで変わるサブタスクの日付。動かすだけなら、入れていないほうの日付は空のままにする（親と同じ。端を引いたときは、その端の日付を入れる） */
+function subTaskDragDates({ grabbedDates, mode, previewStartDate, previewEndDate }: InteractionState): Pick<SubTask, 'start_date' | 'due_date'> {
+  return {
+    start_date: mode !== 'resizeStart' && !grabbedDates?.start_date ? null : previewStartDate,
+    due_date: mode !== 'resizeEnd' && !grabbedDates?.due_date ? null : previewEndDate
+  }
 }
 
 const cellRowId = (cell: EditingTodoCell | EditingSubTaskCell): string => 'todoId' in cell ? cell.todoId : cell.subTaskId
@@ -605,6 +634,8 @@ const cellAbout = (cell: CellEdit): string =>
   `${isDateField(cell.field) ? 'dates' : cell.field === 'assignee_id' ? 'assignee' : cell.field}:${cellRowId(cell)}`
 /** 欄の保存に失敗した知らせ。次の行を直しているあいだに出るので、どの行のことかを書く */
 const cellFailure = (title: string, error: unknown): string => `「${title}」を変えられませんでした。${conflictMessage(error, '')}`
+/** 動かしたバーを保存できなかった知らせ。返事を待つあいだに別の行へ移れるので、どの行のことかを書く */
+const moveFailure = (title: string | undefined, reason: string): string => `${title ? `「${title}」の` : ''}日程を変えられませんでした。${reason}`
 /** 保存を待っている分に、この行のこの欄の値があれば返す（空にする分は ''、なければ undefined） */
 function waitingValue(field: CellEdit['field'], rowId: string, saving: WaitingEdit[]): string | undefined {
   for (const edit of [...saving].reverse()) {
@@ -779,8 +810,8 @@ function subTaskTone(subTask: SubTask, todayKey: string): {
     }
   }
 
-  const subTaskBar = getSubTaskBar(subTask)
-  const overdue = subTaskBar != null && subTaskBar.endDate < todayKey
+  // 開始日だけのサブタスクは、開始日を過ぎても期限超過にしない（タスクと同じ）
+  const overdue = Boolean(subTask.due_date) && getSubTaskBar(subTask)!.endDate < todayKey
 
   return overdue
     ? {
@@ -931,7 +962,8 @@ function GanttViewContent({
   dataLoading = false,
   textScale = 1,
   onShowToast,
-  initialHealthFilter = null
+  initialHealthFilter = null,
+  showsRef
 }: Props): React.JSX.Element {
   const unscheduledSectionRef = useRef<HTMLDivElement>(null)
   const initialSettings = useMemo(() => loadGanttViewSettings(), [])
@@ -1203,6 +1235,7 @@ function GanttViewContent({
   const scrollRef = useRef<HTMLDivElement>(null)
   const chartCanvasRef = useRef<HTMLDivElement>(null)
   const interactionRef = useRef<InteractionState | null>(null)
+  const dragPointerX = useRef(0)
   const dependencyDragRef = useRef<DependencyDragState | null>(null)
   const dependencySourceHandleRefs = useRef(new Map<string, HTMLDivElement>())
   const dependencyTargetBarRefs = useRef(new Map<string, HTMLDivElement>())
@@ -1783,8 +1816,8 @@ function GanttViewContent({
       if (edit.field === 'progress') {
         const progress = typedProgress(edit.value)!
         const saved = await updateTodo(todo.id, { progress, expected_values: { progress: original } })
-        // 0% や 100% では状態も変わるので、戻すときは状態も一緒に戻す
-        const status = progress === 100 || ['not_started', 'done'].includes(todo.status) ? restoredStatus(todo) : {}
+        // 0% や 100% では状態も変わるので、戻すときは状態も一緒に戻す（100% のまま進行中だったものを、戻したときに完了にしない）
+        const status = progress === 100 || todo.progress >= 100 || ['not_started', 'done'].includes(todo.status) ? restoredStatus(todo) : {}
         const entry: UndoEntry = { label: '進捗の変更　' + todo.title, toastKey: 'progress:' + todo.id,
           run: async () => {
             await undoTodoUpdate(saved, guardedUndo({ progress: todo.progress, ...status }, saved), (data) => onUpdateTodo(todo.id, data))
@@ -1822,7 +1855,10 @@ function GanttViewContent({
       // 打ちかけの日付では、となりの欄ではなく月・日へ進む
       if (!dateError && !editor.validity.valid) return
       const next = nextCellButton(editor, event.shiftKey, hasEditableTitle)
-      if (!next && !dateError) return
+      if (!next && !dateError) {
+        keepTabTarget(editor)
+        return
+      }
       event.preventDefault()
       // 先に描き直す。あとにすると、一緒に動かした期限の欄が、動く前の日付で開く
       passingCell.current = editedCell
@@ -1901,16 +1937,32 @@ function GanttViewContent({
       update.gantt_move = true
     }
     try {
-      const updated = await window.api.subtaskUpdate(subTask.id, await withSteps(subTask.todo_id,subTask.id,update))
+      const patch = await withSteps(subTask.todo_id, subTask.id, update)
+      const updated = await window.api.subtaskUpdate(subTask.id, patch)
       savedRows.current.set(updated.id, updated)
       setSubTasks((previous) => previous.map((item) => item.id === updated.id ? updated : item))
       if (updated.gantt_undo_id) await announceSubTaskMove(updated, edit.due && DUE_MOVED)
       else if (update.progress !== undefined) {
         const { progress } = update
         const before = clamp(subTask.done ? 100 : subTask.progress ?? 0, 0, 100)
-        announceUndoable(`サブタスク「${subTask.title}」の進捗を${progress}%にしました（${before}%から）`, { label: '進捗の変更　' + subTask.title, toastKey: 'progress:' + subTask.id, run: async () => {
-          // 100% にすると保留中などの状態も消えるので、状態も一緒に戻す（ToDoリストの項目は状態を持たない）
-          await window.api.subtaskUpdate(subTask.id, { progress: before, ...(!todoById.get(subTask.todo_id)?.list_mode && { status: subTask.status }), expected_values: { progress } })
+        const message = `サブタスク「${subTask.title}」の進捗を${progress}%にしました（${before}%から）`
+        // チェック項目も一緒に変えたとき（まとめて完了・手動に戻す）は、進捗だけを戻すと食い違うので「元に戻す」を付けない
+        const steps = patch.stepDecision
+        if (steps && (steps.finish || (JSON.parse(steps.expected) as Step[]).some((step) => step.subtask_id === subTask.id && step.auto))) {
+          setLastUndoEntry(null)
+          notify(message, 'success', { key: 'progress:' + subTask.id, about: 'progress:' + subTask.id })
+          return
+        }
+        // 100% にすると保留中などの状態も消えるので、状態も一緒に戻す（ToDoリストの項目は状態を持たない）
+        const list = todoById.get(subTask.todo_id)?.list_mode
+        const undo: UpdateSubTaskInput = {
+          progress: before,
+          ...(!list && { status: subTask.status }),
+          ...(subTask.completed_at && { restore_completed_at: subTask.completed_at }),
+          expected_values: { progress: updated.progress, ...(!list && { status: updated.status }) }
+        }
+        announceUndoable(message, { label: '進捗の変更　' + subTask.title, toastKey: 'progress:' + subTask.id, run: async () => {
+          await window.api.subtaskUpdate(subTask.id, undo)
           await loadGanttData()
         } })
       } else if (update.title !== undefined || update.assignee_id !== undefined) {
@@ -2481,6 +2533,12 @@ function GanttViewContent({
     }
   }, [finishKeyMove, keyMove])
   useEffect(() => () => { if (keyMoveRef.current) void saveEditRef.current(keyMoveRef.current) }, [])
+  /** 表に出す日付。知らせと同じく、半年より先や前だけ年を付ける */
+  const tableDate = (date: string): React.ReactNode => {
+    const label = noticeDate(date, todayKey)
+    // 年の付いた日付も、標準の列幅に収める
+    return label.length > 5 ? <span title={label} style={{ margin: '0 -3px', fontSize: '0.92em', letterSpacing: '-0.04em' }}>{label}</span> : label
+  }
   const shiftTodoByKeyboard = (todo: Todo, days: number, whole: boolean): void => {
     const last = keyMoveRef.current
     const same = last?.todoId === todo.id && last.whole === whole
@@ -2541,7 +2599,7 @@ function GanttViewContent({
         notify(blockedReason(visibleTodos, dependencies, subTasks, keyDrag(move)), 'info', { key: 'gantt-blocked' })
       }
     } catch (error) {
-      notify(conflictMessage(error, '日程を更新できませんでした。最新の予定を確認してください。'), 'error', { about: 'dates:' + move.todoId })
+      notify(moveFailure(todo?.title, conflictMessage(error, '最新の予定を確認してください。')), 'error', { about: 'dates:' + move.todoId })
     }
   }
 
@@ -2563,6 +2621,8 @@ function GanttViewContent({
     const handleKeyDown = (event: KeyboardEvent): void => {
       if (event.isComposing) return
       if (!(event.ctrlKey || event.metaKey) || event.altKey || event.key.toLowerCase() !== 'z') return
+      // 設定や確認の小窓の後ろで、見えないまま日程を戻さない
+      if (isDialogOpen()) return
       finishKeyMove()
       if ((!lastUndoEntry && !changingRef.current.length) || undoPending) return
 
@@ -2933,22 +2993,29 @@ function GanttViewContent({
   useEffect(() => {
     if (!interaction || !isTimelineEditable) return
 
-    const handlePointerMove = (event: PointerEvent): void => {
+    const container = scrollRef.current
+    const at = (drag: InteractionState, clientX: number): InteractionState =>
+      interactionAt(drag, clientX, unitWidth, timeScale, container?.scrollLeft ?? drag.originScrollLeft, timelineStart)
+    const follow = (): void => {
       const current = interactionRef.current
       if (!current) return
 
-      const next = interactionAt(current, event.clientX, unitWidth, timeScale)
+      const next = at(current, dragPointerX.current)
       if (next !== current) {
         interactionRef.current = next
         setInteraction(next)
       }
+    }
+    const handlePointerMove = (event: PointerEvent): void => {
+      dragPointerX.current = event.clientX
+      follow()
     }
 
     const handlePointerUp = (event: PointerEvent): void => {
       const drag = interactionRef.current
       if (!drag) return
       // 最後の移動がまだ描画されていなくても、離した位置から関連する日程まで計算し直す。
-      const current = interactionAt(drag, event.clientX, unitWidth, timeScale)
+      const current = at(drag, event.clientX)
       interactionRef.current = null
       setInteraction(null)
       if (current.moved) {
@@ -2978,7 +3045,7 @@ function GanttViewContent({
         }
         const todo = todoById.get(current.targetId)!
         settleUntil(finalPlan, commitSchedule(todo, finalPlan, '日程の変更　' + todo.title, current.grabbedDates).catch(error => {
-          failure(conflictMessage(error, '日程を更新できませんでした。最新の予定を確認してください。'))
+          failure(moveFailure(todo.title, conflictMessage(error, '最新の予定を確認してください。')))
           return loadGanttData()
         }))
         return
@@ -2988,10 +3055,9 @@ function GanttViewContent({
         reportProblem('サブタスクが見つかりません。最新の予定を確認してください。')
         return
       }
-      const after = { start_date: current.previewStartDate, due_date: current.previewEndDate }
+      const after = subTaskDragDates(current)
       settleUntil({ tasks: new Map(), children: new Map([[current.targetId, { after }]]) }, window.api.subtaskUpdate(current.targetId, {
-        start_date: current.previewStartDate,
-        due_date: current.previewEndDate,
+        ...after,
         expected_values: current.grabbedDates,
         gantt_move: true
       }).then(async (updated) => {
@@ -3000,7 +3066,7 @@ function GanttViewContent({
         if (rows) ensureRangeIncludesTodos(collectDependentTodoIds([current.ownerTodoId]), rows)
         else if (updated.parent_due_date_extended_to) reportProblem('サブタスクは移動しましたが、親の日程を読み直せませんでした。')
       }).catch(error => {
-        reportProblem(conflictMessage(error, 'サブタスクを移動できませんでした。'), 'dates:' + current.targetId)
+        reportProblem(moveFailure(subTaskById.get(current.targetId)?.title, conflictMessage(error, '最新の予定を確認してください。')), 'dates:' + current.targetId)
         return loadGanttData()
       }))
     }
@@ -3020,11 +3086,13 @@ function GanttViewContent({
     window.addEventListener('pointermove', handlePointerMove)
     window.addEventListener('pointerup', handlePointerUp)
     window.addEventListener('pointercancel', cancel)
+    container?.addEventListener('scroll', follow, { passive: true })
     return () => {
       window.removeEventListener('keydown', escape)
       window.removeEventListener('pointermove', handlePointerMove)
       window.removeEventListener('pointerup', handlePointerUp)
       window.removeEventListener('pointercancel', cancel)
+      container?.removeEventListener('scroll', follow)
     }
   }, [
     collectDependentTodoIds,
@@ -3044,6 +3112,7 @@ function GanttViewContent({
     onShowToast,
     loadGanttData,
     timeScale,
+    timelineStart,
     todoById,
     unitWidth
   ])
@@ -3065,6 +3134,7 @@ function GanttViewContent({
     // 保存が終わる前のバーは、まだ前の日付を持っている。続けてつかむと、自分の変更とぶつかって断られる
     if (!isTimelineEditable || (targetType === 'todo' ? settled.tasks : settled.children).has(targetId)) return
     const grabbed = targetType === 'subtask' ? subTaskById.get(targetId) : todoById.get(targetId)
+    dragPointerX.current = clientX
     setInteraction({
       grabbedDates: grabbed && { start_date: grabbed.start_date, due_date: grabbed.due_date },
       targetType,
@@ -3072,6 +3142,8 @@ function GanttViewContent({
       ownerTodoId,
       mode,
       originClientX: clientX,
+      originScrollLeft: scrollRef.current?.scrollLeft ?? 0,
+      originTimelineStart: timelineStart,
       originalStartDate: startDate,
       originalEndDate: endDate,
       previewStartDate: startDate,
@@ -3140,6 +3212,8 @@ function GanttViewContent({
     setDependencyFeedback('サブタスクを追加しました。')
     const todo = todoById.get(created.todo_id)
     if (!todo) return
+    // 日付のないものは行が出ないので、追加できたことを知らせる
+    if (!created.start_date && !created.due_date) notify(`「${todo.title}」に${todo.list_mode ? '項目' : 'サブタスク'}「${created.title}」を追加しました`)
     const start = created.start_date?.slice(0, 10)
     // 期限はDBが延長する。開始日を早める場合だけ、親を読み直して更新する。
     const earlier = start && (!todo.start_date || start < todo.start_date.slice(0, 10))
@@ -3148,7 +3222,7 @@ function GanttViewContent({
       let rows = await window.api.todoGetAll()
       const current = rows.find((row) => row.id === todo.id)
       if (start && current && (!current.start_date || start < current.start_date.slice(0, 10))) {
-        await onUpdateTodo(todo.id, { start_date: start })
+        await onUpdateTodo(todo.id, { start_date: start, expected_values: { start_date: current.start_date } })
         rows = await window.api.todoGetAll()
       }
       ensureRangeIncludesTodos([todo.id], rows)
@@ -3161,7 +3235,7 @@ function GanttViewContent({
     }
   }, reportProblem, addSession?.queue)
 
-  const beginAddSubTask = useCallback((todo: Todo, todoBar: TodoBar | null): void => {
+  const beginAddSubTask = useCallback((todo: Todo, dates: Pick<Todo, 'start_date' | 'due_date'>): void => {
     if (creatingSubTask || isReorderMode) return
 
     setEditingTodoCell(null)
@@ -3179,9 +3253,8 @@ function GanttViewContent({
     }
     addOpener.current = document.activeElement instanceof HTMLButtonElement ? document.activeElement : null
     setAddingSubTaskTodoId(todo.id)
-    const dueDate = todoBar?.endDate ?? todoBar?.startDate ?? todayKey
-    // 親の期限が過ぎているときは、開始日も期限に合わせる（今日のままだと、開始日が期限より後になって追加できない）
-    setNewSubTaskDraft({ title: '', startDate: dueDate < todayKey ? dueDate : todayKey, dueDate })
+    // ToDoリストの項目は日付を持たない
+    setNewSubTaskDraft({ title: '', ...(todo.list_mode ? { startDate: '', dueDate: '' } : newSubTaskDates(dates, todayKey)) })
   }, [addingSubTaskTodoId, creatingSubTask, failures.length, isReorderMode, newSubTaskDraft.title, reportProblem, revealAddRow, todayKey])
 
   const cancelAddSubTask = (): void => {
@@ -3378,6 +3451,7 @@ function GanttViewContent({
       && (selectedTodoIds.length === 0 || selectedTodoIds.includes(todo.id))
       && (!healthFilter || (!todo.list_mode && getScheduleHealth(todo, getTodoBar(todo), todayKey, { behindThresholdDays, workingDaysOnly, holidayNames })?.status === healthFilter))
   }
+  if (showsRef) showsRef.current = (todo) => states.includes(todo.status as GanttState) && matchesShareExtra(todo)
   const capturedAt = baselineSnapshot ? japanDateTime(baselineSnapshot.capturedAt) : null
   const baselineCapturedLabel = capturedAt && capturedAt !== '—' ? shortDateLabel(capturedAt.slice(0, 10)) : null
   const predecessors = useMemo(() => dependencyCandidates(rowTodos, dependencies, dependencyDraft.successorTodoId),
@@ -3483,7 +3557,8 @@ function GanttViewContent({
   const [focusedRow, setFocusedRow] = useState<string | null>(null)
   // 完了・担当変更で行が絞り込みから外れたら、その場所の次の行へ。最後なら前の行へ。
   // 保存待ちにほかの部品へ移っていたら、そちらを優先する。
-  const lastCell = useRef<{ row: HTMLElement; id: string; index: number; column: number } | null>(null)
+  // sub は、サブタスクの行なら、そのタスクの中で何番目か
+  const lastCell = useRef<{ row: HTMLElement; id: string; index: number; column: number; sub?: number } | null>(null)
   useLayoutEffect(() => {
     const from = lastCell.current
     if (!from || from.row.isConnected) return
@@ -3495,7 +3570,10 @@ function GanttViewContent({
       document.querySelector<HTMLElement>('.tarbo-gantt button[aria-label="表示設定"]')?.focus({ preventScroll: true })
       return
     }
-    const row = scrollRef.current?.querySelector<HTMLElement>(`[data-gantt-todo-id="${CSS.escape(target.todo.id)}"]`)
+    const siblings = from.sub !== undefined && target.todo.id === from.id
+      ? scrollRef.current?.querySelectorAll<HTMLElement>(`[data-gantt-subtask-of="${CSS.escape(from.id)}"]`) : undefined
+    const row = siblings?.[Math.min(from.sub!, siblings.length - 1)]
+      ?? scrollRef.current?.querySelector<HTMLElement>(`[data-gantt-todo-id="${CSS.escape(target.todo.id)}"]`)
     const cell = row?.querySelector('.tarbo-gantt-left-grid')?.children[from.column]
     if (cell instanceof HTMLButtonElement && cell.offsetWidth && !cell.disabled) cell.focus({ preventScroll: true })
     else focusGanttTitle(target.todo.id)
@@ -3695,14 +3773,19 @@ function GanttViewContent({
       const suggestedLagDays = getSuggestedDependencyLagDays(current.predecessorTodoId, current.hoverSuccessorTodoId)
       trackMove(createDependency(current.predecessorTodoId, current.hoverSuccessorTodoId, suggestedLagDays))
     }
+    // Esc と、OS などに操作を取り上げられたときは、つながずにやめる
+    const cancel = (): void => setDependencyDragState(null)
+    const escape = (event: KeyboardEvent): void => { if (event.key === 'Escape') cancel() }
 
+    window.addEventListener('keydown', escape)
     window.addEventListener('pointermove', handlePointerMove)
     window.addEventListener('pointerup', handlePointerUp)
-    window.addEventListener('pointercancel', handlePointerUp)
+    window.addEventListener('pointercancel', cancel)
     return () => {
+      window.removeEventListener('keydown', escape)
       window.removeEventListener('pointermove', handlePointerMove)
       window.removeEventListener('pointerup', handlePointerUp)
-      window.removeEventListener('pointercancel', handlePointerUp)
+      window.removeEventListener('pointercancel', cancel)
     }
   }, [createDependency, dependencyDrag, getHoveredDependencyTargetId, getSuggestedDependencyLagDays, isTimelineEditable, leftTableWidth, setDependencyDragState])
 
@@ -4427,6 +4510,7 @@ function GanttViewContent({
                 const isReorderDragSource = isReorderMode && draggingTodoId === group.todo.id
                 const isReorderDragTarget = isReorderMode && dragOverTodoId === group.todo.id && draggingTodoId !== group.todo.id
                 const displayedTodoBar = todoBar ? displayedTodoBarsById.get(group.todo.id) ?? todoBar : null
+                const shownDates = (preview?.tasks.get(group.todo.id) ?? settled.tasks.get(group.todo.id))?.after ?? group.todo
                 const listDue = (settled.tasks.get(group.todo.id)?.after ?? group.todo).due_date?.slice(0, 10)
                 const original = preview?.tasks.has(group.todo.id) && todoBar && intersectsRange(todoBar.startDate, todoBar.endDate, timelineStart, axisEnd)
                   ? spanOf(todoBar, 4) : null
@@ -4533,8 +4617,7 @@ function GanttViewContent({
                       data-related={related.rows.has(group.todo.id) || undefined}
                       onFocus={(event) => {
                         setFocusedRow(group.todo.id)
-                        const grid = event.target.closest('.tarbo-gantt-left-grid')
-                        const column = grid ? Array.from(grid.children).findIndex((cell) => cell.contains(event.target)) : -1
+                        const column = cellColumnOf(event.target)
                         lastCell.current = column > 0 ? {
                           row: event.currentTarget, id: group.todo.id, index: chartGroups.indexOf(group), column
                         } : null
@@ -4636,7 +4719,7 @@ function GanttViewContent({
                               width={displayedLeftColumnWidths.title / leftColumnScale - (isReorderMode ? 20 : 0)}
                               tabIndex={rowTabbable ? 0 : -1}
                               addingDisabled={creatingSubTask || isReorderMode} reviewing={reviewId === group.todo.id}
-                              onAdd={() => beginAddSubTask(group.todo, displayedTodoBar ?? todoBar)}
+                              onAdd={() => beginAddSubTask(group.todo, shownDates)}
                               onToggleHold={() => toggleHold(group.todo)}
                               onReview={() => setReviewId(group.todo.id)}
                             />
@@ -4653,7 +4736,7 @@ function GanttViewContent({
                             />
                           ) : (
                             <button onClick={() => beginTodoCellEdit(group.todo, 'start_date')} style={tableCellButtonStyle}>
-                              {displayedTodoBar ? shortDateLabel(displayedTodoBar.startDate) : '-'}
+                              {displayedTodoBar && (listMode || shownDates.start_date) ? tableDate(displayedTodoBar.startDate) : '-'}
                             </button>
                           )}
                           {editingTodoCell?.todoId === group.todo.id && editingTodoCell.field === 'due_date' ? (
@@ -4671,11 +4754,11 @@ function GanttViewContent({
                           ) : (
                             listMode ? (
                               <button onClick={() => beginTodoCellEdit(group.todo, 'due_date')} title="ToDoリストの期限（空にすると期限なし）" style={{ ...tableCellButtonStyle, color: listDue ? undefined : 'var(--indigo-300)' }}>
-                                {listDue ? shortDateLabel(listDue) : 'なし'}
+                                {listDue ? tableDate(listDue) : 'なし'}
                               </button>
                             ) : (
                               <button onClick={() => beginTodoCellEdit(group.todo, 'due_date')} style={tableCellButtonStyle}>
-                                {displayedTodoBar ? shortDateLabel(displayedTodoBar.endDate) : '-'}
+                                {displayedTodoBar && shownDates.due_date ? tableDate(displayedTodoBar.endDate) : '-'}
                               </button>
                             )
                           )}
@@ -4912,9 +4995,11 @@ function GanttViewContent({
                       const subTaskProgress = clamp(Boolean(subTask.done) ? 100 : subTask.progress ?? 0, 0, 100)
                       const baselineBar = showBaseline ? baselineSnapshot?.subTasks[subTask.id] ?? null : null
                       const subTaskActiveState = interaction?.targetType === 'subtask' && interaction.targetId === subTask.id ? interaction : null
+                      const movedDates = (preview?.children.get(subTask.id) ?? settled.children.get(subTask.id))?.after
                       const displayedBar = subTaskActiveState
                         ? normalizeBar(subTaskActiveState.previewStartDate, subTaskActiveState.previewEndDate)
-                        : previewBar((preview?.children.get(subTask.id) ?? settled.children.get(subTask.id))?.after) ?? bar
+                        : previewBar(movedDates) ?? bar
+                      const subTaskDates = subTaskActiveState?.moved ? subTaskDragDates(subTaskActiveState) : movedDates ?? subTask
                       const subTaskOutsideRange = outOfRangeDirection(displayedBar, timelineStart, axisEnd)
                       const subTaskSpan = spanOf(displayedBar, 6)
                       const subTaskBarWidth = subTaskOutsideRange ? 68 : subTaskSpan.width
@@ -4938,6 +5023,14 @@ function GanttViewContent({
                         <div
                           key={subTask.id}
                           className="tarbo-gantt-row"
+                          data-gantt-subtask-of={group.todo.id}
+                          onFocus={(event) => {
+                            const column = cellColumnOf(event.target)
+                            lastCell.current = column > 0 ? {
+                              row: event.currentTarget, id: group.todo.id, index: chartGroups.indexOf(group), column, sub: subTaskIndex
+                            } : null
+                          }}
+                          onBlur={(event) => { if (event.relatedTarget) lastCell.current = null }}
                           onDragOver={(event) => handleSubTaskReorderDragOver(subTask.id, event)}
                           onDrop={(event) => void handleSubTaskReorderDrop(subTask.id, event)}
                           onDragEnd={() => {
@@ -5021,7 +5114,7 @@ function GanttViewContent({
                                 />
                               ) : (
                                 <button onClick={() => beginSubTaskCellEdit(subTask, 'start_date')} style={{ ...tableCellButtonStyle, ...subTableCellStyle }}>
-                                  {undated ? '-' : shortDateLabel(displayedBar.startDate)}
+                                  {undated || !subTaskDates.start_date ? '-' : tableDate(displayedBar.startDate)}
                                 </button>
                               )}
                               {editingSubTaskCell?.subTaskId === subTask.id && editingSubTaskCell.field === 'due_date' ? (
@@ -5038,7 +5131,7 @@ function GanttViewContent({
                                 />
                               ) : (
                                 <button onClick={() => beginSubTaskCellEdit(subTask, 'due_date')} style={{ ...tableCellButtonStyle, ...subTableCellStyle }}>
-                                  {undated ? '-' : shortDateLabel(displayedBar.endDate)}
+                                  {undated || !subTaskDates.due_date ? '-' : tableDate(displayedBar.endDate)}
                                 </button>
                               )}
                               {editingSubTaskCell?.subTaskId === subTask.id && editingSubTaskCell.field === 'progress' ? (

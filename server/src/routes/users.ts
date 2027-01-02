@@ -8,6 +8,7 @@ import {
   getUserById,
   isUsernameTaken,
   listUsers,
+  normalizeUsername,
   setUserPassword,
   toPublicUser,
   updateUser
@@ -37,7 +38,8 @@ usersRouter.post('/me/password', requireAuth, (req, res) => {
     return
   }
 
-  setUserPassword(record.id, hashPassword(newPassword))
+  setUserPassword(record.id, hashPassword(newPassword), req.sessionToken)
+  disconnectUser(record.id, req.sessionToken)
   res.json({ ok: true })
 })
 
@@ -65,14 +67,15 @@ usersRouter.post('/', requireAdmin, (req, res) => {
     res.status(400).json({ error: '権限の指定が不正です' })
     return
   }
-  // 大文字と小文字だけが違うIDは、ログインのときに見分けられない
-  if (isUsernameTaken(username.trim())) {
+  // 大文字と小文字・全角と半角だけが違うIDは、ログインのときに見分けられない
+  const loginId = normalizeUsername(username)
+  if (isUsernameTaken(loginId)) {
     res.status(400).json({ error: 'そのユーザー名は既に使われています' })
     return
   }
 
   const user = createUser({
-    username: username.trim(),
+    username: loginId,
     display_name: display_name.trim(),
     password_hash: hashPassword(password),
     role,
@@ -131,7 +134,10 @@ usersRouter.post('/:id/password', requireAdmin, (req, res) => {
     res.status(400).json({ error: `パスワードは${MIN_PASSWORD_LENGTH}文字以上にしてください` })
     return
   }
-  setUserPassword(target.id, hashPassword(password))
+  // 管理者が自分のパスワードをここで変えたときは、今の画面のログインを残す
+  const keepToken = target.id === req.user!.id ? req.sessionToken : undefined
+  setUserPassword(target.id, hashPassword(password), keepToken)
+  disconnectUser(target.id, keepToken)
   res.json({ user: toPublicUser(getUserById(target.id)!) })
 })
 

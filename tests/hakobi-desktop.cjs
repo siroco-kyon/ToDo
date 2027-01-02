@@ -48,7 +48,7 @@ function makeHarness(code, options = {}) {
   const harness = {
     userData, windows: [], sessions: new Map(), handlers: new Map(), requests: [], shortcuts: new Map(),
     external: [], trays: [], localDbCalls: 0, localStarts: 0, localReveals: 0, quits: 0, relaunches: 0,
-    dialogs: [], dialogResponses: [], deferredLoads: new Map(), timers: new Map(), nextTimer: 1, intervals: [], idleSeconds: 0,
+    dialogs: [], dialogResponses: [], drafts: new Set(), deferredLoads: new Map(), timers: new Map(), nextTimer: 1, intervals: [], idleSeconds: 0,
     blockedShortcuts: new Set(), invalidShortcuts: new Set(), shortcutRegistrations: 0,
     notifications: [], notificationsSupported: true, badgeCounts: [], userTasks: [], jumpLists: [], removedJumpItems: [],
     loginItem: false, loginItemCalls: [], loginItemBlocked: false,
@@ -61,9 +61,13 @@ function makeHarness(code, options = {}) {
     send(channel, value) { this.sent.push({ channel, value }) }
     setWindowOpenHandler(handler) { this.openHandler = handler }
     isLoadingMainFrame() { return this.loading }
+    isCrashed() { return false }
+    // 閉じる前に、画面に書きかけがあるかを聞かれる
+    async executeJavaScript() { return harness.drafts.has(this) }
     reload() { this.reloads = (this.reloads ?? 0) + 1 }
   }
   class Window extends EventEmitter {
+    static getAllWindows() { return harness.windows.filter((window) => !window.destroyed) }
     constructor(settings) {
       super(); this.settings = settings; this.webContents = new Contents(); this.destroyed = false
       this.visible = false; this.position = [0, 0]; this.size = [settings.width, settings.height]; this.loads = []
@@ -203,6 +207,9 @@ function makeHarness(code, options = {}) {
     dialog: { showMessageBox: async (...args) => {
       harness.dialogs.push(args.at(-1))
       return { response: harness.dialogResponses.shift() ?? 1 }
+    }, showMessageBoxSync: (options) => {
+      harness.dialogs.push(options)
+      return harness.dialogResponses.shift() ?? 0
     } },
     screen: {
       getPrimaryDisplay: () => ({ workArea: harness.workArea }),
@@ -806,7 +813,7 @@ async function testLoginStart(code, profile) {
   switched.loginItem = true
   switched.trays[0].emit('click')
   await flush()
-  switched.invoke('hakobi-launcher:local', switched.live('#hakobi-launcher'))
+  await switched.invoke('hakobi-launcher:local', switched.live('#hakobi-launcher'))
   assert.equal(switched.loginItem, false)
   assert.equal(switched.relaunches, 1)
   assert.equal(switched.localStarts, 0)
@@ -815,7 +822,7 @@ async function testLoginStart(code, profile) {
   Object.assign(blocked, { loginItem: true, loginItemBlocked: true })
   blocked.trays[0].emit('click')
   await flush()
-  blocked.invoke('hakobi-launcher:local', blocked.live('#hakobi-launcher'))
+  await blocked.invoke('hakobi-launcher:local', blocked.live('#hakobi-launcher'))
   assert.equal(blocked.relaunches, 1, 'a setting that cannot be changed does not stop the switch')
 
   // Windows keeps the setting, and Task Manager can change it too.
@@ -1218,8 +1225,9 @@ async function main() {
   for (const [key, callback] of originalShortcuts) assert.equal(saved.shortcuts.get(key), callback, 'old shortcut callbacks must be restored')
   assert.match(saved.dialogs.at(-1).message, /登録できません/)
   assert.match(saved.dialogs.at(-1).detail, /設定は変更していません/)
-  saved.invalidShortcuts.add('Bogus')
-  assert.throws(() => saved.invoke('hakobi:preferences', mainWindow, { globalShortcutFocus: 'Bogus' }), /登録できません/)
+  saved.invalidShortcuts.add('Ctrl+Alt+Insert')
+  assert.throws(() => saved.invoke('hakobi:preferences', mainWindow, { globalShortcutFocus: 'Ctrl+Alt+Insert' }), /登録できません/)
+  for (const key of ['A', 'Shift+A', 'Bogus', 'Ctrl+Alt+Process']) assert.throws(() => saved.invoke('hakobi:preferences', mainWindow, { globalShortcutFocus: key }), /組み合わせてください|使えません/, key)
   assert.deepEqual([...saved.shortcuts.keys()], [...originalShortcuts.keys()])
   assert.throws(() => saved.invoke('hakobi:preferences', mainWindow, { globalShortcutProgress: 'Ctrl+Alt+T' }), /重複/)
   assert.deepEqual([...saved.shortcuts.keys()], [...originalShortcuts.keys()])
@@ -1368,8 +1376,49 @@ async function main() {
   assert.ok(startupConflict.shortcuts.has('CommandOrControl+Alt+T'))
   await startupConflict.invoke('hakobi:preferences', startupConflictMain, { alwaysOnTop: false })
   assert.equal(startupConflict.readSaved().preferences.alwaysOnTop, false, 'unrelated settings should remain usable after a startup conflict')
+  await startupConflict.invoke('hakobi:preferences', startupConflictMain, { globalShortcutFocus: 'CommandOrControl+Alt+ArrowUp' })
+  assert.ok(startupConflict.shortcuts.has('CommandOrControl+Alt+Up'), 'an arrow key gets the name Electron accepts, and another occupied key does not stop the change')
   await startupConflict.invoke('hakobi:preferences', startupConflictMain, { globalShortcutProgress: 'Ctrl+Alt+Q' })
   assert.equal(startupConflict.shortcuts.size, 4)
+
+  // 前の版で保存したキーは、読み替えて使い、1つおかしくても接続先や残りのキーをなくさない
+  const oldKeys = makeHarness(code, { saved: { mode: 'server', profile, preferences: { showTimer: false,
+    globalShortcutFocus: 'A', globalShortcutQuickAdd: 'CommandOrControl+Alt+ArrowDown', globalShortcutExport: 'Ctrl+Alt+Process' } } })
+  oldKeys.invalidShortcuts.add('Ctrl+Alt+Process')
+  assert.ok(await connect(oldKeys))
+  assert.deepEqual([...oldKeys.shortcuts.keys()], ['A', 'CommandOrControl+Alt+Down', 'CommandOrControl+Alt+P'])
+
+  // 書きかけがあるまま接続し直す・切り替えるときは先に聞き、入力を続けるなら何も変えない
+  const other = { name: '営業チーム', url: 'http://team.local:4578' }
+  const writing = makeHarness(code, { saved: { mode: 'server', profile, preferences: { showTimer: false } } })
+  const writingMain = await connect(writing)
+  writing.drafts.add(writingMain.webContents)
+  writing.controller.showConnectionSettings()
+  writing.dialogResponses.push(0)
+  await writing.invoke('hakobi-launcher:connect', writing.live('#hakobi-launcher'), other)
+  assert.equal(writing.dialogs.at(-1).message, '未保存の変更があります')
+  assert.equal(writingMain.destroyed, false)
+  assert.equal(writing.readSaved().profile.url, 'http://team.local:4577')
+  writing.dialogResponses.push(0)
+  await writing.invoke('hakobi-launcher:local', writing.live('#hakobi-launcher'))
+  assert.deepEqual([writing.readSaved().mode, writing.relaunches, writing.quits], ['server', 0, 0])
+  writing.dialogResponses.push(1)
+  await writing.invoke('hakobi-launcher:connect', writing.live('#hakobi-launcher'), other)
+  assert.ok(writingMain.destroyed)
+  assert.equal(writing.readSaved().profile.url, other.url)
+
+  const leaving = makeHarness(code, { saved: { mode: 'local', profile: null, preferences: {} } })
+  leaving.controller.start()
+  const personalWindow = new leaving.electron.BrowserWindow({ width: 800, height: 600 })
+  leaving.drafts.add(personalWindow.webContents)
+  leaving.controller.showConnectionSettings()
+  await flush()
+  leaving.dialogResponses.push(0)
+  await leaving.invoke('hakobi-launcher:connect', leaving.live('#hakobi-launcher'), other)
+  assert.deepEqual([leaving.readSaved().mode, leaving.relaunches, leaving.quits], ['local', 0, 0], 'choosing to keep writing leaves the personal mode as it was')
+  leaving.dialogResponses.push(1)
+  await leaving.invoke('hakobi-launcher:connect', leaving.live('#hakobi-launcher'), other)
+  assert.deepEqual([leaving.readSaved().mode, leaving.relaunches, leaving.quits], ['server', 1, 1])
 
   await saved.invoke('hakobi:state', nextMain, {
     userId: 'user-2', taskId: null, taskTitle: '', startTime: null, online: true

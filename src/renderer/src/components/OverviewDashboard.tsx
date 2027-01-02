@@ -408,6 +408,7 @@ function TaskRow({
       style={{
         width: '100%',
         background: 'var(--slate-900)',
+        border: 'none',
         borderRadius: 12,
         padding: '12px 14px',
         cursor: 'pointer',
@@ -523,6 +524,7 @@ function CompletedSubTaskRow({
       style={{
         width: '100%',
         background: 'var(--slate-900)',
+        border: 'none',
         borderRadius: 12,
         padding: '12px 14px',
         cursor: 'pointer',
@@ -590,8 +592,9 @@ export function OverviewDashboard({
   const [data, setData] = useState<OverviewData | null>(null)
   const [notesById, setNotesById] = useState<Map<string, ProgressNote>>(() => new Map())
   const [loading, setLoading] = useState(true)
+  const [stale, setStale] = useState(false)
   const [progressRevision, setProgressRevision] = useState(0)
-  const lastLoadKeyRef = useRef<string | null>(null)
+  const lastScopeRef = useRef<string | null>(null)
 
   useEffect(() => {
     const unsubscribe = window.api.onDataChanged((scope) => {
@@ -602,10 +605,10 @@ export function OverviewDashboard({
 
   useEffect(() => {
     let cancelled = false
-    const loadKey = JSON.stringify([dataRevision, runningTodoId, selectedAssigneeId, includePrivate])
-    // 進捗ログ・返信の追加だけで再取得するときは、表示を消さずに裏で差し替える
-    const silent = lastLoadKeyRef.current === loadKey
-    lastLoadKeyRef.current = loadKey
+    const scope = JSON.stringify([selectedAssigneeId, includePrivate])
+    // 出す範囲が同じなら、表示を消さずに裏で差し替える（消すと、だれかがタスクを変えるたびに先頭へ戻ってしまう）
+    const silent = lastScopeRef.current === scope
+    lastScopeRef.current = scope
 
     const load = async (): Promise<void> => {
       if (!silent) {
@@ -619,12 +622,12 @@ export function OverviewDashboard({
 
         if (!cancelled) {
           setData(nextData)
+          setStale(false)
           setNotesById(new Map(nextNotes.map((note) => [note.id, note])))
         }
       } catch {
-        if (!cancelled && !silent) {
-          setData(null)
-        }
+        // 読めなかったときは、前に読んだ内容を残して、古いことだけを知らせる
+        if (!cancelled) setStale(true)
       } finally {
         if (!cancelled) {
           setLoading(false)
@@ -659,10 +662,10 @@ export function OverviewDashboard({
 
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
-      <ViewHeader name="概要" end={data && <span style={{ fontSize: 'var(--font-note)', color: 'var(--slate-400)' }}>未完了 {data.summary.activeTasks}件・完了 {data.summary.doneTasks}件</span>}>
+      <ViewHeader name="概要" end={data && <span style={{ fontSize: 'var(--font-note)', color: 'var(--slate-400)' }}>{stale && <span role="status" style={{ marginRight: 10, color: 'var(--amber-300)' }}>最新の内容を読み込めませんでした</span>}未完了 {data.summary.activeTasks}件・完了 {data.summary.doneTasks}件</span>}>
         {assigneePicker}
       </ViewHeader>
-      <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: 20 }}>
+      <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', overflowWrap: 'anywhere', padding: 20 }}>
       {loading && !data ? (
         <div style={{ color: 'var(--text-subtle)', fontSize: 'var(--font-control)', paddingTop: 24 }}>
           ダッシュボードを読み込み中...
@@ -793,6 +796,7 @@ export function OverviewDashboard({
                     style={{
                       width: '100%',
                       background: 'var(--slate-900)',
+                      border: 'none',
                       borderRadius: 14,
                       padding: '14px 16px',
                       cursor: 'pointer',

@@ -49,14 +49,12 @@ export function saveSubTaskState(db: Database.Database, current: Current, data: 
   const { status } = data
   if (status === undefined && data.done === undefined && data.progress === undefined) return
   if (status !== undefined && !SUBTASK_STATUSES.includes(status)) throw new Error('サブタスクの状態が不正です')
-  if (status === 'active' || status === 'on_hold') {
-    const parent = db.prepare('SELECT list_mode FROM Todos WHERE id = ?').get(current.todo_id) as { list_mode: number } | undefined
-    if (parent?.list_mode) throw new Error('ToDoリストの項目は、済みかどうかだけを変えられます')
-  }
+  const listMode = Boolean((db.prepare('SELECT list_mode FROM Todos WHERE id = ?').get(current.todo_id) as { list_mode: number } | undefined)?.list_mode)
+  if (listMode && (status === 'active' || status === 'on_hold')) throw new Error('ToDoリストの項目は、済みかどうかだけを変えられます')
   const reopened = Boolean(current.done) && (status !== undefined ? status !== 'done' : data.done === false)
   const asked = data.progress !== undefined ? clamp(Number(data.progress) || 0)
-    // 完了の前の進捗に戻す。覚えていなければ、チェックを外したときは 99%（これまでどおり）
-    : reopened ? progressBeforeDone(db, current.id) ?? (status ? 0 : 99) : current.progress
+    // 完了の前の進捗に戻す。覚えていなければ、チェックを外したときは 99%（これまでどおり）。ToDoリストの項目は途中の進捗を持たない
+    : reopened ? (listMode ? 0 : progressBeforeDone(db, current.id) ?? (status ? 0 : 99)) : current.progress
   const done = status !== undefined ? status === 'done' : data.done ?? asked >= 100
   const progress = done ? 100 : Math.min(asked, 99)
   const now = new Date().toISOString()

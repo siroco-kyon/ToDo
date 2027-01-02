@@ -43,6 +43,7 @@ import { hasUnsavedChanges } from '@renderer/lib/unsaved'
 import { taskReportSnapshotKey } from '@renderer/lib/taskReportSnapshot'
 import { copyTextToClipboard } from '@renderer/lib/clipboard'
 import { taskLinkFor } from '@renderer/lib/urlState'
+import { noteSend, sendOnce } from '@renderer/lib/sendOnce'
 import type { DesktopPreferences } from '../../src/shared/desktop'
 
 // ─── HTTP plumbing ────────────────────────────────────────────
@@ -167,6 +168,9 @@ const get = <T>(path: string, query?: Query): Promise<T> => request<T>('GET', pa
 const post = <T>(path: string, body?: unknown): Promise<T> => request<T>('POST', path, { body })
 const put = <T>(path: string, body?: unknown): Promise<T> => request<T>('PUT', path, { body })
 const del = <T>(path: string): Promise<T> => request<T>('DELETE', path)
+/** 新しい1件を作る。応答が途切れて同じ内容で送り直しても、2件にしない */
+const createOnce = <T>(kind: string, content: readonly unknown[], send: (requestId: string) => Promise<T>): Promise<T> =>
+  sendOnce([activeSession?.userId ?? null, kind, ...content], send)
 
 // ─── Realtime + local event bus ───────────────────────────────
 
@@ -443,7 +447,7 @@ export const api: Api = {
 
   // Todos
   todoGetAll: () => get<Todo[]>('/todos'),
-  todoCreate: (data: CreateTodoInput) => post<Todo>('/todos', data),
+  todoCreate: (data: CreateTodoInput) => createOnce('todo', [data], (requestId) => post<Todo>('/todos', { ...data, requestId })),
   todoUpdate: (id, data: UpdateTodoInput) => put<Todo>(`/todos/${id}`, data),
   todoArchive: (id) => post<Pick<Todo, 'stopped_timer_seconds'>>(`/todos/${id}/archive`),
   todoUnarchive: (id, status) => post<void>(`/todos/${id}/unarchive`, status ? { status } : {}),
@@ -465,9 +469,14 @@ export const api: Api = {
   subtaskGetForCalendar: () => get<CalendarSubTask[]>('/subtasks/calendar'),
   subtaskReorder: (todoId, orderedIds) => post<void>(`/todos/${todoId}/subtasks/reorder`, { orderedIds }),
   subtaskCreate: (todoId, data: CreateSubTaskInput) =>
-    post<SubTask>(`/todos/${todoId}/subtasks`, data),
+    createOnce('subtask', [todoId, data], (requestId) => post<SubTask>(`/todos/${todoId}/subtasks`, { ...data, requestId })),
   subtaskUpdate: (id, data: UpdateSubTaskInput) => put<SubTask>(`/subtasks/${id}`, data),
   subtaskDelete: (id) => del<void>(`/subtasks/${id}`),
+  // 前の版のサーバーにはない
+  subtaskRestore: (id) => post<SubTask | null>(`/subtasks/${id}/restore`).catch((error: unknown) => {
+    if (error instanceof HttpError && error.status === 404) return null
+    throw error
+  }),
 
   // Timer
   timerStart: (todoId) => post<RunningState>('/timer/start', { todoId }),
@@ -493,23 +502,26 @@ export const api: Api = {
   progressNoteGetLastActivity: () => get<TodoReportActivity[]>('/progress-notes/last-activity'),
   progressNoteGetOpenDiscussions: () => get<ProgressNote[]>('/progress-notes/discussions'),
   discussionAssign: (id,responder)=>put<ProgressNote>(`/progress-notes/${id}/responder`,{responder}),
-  discussionResolve: (id,body)=>post<ProgressNote>(`/progress-notes/${id}/comments`,{body,resolve:true}),
+  discussionResolve: (id,body)=>createOnce('resolve',[id,body.trim()],(requestId)=>post<ProgressNote>(`/progress-notes/${id}/comments`,{body,resolve:true,requestId})),
   progressNoteSetNeedsDiscussion: (id, value) => put<ProgressNote>(`/progress-notes/${id}/discussion`, { value }),
   todoChangeGetByRange: (from, to) => get<TodoChangeEntry[]>('/todo-changes', { from, to }),
   todoChangeGetByTodo: (todoId, options) => get<TodoHistoryEntry[]>(`/todos/${encodeURIComponent(todoId)}/changes`, { limit: options?.limit, offset: options?.offset }),
   subtaskCheckSummaryGetByRange: (from, to) => get<SubTaskCheckSummary[]>('/subtask-checks/summary', { from, to }),
-  progressNoteCreate: (todoId, body, options) => post<ProgressNote>(`/todos/${todoId}/progress-notes`, { ...options, body }),
+  progressNoteCreate: (todoId, body, options) => {
+    const send = (requestId: string): Promise<ProgressNote> => post<ProgressNote>(`/todos/${todoId}/progress-notes`, { ...options, body, requestId })
+    return options?.requestId ? send(options.requestId) : sendOnce(noteSend(activeSession?.userId ?? null, todoId, body), send)
+  },
   progressNoteUpdate: (id, body) => put<ProgressNote>(`/progress-notes/${id}`, { body }),
   progressNoteDelete: (id) => del<void>(`/progress-notes/${id}`),
   progressNoteCommentCreate: (noteId, body, parentCommentId) =>
-    post<ProgressNote>(`/progress-notes/${noteId}/comments`, { body, parentCommentId }),
+    createOnce('reply', [noteId, parentCommentId ?? null, body.trim()], (requestId) => post<ProgressNote>(`/progress-notes/${noteId}/comments`, { body, parentCommentId, requestId })),
   progressNoteCommentUpdate: (id, body) => put<ProgressNote>(`/progress-note-comments/${id}`, { body }),
   progressNoteCommentDelete: (id) => del<ProgressNote>(`/progress-note-comments/${id}`),
   progressNoteReactionToggle: (noteId, emoji) => post<ProgressNote>(`/progress-notes/${noteId}/reactions`, { emoji }),
   progressNoteCommentReactionToggle: (commentId, emoji) => post<ProgressNote>(`/progress-note-comments/${commentId}/reactions`, { emoji }),
   tweetGetTimeline: (from, to) => get('/tweets', { from, to }),
   tweetGet: (id) => get(`/tweets/${id}`),
-  tweetCreate: (body, parentId) => post('/tweets', { body, parentId: parentId ?? null }),
+  tweetCreate: (body, parentId) => createOnce('tweet', [parentId ?? null, body.trim()], (requestId) => post('/tweets', { body, parentId: parentId ?? null, requestId })),
   tweetUpdate: (id, body) => put(`/tweets/${id}`, { body }),
   tweetDelete: (id) => del(`/tweets/${id}`),
   tweetMoveToNote: (id, todoId) => post(`/tweets/${id}/move`, { todoId }),

@@ -128,10 +128,10 @@ export function initRealtime(server: Server): void {
   })
 }
 
-/** Disconnect live clients after the caller revokes their stored sessions. */
-export function disconnectUser(userId: string): void {
+/** Disconnect live clients after the caller revokes their stored sessions. keepToken is the session that stays valid. */
+export function disconnectUser(userId: string, keepToken?: string): void {
   for (const client of clients) {
-    if (client.user.id === userId) {
+    if (client.user.id === userId && client.token !== keepToken) {
       clients.delete(client)
       client.socket.close(4401, 'unauthorized')
     }

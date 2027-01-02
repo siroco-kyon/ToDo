@@ -21,6 +21,10 @@ import { activeRecurrenceRule, formatRecurrenceRule } from '../shared/recurrence
  *  - New categories keep their private flag. Existing same-named categories
  *    keep the server setting, with differing flags reported as conflicts.
  *  - RunningState (a transient running timer) and Settings are skipped.
+ *  - Tweets (written in a place only the owner sees), reminders and company
+ *    days are not imported; notImported tells how many were left behind.
+ *  - A note that was moved to つぶやき on the server keeps its ID there, so it is
+ *    not inserted again as a note.
  *
  * Re-running is safe: every insert uses INSERT OR IGNORE / unique constraints,
  * so already-imported rows are left untouched.
@@ -39,6 +43,8 @@ export interface ImportResult {
   subTaskChanges: number
   categoryConflicts: string[]
   skippedOrphans: number
+  /** 取り込まずに残したもの */
+  notImported: { tweets: number; reminders: number; companyDays: number }
   dryRun: boolean
 }
 
@@ -93,6 +99,7 @@ export function importDesktopDb(options: ImportOptions): ImportResult {
     subTaskChanges: 0,
     categoryConflicts: [],
     skippedOrphans: 0,
+    notImported: { tweets: 0, reminders: 0, companyDays: 0 },
     dryRun
   }
 
@@ -113,6 +120,12 @@ export function importDesktopDb(options: ImportOptions): ImportResult {
     const srcCommentReactions = readAll(source, 'ProgressCommentReactions')
     const srcTodoChanges = readAll(source, 'TodoChangeLogs')
     const srcSubTaskChanges = readAll(source, 'SubTaskChangeLogs')
+
+    result.notImported = {
+      tweets: readAll(source, 'Tweets').length,
+      reminders: readAll(source, 'TodoReminders').length,
+      companyDays: readAll(source, 'CompanyDays').length
+    }
 
     const validTodoIds = new Set(srcTodos.map((t) => asText(t.id)))
     const legacyCategories = new Set(srcCategories.filter((c) => asInt(c.is_private, 0) === 1).map((c) => asText(c.id)))
@@ -390,9 +403,12 @@ export function importDesktopDb(options: ImportOptions): ImportResult {
 
     // Progress notes — older desktop databases may not have these optional tables.
     const validNoteIds = new Set<string>()
+    // 前に取り込んだあと、サーバーでつぶやきに移した投稿（ID は同じ）。進捗ログとしてもう一度入れると二重になる
+    const movedPost = webDb.prepare('SELECT 1 FROM Tweets WHERE id = ?')
     for (const note of srcProgressNotes) {
       const todoId = asText(note.todo_id)
       const noteId = asText(note.id)
+      if (movedPost.get(noteId)) continue
       if (!validTodoIds.has(todoId)) {
         result.skippedOrphans += 1
         continue
@@ -418,6 +434,7 @@ export function importDesktopDb(options: ImportOptions): ImportResult {
     // Missing parents, cross-note links and cycles are skipped with their descendants.
     const pendingComments = new Map<string, Row>()
     for (const comment of srcProgressComments) {
+      if (movedPost.get(asText(comment.id))) continue
       if (!validNoteIds.has(asText(comment.note_id))) result.skippedOrphans += 1
       else pendingComments.set(asText(comment.id), comment)
     }
@@ -456,6 +473,7 @@ export function importDesktopDb(options: ImportOptions): ImportResult {
     // Server reactions use the user's ID as actor_key; desktop uses "desktop".
     for (const reaction of srcNoteReactions) {
       const noteId = asText(reaction.note_id)
+      if (movedPost.get(noteId)) continue
       if (!validNoteIds.has(noteId)) {
         result.skippedOrphans += 1
         continue
@@ -466,6 +484,7 @@ export function importDesktopDb(options: ImportOptions): ImportResult {
     }
     for (const reaction of srcCommentReactions) {
       const commentId = asText(reaction.comment_id)
+      if (movedPost.get(commentId)) continue
       if (!validCommentIds.has(commentId)) {
         result.skippedOrphans += 1
         continue
