@@ -994,6 +994,10 @@ export function TodoDetail({
       editBaseRef.current = baseAfterLostReply(editBaseRef.current, sentTask, createEditData(latest))
       const saved = editBaseRef.current.description
       if (saved !== undefined && saved !== before) { description.setDraft(saved); description.commit(saved) }
+      // サブタスクより早い期限は、一番遅いサブタスクの期限で保存される。送った値と違っても、自分の保存が届いたもの
+      const lastChildDue = children.map((child) => child.due_date ?? '').sort().at(-1)
+      const sentDue = (sentTask as UpdateTodoInput).due_date
+      if (sentDue && lastChildDue && sentDue < lastChildDue && latest.due_date === lastChildDue) editBaseRef.current = { ...editBaseRef.current, due_date: lastChildDue }
     }
     for (const child of createEditableSubTasks(children)) {
       const base = subTaskBasesRef.current.get(child.id)
@@ -1096,6 +1100,13 @@ export function TodoDetail({
         const [saved] = createEditableSubTasks([updated])
         subTaskBasesRef.current.set(draft.id, saved)
         setEditableSubTasks((previous) => previous.map((item) => item.id === saved.id ? saved : item))
+        // サブタスクに合わせて延びた親の期限も、変更前の値にする（直していない欄なら、欄にも出す）
+        const extended = updated.parent_due_date_extended_to
+        if (extended) {
+          const shownDue = editBaseRef.current.due_date
+          editBaseRef.current = { ...editBaseRef.current, due_date: extended }
+          setEditData((previous) => (previous.due_date ?? null) === (shownDue ?? null) ? { ...previous, due_date: extended } : previous)
+        }
         savedChildren++
       }
       writesComplete = true
@@ -1636,8 +1647,10 @@ export function TodoDetail({
               )}
               {!editingListMode && <div><label style={labelStyle}>進捗 {editData.progress ?? 0}%</label><input type="range" aria-label="進捗率" min={0} max={100} step={5} value={editData.progress ?? 0} onChange={(event) => {
                 const progress = Number(event.target.value)
-                // 完了のまま進捗を下げたら、上の「状態」も戻して見せる（サブタスクと同じ）
-                setEditData((previous) => ({ ...previous, progress, ...(previous.status === 'done' && progress < 100 && { status: progress > 0 ? 'active' : 'not_started' }) }))
+                // 完了のタスクの進捗を下げたら、上の「状態」も戻して見せる（サブタスクと同じ）。100% に戻したら、完了のまま
+                const wasDone = editBaseRef.current.status === 'done'
+                setEditData((previous) => ({ ...previous, progress, ...(wasDone && ['done', 'active', 'not_started'].includes(previous.status ?? '')
+                  && { status: progress >= 100 ? 'done' : progress > 0 ? 'active' : 'not_started' }) }))
               }} style={{ width: '100%', accentColor: 'var(--indigo-500)' }} /></div>}
               <button onClick={() => void handleSave()} disabled={saving} className="hakobi-detail-button is-main" style={{ alignSelf: 'flex-end' }}>{saving ? '保存中…' : '保存'}</button>
             </fieldset>

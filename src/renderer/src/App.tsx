@@ -2753,7 +2753,8 @@ export function App(): React.JSX.Element {
                   // 報告タブはタスク一覧の担当の絞り込みを使わないので、報告タブの中でその人の「報告なし」だけを出す
                   const narrowed = categoryFilter.length > 0 || searchQuery.trim() !== ''
                   void toggleCenterView('report', () => {
-                    borrowFiltersFor(userId, 'report')
+                    // 外すものがなければ借りない（報告を見ながら選んだ絞り込みを、離れたときに消さない）
+                    if (narrowed) borrowFiltersFor(userId, 'report')
                     setReportFocusAssigneeId(userId)
                     if (narrowed) showToast('カテゴリと検索の絞り込みを外して表示しています。報告を離れると元の絞り込みに戻ります', 'info')
                   })

@@ -711,7 +711,7 @@ function todoChangeAllowed(change: Change, x: Context): boolean {
   if (route === 'DELETE /users/:id') return only(change, ['assignee_id', 'updated_at']) && change.before.assignee_id === idIn(op.path)
   if (route === 'PUT /todos/:id' && own) {
     const given = Object.keys(body)
-    const allowed = ['updated_at', ...given]
+    const allowed = ['updated_at', 'recurrence_basis', ...given]
     if ('progress' in body) allowed.push('status', 'completed_at')
     if ('status' in body) allowed.push('completed_at', 'archived_at', 'on_hold_since', ...DATES)
     if ('start_date' in body || 'due_date' in body || body.undo_schedule || 'list_mode' in body) allowed.push(...DATES)
@@ -729,7 +729,7 @@ function todoChangeAllowed(change: Change, x: Context): boolean {
     if (only(change, ['category_id', 'updated_at']) || only(change, ['assignee_id', 'updated_at'])) return !body.ids || body.ids.includes(change.key)
   }
   if (SCHEDULE_ROUTES.has(route)) {
-    if (!only(change, [...DATES, 'updated_at'])) return false
+    if (!only(change, [...DATES, 'recurrence_basis', 'updated_at'])) return false
     if (!body.undo_schedule && !body.stepDecision && !reach(x, rootsOf(x)).has(change.key)) return false
     // 完了・アーカイブ済みの後続は、連鎖では動かさない
     if (finished(after.Todos.get(change.key)!) && !body.undo && body.kind !== 'undo' && !body.undo_schedule && !rootsOf(x).includes(change.key)) return false
@@ -1374,7 +1374,8 @@ class World {
   /** ほかに何も変わっていないときは、全部の表が元どおりになる */
   private exactly(undo: Undoable, after: Snapshot, where: string, x: Context): void {
     // work_state は、見える状態（status）が同じならよい
-    const loose = new Set(['updated_at', 'edit_version', 'work_state'])
+    // recurrence_basis は、日付を変える前の日付を控えておく列。戻したあとも残るが、次の日付は変わらない
+    const loose = new Set(['updated_at', 'edit_version', 'work_state', 'recurrence_basis'])
     // 一括の担当変更は、無効にしたメンバーには戻さず、戻さなかった件数を返す
     if (undo.op.body?.kind === 'assign' && all(after, 'Users').some((row) => !row.is_active)) return
     const full = !undo.op.body?.stepDecision

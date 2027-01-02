@@ -42,7 +42,7 @@ import { FilterPopover, type TaskFilterParts } from './TaskFilterBar'
 import { ViewHeader } from './ViewHeader'
 import { GANTT_ORDERS, compareGanttRows, keepGanttOrderKeys, readGanttOrder, type GanttOrder, type GanttOrderKey } from '../lib/ganttOrder'
 import { addDays, addUnits, barSpan, diffCalendarDays, diffUnits, draggedDates, dueAfterStart, endOfUnit, newSubTaskDates, parseDateKey, shiftDateByScale, startOfUnit, unitPosition, type TimeScale } from '../lib/ganttScale'
-import { barTextWidth, clamp, formatUnitLabels, getListTodoBar, getScheduleHealth, getSubTaskBar, getTodoBar, HEALTH_BAR_TONE, intersectsRange, NO_DUE_BAR_TONE, OVERDUE_HATCH, shortDateLabel, STATUS_TONE, UNIT_WIDTH, type ScheduleHealthInfo, type TodoBar, type ZoomMode } from '../lib/ganttBars'
+import { barTextWidth, clamp, formatUnitLabels, getListTodoBar, getScheduleHealth, getSubTaskBar, getTodoBar, HEALTH_BAR_TONE, intersectsRange, NO_DUE_BAR_TONE, OVERDUE_HATCH, shortDateLabel, STATUS_TONE, UNIT_WIDTH, type ScheduleHealthInfo, type ScheduleHealthStatus, type TodoBar, type ZoomMode } from '../lib/ganttBars'
 import { PERIOD_END, PERIOD_START, scrollLeftToShowBar, STEP_UNITS, timelineRoom } from '../lib/ganttScroll'
 import { GANTT_VIEW_EVENT, type GanttViewRequest } from '../lib/appEvents'
 import { batchNotice, batchUndoNotice, cascadeNotice, conflictMessage, followersNote, movedTasks, noticeDate, scheduleNotice } from '../lib/ganttNotice'
@@ -2193,11 +2193,13 @@ function GanttViewContent({
     // ToDoリストは進捗率を使わないので、遅れ・期限超過の判定はしない
     group.todo.list_mode ? null : getScheduleHealth(group.todo, group.todoBar, todayKey, { behindThresholdDays, workingDaysOnly, holidayNames })
   ])), [behindThresholdDays, holidayNames, rangeChartGroups, todayKey, workingDaysOnly])
+  // メンバーの「超過」は、進捗100%のまま進行中のタスクと ToDoリストも数える
+  const countsAs = useCallback((todo: Todo, health: ScheduleHealthStatus | undefined): boolean =>
+    healthFilter === 'overdue' ? Boolean(todo.due_date) && todo.due_date!.slice(0, 10) < todayKey : !todo.list_mode && health === healthFilter, [healthFilter, todayKey])
   const matchesHealth = useCallback(({ todo }: ChartGroup): boolean => {
     if (countedFor === null) return rangeHealthByTodoId.get(todo.id)?.status === healthFilter
-    // メンバーの「超過」は、進捗100%のまま進行中のタスクと ToDoリストも数える
-    return isCountedPerson(todo) && (healthFilter === 'overdue' ? Boolean(todo.due_date) && todo.due_date!.slice(0, 10) < todayKey : rangeHealthByTodoId.get(todo.id)?.status === healthFilter)
-  }, [countedFor, healthFilter, isCountedPerson, rangeHealthByTodoId, todayKey])
+    return isCountedPerson(todo) && countsAs(todo, rangeHealthByTodoId.get(todo.id)?.status)
+  }, [countedFor, countsAs, healthFilter, isCountedPerson, rangeHealthByTodoId])
   const healthChipCounts = useMemo(() => {
     const counts = { overdue: 0, behind: 0 }
     for (const health of rangeHealthByTodoId.values()) {
@@ -3025,12 +3027,22 @@ function GanttViewContent({
     void saving.finally(() => setSettling((previous) => previous.filter((item) => item !== entry)))
   }, [trackMove])
 
+  const held = Boolean(interaction)
+  const timelineStartRef = useRef(timelineStart)
+  timelineStartRef.current = timelineStart
+  // つかんでからの 0.1 秒は、画面がつかんだ状態で描き終わってから数える（重い画面では、描いているあいだに過ぎてしまう）
+  useLayoutEffect(() => {
+    if (!held) return
+    let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => { grabbedAt.current = performance.now() }) })
+    return () => cancelAnimationFrame(frame)
+  }, [held])
+
   useEffect(() => {
     if (!interaction || !isTimelineEditable) return
 
     const container = scrollRef.current
     const at = (drag: InteractionState, clientX: number): InteractionState =>
-      interactionAt(drag, clientX, unitWidth, timeScale, container?.scrollLeft ?? drag.originScrollLeft, timelineStart)
+      interactionAt(drag, clientX, unitWidth, timeScale, container?.scrollLeft ?? drag.originScrollLeft, timelineStartRef.current)
     const follow = (): void => {
       const current = interactionRef.current
       if (!current) return
@@ -3050,7 +3062,8 @@ function GanttViewContent({
       if (!current || !container || performance.now() - grabbedAt.current > 100) return follow()
       // つかむ直前に回したホイールは、つかんだあとに流れ始めることがある。それも止めて、日程には入れない
       stopScrolling(container)
-      interactionRef.current = { ...current, originScrollLeft: container.scrollLeft }
+      // 押した直前の入力が保存されて、表の左端がちょうど延びることもあるので、左端の日付も一緒に取り直す
+      interactionRef.current = { ...current, originScrollLeft: container.scrollLeft, originTimelineStart: timelineStartRef.current }
       setInteraction(interactionRef.current)
     }
 
@@ -3178,7 +3191,7 @@ function GanttViewContent({
     if (!isTimelineEditable || (targetType === 'todo' ? settled.tasks : settled.children).has(targetId)) return
     const grabbed = targetType === 'subtask' ? subTaskById.get(targetId) : todoById.get(targetId)
     dragPointerX.current = clientX
-    grabbedAt.current = performance.now()
+    grabbedAt.current = Infinity
     // 流れている途中でつかむと、残りの流れた分まで動かしたことになる（押しただけで日程が変わる）
     if (scrollRef.current) stopScrolling(scrollRef.current)
     setInteraction({
@@ -3491,6 +3504,7 @@ function GanttViewContent({
     ...(healthFilter ? [healthFilter === 'overdue' ? '見出しの「期限超過」' : '見出しの「遅れ」'] : [])
   ]
   const matchesShareExtra = (todo: Todo): boolean => {
+    if (countedFor !== null) return isCountedPerson(todo) && countsAs(todo, getScheduleHealth(todo, getTodoBar(todo), todayKey, { behindThresholdDays, workingDaysOnly, holidayNames })?.status)
     const terms = searchTerms(filters.query)
     return (terms.length === 0 || hasTerms(todoSearchText(todo, subTasksByTodo.get(todo.id)), terms))
       && focus.matchesFlags(todo)
@@ -4170,7 +4184,7 @@ function GanttViewContent({
             }}
             // ガントで今効いている条件から始める
             initial={{
-              assignee: users.length > 0 ? assigneeFilter : null, categoryIds: filters.categoryIds, states, showSubtasks, showTodoLists,
+              assignee: users.length > 0 ? assigneeFilter : null, categoryIds: filters.categoryIds, states: countedFor === null ? states : [...OPEN_STATES], showSubtasks, showTodoLists: showTodoLists || countedFor !== null,
               period: rangeMode === 'manual' && manualStart && manualEnd ? { from: rangeStart < rangeEnd ? rangeStart : rangeEnd, to: rangeStart < rangeEnd ? rangeEnd : rangeStart } : null,
               useExtra: shareExtraLabels.length > 0
             }}

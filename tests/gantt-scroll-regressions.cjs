@@ -971,6 +971,13 @@ async function main() {
         await js('window.dispatchEvent(new PointerEvent("pointerup",{clientX:100}))');await settle()
         assert.equal(await js('window.updates.length'),0,'A press while the chart still scrolls must not move the bar: '+wait)
       }
+      // 押した直後に表の左端が延びても（前の欄の保存や、ほかの人の変更）、押しただけのバーは動かさない
+      const firstStart=await js('window.rows[1].start_date'), leftEnd=await js('window.chart().scrollWidth')
+      await js('window.resizeBar("end",0);window.update("B",{start_date:"2025-11-05"},true);void 0');await delay(400)
+      assert.ok(await js('window.chart().scrollWidth')>leftEnd,'表の左端が延びていません')
+      await js('window.dispatchEvent(new PointerEvent("pointerup",{clientX:100}))');await settle()
+      assert.equal(await js('window.updates.filter(({id})=>id==="A").length'),0,'A press while the range grows must not move the bar')
+      await js('window.update("B",{start_date:'+JSON.stringify(firstStart)+'},true);void 0');await settle()
       await js('window.chart().scrollLeft=200;void 0');await settle()
       // 小窓が開いているあいだの Ctrl+Z では戻さない。閉じたら戻せる
       const afterScroll=await js('window.rows[0].due_date')

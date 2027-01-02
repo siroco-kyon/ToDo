@@ -65,7 +65,7 @@ export function RecurrencePicker({ id, todo, saved, onChange, onDueChange, selec
     [1, 2, 3, 4, 5, 6, 0].map((weekday) => ({ value: formatRecurrenceRule({ ...base, weekday }), label: `${RULE_WEEKDAYS[weekday]}曜` })))
 
   const ready = !waitsHolidays || holidays !== null
-  if (saved && ready) source.recurrence_basis = basisBeforeEdit(saved, holidays ?? new Set<string>()) ?? source.recurrence_basis
+  if (saved && ready) source.recurrence_basis = basisBeforeEdit(saved, source, holidays ?? new Set<string>()) ?? source.recurrence_basis
   const upcoming = source.recurrence && ready ? upcomingRecurrenceDates(source, holidays) : []
   const suggestedDue = rule && ready ? suggestedRuleDue(rule, source, holidays ?? new Set<string>()) : null
 

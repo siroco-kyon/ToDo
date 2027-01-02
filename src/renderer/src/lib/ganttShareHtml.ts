@@ -216,7 +216,7 @@ export function buildGanttShareHtml(share: GanttShare, view: ShareView, tokens: 
     + (hasSubTasks ? '<button type="button" data-all="open">サブタスクをすべて開く</button><button type="button" data-all="close">すべて閉じる</button>' : '')
   // 年の付いた日付があるときだけ、開始と期限の列を広げる
   const longDate = share.sections.flatMap((section) => section.tasks).flatMap((task) => [task, ...task.subTasks]).some((row) => [row.start, row.due].some((date) => date && noticeDate(date, todayKey).length > 5))
-  const dateColumn = longDate ? '68px' : '52px'
+  const dateColumn = longDate ? '80px' : '52px'
   const columns = [...(team ? ['112px'] : []), dateColumn, dateColumn, '52px', '72px']
   const leftWidth = 300 + 28 + columns.reduce((sum, width) => sum + Number.parseInt(width, 10) + 8, 0)
   const swatch = (tone: { fill: string; border: string }, label: string): string => `<span><i class="swatch" style="background:${tone.fill};border-color:${tone.border}"></i>${label}</span>`

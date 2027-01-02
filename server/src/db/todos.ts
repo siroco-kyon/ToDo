@@ -145,7 +145,8 @@ function recordTodoChanges(
   }
 }
 
-function applyTodoUpdate(id: string, data: UpdateTodoInput, updatedAt: string): void {
+/** undoing は、前の日付に書き戻すとき（繰り返しの基準を、戻す前の日付で作らない） */
+function applyTodoUpdate(id: string, data: UpdateTodoInput, updatedAt: string, undoing = false): void {
   const fields: string[] = ['updated_at = ?']
   const values: unknown[] = [updatedAt]
 
@@ -193,9 +194,12 @@ function applyTodoUpdate(id: string, data: UpdateTodoInput, updatedAt: string): 
     ? `${column} = CASE WHEN list_mode = 1 THEN NULL ELSE ? END`
     : `${column} = ?`
   if (listModeAfter !== undefined) { fields.push('list_mode = ?'); values.push(listModeAfter) }
-  if (data.start_date !== undefined || data.due_date !== undefined) {
+  if (!undoing && (data.start_date !== undefined || data.due_date !== undefined)) {
     const current = getTodoById(id)
-    const basis = current.recurrence_rule ? basisBeforeEdit(current, recurrenceOffDays(getDb())) : null
+    const basis = current.recurrence_rule ? basisBeforeEdit(current, {
+      start_date: data.start_date === undefined ? current.start_date : data.start_date,
+      due_date: data.due_date === undefined ? current.due_date : data.due_date
+    }, recurrenceOffDays(getDb())) : null
     if (basis) { fields.push('recurrence_basis = ?'); values.push(basis) }
   }
   if (data.start_date !== undefined) { fields.push('start_date = ?'); values.push(normalizeDateKey(data.start_date)) }
@@ -255,7 +259,7 @@ export function restoreSchedule(impact: ScheduleImpact, userId: string | null): 
   const operationId = crypto.randomUUID()
   for (const [index, { id, after }] of impact.tasks.entries()) {
     const before = getTodoById(id)
-    applyTodoUpdate(id, after, now)
+    applyTodoUpdate(id, after, now, true)
     recordTodoChanges(before, getTodoById(id), userId, now, operationId, index === 0 ? 'direct' : 'dependency')
   }
   moveChildren(getDb(), impact, operationId, now, userId)
@@ -678,7 +682,7 @@ export function batchTodos(req:BatchRequest|BatchUndo, user:string, access:(id:s
     access(id)
     return getTodoById(id)
   },(before,patch,op,now,direct)=>{
-    applyTodoUpdate(before.id,patch,now)
+    applyTodoUpdate(before.id,patch,now,'undo' in req)
     recordTodoChanges(before,getTodoById(before.id),user,now,op,direct?'direct':'dependency')
   },user)
 }

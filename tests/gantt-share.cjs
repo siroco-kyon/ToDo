@@ -176,7 +176,7 @@ const find = (share, task) => tasksOf(share).find((item) => item.title === task.
 
   // 半年より離れた日付には、ガントの表と同じく年を付け、その分だけ列を広げる
   const years = html(source({ todos: [todo('年またぎ', { start_date: '2026-03-01', due_date: '2027-01-20' })] }), options())
-  assert.ok(years.includes('<span class="c">2026/3/1</span><span class="c">1/20</span>') && years.includes('68px 68px 52px 72px'))
+  assert.ok(years.includes('<span class="c">2026/3/1</span><span class="c">1/20</span>') && years.includes('80px 80px 52px 72px'))
   assert.ok(html(source({ todos: [onTrack] }), options()).includes('52px 52px 52px 72px'))
 
   // 個人用は担当を出さない
