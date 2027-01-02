@@ -199,6 +199,8 @@ try {
   const alias = path.join(temporary, 'destination-alias')
   fs.symlinkSync(destination, alias, process.platform === 'win32' ? 'junction' : 'dir')
   assert.deepEqual(api.changeLocalDataDirectory(alias), { moved: false })
+  // 作れない場所は、システムの英語の文ではなく、することが分かる文で断る
+  assert.throws(() => handlers.get('data:changeDir')({}, path.join(destination, 'todo.db', 'inside')), /つながっているか確認してください/)
   assert.equal(api.getDb(), live)
   for (const suffix of ['', '-wal', '-shm', '-journal']) {
     const occupied = path.join(temporary, 'occupied-' + (suffix || 'db'))

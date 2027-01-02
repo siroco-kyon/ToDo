@@ -541,6 +541,9 @@ export function importDesktopDb(options: ImportOptions): ImportResult {
     } catch {
       // already rolled back
     }
+    if (/^SQLITE_(NOTADB|CORRUPT)/.test(String((error as { code?: unknown }).code))) {
+      throw new Error('選んだファイルを読めません。壊れているか、HAKOBIのデータ（todo.db）ではありません。ファイルを選び直してください')
+    }
     throw error
   } finally {
     source.close()

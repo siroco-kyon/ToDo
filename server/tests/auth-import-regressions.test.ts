@@ -446,7 +446,7 @@ test('WebSocket authentication, account lifecycle and legacy imports', { timeout
       const { importDesktopDb } = await import('../src/import/import-desktop-db')
       const file = path.join(ownedDir, 'invalid-upload.db')
       fs.writeFileSync(file, 'this is not a SQLite database')
-      assert.throws(() => importDesktopDb({ webDb: db!, sourceDbPath: file, targetUserId: member.id }), /database|file|SQLite/i)
+      assert.throws(() => importDesktopDb({ webDb: db!, sourceDbPath: file, targetUserId: member.id }), /選んだファイルを読めません/)
       fs.unlinkSync(file)
       assert.equal(fs.existsSync(file), false, 'Windows can delete the failed upload immediately')
       const missingTable = path.join(ownedDir, 'missing-todos.db')

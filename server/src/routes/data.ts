@@ -1055,7 +1055,10 @@ dataRouter.post(
         }
         res.json(result)
       } finally {
-        try { fs.unlinkSync(tmpPath) } catch { /* 一時ファイルの削除失敗は無視 */ }
+        // 読むだけでも -wal と -shm ができることがある
+        for (const suffix of ['', '-wal', '-shm']) {
+          try { fs.rmSync(tmpPath + suffix, { force: true }) } catch { /* 一時ファイルの削除失敗は無視 */ }
+        }
       }
     } catch (e) {
       res.status(e instanceof TodoAccessError ? e.status : 400).json({ error: e instanceof Error ? e.message : 'エラーが発生しました' })

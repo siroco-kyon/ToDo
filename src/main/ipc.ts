@@ -91,6 +91,7 @@ import { getDataDir, setDataDir, isFirstLaunch, getDefaultDataDir } from './conf
 import { changeShortcut, isShortcutSetting, reregisterShortcuts } from './shortcuts'
 import { runArchiveCleanupSafely } from './archive'
 import { changeLocalDataDirectory } from './data-migration'
+import { openFailureReason } from './local-data'
 import { toLocalDateKey } from '../../server/src/shared/recurring-period'
 
 const applyGanttChange = (action: GanttChange): string | null => changeGantt(stepDb(), 'local', action, {
@@ -328,7 +329,12 @@ export function registerIpcHandlers(
     onSetupComplete()
   })
 
-  ipcMain.handle('data:changeDir', (_, newDir: string) => changeLocalDataDirectory(newDir))
+  ipcMain.handle('data:changeDir', (_, newDir: string) => {
+    try { return changeLocalDataDirectory(newDir) } catch (error) {
+      console.error('[HAKOBI] 保存先を変更できませんでした', newDir, error)
+      throw new Error(openFailureReason(error))
+    }
+  })
 
   // Window navigation
   ipcMain.handle('window:openGantt', () => {

@@ -1,5 +1,5 @@
 import { broadcastDataChanged, disconnectUser } from '../realtime'
-import { Router } from 'express'
+import { Router, type Response } from 'express'
 import { hashPassword, requireAdmin, requireAuth, verifyPassword } from '../auth'
 import {
   createUser,
@@ -14,11 +14,18 @@ import {
   updateUser
 } from '../db/users'
 import type { UserRole } from '../db/types'
+import { databaseErrorMessage } from '../db-error'
 
 export const usersRouter = Router()
 
 const MIN_PASSWORD_LENGTH = 6
 const VALID_ROLES: UserRole[] = ['admin', 'member']
+
+function sendError(res: Response, error: unknown, fallback: string): void {
+  const databaseError = databaseErrorMessage(error)
+  if (databaseError) console.error('[server] データベースのエラー', error)
+  res.status(400).json({ error: databaseError ?? (error instanceof Error ? error.message : fallback) })
+}
 
 /** Any authenticated user can change their own password. */
 usersRouter.post('/me/password', requireAuth, (req, res) => {
@@ -119,7 +126,7 @@ usersRouter.put('/:id', requireAdmin, (req, res) => {
     for (const scope of ['user', 'todo', 'subtask', 'plan', 'progress'] as const) broadcastDataChanged(scope)
     res.json(user)
   } catch (error) {
-    res.status(400).json({ error: error instanceof Error ? error.message : 'メンバーを更新できませんでした' })
+    sendError(res, error, 'メンバーを更新できませんでした')
   }
 })
 
@@ -156,6 +163,6 @@ usersRouter.delete('/:id', requireAdmin, (req, res) => {
     for (const scope of ['user', 'todo', 'subtask', 'plan', 'progress'] as const) broadcastDataChanged(scope)
     res.status(204).end()
   } catch (error) {
-    res.status(400).json({ error: error instanceof Error ? error.message : 'メンバーを削除できませんでした' })
+    sendError(res, error, 'メンバーを削除できませんでした')
   }
 })

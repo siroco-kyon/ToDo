@@ -436,6 +436,8 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
   }
 
   const editingIndex = shortcuts.findIndex((s) => s.editing)
+  // ブラウザで開いたチーム用には、PC 全体のショートカットがない
+  const exportKey = !serverManaged || window.desktop ? shortcuts.find((s) => s.key === 'globalShortcutExport')?.value : undefined
   const offeredRelease = desktopRelease?.release ?? null
   const newerRelease = desktopContext && isNewerDesktopRelease(offeredRelease, desktopContext) ? offeredRelease : null
   // Members in a browser are offered the app; administrators also see what to share or why nothing is offered.
@@ -840,7 +842,7 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
             <button onClick={() => void exportCsv('worklogs')} disabled={exporting} style={secondaryBtn}>⏱ 作業ログCSV</button>
           </div>
           <p style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', margin: '14px 0 12px' }}>
-            Markdown形式でタスク一覧を出力します（クリップボードへのコピーは Ctrl+Alt+E でも可能）。
+            Markdown形式で今日の作業ログを出力します{exportKey && `（クリップボードへのコピーは ${toDisplay(exportKey)} でも可能）`}。
           </p>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button onClick={() => void onExportClipboard()} style={secondaryBtn}>Markdownをコピー</button>
