@@ -53,6 +53,8 @@ import {
   updateSubTask,
   deleteSubTask,
   restoreSubTask,
+  promoteSubTask,
+  undoPromoteSubTask,
   resetRecurringSubTasks,
   getSubTaskCheckSummaries,
   getProgressNotesByTodo,
@@ -199,6 +201,8 @@ export function registerIpcHandlers(
     data.gantt_move ? moveGanttChild(stepDb(), 'local', id, () => updateSubTask(id, data)) : updateSubTask(id, data)))
   ipcMain.handle('subtask:delete', handleMutation('subtask', (id: string) => deleteSubTask(id)))
   ipcMain.handle('subtask:restore', handleMutation(['subtask', 'todo'], (id: string) => restoreSubTask(id)))
+  ipcMain.handle('subtask:promote', handleMutation(['subtask', 'todo'], (id: string) => promoteSubTask(id)))
+  ipcMain.handle('subtask:promoteUndo', handleMutation(['subtask', 'todo'], (id: string) => undoPromoteSubTask(id)))
 
   // Timer
   ipcMain.handle('timer:start', handleMutation('todo', (todoId: string) => startTimer(todoId)))

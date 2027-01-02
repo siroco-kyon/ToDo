@@ -477,6 +477,8 @@ export const api: Api = {
     if (error instanceof HttpError && error.status === 404) return null
     throw error
   }),
+  subtaskPromote: (id) => post<Todo>(`/subtasks/${id}/promote`),
+  subtaskPromoteUndo: (id) => post<SubTask>(`/subtasks/${id}/promote/undo`),
 
   // Timer
   timerStart: (todoId) => post<RunningState>('/timer/start', { todoId }),

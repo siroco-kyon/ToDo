@@ -2,6 +2,7 @@ import { movePlanTimes } from '../shared/plan-time'
 import { changeGantt, moveGanttChild, undoScheduleAnd, type GanttChange } from '../shared/gantt-undo'
 import { steps, editSteps } from '../shared/steps'
 import { deletedSubTaskTodo } from '../shared/subtask-delete'
+import { promotedSubTaskParent } from '../shared/subtask-promote'
 import { searchRecords } from '../shared/record-search'
 import { createTweet, deleteTweet, getTweet, toggleTweetReaction, tweetTimeline, updateTweet } from '../shared/tweets'
 import { moveNoteToTweet, moveTweetToNote } from '../shared/move-post'
@@ -49,6 +50,8 @@ import {
   updateSubTask,
   deleteSubTask,
   restoreSubTask,
+  promoteSubTask,
+  undoPromoteSubTask,
   getSubTaskCheckSummaries
 } from '../db/subtasks'
 import { startTimer, stopTimer, getRunningState } from '../db/timer'
@@ -568,6 +571,22 @@ dataRouter.post('/subtasks/:id/restore', (req, res) => run(res, () => {
   if (!todoId) return null
   requireTodoAccess(req.user!, todoId, true)
   return restoreSubTask(req.params.id, req.user!.id)
+}, ['subtask', 'todo']))
+// 1つのタスクに変えたあとと戻したあとで、行のある表が変わる。親と、同じ id のタスクのうち、あるものすべてで権限を確かめる
+function requirePromoteAccess(req: Request): void {
+  const { id } = req.params
+  const parent = getDb().prepare('SELECT todo_id FROM SubTasks WHERE id = ?').pluck().get(id) as string | undefined
+  for (const todoId of [parent ?? promotedSubTaskParent(getDb(), id), id]) {
+    if (todoId && getTodoById(todoId)) requireTodoAccess(req.user!, todoId, true)
+  }
+}
+dataRouter.post('/subtasks/:id/promote', (req, res) => run(res, () => {
+  requirePromoteAccess(req)
+  return promoteSubTask(req.params.id, req.user!.id, (created) => notifyNewAssignments(req.user!.id, new Set(), created))
+}, ['subtask', 'todo']))
+dataRouter.post('/subtasks/:id/promote/undo', (req, res) => run(res, () => {
+  requirePromoteAccess(req)
+  return undoPromoteSubTask(req.params.id, req.user!.id)
 }, ['subtask', 'todo']))
 
 // ─── Timer (per-user) ─────────────────────────────────────────

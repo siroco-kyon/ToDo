@@ -2,6 +2,7 @@ import { installWorkLogVersion, changeWorkLog, type WorkLogChange } from '../../
 import { checkCategoryName } from '../../server/src/shared/category-name'
 import { deleteCategoryIn, restoreCategoryIn } from '../../server/src/shared/category-delete'
 import { deleteSubTaskIn, restoreSubTaskIn } from '../../server/src/shared/subtask-delete'
+import { promoteSubTaskIn, undoPromoteIn } from '../../server/src/shared/subtask-promote'
 import { updateCategoryIn, type UpdateCategoryInput } from '../../server/src/shared/category-update'
 import { normalizeTimeKey, shiftTimeKey } from '../../server/src/shared/plan-time'
 import { insertProgressNote, type ProgressPostOptions } from '../../server/src/shared/progress-create'
@@ -1518,6 +1519,17 @@ export function restoreSubTask(id: string): SubTask | null {
     const extendedTo = syncTodoDueDateWithSubTasks(restored.todo_id)
     return { ...restored, parent_due_date_extended_to: extendedTo }
   })()
+}
+
+/** サブタスクを1つのタスクに変える。もう変わっていれば、そのタスクを返す */
+export function promoteSubTask(id: string): Todo {
+  promoteSubTaskIn(db, id, null)
+  return getTodoById(id)
+}
+
+/** 1つのタスクに変えたのを取り消す */
+export function undoPromoteSubTask(id: string): SubTask {
+  return undoPromoteIn(db, id, () => restoreSubTask(id))
 }
 
 // ─── Timer ────────────────────────────────────────────────────

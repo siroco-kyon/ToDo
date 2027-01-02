@@ -13,7 +13,8 @@ export const TODO_CHANGE_FIELD_LABELS: Record<string, string> = {
   due_date: '期限',
   recurrence: '繰り返し',
   recurrence_copy_subtasks: '繰り返しでサブタスクも作る',
-  list_mode: '種類'
+  list_mode: '種類',
+  parent_task: '親タスク'
 }
 
 /** 変更した項目の名前。知らない項目はそのまま */

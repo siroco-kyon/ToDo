@@ -223,7 +223,13 @@ export function importDesktopDb(options: ImportOptions): ImportResult {
 
     // Todos
     const newTasks = new Map<string, { list: boolean }>()
+    // 前に取り込んだあと、どちらか片方でサブタスクを1つのタスクに変えたもの（ID は同じ）。両方を入れると二重になるので、サーバーの今の形を残す
     for (const todo of srcTodos) {
+      if (findSubTask.get(asText(todo.id))) {
+        validTodoIds.delete(asText(todo.id))
+        result.skippedOrphans += 1
+        continue
+      }
       const srcCategoryId = asNullableText(todo.category_id)
       const mappedCategoryId = srcCategoryId ? categoryMap.get(srcCategoryId) ?? null : null
       const status = asText(todo.status, 'active')
@@ -271,10 +277,11 @@ export function importDesktopDb(options: ImportOptions): ImportResult {
     }
 
     // SubTasks
+    const findTodo = webDb.prepare('SELECT 1 FROM Todos WHERE id = ?')
     const validSubTaskIds = new Set<string>()
     for (const sub of srcSubTasks) {
       const todoId = asText(sub.todo_id)
-      if (!validTodoIds.has(todoId)) {
+      if (!validTodoIds.has(todoId) || findTodo.get(asText(sub.id))) {
         result.skippedOrphans += 1
         continue
       }

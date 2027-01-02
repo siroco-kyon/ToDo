@@ -1478,22 +1478,25 @@ export function App(): React.JSX.Element {
   // ガントに渡す「タスクを開く」。選択が変わっても同じ関数のままにして、ガントを描き直さない
   const selectTodoStable = useCallback((id: string) => openTodoDetailRef.current(id), [])
   const ganttShowsRef = useRef<((todo: Todo) => boolean) | null>(null)
-  const handleAdded = (created: Todo[]): void => {
+  /** promoted は、サブタスクを1つのタスクにしたとき。その知らせの文と「元に戻す」を使い、開くボタンは2つ目に置く */
+  const handleAdded = (created: Todo[], promoted?: { message: string; undo: () => void }): void => {
     if (created.length === 0) return
+    const withOpen = (open: { label: string; run: () => void }): typeof open & { also?: typeof open } =>
+      promoted ? { label: '元に戻す', run: promoted.undo, also: open } : open
     const first = created[0]
     const hiddenByLens = scopeLens === 'team' && Boolean(first.is_personal)
     const hidden = created.filter((todo) => hiddenByLens || !matchesListFilters(todo))
-    const label = hiddenByLens ? '自分だけのタスクを追加しました' : created.length === 1 ? [`「${first.title}」を追加しました`, recurrenceDoneMessage(first)].filter(Boolean).join('。') : `${created.length}件のタスクを追加しました`
+    const label = promoted ? promoted.message : hiddenByLens ? '自分だけのタスクを追加しました' : created.length === 1 ? [`「${first.title}」を追加しました`, recurrenceDoneMessage(first)].filter(Boolean).join('。') : `${created.length}件のタスクを追加しました`
     const count = (todos: Todo[]): string => todos.length === created.length ? '' : `${todos.length}件は、`
     if (hidden.length === 0) {
-      const tell = (offGantt: Todo[]): void => showToast(offGantt.length === 0 ? label : `${label}。${count(offGantt)}今のガントの絞り込みでは表示されません`, 'success', { label: '開く', run: () => void openTodoDetailRef.current((offGantt[0] ?? first).id, 'title') })
+      const tell = (offGantt: Todo[]): void => showToast(offGantt.length === 0 ? label : `${label}。${count(offGantt)}今のガントの絞り込みでは表示されません`, 'success', withOpen({ label: '開く', run: () => void openTodoDetailRef.current((offGantt[0] ?? first).id, 'title') }))
       // 「期限超過」などのガントだけの絞り込みは、追加したタスクがガントに届いてから確かめる
       if (activeView === 'gantt') window.setTimeout(() => tell(created.filter((todo) => ganttShowsRef.current?.(todo) === false)), 50)
       else tell([])
       return
     }
     const target = hidden[0]
-    showToast(`${label}。${count(hidden)}今の絞り込みでは一覧に表示されません`, 'success', {
+    showToast(`${label}。${count(hidden)}今の絞り込みでは一覧に表示されません`, 'success', withOpen({
       label: '絞り込みを解除して開く',
       run: () => {
         setSearchQuery('')
@@ -1503,7 +1506,7 @@ export function App(): React.JSX.Element {
         if (hiddenByLens) setScopeLens('personal')
         void openTodoDetailRef.current(target.id, 'title')
       }
-    })
+    }))
   }
 
   const handleTableAdded = (created: Todo[]): void => {
@@ -2386,6 +2389,7 @@ export function App(): React.JSX.Element {
     onArchive: handleArchive,
     onDelete: handleDelete,
     onUnarchive: handleUnarchive,
+    onSubTaskPromoted: (created, promoted) => void loadTodos().catch(() => undefined).then(() => handleAdded([created], promoted)),
     onOpenLinked: (id) => void openLinkedTask(id),
     linkedFrom: linkedFromTodo ? { title: linkedFromTodo.title, onReturn: () => void openLinkedTask(linkedFromTodo.id) } : null
   }

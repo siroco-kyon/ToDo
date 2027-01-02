@@ -124,6 +124,7 @@ server/src/shared/tweets.ts                   つぶやき（タスクに付か�
 server/src/shared/move-post.ts                投稿をつぶやきと進捗ログの間で移す（両版共通。知らせの付け替えは server/src/db/notifications.ts）
 server/src/shared/subtask-status.ts           サブタスクの状態（進捗・完了と食い違わない決め方。両版共通）
 server/src/shared/subtask-delete.ts           サブタスクの削除と、記録ごとの「元に戻す」（両版共通。画面は src/renderer/src/lib/restoreSubTask.ts）
+server/src/shared/subtask-promote.ts          サブタスクを1つのタスクに変える操作と「元に戻す」（両版共通。id は同じまま）
 server/src/shared/company-days.ts             会社の休業日・行事の保存（サーバー版・デスクトップ版で共通）
 src/renderer/src/hooks/useOffDays.ts          祝日・休業日・行事の読み込み（画面全体で1回。計算は lib/companyDays.ts、登録の画面は CompanyDaysSettings.tsx）
 src/renderer/src/lib/desktopRelease.ts        配布中のデスクトップ版の取得・検証とバージョン比較（React 非依存）

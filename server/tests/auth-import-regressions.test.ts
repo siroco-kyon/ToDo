@@ -411,6 +411,39 @@ test('WebSocket authentication, account lifecycle and legacy imports', { timeout
       assert.equal(db!.pragma('foreign_key_check').length, 0)
     })
 
+    await t.test('取り込んだあとで片方だけサブタスクを1つのタスクに変えても、取り込み直しで二重にならない', async () => {
+      const { importDesktopDb } = await import('../src/import/import-desktop-db')
+      const { promoteSubTaskIn, undoPromoteIn } = await import('../src/shared/subtask-promote')
+      const created = '2025-04-01T01:02:03.000Z'
+      const source = (name: string, sql: string): string => {
+        const file = path.join(ownedDir, name)
+        createDesktopFixture(file, true)
+        const made = new Database(file)
+        made.exec(`UPDATE Todos SET id='pro-parent'; CREATE TABLE WorkSteps(id TEXT,todo_id TEXT,subtask_id TEXT,title TEXT,done INTEGER,rank INTEGER,checked_at TEXT); ${sql}`)
+        made.close()
+        return file
+      }
+      const load = (sourceDbPath: string) => importDesktopDb({ webDb: db!, sourceDbPath, targetUserId: member.id })
+      const count = (table: string, id: string): number => db!.prepare(`SELECT COUNT(*) FROM ${table} WHERE id = ?`).pluck().get(id) as number
+      const before = source('promote-before.db', `INSERT INTO SubTasks VALUES('pro-child','pro-parent','子',0,'${created}');
+        INSERT INTO WorkSteps VALUES('pro-step','pro-parent','pro-child','手順',1,1,NULL);`)
+      const after = source('promote-after.db', `INSERT INTO Todos VALUES('pro-child','子',NULL,'active','${created}','${created}'),('pro-new','新しいタスク',NULL,'active','${created}','${created}');
+        INSERT INTO WorkSteps VALUES('pro-step','pro-child',NULL,'手順',1,1,NULL);`)
+      load(before)
+      // 個人用で変えてから取り込み直す。サーバーの形を残し、ほかの新しいタスクは入る
+      assert.equal(load(after).todos, 1)
+      assert.deepEqual([count('SubTasks', 'pro-child'), count('Todos', 'pro-child'), count('Todos', 'pro-new'), count('WorkSteps', 'pro-step')], [1, 0, 1, 1])
+      // サーバーで変えてから取り込み直す
+      promoteSubTaskIn(db!, 'pro-child', member.id)
+      assert.equal(load(before).subTasks, 0)
+      assert.deepEqual([count('SubTasks', 'pro-child'), count('Todos', 'pro-child')], [0, 1])
+      // 前の版で二重になっているデータでは、戻したことにしない
+      db!.prepare("INSERT INTO SubTasks (id, todo_id, title, created_at) VALUES ('pro-child', 'pro-parent', '子', ?)").run(created)
+      assert.throws(() => undoPromoteIn(db!, 'pro-child', () => ({})), /もうある/)
+      assert.throws(() => promoteSubTaskIn(db!, 'pro-child', member.id), /もうあります/)
+      assert.equal(db!.pragma('foreign_key_check').length, 0)
+    })
+
     await t.test('importer and CLI reject deleted target accounts without storing records', async () => {
       const file = path.join(ownedDir, 'deleted-target.db')
       createDesktopFixture(file, true)

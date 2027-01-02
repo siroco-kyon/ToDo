@@ -1,6 +1,7 @@
 import { resetRecurringSteps, applyStepDecision } from '../shared/steps'
 import { completesSubTask, saveSubTaskState } from '../shared/subtask-status'
 import { deleteSubTaskIn, restoreSubTaskIn } from '../shared/subtask-delete'
+import { promoteSubTaskIn, undoPromoteIn } from '../shared/subtask-promote'
 import { restoredCompletedAt } from '../shared/completion'
 import { assertAssignableUser } from './users'
 import crypto from 'crypto'
@@ -11,8 +12,9 @@ import { assertDateInputs } from '../shared/date-key'
 import { assertExpectedValues, assertListDestination } from '../shared/todo-update-guard'
 import { isCheckStale, isItemRecurrence, normalizeRecurrenceDay, periodStartOf, periodsOverlapping, toLocalDateKey, type ItemRecurrence } from '../shared/recurring-period'
 import { clampProgress, normalizeDateKey } from './helpers'
+import { touchNotified } from './task-events'
 import { getTodoById, syncTodoDueDateWithSubTasks } from './todos'
-import type { CalendarSubTask, CreateSubTaskInput, SubTask, SubTaskCheckSummary, UpdateSubTaskInput } from './types'
+import type { CalendarSubTask, CreateSubTaskInput, SubTask, SubTaskCheckSummary, Todo, UpdateSubTaskInput } from './types'
 
 const SUBTASK_SELECT = `
   SELECT st.*,
@@ -320,4 +322,20 @@ export function restoreSubTask(id: string, changedByUserId: string | null = null
     const extendedTo = syncTodoDueDateWithSubTasks(restored.todo_id, changedByUserId)
     return { ...restored, parent_due_date_extended_to: extendedTo }
   })()
+}
+
+/** サブタスクを1つのタスクに変える。もう変わっていれば、そのタスクを返す（onCreated は呼ばない） */
+export function promoteSubTask(id: string, userId: string | null = null, onCreated?: (todo: Todo) => void): Todo {
+  const created = promoteSubTaskIn(getDb(), id, userId)
+  const todo = getTodoById(id)
+  if (created) onCreated?.(todo)
+  return todo
+}
+
+/** 1つのタスクに変えたのを取り消す。タスクと一緒に通知も消えるので、受け取っていた人の未読の件数を送り直す */
+export function undoPromoteSubTask(id: string, userId: string | null = null): SubTask {
+  const notified = getDb().prepare('SELECT DISTINCT user_id FROM Notifications WHERE todo_id = ?').pluck().all(id) as string[]
+  const restored = undoPromoteIn(getDb(), id, () => restoreSubTask(id, userId))
+  touchNotified(notified)
+  return restored
 }

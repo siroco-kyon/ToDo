@@ -178,6 +178,10 @@ const api = {
   subtaskDelete: (id: string): Promise<void> => invoke('subtask:delete', id),
   /** 消したサブタスクを、実施の記録・変更履歴ごと元に戻す。戻すための控えがなければ null */
   subtaskRestore: (id: string): Promise<SubTask | null> => invoke('subtask:restore', id),
+  /** サブタスクを1つのタスクに変える（id は同じまま） */
+  subtaskPromote: (id: string): Promise<Todo> => invoke('subtask:promote', id),
+  /** 変えた直後のままのときだけ、サブタスクに戻す */
+  subtaskPromoteUndo: (id: string): Promise<SubTask> => invoke('subtask:promoteUndo', id),
 
   // Timer
   timerStart: (todoId: string): Promise<RunningState> =>

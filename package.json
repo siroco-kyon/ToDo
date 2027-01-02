@@ -19,7 +19,7 @@
     "test:todo-list": "node tests/todo-list-display.cjs && node tests/todo-list-desktop.cjs && npm --prefix server run test:todo-list",
     "test:task-notifications": "node tests/task-notifications-desktop.cjs && npm --prefix server run test:task-notifications",
     "test:company-days": "node tests/company-days.cjs && node tests/company-days-desktop.cjs && npm --prefix server run test:company-days",
-    "test:kanban": "node tests/kanban-lanes.cjs && node tests/subtask-status-desktop.cjs && npm --prefix server run test:subtask-status",
+    "test:kanban": "node tests/kanban-lanes.cjs && node tests/subtask-status-desktop.cjs && node tests/subtask-promote-desktop.cjs && npm --prefix server run test:subtask-status",
     "test:reorder": "node tests/subtask-reorder.cjs",
     "test:url": "node tests/url-state.cjs",
     "test:yearly": "node tests/recurrence-dates.cjs && node tests/yearly-recurrence-desktop.cjs && npm --prefix server run test:yearly",
