@@ -1,23 +1,39 @@
-import { LineIcon } from './LineIcon'
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
-import type { Category, Todo, TodoStatus } from '../types'
-import { checklistBadgeText, checklistBadgeTitle, type ChecklistSummary } from '../lib/todoList'
-import { dataInk } from '../lib/theme'
-import { todoRecurrenceLabel } from '../lib/recurrence'
-import { dueStateSuffix, formatShortDate, isoToDateKey } from '../lib/dueDate'
-import { RECENT_DONE_DAYS, compareDoneCards, compareOpenCards, isOverdueCard, isRecentlyDone } from '../lib/kanbanOrder'
+import type { Category, SubTask, SubTaskStatus, Todo } from '../types'
+import type { ChecklistSummary } from '../lib/todoList'
+import { RECENT_DONE_DAYS, isOverdueCard, isRecentlyDone } from '../lib/kanbanOrder'
+import { KANBAN_GROUPINGS, canPlace, placeKey, todoCells, type KanbanGrouping, type KanbanItem, type KanbanPlace } from '../lib/kanbanLanes'
+import { groupSubTasks } from '../lib/taskFilters'
+import { COLUMNS, KanbanCard, KanbanSubTaskCard } from './KanbanCard'
+import { KanbanLanes, type LaneBoard } from './KanbanLanes'
 import { FilterPopover, type TaskFilterParts } from './TaskFilterBar'
 import { ViewHeader } from './ViewHeader'
-import { PersonMark } from './PersonMark'
 import { revealHiddenTask } from '../lib/taskOpener'
 import { showNotice } from '../lib/notice'
 
 /** 列の「＋」の書きかけと、開いている欄 */
 export interface KanbanAddDraft {
-  open: TodoStatus | null
-  titles: Partial<Record<TodoStatus, string>>
+  /** 開いている欄の場所（lib/kanbanLanes.ts の placeKey） */
+  open: string | null
+  titles: Record<string, string | undefined>
   /** Enter を押した順に並べた、まだ保存していない名前 */
-  unsent: Array<{ title: string; status: TodoStatus }>
+  unsent: Array<{ title: string; place: KanbanPlace; label: string }>
+}
+
+/** カードを移す先。変わるものだけを入れる */
+export interface KanbanChange {
+  status?: SubTaskStatus
+  /** null は未分類 */
+  categoryId?: string | null
+}
+
+const GROUPING_KEY = 'hakobi-kanban-grouping'
+
+function readGrouping(): KanbanGrouping {
+  try {
+    const saved = window.localStorage.getItem(GROUPING_KEY)
+    return KANBAN_GROUPINGS.find((option) => option.value === saved)?.value ?? 'none'
+  } catch { return 'none' }
 }
 
 interface Props {
@@ -25,6 +41,8 @@ interface Props {
   focusTodoId?: string | null
   singleAssignee: boolean
   todos: Todo[]
+  /** タスクごとの段に並べるサブタスク（全タスク分） */
+  subTasks: SubTask[]
   categories: Category[]
   runningTodoId: string | null
   /** 上の段に出す、タスク一覧・ガントと共通の絞り込み */
@@ -32,8 +50,9 @@ interface Props {
   /** 書きかけの置き場所。ほかのタブへ移っても残るよう、親が持つ（打つたびに画面全体を描き直さないよう ref にしている） */
   addDraft: React.MutableRefObject<KanbanAddDraft>
   onSelectTodo: (id: string) => void
-  onChangeStatus: (todo: Todo, status: TodoStatus) => void | Promise<void>
-  onCreateInColumn: (title: string, status: TodoStatus) => void | Promise<void>
+  onMoveTodo: (todo: Todo, change: KanbanChange) => void | Promise<void>
+  onMoveSubTask: (subTask: SubTask, status: SubTaskStatus) => void | Promise<void>
+  onCreate: (title: string, place: KanbanPlace) => void | Promise<void>
   /** 読み込み中は「タスクはありません」を出さない */
   dataLoading?: boolean
   /** 担当の絞り込みを外す。効いていないときは渡さない */
@@ -43,228 +62,38 @@ interface Props {
   checklistSummaries?: Map<string, ChecklistSummary>
 }
 
-const COLUMNS: { status: TodoStatus; label: string; accent: string }[] = [
-  { status: 'not_started', label: '未着手', accent: 'var(--slate-500)' },
-  { status: 'active', label: '進行中', accent: 'var(--blue-500)' },
-  { status: 'on_hold', label: '保留中', accent: 'var(--purple-400)' },
-  { status: 'done', label: '完了', accent: 'var(--green-500)' }
-]
-
 const emptyActionStyle: React.CSSProperties = {
   padding: '6px 10px', borderRadius: 6, border: '1px solid var(--slate-700)', background: 'transparent',
   color: 'var(--slate-300)', cursor: 'pointer', fontSize: 'var(--font-control)'
 }
 
-/** 日付のみの文字列（YYYY-MM-DD）をローカル日付の0時としてパースする */
-function parseDateOnly(dateKey: string): Date {
-  const [y, m, d] = dateKey.slice(0, 10).split('-').map(Number)
-  return new Date(y, m - 1, d)
-}
-
-function getDueColor(dueDate: string | null): string {
-  if (!dueDate) return 'var(--text-subtle)'
-  const today = new Date()
-  today.setHours(0, 0, 0, 0)
-  const diffDays = (parseDateOnly(dueDate).getTime() - today.getTime()) / 86400000
-  if (diffDays < 0) return 'var(--red-400)'
-  if (diffDays < 1) return 'var(--orange-500)'
-  if (diffDays <= 3) return 'var(--amber-500)'
-  return 'var(--text-subtle)'
-}
-
-function progressColor(p: number): string {
-  if (p >= 100) return 'var(--green-400)'
-  if (p >= 70) return 'var(--indigo-500)'
-  if (p >= 30) return 'var(--indigo-400)'
-  return 'var(--slate-600)'
-}
-
-function KanbanCard({
-  todo, isRunning, isPrivate, singleAssignee, checklist, columnLabel, isOpen, autoFocus, onFocused, onSelect, onMove, onDragStart, onDragEnd
-}: {
-  todo: Todo; isRunning: boolean; isPrivate: boolean; singleAssignee: boolean
-  checklist?: ChecklistSummary
-  columnLabel: string
-  /** 右に詳細を開いているカード */
-  isOpen: boolean
-  /** 列を移した直後のカード。移った先でもフォーカスを保つ */
-  autoFocus: boolean
-  onFocused: () => void
-  onSelect: () => void
-  /** キーボードで隣の列へ移す（-1 は左、1 は右） */
-  onMove: (direction: -1 | 1) => void
-  onDragStart: () => void; onDragEnd: () => void
-}): React.JSX.Element {
-  const cardRef = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    if (!autoFocus) return
-    cardRef.current?.focus()
-    onFocused()
-  }, [autoFocus, onFocused])
-  // ToDoリストは進捗率を使わない（中の項目のチェックで見る）
-  // 完了したタスクは進捗率を出さない（完了の前の 40% などが残って紛らわしいため）
-  const prog = todo.list_mode || todo.status === 'done' ? 0 : todo.progress ?? 0
-  const isDone = todo.status === 'done'
-  // 完了したカードは、期限ではなく終えた日を出す
-  const doneText = isDone && todo.completed_at ? `${formatShortDate(isoToDateKey(todo.completed_at))} 完了` : null
-  const coAssignees = todo.co_assignees ?? []
-  // 読み上げ用のカードの名前。見た目の記号（!・繰り返し・担当の頭文字）ではなく言葉で伝える
-  const cardLabel = [
-    `${todo.title}（${columnLabel}）`,
-    todo.priority >= 4 ? `優先度 ${todo.priority === 5 ? '最高' : '高'}` : null,
-    todo.category_name ? `カテゴリ ${todo.category_name}` : null,
-    todo.recurrence ? `繰り返し ${todoRecurrenceLabel(todo) ?? ''}`.trim() : null,
-    doneText ?? (todo.due_date ? `期限 ${formatShortDate(todo.due_date)}${dueStateSuffix(todo.due_date, isDone)}` : null),
-    prog > 0 ? `進捗 ${prog}%` : null,
-    todo.assignee_name ? `担当 ${todo.assignee_name}` : null,
-    isPrivate ? '自分だけ' : null,
-    ...coAssignees.map((person) => `サブ担当 ${person.display_name}`),
-    isRunning ? '計測中' : null
-  ].filter(Boolean).join('、')
-
-  return (
-    <div
-      ref={cardRef}
-      data-open-task={todo.id}
-      data-open-card=""
-      draggable
-      onDragStart={onDragStart}
-      onDragEnd={onDragEnd}
-      onClick={onSelect}
-      // キーボードでも開ける・列を移せるようにする（ドラッグはマウスだけなので）
-      role="button"
-      tabIndex={0}
-      aria-label={cardLabel}
-      aria-keyshortcuts="Enter Alt+ArrowLeft Alt+ArrowRight"
-      title="Enter で開く・Alt+← / Alt+→ で隣の列へ移す"
-      onKeyDown={(event) => {
-        if (event.target !== event.currentTarget) return
-        if (event.key === 'Enter' || event.key === ' ') {
-          event.preventDefault()
-          onSelect()
-        } else if (event.altKey && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
-          event.preventDefault()
-          onMove(event.key === 'ArrowLeft' ? -1 : 1)
-        }
-      }}
-      style={{
-        background: isOpen ? 'var(--open-task-background)' : 'var(--gray-900)',
-        // 集計外のカードは薄くせず（文字が読みにくくなる）、枠を点線にして区別する
-        border: `1px ${isPrivate ? 'dashed' : 'solid'} ${isOpen ? 'var(--open-task-line)' : isRunning ? 'var(--green-900)' : isPrivate ? 'var(--slate-600)' : 'var(--slate-800)'}`,
-        ...(isRunning && { borderLeft: '3px solid var(--green-400)' }),
-        borderRadius: 8,
-        padding: '8px 10px',
-        cursor: 'grab'
-      }}
-    >
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 5, flexWrap: 'wrap' }}>
-        {todo.category_name && (
-          <span style={{
-            fontSize: 'var(--font-caption)', padding: '1px 6px', borderRadius: 99,
-            background: `color-mix(in srgb, ${todo.category_color ?? 'var(--indigo-500)'} 18.8%, transparent)`, color: dataInk(todo.category_color ?? 'var(--indigo-500)')
-          }}>
-            {todo.category_name}
-          </span>
-        )}
-        {todo.priority >= 4 && (
-          <span title={`優先度 ${todo.priority === 5 ? '最高' : '高'}`} style={{ fontSize: 'var(--font-caption)', color: todo.priority === 5 ? 'var(--red-500)' : 'var(--amber-500)' }}>
-            {'!'.repeat(todo.priority - 3)}
-          </span>
-        )}
-        {todo.recurrence && (
-          <span title={`繰り返し: ${todoRecurrenceLabel(todo) ?? todo.recurrence}`} style={{ fontSize: 'var(--font-caption)', color: 'var(--indigo-400)' }}><LineIcon name="repeat" size="0.875rem" /></span>
-        )}
-        {todo.list_mode === 1 && checklist && (
-          <span title={checklistBadgeTitle(checklist)} style={{ fontSize: 'var(--font-caption)', color: 'var(--indigo-300)', border: '1px solid var(--indigo-700)', borderRadius: 99, padding: '0 5px' }}>
-            ☑ {checklistBadgeText(checklist)}
-          </span>
-        )}
-        {isPrivate && (
-          <span title="自分だけのタスク" style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)', border: '1px solid var(--slate-700)', borderRadius: 99, padding: '0 5px' }}><LineIcon name="lock" size="0.875rem" inline /> 自分だけ</span>
-        )}
-        {isRunning && (
-          <span style={{ fontSize: 'var(--font-caption)', background: 'color-mix(in srgb, var(--green-400) 12.5%, transparent)', color: 'var(--green-200)', padding: '1px 5px', borderRadius: 99 }}>計測中</span>
-        )}
-      </div>
-
-      <div style={{
-        fontSize: 'var(--font-note)',
-        color: isDone ? 'var(--text-subtle)' : 'var(--slate-200)',
-        textDecoration: isDone ? 'line-through' : 'none',
-        lineHeight: 1.4, wordBreak: 'break-word'
-      }}>
-        {todo.title}
-      </div>
-
-      {prog > 0 && (
-        <div style={{ height: 3, background: 'var(--slate-800)', borderRadius: 99, marginTop: 7, overflow: 'hidden' }}>
-          <div style={{ height: '100%', width: `${prog}%`, background: progressColor(prog) }} />
-        </div>
-      )}
-
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 7 }}>
-        {doneText ? (
-          <span title={todo.due_date ? `期限 ${todo.due_date.slice(0, 10)}` : undefined} style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>{doneText}</span>
-        ) : todo.due_date && (
-          <span title={`期限 ${todo.due_date.slice(0, 10)}`} style={{ fontSize: 'var(--font-caption)', color: isDone ? 'var(--text-subtle)' : getDueColor(todo.due_date) }}>
-            期限 {formatShortDate(todo.due_date)}{dueStateSuffix(todo.due_date, isDone)}
-          </span>
-        )}
-        {prog > 0 && (
-          <span style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)', fontVariantNumeric: 'tabular-nums' }}>{prog}%</span>
-        )}
-        {((!singleAssignee && todo.assignee_name) || coAssignees.length > 0) && (
-          <span style={{ display: 'inline-flex', alignItems: 'center', marginLeft: 'auto', gap: 2 }}>
-            {todo.assignee_name && (
-              <span title={`主担当: ${todo.assignee_name}`} style={{ display: 'flex' }}>
-                <PersonMark name={todo.assignee_name} color={todo.assignee_color} />
-              </span>
-            )}
-            {coAssignees.slice(0, 3).map((ca) => (
-              <span key={ca.user_id} title={`サブ担当: ${ca.display_name}`} style={{ display: 'flex' }}>
-                <PersonMark name={ca.display_name} color={ca.color} />
-              </span>
-            ))}
-            {coAssignees.length > 3 && (
-              <span title={coAssignees.slice(3).map((ca) => ca.display_name).join('、')} style={{ fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>+{coAssignees.length - 3}</span>
-            )}
-          </span>
-        )}
-      </div>
-    </div>
-  )
-}
-
 export function KanbanView({
-  todos, runningTodoId, singleAssignee, focusTodoId = null, filters, addDraft, onSelectTodo, onChangeStatus, onCreateInColumn, dataLoading = false, onShowAll, onAddTodo, checklistSummaries
+  todos, subTasks, categories, runningTodoId, singleAssignee, focusTodoId = null, filters, addDraft, onSelectTodo, onMoveTodo, onMoveSubTask, onCreate, dataLoading = false, onShowAll, onAddTodo, checklistSummaries
 }: Props): React.JSX.Element {
-  const [draggedId, setDraggedId] = useState<string | null>(null)
-  const [dragOverStatus, setDragOverStatus] = useState<TodoStatus | null>(null)
-  // 書きかけがあった列だけ、戻ったときに欄を開いておく
-  const [addingStatus, setAddingStatus] = useState(() => {
+  const [grouping, setGrouping] = useState(readGrouping)
+  const chooseGrouping = (next: KanbanGrouping): void => {
+    setGrouping(next)
+    try { window.localStorage.setItem(GROUPING_KEY, next) } catch { /* 覚えられなくても切り替える */ }
+  }
+  const [dragged, setDragged] = useState<KanbanItem | null>(null)
+  const [dragOver, setDragOver] = useState<string | null>(null)
+  // 書きかけがあった欄だけ、戻ったときに開いておく
+  const [addingKey, setAddingKey] = useState(() => {
     const { open, titles } = addDraft.current
     return open && titles[open]?.trim() ? open : null
   })
   // 残っていた書きかけで開いたときは、ほかの操作からフォーカスを奪わない
-  const reopened = useRef(addingStatus)
+  const reopened = useRef(addingKey)
   const [, redraw] = useReducer((count: number) => count + 1, 0)
-  const addTitle = addingStatus ? addDraft.current.titles[addingStatus] ?? '' : ''
-  const setDraft = (status: TodoStatus, title: string): void => {
-    addDraft.current.titles[status] = title
+  const setDraft = (key: string, title: string): void => {
+    addDraft.current.titles[key] = title
     redraw()
   }
   const addInputRef = useRef<HTMLTextAreaElement>(null)
-  const addButtonsRef = useRef(new Map<TodoStatus, HTMLButtonElement>())
+  const addButtonsRef = useRef(new Map<string, HTMLButtonElement>())
 
-  const byStatus = useMemo(() => {
-    const map: Record<TodoStatus, Todo[]> = { not_started: [], active: [], on_hold: [], done: [], archived: [] }
-    for (const todo of todos) {
-      if (todo.status === 'archived') continue
-      map[todo.status].push(todo)
-    }
-    for (const status of Object.keys(map) as TodoStatus[]) map[status].sort(status === 'done' ? compareDoneCards : compareOpenCards)
-    return map
-  }, [todos])
+  const byStatus = useMemo(() => todoCells(todos), [todos])
+  const subTasksByTodo = useMemo(() => groupSubTasks(subTasks), [subTasks])
 
   const [showOlderDone, setShowOlderDone] = useState(false)
   // Ctrl+K や通知から開いたカードが画面の外なら、見える所まで送る
@@ -273,95 +102,231 @@ export function KanbanView({
     if (focusTodoId && focusCardShown) revealHiddenTask(focusTodoId)
   }, [focusCardShown, focusTodoId])
 
-  const handleDrop = (status: TodoStatus): void => {
-    const todo = todos.find((t) => t.id === draggedId)
-    setDraggedId(null)
-    setDragOverStatus(null)
-    if (todo && todo.status !== status) void onChangeStatus(todo, status)
+  /** place へ移す。動かしているあいだにほかの人が変えていても、いまの状態と比べて、変わるものだけを送る */
+  const move = (held: KanbanItem, place: Partial<KanbanPlace>): void | Promise<void> => {
+    const sub = held.kind === 'sub' ? subTasks.find((candidate) => candidate.id === held.id) : undefined
+    const todo = todos.find((candidate) => candidate.id === held.todo.id)
+    if (!todo || (held.kind === 'sub' && !sub)) return undefined
+    const item: KanbanItem = sub ? { kind: 'sub', id: sub.id, sub, todo } : { kind: 'todo', id: todo.id, todo }
+    if (item.kind === 'sub') return place.status && place.status !== item.sub.status ? onMoveSubTask(item.sub, place.status) : undefined
+    const change: KanbanChange = {
+      ...(place.status && place.status !== item.todo.status && { status: place.status }),
+      ...(place.categoryId !== undefined && place.categoryId !== (item.todo.category_id ?? null) && { categoryId: place.categoryId })
+    }
+    return Object.keys(change).length > 0 ? onMoveTodo(item.todo, change) : undefined
   }
 
-  // キーボードで列を移したカードは、移った先で再びフォーカスする
+  /** マスと段の見出し（status なし）に、カードを落とせるようにする */
+  const dropProps = (key: string, place: Partial<KanbanPlace>): React.HTMLAttributes<HTMLElement> => ({
+    onDragOver: (event) => {
+      if (dragged && !canPlace(dragged, place)) return
+      event.preventDefault()
+      if (dragged) setDragOver(key)
+    },
+    onDragLeave: () => setDragOver((previous) => (previous === key ? null : previous)),
+    onDrop: (event) => {
+      event.preventDefault()
+      setDragged(null)
+      setDragOver(null)
+      if (dragged && canPlace(dragged, place)) void move(dragged, place)
+    }
+  })
+
+  // キーボードで移したカードは、移った先で再びフォーカスする
   const [focusAfterMoveId, setFocusAfterMoveId] = useState<string | null>(null)
   const clearFocusAfterMove = useCallback(() => setFocusAfterMoveId(null), [])
-  const moveByKeyboard = (todo: Todo, direction: -1 | 1): void => {
-    const index = COLUMNS.findIndex((column) => column.status === todo.status)
+  // 移した先に描き直されてから、そのカードへフォーカスを戻す
+  const moveByKeyboard = (item: KanbanItem, place: Partial<KanbanPlace>): void => {
+    void Promise.resolve(move(item, place)).then(() => setFocusAfterMoveId(item.id))
+  }
+  const moveColumn = (item: KanbanItem, direction: -1 | 1): void => {
+    const status = item.kind === 'sub' ? item.sub.status : item.todo.status
+    const index = COLUMNS.findIndex((column) => column.status === status)
     const next = COLUMNS[index + direction]
-    if (index < 0 || !next) return
-    // 移した先の列に描き直されてから、そのカードへフォーカスを戻す
-    void Promise.resolve(onChangeStatus(todo, next.status)).then(() => setFocusAfterMoveId(todo.id))
+    if (index >= 0 && next) moveByKeyboard(item, { status: next.status })
   }
 
-  // 追加欄を開いている間は、列を行き来しても書きかけを列ごとに残す。
-  const openAdd = (status: TodoStatus): void => {
-    if (status === addingStatus) {
+  const renderCard = (item: KanbanItem, columnLabel: string, lane?: { hideCategory?: boolean; onMoveLane?: (direction: -1 | 1) => void }): React.JSX.Element => {
+    const actions = {
+      isOpen: item.kind === 'todo' && focusTodoId === item.id,
+      autoFocus: focusAfterMoveId === item.id,
+      onFocused: clearFocusAfterMove,
+      onSelect: () => onSelectTodo(item.todo.id),
+      onMove: (direction: -1 | 1) => moveColumn(item, direction),
+      onMoveLane: lane?.onMoveLane,
+      onDragStart: () => setDragged(item),
+      onDragEnd: () => { setDragged(null); setDragOver(null) }
+    }
+    return item.kind === 'sub'
+      ? <KanbanSubTaskCard key={item.id} subTask={item.sub} columnLabel={columnLabel} {...actions} />
+      : (
+        <KanbanCard
+          key={item.id}
+          todo={item.todo}
+          isRunning={runningTodoId === item.id}
+          checklist={checklistSummaries?.get(item.id)}
+          isPrivate={Boolean(item.todo.is_personal)}
+          singleAssignee={singleAssignee}
+          columnLabel={columnLabel}
+          hideCategory={lane?.hideCategory}
+          {...actions}
+        />
+      )
+  }
+
+  // 追加欄を開いている間は、ほかの欄へ移っても書きかけを場所ごとに残す。
+  const openAdd = (key: string): void => {
+    if (key === addingKey) {
       addInputRef.current?.focus()
       return
     }
     reopened.current = null
-    addDraft.current.open = status
-    setAddingStatus(status)
+    addDraft.current.open = key
+    setAddingKey(key)
   }
-  const closeAdd = (status: TodoStatus): void => {
+  const closeAdd = (key: string): void => {
     addDraft.current.open = null
-    setAddingStatus(null)
-    setDraft(status, '')
-    addButtonsRef.current.get(status)?.focus()
+    setAddingKey(null)
+    setDraft(key, '')
+    const button = addButtonsRef.current.get(key)
+    button?.focus()
+    // 段の中の「＋」は、欄を閉じて描き直されてから出る
+    if (button && document.activeElement !== button) window.requestAnimationFrame(() => button.focus())
   }
 
   // 応答を待つあいだも次の名前を打てるよう、欄はすぐに空け、1つずつ順に送る。ほかのタブへ移っても送り終える
-  const submitAdd = async (status: TodoStatus): Promise<void> => {
+  const submitAdd = async (place: KanbanPlace, label: string): Promise<void> => {
     const draft = addDraft.current
-    const titles = (draft.titles[status] ?? '').split(/\r?\n/).map((title) => title.trim()).filter(Boolean)
+    const key = placeKey(place)
+    const titles = (draft.titles[key] ?? '').split(/\r?\n/).map((title) => title.trim()).filter(Boolean)
     if (!titles.length) return
-    setDraft(status, '')
+    setDraft(key, '')
     addInputRef.current?.focus()
     const sending = draft.unsent.length > 0
-    draft.unsent.push(...titles.map((title) => ({ title, status })))
+    draft.unsent.push(...titles.map((title) => ({ title, place, label })))
     if (sending) return
     try {
       while (draft.unsent.length) {
-        await onCreateInColumn(draft.unsent[0].title, draft.unsent[0].status)
+        await onCreate(draft.unsent[0].title, draft.unsent[0].place)
         draft.unsent.shift()
       }
     } catch (error) {
-      // 送れなかった名前は、それぞれの列の打ちかけの前に、1行ずつ戻す（最後も改行し、これから打つ名前とつなげない）
+      // 送れなかった名前は、それぞれの欄の打ちかけの前に、1行ずつ戻す（最後も改行し、これから打つ名前とつなげない）
       const unsent = draft.unsent.splice(0)
-      const columns = COLUMNS.filter((column) => unsent.some((item) => item.status === column.status))
-      for (const column of columns) {
-        setDraft(column.status, [...unsent.filter((item) => item.status === column.status).map((item) => item.title), draft.titles[column.status] ?? ''].join('\n'))
+      const places = new Map(unsent.map((item) => [placeKey(item.place), item.label]))
+      for (const placed of places.keys()) {
+        setDraft(placed, [...unsent.filter((item) => placeKey(item.place) === placed).map((item) => item.title), draft.titles[placed] ?? ''].join('\n'))
       }
-      draft.open ??= unsent[0].status
-      const reason = error instanceof Error ? error.message : 'タスクを追加できませんでした'
-      showNotice(`${reason}（名前は${columns.map((column) => `「${column.label}」`).join('')}の追加欄に残しています）`, 'error')
+      draft.open ??= placeKey(unsent[0].place)
+      const reason = error instanceof Error ? error.message : '追加できませんでした'
+      showNotice(`${reason}（名前は${[...places.values()].map((name) => `「${name}」`).join('')}の追加欄に残しています）`, 'error')
     }
+  }
+
+  /** 場所ごとの「＋」。開いているあいだは renderAddForm の欄を出す */
+  const renderAddButton = (place: KanbanPlace, label: string, what: string, className?: string): React.JSX.Element => {
+    const key = placeKey(place)
+    return (
+      <button
+        ref={(element) => { if (element) addButtonsRef.current.set(key, element); else addButtonsRef.current.delete(key) }}
+        type="button"
+        className={`hakobi-kanban-add${className ? ` ${className}` : ''}`}
+        onClick={() => openAdd(key)}
+        aria-expanded={addingKey === key}
+        title={`「${label}」に${what}を追加`}
+        aria-label={`${label}に${what}を追加`}
+      >
+        ＋
+      </button>
+    )
+  }
+
+  const renderAddForm = (place: KanbanPlace, label: string, what: string): React.JSX.Element | null => {
+    const key = placeKey(place)
+    if (addingKey !== key) return null
+    const title = addDraft.current.titles[key] ?? ''
+    return (
+      <form aria-label={`${label}に${what}を追加`} onSubmit={(event) => { event.preventDefault(); void submitAdd(place, label) }} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <textarea
+          ref={addInputRef}
+          autoFocus={reopened.current !== key}
+          aria-label={`${what}名`}
+          value={title}
+          onChange={(e) => setDraft(key, e.target.value)}
+          onKeyDown={(e) => {
+            // 日本語変換の確定の Enter では追加しない
+            if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
+            if (e.key === 'Enter' && !e.shiftKey) {
+              e.preventDefault()
+              if (!e.repeat) void submitAdd(place, label)
+            } else if (e.key === 'Escape') {
+              e.preventDefault()
+              closeAdd(key)
+            }
+          }}
+          placeholder={`${what}名を入力して Enter`}
+          title="Enterで続けて追加・Shift+Enterで改行（複数行は1行ずつ追加します）・Escで閉じる"
+          rows={Math.min(8, title.split('\n').length)}
+          wrap="off"
+          style={{ width: '100%', padding: '7px 9px', background: 'var(--slate-900)', border: '1px solid var(--blue-500)', borderRadius: 8, color: 'var(--slate-200)', fontSize: 'var(--font-note)', outline: 'none', boxSizing: 'border-box', resize: 'none', overflow: 'hidden auto' }}
+        />
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          <button type="submit" disabled={!title.trim()} style={{ padding: '6px 10px', borderRadius: 6, border: '1px solid var(--blue-500)', background: 'var(--blue-900)', color: 'var(--blue-100)', cursor: 'pointer' }}>追加</button>
+          <button type="button" onClick={() => { closeAdd(key) }} style={{ padding: '6px 10px', borderRadius: 6, border: '1px solid var(--slate-700)', background: 'transparent', color: 'var(--slate-300)', cursor: 'pointer' }}>{title ? 'キャンセル' : '閉じる'}</button>
+        </div>
+      </form>
+    )
+  }
+
+  const board: LaneBoard = { dragged, dragOver, dropProps, renderCard, renderAddButton, renderAddForm, moveByKeyboard, focusAfterMoveId, focusTodoId, runningTodoId, onSelectTodo }
+  const header = (tools?: React.ReactNode): React.JSX.Element => (
+    <ViewHeader name="カンバン">
+      {filters.assignee}<FilterPopover parts={filters} />
+      <div role="group" aria-label="まとめ方" className="hakobi-kanban-grouping">
+        <span className="hakobi-head-text">まとめ方</span>
+        <span className="hakobi-head-segment">
+          {KANBAN_GROUPINGS.map((option) => (
+            <button key={option.value} type="button" title={option.title} aria-pressed={grouping === option.value} onClick={() => chooseGrouping(option.value)}>{option.label}</button>
+          ))}
+        </span>
+      </div>
+      {tools}
+    </ViewHeader>
+  )
+  const emptyMessage = !dataLoading && COLUMNS.every((column) => byStatus[column.status].length === 0) && (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', padding: '12px 12px 0', fontSize: 'var(--font-control)', color: 'var(--slate-300)' }}>
+      <span>{onShowAll || filters.labels.length > 0 ? 'この条件で出せるタスクはありません。' : 'まだタスクがありません。'}</span>
+      {filters.labels.length > 0 && <button type="button" onClick={filters.clear} style={emptyActionStyle}>絞り込みを外す</button>}
+      {onShowAll && <button type="button" onClick={onShowAll} style={emptyActionStyle}>全員のタスクを出す</button>}
+      {onAddTodo && <button type="button" onClick={onAddTodo} style={emptyActionStyle}>＋ タスクを追加</button>}
+    </div>
+  )
+
+  if (grouping !== 'none') {
+    return (
+      <div style={{ height: '100%', display: 'flex', flexDirection: 'column', boxSizing: 'border-box' }}>
+        <KanbanLanes key={grouping} grouping={grouping} todos={todos} categories={categories} categoryIds={filters.categoryIds} subTasksByTodo={subTasksByTodo} board={board} header={header} message={emptyMessage} />
+      </div>
+    )
   }
 
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column', boxSizing: 'border-box' }}>
-      <ViewHeader name="カンバン">{filters.assignee}<FilterPopover parts={filters} /></ViewHeader>
-      {!dataLoading && COLUMNS.every((column) => byStatus[column.status].length === 0) && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', padding: '12px 12px 0', fontSize: 'var(--font-control)', color: 'var(--slate-300)' }}>
-          <span>{onShowAll || filters.labels.length > 0 ? 'この条件で出せるタスクはありません。' : 'まだタスクがありません。'}</span>
-          {filters.labels.length > 0 && <button type="button" onClick={filters.clear} style={emptyActionStyle}>絞り込みを外す</button>}
-          {onShowAll && <button type="button" onClick={onShowAll} style={emptyActionStyle}>全員のタスクを出す</button>}
-          {onAddTodo && <button type="button" onClick={onAddTodo} style={emptyActionStyle}>＋ タスクを追加</button>}
-        </div>
-      )}
+      {header()}
+      {emptyMessage}
     <div style={{ flex: 1, minHeight: 0, display: 'flex', gap: 10, padding: 12, overflowX: 'auto', boxSizing: 'border-box' }}>
       {COLUMNS.map((col) => {
         const items = byStatus[col.status]
-        const isOver = dragOverStatus === col.status
-        const overdueCount = items.filter(isOverdueCard).length
+        const isOver = dragOver === col.status
+        const overdueCount = items.filter((item) => item.kind === 'todo' && isOverdueCard(item.todo)).length
         // 完了は最近の分だけ出す。列を移した直後のカードと詳細を開いたカードは、必ず出す
-        const recent = col.status === 'done' ? items.filter((todo) => isRecentlyDone(todo) || todo.id === focusAfterMoveId || todo.id === focusTodoId) : items
+        const recent = col.status === 'done' ? items.filter(({ todo }) => isRecentlyDone(todo) || todo.id === focusAfterMoveId || todo.id === focusTodoId) : items
         const olderCount = items.length - recent.length
         const shown = showOlderDone ? items : recent
         return (
           <div
             key={col.status}
-            onDragOver={(e) => { e.preventDefault(); if (draggedId) setDragOverStatus(col.status) }}
-            onDragLeave={() => setDragOverStatus((prev) => (prev === col.status ? null : prev))}
-            onDrop={(e) => { e.preventDefault(); handleDrop(col.status) }}
+            {...dropProps(col.status, { status: col.status })}
             style={{
               flex: '1 1 0', minWidth: 200, display: 'flex', flexDirection: 'column',
               background: isOver ? 'var(--c-13203b)' : 'var(--c-0b1220)',
@@ -376,69 +341,13 @@ export function KanbanView({
                 {items.length}
               </span>
               {overdueCount > 0 && <span title="期限を過ぎたタスク。列のいちばん上に出ます" style={{ fontSize: 'var(--font-caption)', color: 'var(--red-400)', whiteSpace: 'nowrap' }}>超過 {overdueCount}</span>}
-              <button
-                ref={(element) => { if (element) addButtonsRef.current.set(col.status, element); else addButtonsRef.current.delete(col.status) }}
-                onClick={() => openAdd(col.status)}
-                aria-expanded={addingStatus === col.status}
-                title={`「${col.label}」の列にタスクを追加`}
-                aria-label={`${col.label}にタスクを追加`}
-                style={{ marginLeft: 'auto', background: 'transparent', border: '1px solid var(--slate-700)', borderRadius: 6, color: 'var(--slate-400)', cursor: 'pointer', fontSize: 'var(--font-control)', lineHeight: 1, padding: '3px 7px' }}
-              >
-                ＋
-              </button>
+              {renderAddButton({ status: col.status }, col.label, 'タスク')}
             </div>
 
             <div style={{ flex: 1, overflowY: 'auto', padding: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {addingStatus === col.status && (
-                <form aria-label={`${col.label}にタスクを追加`} onSubmit={(event) => { event.preventDefault(); void submitAdd(col.status) }} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <textarea
-                  ref={addInputRef}
-                  autoFocus={reopened.current !== col.status}
-                  aria-label="タスク名"
-                  value={addTitle}
-                  onChange={(e) => setDraft(col.status, e.target.value)}
-                  onKeyDown={(e) => {
-                    // 日本語変換の確定の Enter では追加しない
-                    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
-                    if (e.key === 'Enter' && !e.shiftKey) {
-                      e.preventDefault()
-                      if (!e.repeat) void submitAdd(col.status)
-                    } else if (e.key === 'Escape') {
-                      e.preventDefault()
-                      closeAdd(col.status)
-                    }
-                  }}
-                  placeholder="タスク名を入力して Enter"
-                  title="Enterで続けて追加・Shift+Enterで改行（複数行は1行ずつ追加します）・Escで閉じる"
-                  rows={Math.min(8, addTitle.split('\n').length)}
-                  wrap="off"
-                  style={{ width: '100%', padding: '7px 9px', background: 'var(--slate-900)', border: '1px solid var(--blue-500)', borderRadius: 8, color: 'var(--slate-200)', fontSize: 'var(--font-note)', outline: 'none', boxSizing: 'border-box', resize: 'none', overflow: 'hidden auto' }}
-                />
-                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                  <button type="submit" disabled={!addTitle.trim()} style={{ padding: '6px 10px', borderRadius: 6, border: '1px solid var(--blue-500)', background: 'var(--blue-900)', color: 'var(--blue-100)', cursor: 'pointer' }}>追加</button>
-                  <button type="button" onClick={() => { closeAdd(col.status) }} style={{ padding: '6px 10px', borderRadius: 6, border: '1px solid var(--slate-700)', background: 'transparent', color: 'var(--slate-300)', cursor: 'pointer' }}>{addTitle ? 'キャンセル' : '閉じる'}</button>
-                </div>
-                </form>
-              )}
+              {renderAddForm({ status: col.status }, col.label, 'タスク')}
 
-              {shown.map((todo) => (
-                <KanbanCard
-                  key={todo.id}
-                  todo={todo}
-                  isRunning={runningTodoId === todo.id}
-                  checklist={checklistSummaries?.get(todo.id)}
-                  isPrivate={Boolean(todo.is_personal)}
-                  singleAssignee={singleAssignee}
-                  columnLabel={col.label}
-                  isOpen={focusTodoId === todo.id}
-                  autoFocus={focusAfterMoveId === todo.id}
-                  onFocused={clearFocusAfterMove}
-                  onMove={(direction) => moveByKeyboard(todo, direction)}
-                  onSelect={() => onSelectTodo(todo.id)}
-                  onDragStart={() => setDraggedId(todo.id)}
-                  onDragEnd={() => { setDraggedId(null); setDragOverStatus(null) }}
-                />
-              ))}
+              {shown.map((item) => renderCard(item, col.label))}
 
               {olderCount > 0 && (
                 <button type="button" aria-expanded={showOlderDone} onClick={() => setShowOlderDone((previous) => !previous)} title={`${RECENT_DONE_DAYS}日より前に完了したタスク`} style={{ flexShrink: 0, padding: '7px 9px', borderRadius: 8, border: '1px solid var(--slate-800)', background: 'transparent', color: 'var(--slate-300)', cursor: 'pointer', fontSize: 'var(--font-control)' }}>
@@ -446,7 +355,7 @@ export function KanbanView({
                 </button>
               )}
 
-              {items.length === 0 && addingStatus !== col.status && (
+              {items.length === 0 && addingKey !== col.status && (
                 <div style={{ padding: '16px 8px', textAlign: 'center', color: 'var(--text-subtle)', fontSize: 'var(--font-control)' }}>
                   カードをここにドラッグ（キーボードは Alt+← / Alt+→）
                 </div>

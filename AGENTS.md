@@ -81,6 +81,7 @@ src/renderer/src/components/TodoDetail.tsx    タスク詳細
 src/renderer/src/components/TaskSidePanel.tsx どの画面でも右側にタスクの詳細を開くパネル
 src/renderer/src/components/ViewHeader.tsx    本文の上の1段（絞り込み・期間・表示設定などの並び）。段から開く小さな枠は HeaderPopover.tsx
 src/renderer/src/components/TaskFilterBar.tsx 担当・カテゴリ・検索の絞り込み（タスク一覧・ガント・カンバンで共通。概要は担当だけ。担当の選択は AssigneeFilterPicker.tsx）
+src/renderer/src/components/KanbanView.tsx    カンバン（カードは KanbanCard.tsx、カテゴリごと・タスクごとの段は KanbanLanes.tsx と lib/kanbanLanes.ts）
 src/renderer/src/lib/textSearch.ts            検索の決まり（一覧の検索と Ctrl+K で共通）
 server/src/shared/record-search.ts            過去の記録の検索（Ctrl+K の「記録」。サーバー版・デスクトップ版で共通）
 src/renderer/src/lib/lazyView.ts              分けて読み込む画面。つながらずに読めなかったら、つながったあとに読み直す（ViewBoundary.tsx と組）
@@ -120,6 +121,7 @@ server/src/shared/recurrence-rule.ts          タスクの繰り返しの細か�
 server/src/db/meetings.ts                     定例の記録（メモ・決まったタスク・前回の宿題。チーム用だけ）
 server/src/shared/tweets.ts                   つぶやき（タスクに付かない投稿）の保存（サーバー版・デスクトップ版で共通。報告・集計には入れない）
 server/src/shared/move-post.ts                投稿をつぶやきと進捗ログの間で移す（両版共通。知らせの付け替えは server/src/db/notifications.ts）
+server/src/shared/subtask-status.ts           サブタスクの状態（進捗・完了と食い違わない決め方。両版共通）
 server/src/shared/company-days.ts             会社の休業日・行事の保存（サーバー版・デスクトップ版で共通）
 src/renderer/src/hooks/useOffDays.ts          祝日・休業日・行事の読み込み（画面全体で1回。計算は lib/companyDays.ts、登録の画面は CompanyDaysSettings.tsx）
 src/renderer/src/lib/desktopRelease.ts        配布中のデスクトップ版の取得・検証とバージョン比較（React 非依存）

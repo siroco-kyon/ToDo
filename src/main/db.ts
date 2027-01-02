@@ -7,6 +7,7 @@ import { insertProgressNote, type ProgressPostOptions } from '../../server/src/s
 import { recurrenceDates, recurrenceOffDays, recurringCopyExists } from '../../server/src/shared/recurrence-copy'
 import { runBatch, type BatchRequest, type BatchPreview, type BatchUndo } from '../../server/src/shared/batch'
 import { resetRecurringSteps, applyStepDecision, copyUncheckedSteps, installSteps } from '../../server/src/shared/steps'
+import { completesSubTask, installSubTaskStatus, saveSubTaskState, type SubTaskStatus } from '../../server/src/shared/subtask-status'
 import { installTweets } from '../../server/src/shared/tweets'
 import { installReminders } from '../../server/src/shared/reminders'
 import { nextReady, readySuccessors, type NextReady } from '../../server/src/shared/ready-successors'
@@ -57,6 +58,7 @@ export function switchDatabase(dir: string, commit?: () => void): void {
     migrateDb()
     installWorkLogVersion(db)
     installTodoRecurrenceConstraint(db)
+    installSubTaskStatus(db)
     installSteps(db)
     installTweets(db, { users: false })
     installReminders(db, { users: false })
@@ -1397,8 +1399,9 @@ export function createSubTask(todoId: string, data: CreateSubTaskInput): SubTask
     db.prepare(
       'INSERT INTO SubTasks (id, todo_id, title, description, assignee_id, start_date, due_date, progress, done, completed_at, sort_order, created_at, recurrence, recurrence_workdays, recurrence_day) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
     ).run(id, todoId, data.title, data.description ?? '', data.assignee_id ?? null, startDate, dueDate, progress, done, done ? now : null, maxOrder + 1, now, recurrence, recurrence && data.recurrence_workdays ? 1 : 0, normalizeRecurrenceDay(recurrence, data.recurrence_day))
+    if (data.status !== undefined) saveSubTaskState(db, { id, todo_id: todoId, progress, done, completed_at: null }, { status: data.status })
     const created = db.prepare('SELECT st.*, NULL AS assignee_name, NULL AS assignee_color FROM SubTasks st WHERE st.id = ?').get(id) as SubTask
-    if (done) recordRecurringCheck(created, true)
+    if (created.done) recordRecurringCheck(created, true)
     const extendedTo = syncTodoDueDateWithSubTasks(todoId)
     return { ...created, parent_due_date_extended_to: extendedTo }
   })()
@@ -1412,7 +1415,7 @@ export function updateSubTask(id: string, data: UpdateSubTaskInput): SubTask {
     const current = db.prepare('SELECT * FROM SubTasks WHERE id = ?').get(id) as SubTask | undefined
     if (!current) throw new Error('サブタスクが見つかりません。再読み込みしてください')
     assertExpectedValues(current, data, 'subtask')
-    if(data.stepDecision && (data.done || data.progress===100)) applyStepDecision(db,'local',current.todo_id,id,data.stepDecision,{create:createSubTask,update:updateSubTask,remove:deleteSubTask})
+    if(data.stepDecision && completesSubTask(data)) applyStepDecision(db,'local',current.todo_id,id,data.stepDecision,{create:createSubTask,update:updateSubTask,remove:deleteSubTask})
 
     if (data.title !== undefined) {
       db.prepare('UPDATE SubTasks SET title = ? WHERE id = ?').run(data.title, id)
@@ -1443,21 +1446,7 @@ export function updateSubTask(id: string, data: UpdateSubTaskInput): SubTask {
         : recurrenceAfter === (current.recurrence ?? null) ? current.recurrence_day : null
       db.prepare('UPDATE SubTasks SET recurrence_day = ? WHERE id = ?').run(normalizeRecurrenceDay(recurrenceAfter, requestedDay), id)
     }
-    if ((data.done !== undefined || data.progress !== undefined) && current) {
-      const progressFromInput = data.progress !== undefined
-        ? clampProgress(Number(data.progress))
-        : current.progress
-      const nextProgress = data.done !== undefined
-        ? data.done ? 100 : Math.min(progressFromInput, 99)
-        : progressFromInput
-      const nextDone = data.done !== undefined
-        ? data.done
-        : nextProgress >= 100
-      const nextCompletedAt = nextDone
-        ? current.done ? current.completed_at ?? new Date().toISOString() : new Date().toISOString()
-        : null
-      db.prepare('UPDATE SubTasks SET progress = ?, done = ?, completed_at = ? WHERE id = ?').run(nextProgress, nextDone ? 1 : 0, nextCompletedAt, id)
-    }
+    saveSubTaskState(db, current, data)
     const updated = db.prepare('SELECT st.*, NULL AS assignee_name, NULL AS assignee_color FROM SubTasks st WHERE st.id = ?').get(id) as SubTask
     // 周期を変えたら、これまでのチェックを新しい周期に付け直してから、今回のチェックを残す
     if ((current.recurrence ?? null) !== (updated.recurrence ?? null)
@@ -2336,6 +2325,7 @@ export interface Category {
 }
 
 export type TodoStatus = 'not_started' | 'active' | 'on_hold' | 'done' | 'archived'
+export type { SubTaskStatus }
 
 export type UserRole = 'admin' | 'member'
 
@@ -2746,6 +2736,8 @@ export interface SubTask {
   due_date: string | null
   progress: number
   done: number  // SQLite INTEGER (0 or 1)
+  /** 完了・選んだ状態・進捗率から、読み出すときに決まる（食い違わない。server/src/shared/subtask-status.ts） */
+  status: SubTaskStatus
   completed_at: string | null
   sort_order: number
   created_at: string
@@ -2773,6 +2765,8 @@ export interface CreateSubTaskInput {
   assignee_id?: string | null
   start_date?: string | null
   due_date?: string | null
+  /** 初めの状態。省略すると進捗率から決まる */
+  status?: SubTaskStatus
   progress?: number
   recurrence?: 'daily' | 'weekly' | 'monthly' | 'yearly' | null
   recurrence_workdays?: number
@@ -2792,6 +2786,10 @@ export interface UpdateSubTaskInput {
   recurrence?: 'daily' | 'weekly' | 'monthly' | 'yearly' | null
   recurrence_workdays?: number
   recurrence_day?: number | null
+  /** 完了・進捗率と一緒に送ったときは、状態を優先する */
+  status?: SubTaskStatus
+  /** 「元に戻す」で完了に戻すときの、前に完了した日時 */
+  restore_completed_at?: string
   done?: boolean
 }
 

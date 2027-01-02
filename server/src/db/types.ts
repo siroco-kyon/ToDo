@@ -1,7 +1,8 @@
 import type { TodoRecurrence } from '../shared/todo-recurrence'
 import type { NextReady } from '../shared/ready-successors'
+import type { SubTaskStatus } from '../shared/subtask-status'
 
-export type { TodoRecurrence }
+export type { TodoRecurrence, SubTaskStatus }
 
 // ─── Users & auth ─────────────────────────────────────────────
 
@@ -235,6 +236,8 @@ export interface SubTask {
   due_date: string | null
   progress: number
   done: number
+  /** 完了・選んだ状態・進捗率から、読み出すときに決まる（食い違わない。server/src/shared/subtask-status.ts） */
+  status: SubTaskStatus
   completed_at: string | null
   sort_order: number
   created_at: string
@@ -262,6 +265,8 @@ export interface CreateSubTaskInput {
   assignee_id?: string | null
   start_date?: string | null
   due_date?: string | null
+  /** 初めの状態。省略すると進捗率から決まる */
+  status?: SubTaskStatus
   progress?: number
   recurrence?: 'daily' | 'weekly' | 'monthly' | 'yearly' | null
   recurrence_workdays?: number
@@ -281,6 +286,10 @@ export interface UpdateSubTaskInput {
   recurrence?: 'daily' | 'weekly' | 'monthly' | 'yearly' | null
   recurrence_workdays?: number
   recurrence_day?: number | null
+  /** 完了・進捗率と一緒に送ったときは、状態を優先する */
+  status?: SubTaskStatus
+  /** 「元に戻す」で完了に戻すときの、前に完了した日時 */
+  restore_completed_at?: string
   done?: boolean
 }
 

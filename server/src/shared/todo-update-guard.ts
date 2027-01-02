@@ -8,7 +8,7 @@ const TODO_FIELDS: Record<string, string> = {
 }
 const SUBTASK_FIELDS: Record<string, string> = {
   title: 'サブタスク名', description: 'サブタスクの説明', assignee_id: '担当者',
-  start_date: '開始日', due_date: '期限', progress: '進捗', done: '完了状態',
+  start_date: '開始日', due_date: '期限', progress: '進捗', done: '完了状態', status: '状態',
   recurrence: '項目の繰り返し', recurrence_workdays: '平日だけの設定', recurrence_day: '戻る曜日・日付'
 }
 const CATEGORY_FIELDS: Record<string, string> = { name: 'カテゴリ名', color: '色', description: '説明' }

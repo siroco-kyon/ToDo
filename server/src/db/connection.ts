@@ -1,4 +1,5 @@
 import { installSteps } from '../shared/steps'
+import { installSubTaskStatus } from '../shared/subtask-status'
 import { installTweets } from '../shared/tweets'
 import { installReminders } from '../shared/reminders'
 import { installCompanyDays } from '../shared/company-days'
@@ -24,6 +25,7 @@ export function initDb(): void {
   installTweets(db, { users: true })
   runMigrations(db)
   installTodoRecurrenceConstraint(db)
+  installSubTaskStatus(db)
   installSteps(db)
   installReminders(db, { users: true })
   installCompanyDays(db)

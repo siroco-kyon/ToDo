@@ -1,6 +1,7 @@
 import crypto from 'crypto'
 import Database from 'better-sqlite3'
 import { isItemRecurrence, normalizeRecurrenceDay } from '../shared/recurring-period'
+import { workStateOf } from '../shared/subtask-status'
 import { isTodoRecurrence } from '../shared/todo-recurrence'
 import { activeRecurrenceRule, formatRecurrenceRule } from '../shared/recurrence-rule'
 
@@ -132,8 +133,8 @@ export function importDesktopDb(options: ImportOptions): ImportResult {
     const insertSubTask = webDb.prepare(
       `INSERT OR IGNORE INTO SubTasks
         (id, todo_id, title, description, assignee_id, start_date, due_date, progress, done, completed_at, sort_order, created_at, created_by,
-         recurrence, recurrence_workdays, recurrence_day, recurrence_basis)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         recurrence, recurrence_workdays, recurrence_day, recurrence_basis, work_state)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     const insertDependency = webDb.prepare(
       `INSERT OR IGNORE INTO TodoDependencies
@@ -281,7 +282,8 @@ export function importDesktopDb(options: ImportOptions): ImportResult {
         isItemRecurrence(sub.recurrence) ? sub.recurrence : null,
         asInt(sub.recurrence_workdays, 0) === 1 ? 1 : 0,
         normalizeRecurrenceDay(isItemRecurrence(sub.recurrence) ? sub.recurrence : null, sub.recurrence_day),
-        asNullableText(sub.recurrence_basis)
+        asNullableText(sub.recurrence_basis),
+        workStateOf(sub.work_state)
       ).changes
       const stored = findSubTask.get(asText(sub.id)) as { todo_id: string } | undefined
       if (stored?.todo_id === todoId) validSubTaskIds.add(asText(sub.id))

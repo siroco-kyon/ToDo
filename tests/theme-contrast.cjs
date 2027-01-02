@@ -66,7 +66,7 @@ const component = (file) => fs.readFileSync(path.join(__dirname, '../src/rendere
 // 塗りの上の文字に --white を使うと、ライトで黒くなる
 assert.match(component('flow.css'), /\.primary\),[^}]*color: var\(--on-fill-white\)/, '小窓の決定ボタンの文字')
 assert.match(component('ProgressTimeline.tsx'), /color: inkOnData\(color\)/, '進捗タブの丸の頭文字')
-assert.match(component('KanbanView.tsx'), /color: 'var\(--slate-400\)'[^}]*\}\}>\{prog\}%/, 'カンバンの%')
+assert.match(component('KanbanCard.tsx'), /color: 'var\(--slate-400\)'[^}]*\}\}>\{prog\}%/, 'カンバンの%')
 // 白い文字を載せるボタンに 500 の塗りを使わない（ダークで 4.5:1 に届かない）
 for (const file of fs.readdirSync(path.join(__dirname, '../src/renderer/src/components')).filter((name) => name.endsWith('.tsx'))) {
   const found = component(file).match(/(?:[bB]tn|[bB]tnStyle|buttonStyle)\('var\(--(?:indigo|blue)-500\)'|background: 'var\(--(?:indigo|blue)-500\)', border: 'none'/)

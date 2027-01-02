@@ -7,7 +7,7 @@ import { isStepsCancelled, withSteps } from '../lib/stepCompletion'
 import { StepButton, useSteps } from './WorkSteps'
 import { LinkedText, TextLinks } from './LinkedText'
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
-import type { Category, CreateSubTaskInput, DailyPlanItem, ProgressNote, PublicUser, SubTask, Todo, TodoDependency, TodoHistoryEntry, UpdateSubTaskInput, UpdateTodoInput, WorkLog } from '../types'
+import type { Category, CreateSubTaskInput, DailyPlanItem, ProgressNote, PublicUser, SubTask, SubTaskStatus, Todo, TodoDependency, TodoHistoryEntry, UpdateSubTaskInput, UpdateTodoInput, WorkLog } from '../types'
 import { RunningTimerDisplay } from './TimerDisplay'
 import { useAutosaveText, type AutosaveText } from '../hooks/useAutosaveText'
 import { keepTyping, useComposerFocus } from '../hooks/useComposerFocus'
@@ -2614,20 +2614,23 @@ function ReadonlySubTaskItem({ subTask, users, steps, onToggle, onSave, onDelete
     }
   }
 
-  // 進捗はタスク本体と同じスライダー。離したときに1回だけ保存する
-  const handleProgressCommit = async (nextProgress: number): Promise<void> => {
+  const saveAtOnce = async (data: UpdateSubTaskInput, failure: string): Promise<void> => {
     if (savingRef.current) return
     savingRef.current = true
     setSaving(true)
     try {
-      await onSave({ progress: nextProgress, expected_values: { progress: subTask.progress ?? 0 } })
+      await onSave(data)
     } catch (error) {
-      if (!isStepsCancelled(error)) onShowToast(error instanceof Error ? error.message : 'サブタスクの進捗を更新できませんでした', 'error')
+      if (!isStepsCancelled(error)) onShowToast(error instanceof Error ? error.message : failure, 'error')
     } finally {
       savingRef.current = false
       setSaving(false)
     }
   }
+
+  // 進捗はタスク本体と同じスライダー。離したときに1回だけ保存する
+  const handleProgressCommit = (nextProgress: number): Promise<void> =>
+    saveAtOnce({ progress: nextProgress, expected_values: { progress: subTask.progress ?? 0 } }, 'サブタスクの進捗を更新できませんでした')
 
   const assigneeName = subTask.assignee_name ?? (subTask.assignee_id ? users.find((user) => user.id === subTask.assignee_id)?.display_name ?? null : null)
 
@@ -2683,6 +2686,19 @@ function ReadonlySubTaskItem({ subTask, users, steps, onToggle, onSave, onDelete
       {/* 担当・日付・進捗は1段に並べる（狭いパネルでは進捗のバーだけ下へ折り返す）。終えたものはバーを出さない */}
       {(assigneeName || dates || !done) && (
         <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '2px 10px', paddingLeft: 24, fontSize: 'var(--font-caption)', color: 'var(--slate-400)' }}>
+          {!done && (
+            <select
+              className="hakobi-subtask-status"
+              aria-label={`${subTask.title}の状態`}
+              title="状態を変える（カンバンの「タスクごと」の列と同じ）"
+              value={subTask.status}
+              disabled={saving}
+              onChange={(event) => void saveAtOnce({ status: event.target.value as SubTaskStatus, expected_values: { status: subTask.status } }, 'サブタスクの状態を更新できませんでした')}
+              style={{ color: STATUS_OPTIONS.find((option) => option.value === subTask.status)?.color }}
+            >
+              {STATUS_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+            </select>
+          )}
           {assigneeName && (
             <button type="button" onClick={() => startEditing('assignee')} title={`担当: ${assigneeName}（押すと変えられます）`} style={subTaskTextButtonStyle}>
               <AssigneeChip name={assigneeName} color={subTask.assignee_color ?? null} />

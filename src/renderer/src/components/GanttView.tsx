@@ -794,7 +794,7 @@ function subTaskTone(subTask: SubTask, todayKey: string): {
       background: 'color-mix(in srgb, var(--blue-900) 50.2%, transparent)',
       border: 'var(--blue-400)',
       text: 'var(--blue-50)',
-      statusLabel: '進行中',
+      statusLabel: subTask.status === 'on_hold' ? '保留中' : subTask.status === 'not_started' ? '未着手' : '進行中',
       borderStyle: 'solid'
     }
 }
@@ -4960,6 +4960,7 @@ function GanttViewContent({
                                 <span aria-hidden="true" style={{ color: 'var(--text-subtle)', fontSize: 'var(--font-caption)', flexShrink: 0, width: 12, textAlign: 'center' }}>
                                   {isLastSubTask ? '└' : '├'}
                                 </span>
+                                {subTask.status === 'on_hold' && <span role="img" aria-label="保留中" title="保留中のサブタスク" style={{ display: 'inline-flex', flexShrink: 0 }}><TaskStateIcon decorative status="on_hold" /></span>}
                                 <button
                                   onClick={() => beginSubTaskCellEdit(subTask, 'title')}
                                   title={subTask.title}
