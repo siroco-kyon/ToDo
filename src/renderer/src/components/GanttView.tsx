@@ -3480,6 +3480,25 @@ function GanttViewContent({
   useEffect(() => { if (!reviewing) setReviewId(null) }, [reviewing])
 
   const [focusedRow, setFocusedRow] = useState<string | null>(null)
+  // 完了・担当変更で行が絞り込みから外れたら、その場所の次の行へ。最後なら前の行へ。
+  // 保存待ちにほかの部品へ移っていたら、そちらを優先する。
+  const lastCell = useRef<{ row: HTMLElement; id: string; index: number; column: number } | null>(null)
+  useLayoutEffect(() => {
+    const from = lastCell.current
+    if (!from || from.row.isConnected) return
+    lastCell.current = null
+    if (!isFocusLost()) return
+    const target = chartGroups.find((group) => group.todo.id === from.id)
+      ?? chartGroups[Math.min(from.index, chartGroups.length - 1)]
+    if (!target) {
+      document.querySelector<HTMLElement>('.tarbo-gantt button[aria-label="表示設定"]')?.focus({ preventScroll: true })
+      return
+    }
+    const row = scrollRef.current?.querySelector<HTMLElement>(`[data-gantt-todo-id="${CSS.escape(target.todo.id)}"]`)
+    const cell = row?.querySelector('.tarbo-gantt-left-grid')?.children[from.column]
+    if (cell instanceof HTMLButtonElement && cell.offsetWidth && !cell.disabled) cell.focus({ preventScroll: true })
+    else focusGanttTitle(target.todo.id)
+  }, [chartGroups])
   const related = useMemo(() => {
     const selected = focusedRow ?? focusTodoId
     const rows = new Set<string>()
@@ -4511,8 +4530,18 @@ function GanttViewContent({
                       className="tarbo-gantt-row"
                       data-gantt-todo-id={group.todo.id}
                       data-related={related.rows.has(group.todo.id) || undefined}
-                      onFocus={() => setFocusedRow(group.todo.id)}
-                      onBlur={() => setFocusedRow(null)}
+                      onFocus={(event) => {
+                        setFocusedRow(group.todo.id)
+                        const grid = event.target.closest('.tarbo-gantt-left-grid')
+                        const column = grid ? Array.from(grid.children).findIndex((cell) => cell.contains(event.target)) : -1
+                        lastCell.current = column > 0 ? {
+                          row: event.currentTarget, id: group.todo.id, index: chartGroups.indexOf(group), column
+                        } : null
+                      }}
+                      onBlur={(event) => {
+                        setFocusedRow(null)
+                        if (event.relatedTarget) lastCell.current = null
+                      }}
                       onDragOver={(event) => { void handleReorderDragOver(group.todo.id, event) }}
                       onDrop={(event) => { void handleReorderDrop(group.todo.id, event) }}
                       onDragEnd={() => {

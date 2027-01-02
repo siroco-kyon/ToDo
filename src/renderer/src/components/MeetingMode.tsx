@@ -95,6 +95,7 @@ export function MeetingMode({ groups, moveLabels, progress, onProgressChange, li
   // ページを移ったら本文へフォーカスを置く（上のボタンに残すと、End や PageDown で下へ送れない）。
   // 始めた・過去の定例から戻ったなどで押したボタンがなくなったときは、次に押すボタンへ移す。
   // ほかの人の操作で変わったときは、続けて Enter を押しても何も起きないよう、小窓そのものへ移す（知らないうちに次の定例を始めてしまわないように）
+  // 同じページ内での部品の消失・保存中の一時的な無効化は keepFocusInPlace に任せる。
   const shownPageRef = useRef(pageKey)
   useEffect(() => {
     const operated = operatedRef.current
@@ -109,8 +110,6 @@ export function MeetingMode({ groups, moveLabels, progress, onProgressChange, li
     if (active && dialogRef.current?.contains(active) && getComputedStyle(active).visibility !== 'hidden') return
     ((operated ? startRef.current ?? nextRef.current : null) ?? dialogRef.current)?.focus({ preventScroll: true })
   }, [pageKey, showHistory, live])
-  // 同じページの中で押したボタンがなくなったとき（「全員分を出す」など）は、続けて Enter を押しても何も起きないよう、小窓そのものへ移す
-  useEffect(() => { if (document.activeElement === document.body) dialogRef.current?.focus({ preventScroll: true }) })
 
   // ←→ で前後のページ、Esc で閉じる（入力中の Esc は、まず入力欄から抜ける。もう一度押すと閉じる）
   useEffect(() => {

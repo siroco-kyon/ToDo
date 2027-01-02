@@ -1235,11 +1235,19 @@ async function runElectron() {
     await until('Boolean(' + meetingTask + ')', 'The first page of the meeting did not open')
     const meetingStatus = 'Array.from(document.querySelectorAll("[role=dialog][aria-label=定例モード] select[aria-label=状態]")).find(e=>e.closest("article").querySelector("[data-open-task=\\"' + tasks.a.id + '\\"]"))'
     await until('Boolean(' + meetingStatus + ')', 'The card is not on the first page of the meeting')
+    // 非表示の Electron 窓にも、保存中の disabled に伴う focusout を届ける。
+    const focusEmulation = main.webContents.debugger
+    focusEmulation.attach('1.3')
+    await focusEmulation.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true })
+    const otherStatus = statusBefore === 'on_hold' ? 'active' : 'on_hold'
+    await js('(()=>{const s=' + meetingStatus + ';s.focus();Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,"value").set.call(s,' + JSON.stringify(otherStatus) + ');s.dispatchEvent(new Event("change",{bubbles:true}))})()')
+    await until(meetingStatus + '?.value===' + JSON.stringify(otherStatus) + '&&!(' + meetingStatus + ').disabled&&document.activeElement===' + meetingStatus, 'Focus did not return to the saved status in the meeting')
     await js('(()=>{const s=' + meetingStatus + ';s.focus();Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,"value").set.call(s,"done");s.dispatchEvent(new Event("change",{bubbles:true}))})()')
     await until('Boolean(document.querySelector("dialog.hakobi-flow[open]"))', 'The remaining checklist was not confirmed')
     await js('Array.from(document.querySelectorAll("dialog.hakobi-flow button")).find(b=>b.textContent==="そのまま完了").click();void 0')
     await until('Array.from(document.querySelectorAll("[role=status]")).some(e=>e.innerText.includes("を完了にしました"))', 'The draft behind the meeting blocked the completion')
     assert.equal(await js('Boolean(document.activeElement.closest("[role=dialog][aria-label=定例モード]"))'), true, 'The focus went behind the meeting')
+    focusEmulation.detach()
     assert.equal((await stored(tasks.a.id)).status, 'done')
     assert.deepEqual(await js('[' + scheduleField('開始日') + '.value,' + scheduleField('期限') + '.value]'), ['2027-02-10', '2027-02-01'], 'The draft behind the meeting was lost')
     await js('window.api.todoUpdate(window.tasks.a.id,{status:"' + statusBefore + '"}).then(()=>undefined)')
