@@ -32,11 +32,11 @@ interface Patch { status?: SubTaskStatus; done?: boolean; progress?: number; res
 
 const clamp = (value: number): number => Math.max(0, Math.min(100, Math.round(value)))
 
-/** 完了にする直前の進捗率。記録がなければ 0 */
-function progressBeforeDone(db: Database.Database, id: string): number {
+/** 完了にする直前の進捗率。記録がなければ undefined */
+function progressBeforeDone(db: Database.Database, id: string): number | undefined {
   const last = db.prepare("SELECT old_value FROM SubTaskChangeLogs WHERE subtask_id = ? AND field = 'progress' AND new_value = '100' ORDER BY created_at DESC, rowid DESC LIMIT 1")
     .get(id) as { old_value: string | null } | undefined
-  return clamp(Number(last?.old_value) || 0)
+  return last && clamp(Number(last.old_value) || 0)
 }
 
 /** この変更で完了になるか（状態・チェック・進捗のどれで送られても同じ） */
@@ -53,8 +53,10 @@ export function saveSubTaskState(db: Database.Database, current: Current, data: 
     const parent = db.prepare('SELECT list_mode FROM Todos WHERE id = ?').get(current.todo_id) as { list_mode: number } | undefined
     if (parent?.list_mode) throw new Error('ToDoリストの項目は、済みかどうかだけを変えられます')
   }
-  const reopened = status !== undefined && Boolean(current.done) && status !== 'done'
-  const asked = data.progress !== undefined ? clamp(Number(data.progress) || 0) : reopened ? progressBeforeDone(db, current.id) : current.progress
+  const reopened = Boolean(current.done) && (status !== undefined ? status !== 'done' : data.done === false)
+  const asked = data.progress !== undefined ? clamp(Number(data.progress) || 0)
+    // 完了の前の進捗に戻す。覚えていなければ、チェックを外したときは 99%（これまでどおり）
+    : reopened ? progressBeforeDone(db, current.id) ?? (status ? 0 : 99) : current.progress
   const done = status !== undefined ? status === 'done' : data.done ?? asked >= 100
   const progress = done ? 100 : Math.min(asked, 99)
   const now = new Date().toISOString()

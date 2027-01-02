@@ -1,5 +1,6 @@
 import { timerStopNotice } from './lib/workLog'
 import { shiftTimeKey, type PlanMove } from '../../../server/src/shared/plan-time'
+import type { Step } from '../../../server/src/shared/steps'
 import type { UpdateCategoryInput } from '../../../server/src/shared/category-update'
 import { useUnloadGuard } from './hooks/useUnloadGuard'
 import { isStepsCancelled, withSteps } from './lib/stepCompletion'
@@ -1773,14 +1774,18 @@ export function App(): React.JSX.Element {
     togglingDoneRef.current.add(subTask.id)
     try {
       let saved: SubTask
+      let automatic = false
       try {
-        saved = await window.api.subtaskUpdate(subTask.id, await withSteps(subTask.todo_id, subTask.id, { status, expected_values: { status: subTask.status } }))
+        const patch = await withSteps<UpdateSubTaskInput>(subTask.todo_id, subTask.id, { status, expected_values: { status: subTask.status } })
+        automatic = Boolean(patch.stepDecision?.finish) && (JSON.parse(patch.stepDecision!.expected) as Step[]).some((step) => step.subtask_id === subTask.id && step.auto)
+        saved = await window.api.subtaskUpdate(subTask.id, patch)
       } catch (error) {
         if (!isStepsCancelled(error)) showToast(conflictMessage(error, 'サブタスクの状態を変えられませんでした'), 'error')
         return
       }
       showToast(`サブタスク「${subTask.title}」を${KANBAN_STATUS_LABELS[status]}にしました`, 'success', {
-        label: '元に戻す',
+        // チェック項目から進捗を自動で計算しているときは、項目をまとめて済みにすると、進捗だけを戻せない
+        label: automatic ? undefined : '元に戻す',
         key: `subtask-status:${subTask.id}`,
         run: () => {
           void window.api.subtaskUpdate(subTask.id, {

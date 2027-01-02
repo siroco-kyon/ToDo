@@ -3,6 +3,7 @@ import type { Category, SubTask, SubTaskStatus, Todo } from '../types'
 import { dueStateSuffix, formatShortDate } from '../lib/dueDate'
 import { isOverdueCard } from '../lib/kanbanOrder'
 import { categoryLanes, placeKey, shownItems, taskLanes, type KanbanGrouping, type KanbanItem, type KanbanLane, type KanbanPlace } from '../lib/kanbanLanes'
+import { revealHiddenTask } from '../lib/taskOpener'
 import { dataInk } from '../lib/theme'
 import { COLUMNS, getDueColor } from './KanbanCard'
 import { LineIcon } from './LineIcon'
@@ -19,6 +20,8 @@ export interface LaneBoard {
   renderAddForm: (place: KanbanPlace, label: string, what: string) => React.JSX.Element | null
   moveByKeyboard: (item: KanbanItem, place: Partial<KanbanPlace>) => void
   focusAfterMoveId: string | null
+  /** 最後に移したカード */
+  movedId: string | null
   focusTodoId: string | null
   runningTodoId: string | null
   onSelectTodo: (id: string) => void
@@ -102,6 +105,11 @@ export function KanbanLanes({ grouping, todos, categories, categoryIds, subTasks
     if (openFor) fold([openFor], false)
     // 開いているあいだに自分で畳んだ段は、畳んだままにする
   }, [focusTodoId, focusAfterMoveId])
+  // 開いた段が画面の外なら、カードが描かれてから見える所まで送る
+  const focusFolded = lanes.some((lane) => folded.has(lane.key) && holds(lane, focusTodoId))
+  useEffect(() => {
+    if (focusTodoId && !focusFolded) revealHiddenTask(focusTodoId)
+  }, [focusFolded, focusTodoId])
 
   const allFolded = lanes.length > 0 && lanes.every((lane) => folded.has(lane.key))
   const totals = Object.fromEntries(COLUMNS.map(({ status }) => [status, lanes.reduce((sum, lane) => sum + lane.cells[status].length, 0)])) as Record<SubTaskStatus, number>
@@ -207,7 +215,7 @@ function Lane({ lane, board, byTask, isFolded, onFold, expanded, onExpand, onMov
             const label = `${lane.title}の${column.label}`
             const items = lane.cells[column.status]
             const isExpanded = expanded.has(cellKey)
-            const { shown, hidden } = shownItems(items, isExpanded, [board.focusAfterMoveId, board.focusTodoId])
+            const { shown, hidden } = shownItems(items, isExpanded, [board.movedId, board.focusTodoId])
             return (
               <div key={column.status} className="hakobi-kanban-cell" role="group" aria-label={label} data-over={board.dragOver === cellKey || undefined} data-place={placeKey(place)} {...board.dropProps(cellKey, place)}>
                 {shown.map((item) => board.renderCard(item, column.label, { hideCategory: lane.at.categoryId !== undefined, onMoveLane: onMoveLane && ((direction) => onMoveLane(item, direction)) }))}

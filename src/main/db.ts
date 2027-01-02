@@ -915,6 +915,8 @@ export function updateTodo(id: string, data: UpdateTodoInput, subTaskOperationId
     if (constrainedData.status === 'on_hold' && getRunningState()?.todo_id === id) {
       stopTimer(stopNoteOf(data) || 'タスクを保留しました')
     }
+    // ToDoリストの項目は、済みかどうかだけを持つ
+    if (data.list_mode && !before.list_mode) db.prepare('UPDATE SubTasks SET work_state = NULL WHERE todo_id = ?').run(id)
     if (before.list_mode && data.list_mode !== undefined && !data.list_mode) {
       db.prepare('UPDATE SubTasks SET recurrence = NULL, recurrence_workdays = 0, recurrence_day = NULL WHERE todo_id = ?').run(id)
     }

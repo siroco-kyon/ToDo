@@ -1909,7 +1909,8 @@ function GanttViewContent({
         const { progress } = update
         const before = clamp(subTask.done ? 100 : subTask.progress ?? 0, 0, 100)
         announceUndoable(`サブタスク「${subTask.title}」の進捗を${progress}%にしました（${before}%から）`, { label: '進捗の変更　' + subTask.title, toastKey: 'progress:' + subTask.id, run: async () => {
-          await window.api.subtaskUpdate(subTask.id, { progress: before, expected_values: { progress } })
+          // 100% にすると保留中などの状態も消えるので、状態も一緒に戻す（ToDoリストの項目は状態を持たない）
+          await window.api.subtaskUpdate(subTask.id, { progress: before, ...(!todoById.get(subTask.todo_id)?.list_mode && { status: subTask.status }), expected_values: { progress } })
           await loadGanttData()
         } })
       } else if (update.title !== undefined || update.assignee_id !== undefined) {

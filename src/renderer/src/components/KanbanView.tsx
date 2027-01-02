@@ -102,16 +102,21 @@ export function KanbanView({
     if (focusTodoId && focusCardShown) revealHiddenTask(focusTodoId)
   }, [focusCardShown, focusTodoId])
 
+  // 最後に移したカードは、並びの後ろのほうに入っても「ほか N件」に隠さない
+  const [movedId, setMovedId] = useState<string | null>(null)
   /** place へ移す。動かしているあいだにほかの人が変えていても、いまの状態と比べて、変わるものだけを送る */
   const move = (held: KanbanItem, place: Partial<KanbanPlace>): void | Promise<void> => {
     const sub = held.kind === 'sub' ? subTasks.find((candidate) => candidate.id === held.id) : undefined
     const todo = todos.find((candidate) => candidate.id === held.todo.id)
     if (!todo || (held.kind === 'sub' && !sub)) return undefined
+    setMovedId(held.id)
     const item: KanbanItem = sub ? { kind: 'sub', id: sub.id, sub, todo } : { kind: 'todo', id: todo.id, todo }
     if (item.kind === 'sub') return place.status && place.status !== item.sub.status ? onMoveSubTask(item.sub, place.status) : undefined
+    // カテゴリの一覧がまだ届いていないと、付いているカテゴリのカードも未分類の段に出る。列だけを移したときに消さないよう、見えていた段と比べる
+    const shownCategory = categories.some((category) => category.id === item.todo.category_id) ? item.todo.category_id : null
     const change: KanbanChange = {
       ...(place.status && place.status !== item.todo.status && { status: place.status }),
-      ...(place.categoryId !== undefined && place.categoryId !== (item.todo.category_id ?? null) && { categoryId: place.categoryId })
+      ...(place.categoryId !== undefined && place.categoryId !== shownCategory && { categoryId: place.categoryId })
     }
     return Object.keys(change).length > 0 ? onMoveTodo(item.todo, change) : undefined
   }
@@ -135,6 +140,12 @@ export function KanbanView({
   // キーボードで移したカードは、移った先で再びフォーカスする
   const [focusAfterMoveId, setFocusAfterMoveId] = useState<string | null>(null)
   const clearFocusAfterMove = useCallback(() => setFocusAfterMoveId(null), [])
+  // 移した先が隠れて出てこないカード（親ごと完了にしたサブタスクなど）は、あとで出たときにフォーカスを奪わないよう待つのをやめる
+  useEffect(() => {
+    if (!focusAfterMoveId) return
+    const timer = window.setTimeout(clearFocusAfterMove, 1000)
+    return () => window.clearTimeout(timer)
+  }, [clearFocusAfterMove, focusAfterMoveId])
   // 移した先に描き直されてから、そのカードへフォーカスを戻す
   const moveByKeyboard = (item: KanbanItem, place: Partial<KanbanPlace>): void => {
     void Promise.resolve(move(item, place)).then(() => setFocusAfterMoveId(item.id))
@@ -278,7 +289,7 @@ export function KanbanView({
     )
   }
 
-  const board: LaneBoard = { dragged, dragOver, dropProps, renderCard, renderAddButton, renderAddForm, moveByKeyboard, focusAfterMoveId, focusTodoId, runningTodoId, onSelectTodo }
+  const board: LaneBoard = { dragged, dragOver, dropProps, renderCard, renderAddButton, renderAddForm, moveByKeyboard, focusAfterMoveId, movedId, focusTodoId, runningTodoId, onSelectTodo }
   const header = (tools?: React.ReactNode): React.JSX.Element => (
     <ViewHeader name="カンバン">
       {filters.assignee}<FilterPopover parts={filters} />
@@ -320,7 +331,7 @@ export function KanbanView({
         const isOver = dragOver === col.status
         const overdueCount = items.filter((item) => item.kind === 'todo' && isOverdueCard(item.todo)).length
         // 完了は最近の分だけ出す。列を移した直後のカードと詳細を開いたカードは、必ず出す
-        const recent = col.status === 'done' ? items.filter(({ todo }) => isRecentlyDone(todo) || todo.id === focusAfterMoveId || todo.id === focusTodoId) : items
+        const recent = col.status === 'done' ? items.filter(({ todo }) => isRecentlyDone(todo) || todo.id === movedId || todo.id === focusTodoId) : items
         const olderCount = items.length - recent.length
         const shown = showOlderDone ? items : recent
         return (

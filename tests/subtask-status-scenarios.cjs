@@ -12,6 +12,7 @@ module.exports = (db) => {
   assert.deepEqual(view(make()), ['not_started', 0, 0])
   assert.deepEqual(view(make({ progress: 30 })), ['active', 30, 0])
   assert.deepEqual(view(make({ progress: 100 })), ['done', 100, 1])
+  assert.deepEqual(view(db.updateSubTask(make({ progress: 100 }).id, { done: false })), ['active', 99, 0], '完了の前の進捗の記録がなければ 99%')
   // 初めの状態を選んで足す
   assert.deepEqual(view(make({ status: 'on_hold' })), ['on_hold', 0, 0])
   const born = make({ status: 'done' })
@@ -31,7 +32,7 @@ module.exports = (db) => {
   assert.deepEqual(set({ progress: 70 }), ['active', 70, 0], '未着手のまま進めたら進行中になる')
   assert.deepEqual(set({ status: 'on_hold' }), ['on_hold', 70, 0])
   assert.deepEqual(set({ done: true }), ['done', 100, 1], '詳細のチェック')
-  assert.deepEqual(set({ done: false, progress: 70 }), ['active', 70, 0], 'チェックを外すと、選んだ状態は残らず進捗から決まる')
+  assert.deepEqual(set({ done: false }), ['active', 70, 0], 'チェックを外すと、完了の前の進捗に戻り、状態は進捗から決まる')
   assert.deepEqual(set({ progress: 100 }), ['done', 100, 1], 'ガントの進捗')
   assert.deepEqual(set({ progress: 80 }), ['active', 80, 0])
   assert.deepEqual(set({ status: 'active', progress: 100 }), ['active', 99, 0], '状態を優先し、完了していないのに100%にしない')
@@ -61,6 +62,12 @@ module.exports = (db) => {
   assert.deepEqual(view(db.updateSubTask(item.id, { done: true })), ['done', 100, 1])
   raw.prepare('UPDATE SubTasks SET completed_at = ? WHERE id = ?').run(before, item.id)
   assert.deepEqual(view(db.getSubTasksByTodo(list.id)[0]), ['not_started', 0, 0], '周期が変わると未着手に戻る')
+
+  // 保留中のサブタスクがあるタスクを ToDoリストに変えたら、選んだ状態は残さない
+  const turned = db.createTodo({ title: '変える' })
+  db.createSubTask(turned.id, { title: '保留の子', status: 'on_hold' })
+  db.updateTodo(turned.id, { list_mode: 1 })
+  assert.deepEqual(db.getSubTasksByTodo(turned.id).map(view), [['not_started', 0, 0]])
 
   // 次回分に写したサブタスクは、未着手から始まる
   const repeated = db.createTodo({ title: '毎週', recurrence: 'weekly', recurrence_copy_subtasks: 1, start_date: '2026-12-21', due_date: '2026-12-22' })

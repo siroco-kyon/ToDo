@@ -699,7 +699,6 @@ export function TodoDetail({
   type ProgressState = Pick<Todo, 'progress' | 'status' | 'completed_at' | 'on_hold_since'>
   const lastSavedProgressRef = useRef<(ProgressState & { source: typeof progressSource }) | null>(null)
   // サブタスクをチェックする前の進捗（チェックを外したときに戻す）
-  const progressBeforeDoneRef = useRef(new Map<string, number>())
   // 続けて進捗を変えたときは、知らせを1枚にまとめ、「元に戻す」で最初の値まで戻す
   const progressUndoBaseRef = useRef<(ProgressState & { todoId: string; at: number; after: number; afterStatus: Todo['status'] }) | null>(null)
   const handleProgressCommit = (progress: number): Promise<void> => {
@@ -823,6 +822,7 @@ export function TodoDetail({
             start_date: target.start_date,
             due_date: target.due_date,
             progress: target.progress,
+            ...(!todo?.list_mode && { status: target.status }),
             recurrence: target.recurrence,
             recurrence_workdays: target.recurrence_workdays,
             recurrence_day: target.recurrence_day
@@ -1782,12 +1782,8 @@ export function TodoDetail({
                         users={users}
                         steps={<StepButton store={stepStore} todo={todo} sub={subTask.id} childrenList={subTasks} viewer={currentUser?.id} compact />}
                         onToggle={() => {
-                          // チェックを外したときは、チェックする前の進捗に戻す（覚えていないときは、これまでどおり 99%）
-                          const nextDone = !subTask.done
-                          const restoreProgress = nextDone ? undefined : progressBeforeDoneRef.current.get(subTask.id)
-                          if (nextDone) progressBeforeDoneRef.current.set(subTask.id, subTask.progress)
-                          else progressBeforeDoneRef.current.delete(subTask.id)
-                          void withSteps(todo.id,subTask.id, { done: nextDone, ...(restoreProgress !== undefined ? { progress: restoreProgress } : {}), expected_values: { done: Boolean(subTask.done) } }).then(data=>window.api.subtaskUpdate(subTask.id,data))
+                          // チェックを外すと、チェックする前の進捗に戻る（server/src/shared/subtask-status.ts）
+                          void withSteps(todo.id,subTask.id, { done: !subTask.done, expected_values: { done: Boolean(subTask.done) } }).then(data=>window.api.subtaskUpdate(subTask.id,data))
                             .then((updated) => setSubTasks((previous) => previous.map((item) => item.id === updated.id ? updated : item)))
                             .catch((error) => { if (!isStepsCancelled(error)) onShowToast(error instanceof Error ? error.message : 'サブタスクを更新できませんでした', 'error') })
                         }}
