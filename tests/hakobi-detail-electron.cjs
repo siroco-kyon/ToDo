@@ -2358,6 +2358,35 @@ async function runElectron() {
       await untilDOM(() => !document.querySelector('input[aria-label=項目名]'), '押し直しても項目の編集が終わりません')
       assert.equal((await children())[0][0], '長い書きかけ')
 
+      // サブタスクのチェックは、ダブルクリックでも1回だけ。親の期限が延びたら知らせる
+      const checked = await make({ title: 'チェックする作業', due_date: '2027-02-10' })
+      await runDOM(async () => { await window.api.subtaskCreate(window.dt.id, { title: '押す子', due_date: '2027-02-10' }) })
+      await show(checked)
+      await untilDOM(() => !!document.querySelector('.hakobi-detail-check'), '子のチェック')
+      const checkWith = (detail) => withText((value) => document.querySelector('.hakobi-detail-check').dispatchEvent(new MouseEvent('click', { bubbles: true, detail: value })), detail)
+      await runDOM(() => {
+        const send = window.api.subtaskUpdate
+        window.api.subtaskUpdate = async (...args) => { window.api.subtaskUpdate = send; return { ...await send(...args), parent_due_date_extended_to: '2027-02-12' } }
+      })
+      await checkWith(1)
+      await shows('サブタスク「押す子」を完了にしました。親タスクの期限を2027-02-12まで延長しました', 'チェックの知らせ')
+      await checkWith(2)
+      await delay(200)
+      assert.equal((await children())[0][2], true, 'ダブルクリックの2回目でチェックが外れます')
+      // キーで押したときの detail は 0
+      await checkWith(0)
+      await until('window.api.subtaskGetByTodo(window.dt.id).then(items=>!items[0].done)', 'キーでチェックを外せません')
+
+      // 読み込めなかった知らせは、あとから読み直せたら消える
+      await runDOM(() => {
+        const load = window.api.subtaskGetByTodo
+        window.api.subtaskGetByTodo = async () => { window.api.subtaskGetByTodo = load; throw new Error('つながりません') }
+        return load(window.dt.id).then(items => window.api.subtaskUpdate(items[0].id, { description: '1回目' }))
+      })
+      await untilDOM(() => document.body.innerText.includes('サブタスクを読み込めませんでした'), '読み込みの失敗が出ません')
+      await runDOM(async () => { await window.api.subtaskUpdate((await window.api.subtaskGetByTodo(window.dt.id))[0].id, { description: '2回目' }) })
+      await untilDOM(() => !document.body.innerText.includes('サブタスクを読み込めませんでした'), '読み直せたのに失敗の知らせが残っています')
+
       // 開いていたタスクが消えたら、理由を出す
       const gone = await make({ title: '消される作業' })
       await show(gone)

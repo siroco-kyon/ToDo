@@ -312,7 +312,8 @@ export function TodoDetail({
     if (dirty) openDraftsRef.current.add(id)
     else openDraftsRef.current.delete(id)
   }, [])
-  const [sectionLoadError, setSectionLoadError] = useState<string | null>(null)
+  /** 読み込めていない区画の知らせ。読み直せたら消す */
+  const [sectionLoadErrors, setSectionLoadErrors] = useState<string[]>([])
   // 説明・メモは自動で保存する（入力が止まって1.5秒後・欄から離れたとき・Ctrl+Enter・この詳細から離れる前）
   const [editConflict, setEditConflict] = useState<string | null>(null)
   const readConflict = async (field: 'description' | 'memo', base: string): Promise<string | undefined> => {
@@ -572,9 +573,11 @@ export function TodoDetail({
     const current = (): boolean => mountedRef.current && liveTodoIdRef.current === id && sectionRequestsRef.current[section] === request
     try {
       const value = await get()
-      if (current()) apply(value)
+      if (!current()) return
+      apply(value)
+      setSectionLoadErrors((previous) => previous.includes(failure) ? previous.filter((item) => item !== failure) : previous)
     } catch (error) {
-      if (current()) { console.error(failure, error); setSectionLoadError(failure) }
+      if (current()) { console.error(failure, error); setSectionLoadErrors((previous) => [...previous.filter((item) => item !== failure), failure]) }
     }
   }, [])
   const loadSubTasks = useCallback((id: string) => loadSection('subtasks', id, () => window.api.subtaskGetByTodo(id), (rows) => {
@@ -607,7 +610,7 @@ export function TodoDetail({
 
     setEditingLog(null)
     void loadWorkLogs(todoId)
-    setSectionLoadError(null)
+    setSectionLoadErrors([])
     void loadSubTasks(todoId)
     void loadDependencies(todoId)
     void loadProgressNotes(todoId)
@@ -855,7 +858,7 @@ export function TodoDetail({
       const automatic = Boolean(patch.stepDecision?.finish) || Boolean(patch.stepDecision) && stepStore.byTodo.get(subTask.todo_id)?.some((step) => step.subtask_id === subTask.id && step.auto)
       const updated = await window.api.subtaskUpdate(subTask.id, patch)
       replace(updated)
-      onShowToast(`サブタスク「${subTask.title}」を${statusLabel(updated.status)}にしました`, 'success', {
+      onShowToast(`サブタスク「${subTask.title}」を${statusLabel(updated.status)}にしました${updated.parent_due_date_extended_to ? `。親タスクの期限を${updated.parent_due_date_extended_to}まで延長しました` : ''}`, 'success', {
         // 残ったチェック項目もまとめて済みにしたときと、自動計算を手動に戻したときは、そこまで戻せないので出さない
         label: automatic ? undefined : '元に戻す',
         key: `subtask-status:${subTask.id}`,
@@ -2184,7 +2187,7 @@ export function TodoDetail({
           {onUnarchive && <button onClick={() => void onUnarchive(todo.id)} className="hakobi-detail-button is-main">アーカイブから戻す</button>}
         </div>
       )}
-      {sectionLoadError && <div role="alert" style={{ padding: 10, borderRadius: 8, border: '1px solid var(--red-500)', background: 'var(--red-950)', color: 'var(--red-200)', fontSize: 'var(--font-control)' }}>{sectionLoadError}<button onClick={() => { setSectionLoadError(null); void Promise.all([loadWorkLogs(todo.id), loadSubTasks(todo.id), loadDependencies(todo.id), loadProgressNotes(todo.id)]) }} className="hakobi-detail-button is-danger" style={{ marginLeft: 10 }}>再試行</button></div>}
+      {sectionLoadErrors.length > 0 && <div role="alert" style={{ padding: 10, borderRadius: 8, border: '1px solid var(--red-500)', background: 'var(--red-950)', color: 'var(--red-200)', fontSize: 'var(--font-control)' }}>{sectionLoadErrors.at(-1)}<button onClick={() => { setSectionLoadErrors([]); void Promise.all([loadWorkLogs(todo.id), loadSubTasks(todo.id), loadDependencies(todo.id), loadProgressNotes(todo.id)]) }} className="hakobi-detail-button is-danger" style={{ marginLeft: 10 }}>再試行</button></div>}
       <div data-detail-columns={twoColumns ? '2' : undefined} style={twoColumns ? { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(18.75rem, 22.5rem)', gap: 20, alignItems: 'start' } : { display: 'contents' }}>
         <div style={twoColumns ? detailColumnStyle : { display: 'contents' }}>
           {!twoColumns && quickPropsSection}
@@ -2569,7 +2572,7 @@ function EditableSubTaskItem({ subTask, gone, users, onChange, onDelete }: { sub
 function SubTaskCheck({ done, title, onClick }: { done: boolean; title: string; onClick: () => void }): React.JSX.Element {
   return (
     <button
-      type="button" onClick={onClick} className="hakobi-detail-check" data-done={done || undefined}
+      type="button" onClick={(event) => { if (event.detail < 2) onClick() }} className="hakobi-detail-check" data-done={done || undefined}
       title={done ? '未完了に戻す' : '完了にする'} aria-label={done ? `${title}を未完了に戻す` : `${title}を完了にする`}
     >
       <span aria-hidden="true">
