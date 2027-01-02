@@ -95,7 +95,7 @@ export function MeetingDecisions({ users, categories, initial, draft, onDraftCha
           <label style={choiceStyle}>担当
             <select value={assigneeId ?? ''} onChange={(event) => onDraftChange({ ...draft, assigneeId: event.target.value || null })} style={selectStyle}>
               <option value="">なし</option>
-              {users.filter((user) => user.is_active || user.id === assigneeId).map((user) => <option key={user.id} value={user.id}>{user.display_name}</option>)}
+              {users.filter((user) => user.is_active || user.id === assigneeId).map((user) => <option key={user.id} value={user.id}>{user.display_name}{user.is_active ? '' : '（無効）'}</option>)}
             </select>
           </label>
         )}

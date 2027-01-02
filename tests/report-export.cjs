@@ -12,12 +12,12 @@ try {
   const output = path.join(dir, 'report.cjs')
   buildSync({
     stdin: {
-      contents: fs.readFileSync(sourcePath, 'utf8') + "\nexport { buildRow, presetRange, reportToCsv, reportToMarkdown, toCsv };export { progressPatch, subTaskUndo } from '../lib/undoTodo'",
+      contents: fs.readFileSync(sourcePath, 'utf8') + "\nexport { buildRow, presetRange, reportToCsv, reportToMarkdown, toCsv };export { progressPatch, subTaskUndo } from '../lib/undoTodo';export { MeetingDecisions } from './MeetingPersonPanel'",
       resolveDir: path.dirname(sourcePath), loader: 'tsx', sourcefile: sourcePath
     },
     outfile: output, bundle: true, platform: 'node', format: 'cjs', packages: 'external', loader: { '.css': 'empty' }
   })
-  const { buildRow, presetRange, reportToCsv, reportToMarkdown, toCsv, progressPatch, subTaskUndo } = require(output)
+  const { buildRow, presetRange, reportToCsv, reportToMarkdown, toCsv, progressPatch, subTaskUndo, MeetingDecisions } = require(output)
   const plain = (value) => JSON.parse(JSON.stringify(value))
 
   // ─── 期間。年をまたいでも正しい ───
@@ -94,6 +94,13 @@ try {
   // ─── 完了のタスクの進捗を100%より下げたら、完了を外す ───
   assert.deepEqual([60, 0, 100].map((value) => progressPatch({ status: 'done' }, value)), [{ progress: 60, status: 'active' }, { progress: 0, status: 'not_started' }, { progress: 100 }])
   assert.deepEqual(progressPatch({ status: 'on_hold' }, 60), { progress: 60 })
+  // 定例で、無効にした人のページを開いたときは、担当の欄でも分かるようにする
+  const meeting = require('react-dom/server').renderToStaticMarkup(require('react').createElement(MeetingDecisions, {
+    users: [{ id: 'a', display_name: '佐藤', is_active: 1 }, { id: 'b', display_name: '鈴木', is_active: 0 }], categories: [], initial: { assigneeId: 'b', categoryId: null },
+    draft: { title: '', due: null }, onDraftChange: () => {}, tasks: [], onCreate: async () => true, onOpenTodo: () => {}
+  }))
+  assert.match(meeting, />佐藤<\/option>/)
+  assert.match(meeting, />鈴木（無効）<\/option>/)
   console.log('report export checks passed')
 } finally {
   fs.rmSync(dir, { recursive: true, force: true })

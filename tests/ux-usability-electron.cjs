@@ -730,11 +730,12 @@ async function runElectron() {
     await until(detailDraft+'.value===""','The detail follows the row')
     await js('document.querySelector("#hakobi-side-panel button[aria-label=詳細を閉じる]").click();void 0')
     await until('document.body.innerText.includes("前回の報告はありません")','Previous report loaded')
-    await js('window.originalPost=window.api.progressNoteCreate;window.api.progressNoteCreate=async(id,body)=>{const n=await window.originalPost(id,body);if(body==="まとめAの報告"&&!window.lostOnce){window.lostOnce=true;throw new Error("UX応答なし")}return n};void 0')
+    await js('window.originalPost=window.api.progressNoteCreate;window.api.progressNoteCreate=async(id,body)=>{const n=await window.originalPost(id,body);if(!window.lostOnce){window.lostOnce=true;throw new Error("UX応答なし")}return n};void 0')
     await click('2件を投稿')
-    // 並び順によって残りは1件か2件になる（届かなかった行の後ろは送らない）
-    const retryBatch = 'Array.from(document.querySelectorAll("button")).find(b=>/^残り[12]件をもう一度$/.test(b.textContent)&&!b.disabled)'
+    // 届かなかった行の後ろは送らないので、2件とも残る。帯の件数とボタンの件数をそろえる
+    const retryBatch = 'Array.from(document.querySelectorAll("button")).find(b=>/^残り2件をもう一度$/.test(b.textContent)&&!b.disabled)'
     await until('Boolean('+retryBatch+')','Unsent rows stay')
+    assert.equal(await js('document.querySelector("[aria-label=まとめて報告]").innerText.includes("2件が残っています")'),true,'The footer counts the rows that the button sends')
     await js(retryBatch+'.click();void 0')
     await until('Array.from(document.querySelectorAll("[data-batch-row]")).filter(e=>e.textContent.includes("投稿済み")).length===2','Both rows posted')
     const batchBodies = (await js('window.api.progressNoteGetByRange("2000-01-01","2100-12-31")')).filter(n=>batchIds.includes(n.todo_id)).map(n=>n.body).sort()

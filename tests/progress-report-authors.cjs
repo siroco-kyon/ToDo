@@ -61,6 +61,11 @@ try {
   assert.match(outputs(false)[0], /^- [^ ]+ [^ ]+: 進めた\n {2}- ↳ 補足$/m)
   for (const text of outputs(true)) assert.match(text, /不明/)
 
+  // 期限を過ぎて終わったタスクの期限は、赤くしない
+  const dueCard = (status) => renderToStaticMarkup(createElement(TaskReportCard, { row: { ...row, todo: { ...row.todo, status, due_date: '2026-01-05' } }, team: true }))
+  assert.match(dueCard('active'), /--red-500/)
+  assert.doesNotMatch(dueCard('done'), /--red-500/)
+
   // 本文は切らずに、2行目から字下げして載せる。切るのは変更履歴の値だけ
   const long = `${'あ'.repeat(130)}\n- 2行目\n最後の行`
   const [first, ...rest] = long.split('\n')

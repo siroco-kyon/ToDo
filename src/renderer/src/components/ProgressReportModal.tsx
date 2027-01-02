@@ -798,7 +798,7 @@ export function ProgressReportModal({ users, onClose, onShowToast, selfOnly = fa
 export function TaskReportCard({ row, team }: { row: TaskReportRow; team: boolean }): React.JSX.Element {
   const { todo, notes, subTasks } = row
   const assignees = formatAssignees(todo)
-  const dueColor = getDueDateColor(todo.due_date)
+  const dueColor = todo.status === 'done' ? '' : getDueDateColor(todo.due_date)
   return (
     <div style={{ borderRadius: 8, background: 'var(--slate-900)', padding: '10px 12px', overflowWrap: 'anywhere' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>

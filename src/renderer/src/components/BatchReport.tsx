@@ -441,7 +441,7 @@ export function BatchReport({ rows, startAt, userId, mentionUsers, periodFrom, p
         <div data-toast-avoid="" style={footerStyle}>
           <span role="status" style={{ fontSize: 'var(--font-control)', color: 'var(--slate-300)' }}>
             {sending ? '投稿しています…'
-              : failedCount > 0 ? `${sentCount > 0 ? `${sentCount}件を投稿しました。` : ''}${failedCount}件が残っています`
+              : failedCount > 0 ? `${sentCount > 0 ? `${sentCount}件を投稿しました。` : ''}${toSend.length}件が残っています`
                 : toSend.length > 0 ? `${toSend.length}件を書きました`
                   : sentCount > 0 ? `${sentCount}件を投稿しました` : 'まだ何も書いていません'}
           </span>
