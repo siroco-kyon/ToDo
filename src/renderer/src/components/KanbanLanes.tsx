@@ -22,6 +22,7 @@ export interface LaneBoard {
   focusAfterMoveId: string | null
   /** 多いマスでも隠さないカード（最後に移した・詳細を開いた・ここで足したもの） */
   keepIds: ReadonlyArray<string | null>
+  releaseCards: (ids: readonly string[]) => void
   focusTodoId: string | null
   runningTodoId: string | null
   onSelectTodo: (id: string) => void
@@ -30,6 +31,9 @@ export interface LaneBoard {
 interface Props {
   grouping: Exclude<KanbanGrouping, 'none'>
   todos: Todo[]
+  /** 担当の絞り込みでは外れるが、people のサブタスクがあるので段にするタスク */
+  partTodos: Todo[]
+  people: string[]
   categories: Category[]
   /** カテゴリの絞り込み。効いているときは、その段だけにする */
   categoryIds: string[]
@@ -76,17 +80,32 @@ function TaskFacts({ todo, done, total, isRunning }: { todo: Todo; done: number;
 }
 
 /** まとめ方が「カテゴリごと」「タスクごと」のときの、横の段に分けたカンバン */
-export function KanbanLanes({ grouping, todos, categories, categoryIds, subTasksByTodo, board, header, message }: Props): React.JSX.Element {
+export function KanbanLanes({ grouping, todos, partTodos, people, categories, categoryIds, subTasksByTodo, board, header, message }: Props): React.JSX.Element {
   const byTask = grouping === 'task'
   const [folded, setFolded] = useState(() => new Set(readFolded()))
   const [hideEmpty, setHideEmpty] = useState(() => { try { return window.localStorage.getItem(HIDE_EMPTY_KEY) === '1' } catch { return false } })
   const [showDoneTasks, setShowDoneTasks] = useState(false)
   // 「ほか N件」を開いたマス
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
-  const { focusTodoId, focusAfterMoveId } = board
+  // 担当の分だけの段のうち、全部のサブタスクを出しているタスク
+  const [showAll, setShowAll] = useState<ReadonlySet<string>>(new Set())
+  const { focusTodoId, focusAfterMoveId, keepIds } = board
 
   const allLanes = useMemo(() => byTask ? null : categoryLanes(todos, categories, categoryIds), [byTask, categories, categoryIds, todos])
-  const tasks = useMemo(() => byTask ? taskLanes(todos, subTasksByTodo) : null, [byTask, subTasksByTodo, todos])
+  const tasks = useMemo(
+    () => byTask ? taskLanes(todos, subTasksByTodo, { todos: partTodos, people, keepIds, showAll }) : null,
+    [byTask, keepIds, partTodos, people, showAll, subTasksByTodo, todos]
+  )
+  const showWholeLane = (todoId: string, whole: boolean): void => {
+    setShowAll((previous) => {
+      const next = new Set(previous)
+      if (whole) next.add(todoId)
+      else next.delete(todoId)
+      return next
+    })
+    // 戻したときは、直前に動かしたほかの人のカードも残さない
+    if (!whole) board.releaseCards((subTasksByTodo.get(todoId) ?? []).filter((sub) => !people.includes(sub.assignee_id ?? '')).map((sub) => sub.id))
+  }
   const emptyCount = allLanes?.filter((lane) => lane.count === 0).length ?? 0
   const lanes: KanbanLane[] = tasks
     // 完了したタスクの段は隠しておく。詳細を開いているタスクだけは出す
@@ -154,6 +173,7 @@ export function KanbanLanes({ grouping, todos, categories, categoryIds, subTasks
             byTask={byTask}
             isFolded={folded.has(lane.key)}
             onFold={(close) => fold([lane.key], close)}
+            onShowWhole={(whole) => { if (lane.todo) showWholeLane(lane.todo.id, whole) }}
             expanded={expanded}
             onExpand={(key) => setExpanded((previous) => {
               const next = new Set(previous)
@@ -171,17 +191,19 @@ export function KanbanLanes({ grouping, todos, categories, categoryIds, subTasks
   )
 }
 
-function Lane({ lane, board, byTask, isFolded, onFold, expanded, onExpand, onMoveLane }: {
+function Lane({ lane, board, byTask, isFolded, onFold, onShowWhole, expanded, onExpand, onMoveLane }: {
   lane: KanbanLane
   board: LaneBoard
   byTask: boolean
   isFolded: boolean
   onFold: (close: boolean) => void
+  /** 担当の分だけの段で、全部のサブタスクを出す・戻す */
+  onShowWhole: (whole: boolean) => void
   expanded: ReadonlySet<string>
   onExpand: (key: string) => void
   onMoveLane?: (item: KanbanItem, direction: -1 | 1) => void
 }): React.JSX.Element {
-  const { todo } = lane
+  const { todo, part, progress } = lane
   const { dragged } = board
   const headKey = `head:${lane.key}`
   const overdue = countOverdue(Object.values(lane.cells).flat())
@@ -210,7 +232,17 @@ function Lane({ lane, board, byTask, isFolded, onFold, expanded, onExpand, onMov
           ? <h3><button type="button" data-open-task={todo.id} title="押すとタスクの詳細を開きます" onClick={() => board.onSelectTodo(todo.id)} style={todo.status === 'done' ? { color: 'var(--text-subtle)', textDecoration: 'line-through' } : undefined}>{lane.title}</button></h3>
           : <h3 title={lane.key === 'rest' ? 'サブタスクのないタスクと ToDoリストは、タスクのカードのまま並べます' : undefined}>{lane.title}</h3>}
         <div className="hakobi-kanban-facts">
-          {todo ? <TaskFacts todo={todo} done={lane.cells.done.length} total={lane.count} isRunning={board.runningTodoId === todo.id} /> : <span>{lane.count}件</span>}
+          {todo && part && progress && part.own < progress.total && (
+            <span className="hakobi-kanban-part">
+              {!part.all && <span title="タスクの担当は別の人です。絞り込みで選んだ人が担当のサブタスクだけを出しています">担当の分だけ {part.own}件</span>}
+              {!isFolded && (
+                <button type="button" aria-label={part.all ? `「${lane.title}」を担当の分だけに戻す` : `「${lane.title}」のサブタスクを全部出す`} title={part.all ? '絞り込みで選んだ人のサブタスクだけにします' : `ほかの人の分も、${progress.total}件すべてを出します`} onClick={() => onShowWhole(!part.all)}>
+                  {part.all ? '担当の分だけに戻す' : '全部出す'}
+                </button>
+              )}
+            </span>
+          )}
+          {todo ? <TaskFacts todo={todo} done={progress?.done ?? 0} total={progress?.total ?? 0} isRunning={board.runningTodoId === todo.id} /> : <span>{lane.count}件</span>}
           {isFolded && <span>{COLUMNS.filter(({ status }) => lane.cells[status].length > 0 && !(todo && status === 'done')).map(({ status, label }) => `${label} ${lane.cells[status].length}`).join('・')}</span>}
           {overdue > 0 && <span style={{ color: 'var(--red-400)' }}>超過 {overdue}</span>}
         </div>

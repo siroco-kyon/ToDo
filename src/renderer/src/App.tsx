@@ -28,7 +28,7 @@ import { installButtonFeedback } from './lib/buttonFeedback'
 import { isFocusLost, keepFocusInPlace } from './lib/focusKeeper'
 import { finishSaveQueues } from './hooks/useSaveQueue'
 import type { KanbanAddDraft, KanbanChange } from './components/KanbanView'
-import type { KanbanPlace } from './lib/kanbanLanes'
+import { subTaskPeople, type KanbanPlace } from './lib/kanbanLanes'
 import type { ProgressTimelineFocusTarget } from './components/ProgressTimeline'
 import type { MeetingRecordRequest } from './components/ReportMeeting'
 import { createGanttAddSession, GanttView } from './components/GanttView'
@@ -1114,6 +1114,13 @@ export function App(): React.JSX.Element {
     () => lensTodos.filter((todo) => matchesListFilters(todo)).sort(compareTodos),
     [compareTodos, lensTodos, matchesListFilters]
   )
+  // カンバンの「タスクごと」だけは、ほかの人のタスクの中の、選んだ人のサブタスクも出す
+  const kanbanPeople = useMemo(() => subTaskPeople(assigneeFilter), [assigneeFilter])
+  const kanbanOthersTodos = useMemo(
+    () => activeView === 'kanban' && kanbanPeople.length > 0
+      ? lensTodos.filter((todo) => !matchesAssigneeFilter(todo, assigneeFilter) && matchesListFilters(todo, true)) : [],
+    [activeView, assigneeFilter, kanbanPeople, lensTodos, matchesListFilters]
+  )
   const sortedLensTodos = useMemo(() => lensTodos.slice().sort(compareTodos), [compareTodos, lensTodos])
   // ToDoリスト（中の項目をチェックして使うタスク）の項目の進み具合。一覧・カンバンのバッジに使う
   const checklistSummaries = useMemo(() => buildChecklistSummaries(todos, allSubTasks), [allSubTasks, todos])
@@ -1853,11 +1860,11 @@ export function App(): React.JSX.Element {
     })
   }, [handleKanbanMove, loadAllSubTasks, showToast])
 
-  const handleKanbanCreate = async (title: string, { status, categoryId, todoId }: KanbanPlace): Promise<string> => {
+  const handleKanbanCreate = async (title: string, { status, categoryId, todoId, assigneeId }: KanbanPlace): Promise<string> => {
     if (todoId !== undefined) {
       // 担当の初期値は親タスクの主担当（詳細・報告タブのサブタスク追加と同じ）
       const parent = todosRef.current.find((todo) => todo.id === todoId)
-      const created = await window.api.subtaskCreate(todoId, { title, status, assignee_id: parent?.assignee_id ?? null, start_date: getTodayKey() })
+      const created = await window.api.subtaskCreate(todoId, { title, status, assignee_id: assigneeId !== undefined ? assigneeId : parent?.assignee_id ?? null, start_date: getTodayKey() })
       await Promise.all([loadAllSubTasks(), loadTodos()]).then(
         // 続けて足すときは、知らせを重ねずに置き換える
         () => showToast(`サブタスク「${title}」を追加しました`, 'success', { key: `subtask-added:${todoId}` }),
@@ -2614,6 +2621,8 @@ export function App(): React.JSX.Element {
               focusTodoId={showDetailPanel ? selectedTodoId : null}
               singleAssignee={Boolean(assigneeFilter?.length === 1 && assigneeFilter[0] && !isRequested(assigneeFilter[0]))}
               todos={filteredTodos}
+              othersTodos={kanbanOthersTodos}
+              people={kanbanPeople}
               subTasks={allSubTasks}
               categories={categories}
               runningTodoId={runningTodoId}
