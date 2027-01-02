@@ -994,10 +994,11 @@ export function TodoDetail({
       editBaseRef.current = baseAfterLostReply(editBaseRef.current, sentTask, createEditData(latest))
       const saved = editBaseRef.current.description
       if (saved !== undefined && saved !== before) { description.setDraft(saved); description.commit(saved) }
-      // サブタスクより早い期限は、一番遅いサブタスクの期限で保存される。送った値と違っても、自分の保存が届いたもの
+      // サブタスクより早い期限と空の期限は、一番遅いサブタスクの期限（空のときは、開始日のほうが遅ければ開始日）で保存される。送った値と違っても、自分の保存が届いたもの
       const lastChildDue = children.map((child) => child.due_date ?? '').sort().at(-1)
       const sentDue = (sentTask as UpdateTodoInput).due_date
-      if (sentDue && lastChildDue && sentDue < lastChildDue && latest.due_date === lastChildDue) editBaseRef.current = { ...editBaseRef.current, due_date: lastChildDue }
+      const keptDue = lastChildDue && (sentDue === null ? [lastChildDue, latest.start_date ?? ''].sort()[1] : sentDue && sentDue < lastChildDue ? lastChildDue : null)
+      if (keptDue && latest.due_date === keptDue) editBaseRef.current = { ...editBaseRef.current, due_date: keptDue }
     }
     for (const child of createEditableSubTasks(children)) {
       const base = subTaskBasesRef.current.get(child.id)
@@ -1569,7 +1570,6 @@ export function TodoDetail({
                   <label style={labelStyle}>繰り返し（完了にすると次回分を自動で作ります）</label>
                   <RecurrencePicker
                     todo={{ ...editData, recurrence_basis: todo.recurrence_basis }}
-                    saved={todo}
                     onChange={(repeat) => setEditData((previous) => ({ ...previous, ...repeat }))}
                     onDueChange={(due) => { setEditData((previous) => ({ ...previous, due_date: due })); if (fieldError?.field === 'dates') setFieldError(null) }}
                     selectStyle={inputStyle}
@@ -3129,7 +3129,6 @@ function QuickProperties({ todo, categories, users, latestSubTaskDue, onUpdate, 
                 <span>繰り返し</span>
                 <RecurrencePicker
                   todo={{ ...todo, ...scheduleDraft }}
-                  saved={todo}
                   onChange={setRepeatDraft}
                   onDueChange={setDueDraft}
                   selectStyle={{ ...compactSelectStyle, width: 'auto' }}

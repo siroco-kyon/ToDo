@@ -148,6 +148,10 @@ test('応答が途切れて送り直しても2件にならず、外したリア�
     assert.equal((await ok<Step[]>('aoi', '/steps', addSteps)).length, 4)
     assert.equal((await call('aoi', '/steps', { ...addSteps, action: { kind: 'add', titles: ['別の項目'] } })).status, 400)
     assert.equal(count('WorkSteps'), 4)
+    // 2件目だけが直されていても、そろったことにしない（入力を消さずに残す）
+    const now = await ok<Step[]>('ken', '/steps', undefined, 'GET').then((rows) => rows.filter((row) => row.todo_id === todo.id))
+    await ok('ken', '/steps', { todo: todo.id, sub: null, expected: JSON.stringify(now), action: { kind: 'rename', id: added[1].id, title: '検収（直した）' } })
+    assert.equal((await call('aoi', '/steps', addSteps)).status, 400)
     // 届いたあとで種類を移した投稿を送り直しても、同じ番号で2か所に作らない
     const sent = { body: '移す前の報告', requestId: id('2') }
     const landed = await ok<ProgressNote>('aoi', `/todos/${todo.id}/progress-notes`, sent)

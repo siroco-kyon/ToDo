@@ -210,24 +210,6 @@ module.exports = function checkYearlyRecurrence(api) {
   assert.deepEqual(datesOf(closing), ['2028-04-26', '2028-04-28'], '土日と祝日をよけた月の最後の日')
   api.updateTodo(closing.id, { due_date: '2028-04-27' })
   assert.equal(dateOf(completeAndNext(closing).due_date), '2028-05-31', '早めた回のあとも、同じ月の分を作り直さない')
-  // 手で作った初回も同じ。決まりに当たらない日から直したときは、その月の分を作る
-  const early = ruled('初回を早めた締め', 'monthly', 'last-workday', '2027-01-26', '2027-01-29')
-  api.updateTodo(early.id, { due_date: '2027-01-28' })
-  api.updateTodo(early.id, { due_date: '2027-01-27' })
-  assert.deepEqual(datesOf(completeAndNext(early)), ['2027-02-25', '2027-02-26'])
-  const offDay = ruled('決まりの前の日から', 'monthly', 'last-workday', null, '2027-01-27')
-  api.updateTodo(offDay.id, { due_date: '2027-01-28' })
-  assert.equal(dateOf(completeAndNext(offDay).due_date), '2027-01-29')
-  // 始める月を選び直しただけのとき（変えたあとも決まりに当たる日）と、動かしてから元に戻したときは、その日付から数える
-  const earlier = ruled('始める月を直した第2水曜', 'monthly', 'nth:2:3', null, '2027-03-10')
-  api.updateTodo(earlier.id, { due_date: '2027-02-10' })
-  assert.equal(dateOf(completeAndNext(earlier).due_date), '2027-03-10')
-  const shifted = ruled('動かして戻した第2水曜', 'monthly', 'nth:2:3', null, '2027-02-05')
-  const shift = { ids: [shifted.id], kind: 'shift', days: 5, business: false }
-  const moved = api.batchTodos({ ...shift, expected: api.batchTodos(shift, 'u1', () => {}).signature }, 'u1', () => {})
-  assert.equal(dateOf(api.getTodoById(shifted.id).due_date), '2027-02-10')
-  api.batchTodos({ undo: moved.undo_id }, 'u1', () => {})
-  assert.equal(dateOf(completeAndNext(api.getTodoById(shifted.id)).due_date), '2027-02-10')
   const undatedRule = completeAndNext(ruled('日付なしの第2水曜', 'monthly', 'nth:2:3', null, null))
   assert.deepEqual([...datesOf(undatedRule), undatedRule.recurrence_rule], [null, null, 'nth:2:3'])
   // 今までの繰り返しには決まりが付かない

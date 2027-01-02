@@ -3503,13 +3503,13 @@ function GanttViewContent({
     ...(selectedTodoIds.length > 0 ? [`選んだタスク${selectedTodoIds.length}件`] : []),
     ...(healthFilter ? [healthFilter === 'overdue' ? '見出しの「期限超過」' : '見出しの「遅れ」'] : [])
   ]
+  const healthOf = (todo: Todo): ScheduleHealthStatus | undefined => getScheduleHealth(todo, getTodoBar(todo), todayKey, { behindThresholdDays, workingDaysOnly, holidayNames })?.status
   const matchesShareExtra = (todo: Todo): boolean => {
-    if (countedFor !== null) return isCountedPerson(todo) && countsAs(todo, getScheduleHealth(todo, getTodoBar(todo), todayKey, { behindThresholdDays, workingDaysOnly, holidayNames })?.status)
     const terms = searchTerms(filters.query)
     return (terms.length === 0 || hasTerms(todoSearchText(todo, subTasksByTodo.get(todo.id)), terms))
       && focus.matchesFlags(todo)
       && (selectedTodoIds.length === 0 || selectedTodoIds.includes(todo.id))
-      && (!healthFilter || (!todo.list_mode && getScheduleHealth(todo, getTodoBar(todo), todayKey, { behindThresholdDays, workingDaysOnly, holidayNames })?.status === healthFilter))
+      && (countedFor === null ? !healthFilter || (!todo.list_mode && healthOf(todo) === healthFilter) : isCountedPerson(todo) && countsAs(todo, healthOf(todo)))
   }
   if (showsRef) showsRef.current = (todo) => states.includes(todo.status as GanttState) && matchesShareExtra(todo)
   const capturedAt = baselineSnapshot ? japanDateTime(baselineSnapshot.capturedAt) : null

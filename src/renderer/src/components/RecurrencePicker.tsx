@@ -4,7 +4,6 @@ import {
   RULE_INTERVALS, RULE_WEEKDAYS, RULE_WEEKS, activeRecurrenceRule, formatRecurrenceRule, parseRecurrenceRule, ruleRecurrence,
   type RecurrenceRule
 } from '../../../../server/src/shared/recurrence-rule'
-import { basisBeforeEdit } from '../../../../server/src/shared/todo-recurrence'
 import { useRecurrenceOffDays } from '../hooks/useOffDays'
 import { toDateKey } from '../lib/dueDate'
 import {
@@ -17,8 +16,6 @@ interface Props {
   id?: string
   /** 今の繰り返しと日付。土日・祝日の扱いと、次回分の計算の基準（recurrence_basis）も渡すと予告に使う */
   todo: { [K in 'recurrence' | 'recurrence_rule' | 'recurrence_basis' | 'start_date' | 'due_date' | 'recurrence_skip_weekends' | 'recurrence_skip_holidays']?: Todo[K] }
-  /** 保存してある今の内容（直している途中の日付でも、保存したあとと同じ予告にする） */
-  saved?: Todo
   onChange: (value: RecurrenceValue) => void
   /** 期限が決まりに当たらないときの「期限を 1/13（水）にする」 */
   onDueChange: (dateKey: string) => void
@@ -32,7 +29,7 @@ const RULE_OPTIONS: Array<{ kind: RecurrenceRule['kind']; label: string; after: 
 ]
 
 /** タスクの繰り返しを選ぶ欄と、この先3回分の予告（追加・詳細の日程・編集で共通） */
-export function RecurrencePicker({ id, todo, saved, onChange, onDueChange, selectStyle }: Props): React.JSX.Element {
+export function RecurrencePicker({ id, todo, onChange, onDueChange, selectStyle }: Props): React.JSX.Element {
   const source = {
     recurrence: todo.recurrence ?? null,
     recurrence_rule: todo.recurrence_rule ?? null,
@@ -65,7 +62,6 @@ export function RecurrencePicker({ id, todo, saved, onChange, onDueChange, selec
     [1, 2, 3, 4, 5, 6, 0].map((weekday) => ({ value: formatRecurrenceRule({ ...base, weekday }), label: `${RULE_WEEKDAYS[weekday]}曜` })))
 
   const ready = !waitsHolidays || holidays !== null
-  if (saved && ready) source.recurrence_basis = basisBeforeEdit(saved, source, holidays ?? new Set<string>()) ?? source.recurrence_basis
   const upcoming = source.recurrence && ready ? upcomingRecurrenceDates(source, holidays) : []
   const suggestedDue = rule && ready ? suggestedRuleDue(rule, source, holidays ?? new Set<string>()) : null
 

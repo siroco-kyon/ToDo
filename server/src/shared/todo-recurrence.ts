@@ -3,7 +3,7 @@
 // 毎月・毎年は、その月にない日を末日に丸める（1/31 の次の月は 2/28、2/29 の次の年は平年なら 2/28）。
 // 画面の予告と両 DB で同じ計算を使う。
 
-import { activeRecurrenceRule, addDaysToKey, daysBetweenKeys, firstRuleDateKey, formatRecurrenceRule, lastDayOfMonth, nextRuleDateKey, ruleRecurrence, type OffDays, type RecurrenceRule } from './recurrence-rule'
+import { addDaysToKey, daysBetweenKeys, formatRecurrenceRule, lastDayOfMonth, nextRuleDateKey, type OffDays, type RecurrenceRule } from './recurrence-rule'
 
 export type TodoRecurrence = 'daily' | 'weekly' | 'monthly' | 'yearly'
 
@@ -161,24 +161,4 @@ export function nextRuleDates(source: Dates, parent: Dates, recurrence: TodoRecu
     start_date: start?.actual ?? null, due_date: due?.actual ?? null,
     recurrence_basis: JSON.stringify({ recurrence, rule: ruleText, start, due } satisfies StoredBasis)
   }
-}
-
-/**
- * 日付を変える前に残しておく基準。手で作った初回は基準が空なので、第○曜日・最終営業日の期限を早めると、
- * 同じ月の分をもう一度作ってしまう。変える前の日付（期限、なければ開始日）が決まりに当たるときだけ返す。
- * 変えたあとの日付（next）も決まりに当たるなら、始める月を選び直しただけなので、その日付から数える
- * 基準の列が NULL の旧版の行は、旧版の行だと見分けるために使うので（recurringCopyExists）そのままにする
- */
-export function basisBeforeEdit(row: Dates & { recurrence?: string | null; recurrence_rule?: string | null }, next: { start_date?: string | null; due_date?: string | null }, offDays: OffDays): string | null {
-  const rule = activeRecurrenceRule(row)
-  const current = dayOf(row.due_date ?? row.start_date)
-  const moved = dayOf(next.due_date ?? next.start_date ?? null)
-  if (!rule || rule.kind === 'weeks' || !row.recurrence_basis || !isDateKey(current)) return null
-  if (!isDateKey(moved) || firstRuleDateKey(moved, rule, offDays) === moved) return null
-  const recurrence = ruleRecurrence(rule)
-  const ruleText = formatRecurrenceRule(rule)
-  const saved = readBasis(row, recurrence, ruleText)
-  if ((row.due_date ? saved?.due : saved?.start) || firstRuleDateKey(current, rule, offDays) !== current) return null
-  const basis: Basis = { scheduled: current, actual: current, day: Number(current.slice(8)) }
-  return JSON.stringify({ recurrence, rule: ruleText, start: saved?.start ?? null, due: saved?.due ?? null, [row.due_date ? 'due' : 'start']: basis })
 }

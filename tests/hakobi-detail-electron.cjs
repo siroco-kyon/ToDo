@@ -2258,19 +2258,23 @@ async function runElectron() {
       await untilDOM(() => !document.querySelector('input[aria-label=タスク名]'), '押し直しても「編集」が終わりません')
       assert.deepEqual(await row(lost.id).then((todo) => [todo.title, todo.description]), ['届いていた名前', '届いていた説明'])
       assert.deepEqual((await children()).map(item => item.slice(0, 3)), [['済んだ子', 70, false], ['残る子を直す', 0, false]])
-      // サブタスクより早い期限は、サブタスクの期限で保存される。その返事が途切れても、押し直せば終わる
+      // サブタスクより早い期限と空の期限は、サブタスクの期限で保存される。その返事が途切れても、押し直せば終わる
       await runDOM(() => window.api.subtaskUpdate(window.dt.child, { due_date: '2027-02-18' }))
-      await press('編集')
-      await untilDOM(() => !!document.querySelector('input[aria-label=タスク名]'), '「編集」の欄（期限）')
-      await loseReply('todoUpdate')
-      await pick('input[aria-label=タスク名]', '早めた作業')
-      await pick('fieldset input[aria-label=期限]', '2027-02-10')
-      await delay(50)
-      await press('変更を保存')
-      await shows('サーバーに接続できませんでした 編集内容は保持しています', '返事が途切れた期限の保存')
-      await press('変更を保存')
-      await untilDOM(() => !document.querySelector('input[aria-label=タスク名]'), '押し直しても期限の「編集」が終わりません')
-      assert.deepEqual(await row(lost.id).then((todo) => [todo.title, todo.due_date]), ['早めた作業', '2027-02-18'])
+      for (const [title, due] of [['早めた作業', '2027-02-10'], ['期限を消した作業', '']]) {
+        await runDOM(() => window.api.todoUpdate(window.dt.id, { due_date: '2027-02-20' }))
+        await delay(150)
+        await press('編集')
+        await untilDOM(() => !!document.querySelector('input[aria-label=タスク名]'), '「編集」の欄（期限）')
+        await loseReply('todoUpdate')
+        await pick('input[aria-label=タスク名]', title)
+        await pick('fieldset input[aria-label=期限]', due)
+        await delay(50)
+        await press('変更を保存')
+        await shows('サーバーに接続できませんでした 編集内容は保持しています', '返事が途切れた期限の保存')
+        await press('変更を保存')
+        await untilDOM(() => !document.querySelector('input[aria-label=タスク名]'), '押し直しても期限の「編集」が終わりません')
+        assert.deepEqual(await row(lost.id).then((todo) => [todo.title, todo.due_date]), [title, '2027-02-18'])
+      }
       // 完了のタスクの進捗は、下げてから 100% に戻せば完了のまま。0% を通っても、進行中として保存する
       for (const [steps, expected] of [[['80', '100'], ['done', 100]], [['0', '40'], ['active', 40]]]) {
         await runDOM(async () => { await window.api.todoUpdate(window.dt.id, { status: 'active', progress: 60 }); await window.api.todoUpdate(window.dt.id, { status: 'done' }) })

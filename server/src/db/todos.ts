@@ -18,7 +18,7 @@ import { rememberSchedule } from '../shared/gantt-undo'
 import { editedSchedule } from '../shared/schedule-restore'
 import { restoredCompletedAt, assertStillArchived, statusBeforeArchive, stopNoteOf } from '../shared/completion'
 import type { ScheduleImpact } from '../shared/schedule-impact'
-import { basisBeforeEdit, isTodoRecurrence, normalizeTodoRecurrence } from '../shared/todo-recurrence'
+import { isTodoRecurrence, normalizeTodoRecurrence } from '../shared/todo-recurrence'
 import { activeRecurrenceRule, recurrenceRuleLabel, recurrenceRuleToSave } from '../shared/recurrence-rule'
 import {
   clampDependencyLagDays,
@@ -145,8 +145,7 @@ function recordTodoChanges(
   }
 }
 
-/** undoing は、前の日付に書き戻すとき（繰り返しの基準を、戻す前の日付で作らない） */
-function applyTodoUpdate(id: string, data: UpdateTodoInput, updatedAt: string, undoing = false): void {
+function applyTodoUpdate(id: string, data: UpdateTodoInput, updatedAt: string): void {
   const fields: string[] = ['updated_at = ?']
   const values: unknown[] = [updatedAt]
 
@@ -194,14 +193,6 @@ function applyTodoUpdate(id: string, data: UpdateTodoInput, updatedAt: string, u
     ? `${column} = CASE WHEN list_mode = 1 THEN NULL ELSE ? END`
     : `${column} = ?`
   if (listModeAfter !== undefined) { fields.push('list_mode = ?'); values.push(listModeAfter) }
-  if (!undoing && (data.start_date !== undefined || data.due_date !== undefined)) {
-    const current = getTodoById(id)
-    const basis = current.recurrence_rule ? basisBeforeEdit(current, {
-      start_date: data.start_date === undefined ? current.start_date : data.start_date,
-      due_date: data.due_date === undefined ? current.due_date : data.due_date
-    }, recurrenceOffDays(getDb())) : null
-    if (basis) { fields.push('recurrence_basis = ?'); values.push(basis) }
-  }
   if (data.start_date !== undefined) { fields.push('start_date = ?'); values.push(normalizeDateKey(data.start_date)) }
   if (data.due_date !== undefined) { fields.push('due_date = ?'); values.push(normalizeDateKey(data.due_date)) }
   if (data.recurrence !== undefined) { fields.push(unlessListMode('recurrence')); values.push(listModeAfter === 1 ? null : normalizeTodoRecurrence(data.recurrence)) }
@@ -259,7 +250,7 @@ export function restoreSchedule(impact: ScheduleImpact, userId: string | null): 
   const operationId = crypto.randomUUID()
   for (const [index, { id, after }] of impact.tasks.entries()) {
     const before = getTodoById(id)
-    applyTodoUpdate(id, after, now, true)
+    applyTodoUpdate(id, after, now)
     recordTodoChanges(before, getTodoById(id), userId, now, operationId, index === 0 ? 'direct' : 'dependency')
   }
   moveChildren(getDb(), impact, operationId, now, userId)
@@ -682,7 +673,7 @@ export function batchTodos(req:BatchRequest|BatchUndo, user:string, access:(id:s
     access(id)
     return getTodoById(id)
   },(before,patch,op,now,direct)=>{
-    applyTodoUpdate(before.id,patch,now,'undo' in req)
+    applyTodoUpdate(before.id,patch,now)
     recordTodoChanges(before,getTodoById(before.id),user,now,op,direct?'direct':'dependency')
   },user)
 }

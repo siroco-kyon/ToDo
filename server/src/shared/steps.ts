@@ -148,9 +148,11 @@ export function editSteps(db: Database.Database, actor: string, edit: StepEdit, 
     const all = steps(db, actor, todo)
     const request = requestedId(op.kind === 'add' ? edit.requestId : undefined)
     // 応答が途切れて送り直された追加なら、もう足してあるので今の中身を返す
-    const posted = db.prepare('SELECT todo_id, title FROM WorkSteps WHERE id=?').get(request + '-0') as Pick<Step, 'todo_id' | 'title'> | undefined
-    if (op.kind === 'add' && posted) {
-      if (posted.todo_id !== todo || posted.title !== clean(op.titles?.[0])) throw new Error(REQUEST_MISMATCH)
+    const posted = op.kind === 'add' && Array.isArray(op.titles)
+      ? op.titles.map((_, index) => db.prepare('SELECT todo_id, title FROM WorkSteps WHERE id=?').get(request + '-' + index) as Pick<Step, 'todo_id' | 'title'> | undefined) : []
+    if (op.kind === 'add' && posted.some(Boolean)) {
+      // 1件でも直されたり消されたりしていたら、送った項目がそろわないまま「足した」ことにしない
+      if (posted.some((row, index) => row?.todo_id !== todo || row.title !== clean(op.titles[index]))) throw new Error(REQUEST_MISMATCH)
       return all
     }
     if (JSON.stringify(all) !== edit.expected) return invalid()
