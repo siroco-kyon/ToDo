@@ -81,7 +81,7 @@ function sumLoggedSeconds(windowStart: Date, userId: string | null | undefined, 
   }, 0)
 }
 
-/** Sum of matching in-flight timers, clamped to a window. */
+/** Sum of matching in-flight timers started within the window. */
 function sumRunningSeconds(windowStart: Date, now: Date, userId: string | null | undefined, includePrivate: boolean): number {
   if (userId === '') return 0
   const rows = getDb().prepare(`

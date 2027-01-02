@@ -229,7 +229,7 @@ function keepTodoDueDateAfterSubTasks(before: Todo, data: UpdateTodoInput, listM
   return { ...data, due_date: requestedDueDate ? maxSubTaskDueDate : dueFromChildren(maxSubTaskDueDate, start) }
 }
 
-function resolveDependencyCascade(todoId: string, updatedAt: string, userId: string | null, editOperationId?: string, drag?: UpdateTodoInput, saved?: Todo): ScheduleImpact {
+function resolveDependencyCascade(todoId: string, updatedAt: string, userId: string | null, editOperationId?: string, drag?: UpdateTodoInput, saved?: Todo & { asked_due?: string | null }): ScheduleImpact {
   const operationId = editOperationId ?? crypto.randomUUID()
   const start_date = normalizeDateKey(drag?.start_date)
   const due_date = normalizeDateKey(drag?.due_date)
@@ -497,7 +497,7 @@ export function updateTodo(id: string, data: UpdateTodoInput, changedByUserId: s
     }
     const operationId = subTaskOperationId ?? crypto.randomUUID()
     const cascade: ScheduleImpact = needsCascade(before, getTodoById(id))
-      ? resolveDependencyCascade(id, now, changedByUserId, operationId, undefined, before)
+      ? resolveDependencyCascade(id, now, changedByUserId, operationId, undefined, { ...before, asked_due: data.due_date })
       : { tasks: [], children: [] }
     const updated = getTodoById(id)
     if (!subTaskOperationId) {
@@ -508,6 +508,10 @@ export function updateTodo(id: string, data: UpdateTodoInput, changedByUserId: s
       if (data.start_date === undefined && data.due_date === undefined) scheduleMovedCount = moved.tasks.filter((row) => row.id !== id || !before.list_mode || listMode).length
     }
     recordTodoChanges(before, updated, changedByUserId, now, operationId, subTaskOperationId ? 'subtask' : 'direct')
+    // アーカイブのボタンと同じく、編集の「状態」で片付けたときも計測を止めて作業ログに残す
+    if (before.status !== 'archived' && updated.status === 'archived' && changedByUserId && getRunningState(changedByUserId)?.todo_id === id) {
+      stoppedSeconds = stopTimer(changedByUserId, stopNoteOf(data)).duration_seconds
+    }
     if (before.status !== 'done' && updated.status === 'done') {
       if (changedByUserId && getRunningState(changedByUserId)?.todo_id === id) {
         stoppedSeconds = stopTimer(changedByUserId, stopNoteOf(data)).duration_seconds

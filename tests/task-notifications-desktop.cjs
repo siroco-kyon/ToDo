@@ -55,6 +55,8 @@ async function main() {
         app.createTodoDependency(a2, b, 0)
         assert.equal(app.updateTodo(a, { status: 'done' }).next_ready, undefined, '先行が残っているうちは出さない')
         assert.deepEqual(app.updateTodo(a2, { progress: 100 }).next_ready, { title: '製造', from: null, count: 1 })
+        app.archiveTodo(a2)
+        assert.equal(app.updateTodo(a2, { status: 'done' }).next_ready, undefined, 'アーカイブも終わった扱いなので、完了に戻しても出し直さない')
 
         const hour = new Date(Date.now() + 3600000).toISOString()
         assert.equal(app.setReminder(db, b, null, hour), hour)

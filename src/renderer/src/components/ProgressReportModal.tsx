@@ -145,7 +145,9 @@ function formatTaskChange(change: ProgressDigestTaskChange): string {
   return `${label}: ${formatChangeValue(change.field, change.old_value)} → ${formatChangeValue(change.field, change.new_value)}`
 }
 
-const progressText = (todo: { progress: number; status: TodoStatus }): string => `${shownProgress({ progress: todo.progress, done: todo.status === 'done' })}%`
+// 完了してからアーカイブしたタスクも 100% で出す（completed_at は完了とアーカイブのときだけ残る）
+const progressText = (todo: { progress: number; completed_at: string | null; status: TodoStatus }): string =>
+  `${shownProgress({ progress: todo.progress, done: todo.status === 'done' || (todo.status === 'archived' && todo.completed_at !== null) })}%`
 
 /** 本文は切らずに出す。2行目からは字下げして、同じ項目の続きとして読めるようにする（報告タブと同じ） */
 function bodyLines(lead: string, body: string, indent = ''): string[] {

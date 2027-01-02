@@ -1575,7 +1575,11 @@ export function TodoDetail({
                   </div>
                 </div>
               )}
-              {!editingListMode && <div><label style={labelStyle}>進捗 {editData.progress ?? 0}%</label><input type="range" aria-label="進捗率" min={0} max={100} step={5} value={editData.progress ?? 0} onChange={(event) => setEditData((previous) => ({ ...previous, progress: Number(event.target.value) }))} style={{ width: '100%', accentColor: 'var(--indigo-500)' }} /></div>}
+              {!editingListMode && <div><label style={labelStyle}>進捗 {editData.progress ?? 0}%</label><input type="range" aria-label="進捗率" min={0} max={100} step={5} value={editData.progress ?? 0} onChange={(event) => {
+                const progress = Number(event.target.value)
+                // 完了のまま進捗を下げたら、上の「状態」も戻して見せる（サブタスクと同じ）
+                setEditData((previous) => ({ ...previous, progress, ...(previous.status === 'done' && progress < 100 && { status: progress > 0 ? 'active' : 'not_started' }) }))
+              }} style={{ width: '100%', accentColor: 'var(--indigo-500)' }} /></div>}
               <button onClick={() => void handleSave()} disabled={saving} className="hakobi-detail-button is-main" style={{ alignSelf: 'flex-end' }}>{saving ? '保存中…' : '保存'}</button>
             </fieldset>
           )}

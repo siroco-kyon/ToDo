@@ -14,7 +14,7 @@ import { ProgressNoteThread, discussionBadgeStyle } from './ProgressNoteThread'
 import { ProgressSlider } from './ProgressSlider'
 import { ReportSettingsPanel } from './ReportSettingsPanel'
 import { tellUndone } from '../lib/recurrenceUndo'
-import { guardedUndo, restoredStatus, scheduleMovedNote, subTaskUndo, undoTodoUpdate } from '../lib/undoTodo'
+import { guardedUndo, progressPatch, restoredStatus, scheduleMovedNote, subTaskUndo, undoTodoUpdate } from '../lib/undoTodo'
 import { recurrenceDoneMessage } from '../lib/recurrence'
 import { holdScheduleDraft } from '../lib/saveTodo'
 import { changedScheduleText, latestScheduleText, scheduleOf, schedulePatchOf } from '../lib/scheduleNotice'
@@ -1712,6 +1712,7 @@ export function ReportView({ viewSwitch, todos: listedTodos, subTasks, categorie
   }, [load, onShowToast, onUpdateTodo])
 
   const updateTask = useCallback(async (todo: Todo, data: UpdateTodoInput, successMessage: string): Promise<Todo | null> => {
+    if (data.progress !== undefined && data.status === undefined) data = { ...data, ...progressPatch(todo, data.progress) }
     // 変える前の値（「元に戻す」で戻す）。詳細・ガントの変更と同じく、報告タブの変更も戻せるようにする
     const fields = Object.keys(data).filter((key) => key !== 'expected_values')
     const previous = Object.fromEntries(fields.map((key) => [key, (todo as unknown as Record<string, unknown>)[key] ?? null])) as UpdateTodoInput

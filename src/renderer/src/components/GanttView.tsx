@@ -47,7 +47,7 @@ import { PERIOD_END, PERIOD_START, scrollLeftToShowBar, STEP_UNITS, timelineRoom
 import { GANTT_VIEW_EVENT, type GanttViewRequest } from '../lib/appEvents'
 import { batchNotice, batchUndoNotice, cascadeNotice, conflictMessage, followersNote, movedTasks, noticeDate, scheduleNotice } from '../lib/ganttNotice'
 import { recurrenceDoneMessage } from '../lib/recurrence'
-import { guardedUndo, restoredStatus, scheduleMovedNote, undoTodoUpdate } from '../lib/undoTodo'
+import { guardedUndo, progressPatch, restoredStatus, scheduleMovedNote, undoTodoUpdate } from '../lib/undoTodo'
 import { suggestedDependencyLag } from '../lib/dependencyLag'
 import { joinLatest } from '../lib/joinLatest'
 import { isDialogOpen } from '../lib/openDialog'
@@ -1815,7 +1815,9 @@ function GanttViewContent({
       }
       if (edit.field === 'progress') {
         const progress = typedProgress(edit.value)!
-        const saved = await updateTodo(todo.id, { progress, expected_values: { progress: original } })
+        // 欄を開いたあとにほかの人が完了にしたタスクでは、完了を外さない（完了の欄は 100 で開く）
+        const patch = typedProgress(edit.initial) === 100 ? progressPatch(todo, progress) : { progress }
+        const saved = await updateTodo(todo.id, { ...patch, expected_values: { progress: original, ...(patch.status && { status: todo.status }) } })
         // 0% や 100% では状態も変わるので、戻すときは状態も一緒に戻す（100% のまま進行中だったものを、戻したときに完了にしない）
         const status = progress === 100 || todo.progress >= 100 || ['not_started', 'done'].includes(todo.status) ? restoredStatus(todo) : {}
         const entry: UndoEntry = { label: '進捗の変更　' + todo.title, toastKey: 'progress:' + todo.id,
@@ -1830,7 +1832,7 @@ function GanttViewContent({
         const recurrenceMessage = recurrenceDoneMessage(saved)
         announceUndoable(saved.status === 'done' && todo.status !== 'done'
           ? `「${todo.title}」を完了にしました${timerStopNotice(saved)}${recurrenceMessage ? `。${recurrenceMessage}` : ''}`
-          : `「${todo.title}」の進捗を${progress}%にしました（${todo.progress}%から）`, entry)
+          : `「${todo.title}」の進捗を${progress}%にしました（${patch.status ? 100 : todo.progress}%から）${scheduleMovedNote(saved)}`, entry)
         return
       }
       const assigneeId = edit.value || null

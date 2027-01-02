@@ -53,6 +53,12 @@ test('progress digest attributes completions and added subtasks to the member wh
     archiveTodo(fromArchive.id, 'u1')
     updateTodo(fromArchive.id, { status: 'done' }, 'u2')
 
+    // 完了で作ったタスクには完了の履歴がないので、作った人で数える（担当がなくても抜けない）
+    const bornDone = createTodo({ title: '完了で作った', status: 'done' }, 'u2')
+    t.mock.timers.tick(1)
+    updateTodo(bornDone.id, { status: 'active' }, 'u1')
+    updateTodo(bornDone.id, { status: 'done', restore_completed_at: bornDone.completed_at! }, 'u1')
+
     // 完了の履歴がない古いデータは主担当で数える
     db.prepare(`
       INSERT INTO Todos (id, title, assignee_id, status, progress, created_at, updated_at, completed_at)
@@ -85,7 +91,7 @@ test('progress digest attributes completions and added subtasks to the member wh
 
     assert.deepEqual(
       new Set(sato.completed_todos.map((todo) => todo.id)),
-      new Set([shared.id, fromArchive.id]),
+      new Set([shared.id, fromArchive.id, bornDone.id]),
       '副担当が完了にしたタスク（アーカイブから直接完了したものも）は副担当の完了'
     )
     assert.deepEqual(

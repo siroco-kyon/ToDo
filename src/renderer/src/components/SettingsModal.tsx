@@ -212,7 +212,7 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
           todos.map((todo) => [
             todo.id, todo.title, todo.description, todo.memo,
             todo.category_name, todo.assignee_name,
-            STATUS_LABEL[todo.status] ?? todo.status, todo.priority, todo.status === 'done' ? 100 : todo.progress,
+            STATUS_LABEL[todo.status] ?? todo.status, todo.priority, todo.status === 'done' || (todo.status === 'archived' && todo.completed_at) ? 100 : todo.progress,
             todo.start_date, todo.due_date,
             todo.recurrence ? todoRecurrenceLabel(todo) ?? todo.recurrence : '',
             formatLocal(todo.created_at), formatLocal(todo.updated_at),

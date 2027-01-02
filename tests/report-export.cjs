@@ -12,12 +12,12 @@ try {
   const output = path.join(dir, 'report.cjs')
   buildSync({
     stdin: {
-      contents: fs.readFileSync(sourcePath, 'utf8') + "\nexport { buildRow, presetRange, reportToCsv, reportToMarkdown, toCsv };export { subTaskUndo } from '../lib/undoTodo'",
+      contents: fs.readFileSync(sourcePath, 'utf8') + "\nexport { buildRow, presetRange, reportToCsv, reportToMarkdown, toCsv };export { progressPatch, subTaskUndo } from '../lib/undoTodo'",
       resolveDir: path.dirname(sourcePath), loader: 'tsx', sourcefile: sourcePath
     },
     outfile: output, bundle: true, platform: 'node', format: 'cjs', packages: 'external', loader: { '.css': 'empty' }
   })
-  const { buildRow, presetRange, reportToCsv, reportToMarkdown, toCsv, subTaskUndo } = require(output)
+  const { buildRow, presetRange, reportToCsv, reportToMarkdown, toCsv, progressPatch, subTaskUndo } = require(output)
   const plain = (value) => JSON.parse(JSON.stringify(value))
 
   // ─── 期間。年をまたいでも正しい ───
@@ -81,6 +81,10 @@ try {
   assert.deepEqual(plain(subTaskUndo(before, { done: true }, saved)), { status: 'on_hold', progress: 40, expected_values: { status: 'done', progress: 100 } })
   assert.deepEqual(plain(subTaskUndo(saved, { progress: 50 }, sub({ progress: 50 }))), { status: 'done', progress: 100, restore_completed_at: saved.completed_at, expected_values: { status: 'active', progress: 50 } })
   assert.deepEqual(plain(subTaskUndo(sub({ due_date: null }), { due_date: '2027-01-08' }, sub({ due_date: '2027-01-08' }))), { due_date: null, expected_values: { due_date: '2027-01-08' } })
+
+  // ─── 完了のタスクの進捗を100%より下げたら、完了を外す ───
+  assert.deepEqual([60, 0, 100].map((value) => progressPatch({ status: 'done' }, value)), [{ progress: 60, status: 'active' }, { progress: 0, status: 'not_started' }, { progress: 100 }])
+  assert.deepEqual(progressPatch({ status: 'on_hold' }, 60), { progress: 60 })
   console.log('report export checks passed')
 } finally {
   fs.rmSync(dir, { recursive: true, force: true })
