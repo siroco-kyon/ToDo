@@ -357,6 +357,15 @@ test('WebSocket authentication, account lifecycle and legacy imports', { timeout
       for (const count of ['categories', 'todos', 'subTasks', 'dependencies', 'workLogs', 'planItems', 'progressNotes', 'progressComments', 'progressReactions', 'todoChanges', 'subTaskChanges']) assert.equal(repeatedCounts[count], 0, count + ' remains idempotent')
       assert.equal(progress.getProgressNotesByTodo('import-task', member.id)[0].body, 'Edited on server')
       assert.deepEqual(repeatedCounts.notImported, { tweets: 1, reminders: 1, companyDays: 1 })
+      // 取り込み済みのタスクは更新しないので、あとで増えた変更履歴も入れない。サーバーで逆向きにつないだ先行・後続で循環させない
+      const later = new Database(file)
+      later.exec(`INSERT INTO TodoChangeLogs SELECT 'later-change', todo_id, field, old_value, new_value, created_at FROM TodoChangeLogs WHERE id = 'import-change';
+        INSERT INTO SubTaskChangeLogs SELECT 'later-sub-change', subtask_id, todo_id, field, old_value, new_value, created_at FROM SubTaskChangeLogs WHERE id = 'import-sub-change'`)
+      later.close()
+      db!.exec("UPDATE TodoDependencies SET id = 'reversed', predecessor_todo_id = 'import-task-2', successor_todo_id = 'import-task' WHERE id = 'import-dep'")
+      const again = await (await upload()).json()
+      assert.deepEqual([again.todoChanges, again.subTaskChanges, again.dependencies, again.skippedOrphans], [0, 0, 0, repeatedCounts.skippedOrphans + 1])
+      db!.exec("UPDATE TodoDependencies SET id = 'import-dep', predecessor_todo_id = 'import-task', successor_todo_id = 'import-task-2' WHERE id = 'reversed'")
       assert.equal(db!.prepare("SELECT 1 FROM Tweets WHERE id = 'own-tweet'").get(), undefined)
       // サーバーでつぶやきに移した投稿は、もう一度取り込んでも進捗ログとして増えない
       moveNoteToTweet(db!, 'import-note-2', member.id)
@@ -437,7 +446,7 @@ test('WebSocket authentication, account lifecycle and legacy imports', { timeout
       const { importDesktopDb } = await import('../src/import/import-desktop-db')
       const file = path.join(ownedDir, 'invalid-upload.db')
       fs.writeFileSync(file, 'this is not a SQLite database')
-      assert.throws(() => importDesktopDb({ webDb: db!, sourceDbPath: file, targetUserId: member.id }), /database|file|SQLite/i)
+      assert.throws(() => importDesktopDb({ webDb: db!, sourceDbPath: file, targetUserId: member.id }), /選んだファイルを読めません/)
       fs.unlinkSync(file)
       assert.equal(fs.existsSync(file), false, 'Windows can delete the failed upload immediately')
       const missingTable = path.join(ownedDir, 'missing-todos.db')

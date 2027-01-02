@@ -80,7 +80,8 @@ export function DesktopImportModal({ users, onClose, onShowToast }: Props): Reac
 
         <div style={{ fontSize: 'var(--font-note)', color: 'var(--slate-400)', lineHeight: 1.6 }}>
           デスクトップ版（1人用）の <code style={{ color: 'var(--slate-300)' }}>todo.db</code> を、担当者を指定してこのサーバーに取り込みます。
-          同じファイルを再度取り込んでも二重登録はされません。まず「ドライラン」で件数を確認してから実行するのがおすすめです。
+          <strong style={{ color: 'var(--slate-200)' }}>デスクトップ版（個人用）を終了してから選んでください</strong>（開いたままだと、最近の変更が入りません）。
+          同じファイルを再度取り込んでも二重登録はされません。取り込み済みのタスクは、あとで変えた内容では更新しません。まず「ドライラン」で件数を確認してから実行するのがおすすめです。
           進捗・返信・リアクション・変更履歴の投稿者も、指定したメンバーとして引き継ぎます。
         </div>
 
@@ -132,7 +133,7 @@ export function DesktopImportModal({ users, onClose, onShowToast }: Props): Reac
                 <ResultRow label="リアクション" value={result.progressReactions ?? 0} />
                 <ResultRow label="タスクの変更履歴" value={result.todoChanges ?? 0} />
                 <ResultRow label="サブタスクの変更履歴" value={result.subTaskChanges ?? 0} />
-                {result.skippedOrphans > 0 && <ResultRow label="スキップ" value={result.skippedOrphans} note="（参照先が無い、または不正なデータ）" />}
+                {result.skippedOrphans > 0 && <ResultRow label="スキップ" value={result.skippedOrphans} note="（参照先が無い、先行・後続が循環する、または不正なデータ）" />}
               </tbody>
             </table>
             {leftBehind.length > 0 && (

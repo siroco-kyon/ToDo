@@ -15,6 +15,12 @@ export function restoredStatus(before: Pick<Todo, 'status' | 'completed_at' | 'o
   }
 }
 
+/** 進捗率だけを変えるときに送る内容。完了（100% と出す）のタスクを下げたら、サブタスクと同じく完了を外す。
+ *  サーバー側では外さない。ほかの人が完了にしたことをまだ知らない画面から、完了を取り消してしまうため */
+export function progressPatch(todo: Pick<Todo, 'status'>, progress: number): Pick<UpdateTodoInput, 'progress' | 'status'> {
+  return { progress, ...(todo.status === 'done' && progress < 100 && { status: progress > 0 ? 'active' : 'not_started' }) }
+}
+
 /** 状態の変更で日程が動いたときに、知らせに添える文（動いていなければ空） */
 export function scheduleMovedNote(saved: Pick<Todo, 'schedule_moved_count'>): string {
   return saved.schedule_moved_count ? `（依存関係に合わせて${saved.schedule_moved_count}件の日程が動きました）` : ''

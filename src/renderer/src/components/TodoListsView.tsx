@@ -73,27 +73,26 @@ export function TodoListsView({ viewSwitch, todos, childrenList, itemsByTodo, us
   }
 
   // 削除は確認してから。トーストの「元に戻す」で、実施の記録ごと同じ位置に戻す
-  const deleteItem = async (todo: Todo, id: string): Promise<void> => {
+  const deleteItem = async (todo: Todo, id: string): Promise<boolean> => {
     const items = itemsByTodo.get(todo.id) ?? []
     const target = items.find((item) => item.id === id)
     const hasSteps = stepStore.byTodo.get(todo.id)?.some(step => step.subtask_id === id)
     const warning = hasSteps ? '\nチェック項目はリスト直下に残ります（元に戻すと、この項目に戻ります）。' : ''
-    if (!target || !(await confirmAction(`「${target.title}」を削除しますか？` + warning, { confirmLabel: '削除する', danger: true }))) return
+    if (!target || !(await confirmAction(`「${target.title}」を削除しますか？` + warning, { confirmLabel: '削除する', danger: true }))) return false
     const restore = prepareSubTaskRestore(items, target, true)
     try {
       await window.api.subtaskDelete(id)
     } catch (error) {
       onShowToast(error instanceof Error ? error.message : '項目を削除できませんでした', 'error')
-      return
+      return false
     }
     onItemsChange(todo.id, (previous) => previous.filter((item) => item.id !== id))
-    onShowToast(`「${target.title}」を削除しました`, 'success', {
-      label: '元に戻す',
-      run: () => void restore().then(
-        ({ message, failed }) => onShowToast(message, failed ? 'error' : 'success'),
-        (error: unknown) => onShowToast(error instanceof Error ? error.message : '元に戻せませんでした', 'error')
-      )
-    })
+    const undo = (): void => void restore().then(
+      ({ message, failed }) => onShowToast(message, failed ? 'error' : 'success'),
+      (error: unknown) => onShowToast(error instanceof Error ? error.message : '元に戻せませんでした', 'error', { label: 'もう一度', run: undo })
+    )
+    onShowToast(`「${target.title}」を削除しました`, 'success', { label: '元に戻す', run: undo })
+    return true
   }
 
   return (
@@ -167,7 +166,7 @@ export function TodoListsView({ viewSwitch, todos, childrenList, itemsByTodo, us
                     users={users}
                     compact
                     onItemsChange={(update) => onItemsChange(todo.id, update)}
-                    onDelete={(id) => void deleteItem(todo, id)}
+                    onDelete={(id) => deleteItem(todo, id)}
                     onShowToast={onShowToast}
                   />
                 </article>

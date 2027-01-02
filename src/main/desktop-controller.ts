@@ -713,8 +713,11 @@ export class DesktopController {
     const previous = this.config.preferences
     const next = { ...previous, ...changes }
     this.flushTimerGeometry(false)
-    const shortcutsChanged = (['globalShortcutFocus', 'globalShortcutQuickAdd', 'globalShortcutExport', 'globalShortcutProgress'] as const).some((key) => previous[key] !== next[key])
-    if (shortcutsChanged) this.registerRemoteShortcuts(next)
+    // 前と同じキーでも、いま登録できていなければ登録し直す
+    const requested = (['globalShortcutFocus', 'globalShortcutQuickAdd', 'globalShortcutExport', 'globalShortcutProgress'] as const).filter((key) =>
+      key in changes && (previous[key] !== next[key] || (next[key] && !this.activeShortcuts.some((entry) => entry.action === key))))
+    const shortcutsChanged = requested.length > 0
+    if (shortcutsChanged) this.registerRemoteShortcuts(next, false, requested)
     try { writeDesktopConfig({ ...this.config, preferences: next }) }
     catch (error) {
       if (shortcutsChanged) this.registerRemoteShortcuts(previous)
@@ -774,7 +777,7 @@ export class DesktopController {
     this.askedAway = away
   }
 
-  private registerRemoteShortcuts(prefs = this.config.preferences, allowPartial = false): void {
+  private registerRemoteShortcuts(prefs = this.config.preferences, allowPartial = false, requested: string[] = []): void {
     if (this.openedLocal || !this.config.profile) return
     const candidates: RemoteShortcut[] = [
       { action: 'globalShortcutFocus', key: prefs.globalShortcutFocus, label: 'メイン画面を開く', callback: () => this.openMain() },
@@ -799,7 +802,7 @@ export class DesktopController {
           } catch { unavailable.push(entry) }
         } else {
           // 変えていないキーがほかのアプリに取られていても、変えたキーの登録は止めない
-          const changed = entry.key !== this.config.preferences[entry.action]
+          const changed = requested.includes(entry.action)
           if (changed && entries.some((other) => other !== entry && other.key === entry.key)) throw new Error('他の操作と重複しています。')
           let ok = false
           try { ok = globalShortcut.register(entry.key, entry.callback) } catch { /* 使えない形式のキー */ }

@@ -14,7 +14,7 @@ import { ProgressNoteThread, discussionBadgeStyle } from './ProgressNoteThread'
 import { ProgressSlider } from './ProgressSlider'
 import { ReportSettingsPanel } from './ReportSettingsPanel'
 import { tellUndone } from '../lib/recurrenceUndo'
-import { guardedUndo, restoredStatus, scheduleMovedNote, subTaskUndo, undoTodoUpdate } from '../lib/undoTodo'
+import { guardedUndo, progressPatch, restoredStatus, scheduleMovedNote, subTaskUndo, undoTodoUpdate } from '../lib/undoTodo'
 import { recurrenceDoneMessage } from '../lib/recurrence'
 import { holdScheduleDraft } from '../lib/saveTodo'
 import { changedScheduleText, latestScheduleText, scheduleOf, schedulePatchOf } from '../lib/scheduleNotice'
@@ -132,7 +132,7 @@ interface Props {
   meetingOpenRef?: React.MutableRefObject<boolean>
 }
 
-type ShowToast = (message: string, type?: 'success' | 'error', action?: { label: string; run: () => void; key?: string }) => void
+type ShowToast = (message: string, type?: 'success' | 'error', action?: { label?: string; run: () => void; key?: string }) => void
 
 interface DateRange {
   from: string
@@ -155,7 +155,7 @@ type GroupMode = 'assignee' | 'category'
 type ReportOrder = 'attention' | GroupMode
 type AssigneeFilter = 'all' | 'mine' | 'mineWithSubTasks' | `user:${string}`
 /** list: ToDoリスト（中の項目をチェックして使うタスク）。報告の有無では判定しない */
-type Freshness = 'onHold' | 'fresh' | 'quiet' | 'stale' | 'none' | 'done' | 'notStarted' | 'list'
+type Freshness = 'onHold' | 'fresh' | 'quiet' | 'stale' | 'none' | 'done' | 'notStarted' | 'later' | 'list'
 
 interface ReportRow extends ChangeSummary {
   todo: Todo
@@ -528,6 +528,9 @@ function buildRow(
     || diffDaysFromToday(todo.start_date) >= 0
   )) {
     freshness = 'notStarted'
+  } else if (isoToDateKey(todo.created_at) > range.to) {
+    // 過去の期間を選んだとき、そのころまだなかったタスクに報告は求めない
+    freshness = 'later'
   } else if (!lastReportAt) {
     freshness = 'none'
   } else if (-diffDaysFromToday(isoToDateKey(lastReportAt)) >= STALE_DAYS) {
@@ -720,6 +723,8 @@ function freshnessText(row: ReportRow): string {
       return '完了'
     case 'notStarted':
       return '未着手'
+    case 'later':
+      return '期間のあとに作成'
     case 'list':
       return 'ToDoリスト'
   }
@@ -1587,7 +1592,9 @@ export function ReportView({ viewSwitch, todos: listedTodos, subTasks, categorie
     const trimmed = body.trim()
     if (!trimmed) return false
     try {
-      await window.api.progressNoteCreate(todo.id, trimmed, { needsDiscussion, requestId })
+      const note = await window.api.progressNoteCreate(todo.id, trimmed, { needsDiscussion, requestId })
+      // 応答が途切れて届いていた1件が返ってきたときも、いま選んだ「要相談」に合わせる（そのあと相談済みになった分は戻さない）
+      if (Boolean(note.needs_discussion) !== needsDiscussion && !note.resolved_at) await window.api.progressNoteSetNeedsDiscussion(note.id, needsDiscussion)
       setReportedNowIds((previous) => new Set(previous).add(todo.id))
       await load()
       onShowToast('進捗ログを投稿しました')
@@ -1712,6 +1719,7 @@ export function ReportView({ viewSwitch, todos: listedTodos, subTasks, categorie
   }, [load, onShowToast, onUpdateTodo])
 
   const updateTask = useCallback(async (todo: Todo, data: UpdateTodoInput, successMessage: string): Promise<Todo | null> => {
+    if (data.progress !== undefined && data.status === undefined) data = { ...data, ...progressPatch(todo, data.progress) }
     // 変える前の値（「元に戻す」で戻す）。詳細・ガントの変更と同じく、報告タブの変更も戻せるようにする
     const fields = Object.keys(data).filter((key) => key !== 'expected_values')
     const previous = Object.fromEntries(fields.map((key) => [key, (todo as unknown as Record<string, unknown>)[key] ?? null])) as UpdateTodoInput
@@ -1726,7 +1734,7 @@ export function ReportView({ viewSwitch, todos: listedTodos, subTasks, categorie
       const completed = saved.status === 'done' && todo.status !== 'done' && (data.status === 'done' || data.progress === 100)
       const next = completed ? recurrenceDoneMessage(saved) : null
       onShowToast((completed ? `「${saved.title}」を完了にしました` : successMessage) + timerStopNotice(saved) + scheduleMovedNote(saved) + (next ? `。${next}` : ''), 'success', {
-        label: '元に戻す',
+        label: saved.steps_finished ? undefined : '元に戻す',
         // 同じタスクの同じ項目を続けて変えたときは、知らせを1枚にまとめる
         key: `report:${todo.id}:${fields.sort().join(',')}`,
         run: () => undoTask(todo, previous, saved)

@@ -1,4 +1,5 @@
 import { useUnloadGuard } from '../hooks/useUnloadGuard'
+import { useTodayKey } from '../hooks/useTodayKey'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { useBackdropClose } from '../hooks/useBackdropClose'
 import { useDialogFocus } from '../hooks/useDialogFocus'
@@ -251,6 +252,13 @@ export function QuickAddModal({
   // 開始日を入れておくと、ガントに今日から1日のバーとして出る（日付なしだと下の「未配置」に回る）
   const [startDate, setStartDate] = useState(() => toDateKey(new Date()))
   const [dueDate, setDueDate] = useState('')
+  // 開いたまま日付が変わったら、初めの値のままの開始日も今日に進める（テンプレートの日程と、もう過ぎた期限に合わせた日程は動かさない）
+  const today = useTodayKey()
+  const openedOn = useRef(today)
+  useEffect(() => {
+    if (startDate === openedOn.current && !template && (!dueDate || dueDate >= today)) setStartDate(today)
+    openedOn.current = today
+  }, [today])
   // ToDoリスト（中の項目を毎日・毎週などでチェックし直すタスク）として作る。期限は「なし」のままでも決めてもよい
   const [personal, setPersonal] = useState(savedDraft.personal === true)
   // 「自分だけ」を自分で付けたか（以前の版の下書きにはこの印がないので、自分で付けたとみなす）
@@ -330,7 +338,7 @@ export function QuickAddModal({
     if (mountedRef.current) setProgress((count) => count + 1)
   }
   const inputRef = useRef<HTMLTextAreaElement>(null)
-  const duePresets = useMemo(buildDuePresets, [])
+  const duePresets = useMemo(buildDuePresets, [today])
   const [duePicks, setDuePicks] = useState(0)
   const pickDue = (value: string): void => {
     setDueDate(value)
@@ -523,6 +531,9 @@ export function QuickAddModal({
 
   /** 名前を1件ずつ、押したときの欄の設定で追加する。追加できた名前は names から抜く */
   const addTasks = async (names: string[], created: Todo[]): Promise<void> => {
+    // 次回分は、完了にした時点のサブタスクとチェック項目を写して作る。一緒に作る子があるときは、足し終えてから完了にする
+    const doneLater = status === 'done' && !listMode && Boolean(repeat.recurrence && template?.todo.recurrence_copy_subtasks
+      && (template.steps?.length || templateChildren.length))
     while (names.length) {
       const todo = await onAdd({
         title: names[0],
@@ -532,7 +543,7 @@ export function QuickAddModal({
         assignee_id: personal ? userId : assigneeId,
         co_assignee_ids: coAssignees.map((user) => user.id),
         // テンプレートからの作成はリストでも未着手から始める。
-        status: !template && listMode && status === 'not_started' ? 'active' : status,
+        status: doneLater ? 'not_started' : !template && listMode && status === 'not_started' ? 'active' : status,
         progress: 0,
         priority,
         start_date: startDate || null,
@@ -548,7 +559,12 @@ export function QuickAddModal({
       created.push(todo)
       names.shift()
       // タスクはできているので、子を作れなくても追加の失敗にはしない（押し直すと2つできる）
-      const missing = template && await addChildren(window.api, { id: todo.id, list_mode: listMode ? 1 : 0 }, template.steps ?? [], templateChildren)
+      let missing = template && await addChildren(window.api, { id: todo.id, list_mode: listMode ? 1 : 0 }, template.steps ?? [], templateChildren)
+      if (missing && doneLater) missing = missing.replace(/。$/, '') + '。完了にはしていません'
+      else if (doneLater) {
+        try { created[created.length - 1] = await window.api.todoUpdate(todo.id, { status: 'done' }) }
+        catch (error) { missing = `完了にできませんでした。一覧で状態を確かめてください。${error instanceof Error ? error.message : ''}` }
+      }
       // about を付けないと、すぐあとの「追加しました」で消える
       if (missing) onShowToast(`「${todo.title}」を追加しましたが、${missing}`, 'error', { about: 'children:' + todo.id })
       showProgress()

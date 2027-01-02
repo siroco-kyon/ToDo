@@ -650,6 +650,7 @@ export interface ProgressDigestTodo {
   category_name: string | null
   category_color: string | null
   created_at: string
+  completed_at: string | null
 }
 
 export interface ProgressDigestCompletedTodo {

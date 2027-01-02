@@ -362,10 +362,10 @@ export type PostRef = { noteId: string } | { commentId: string } | { tweetId: st
 const postWhere = (post: PostRef): [string, string] => 'tweetId' in post ? ['tweet_id = ?', post.tweetId] : 'commentId' in post ? ['progress_comment_id = ?', post.commentId]
   : ['progress_note_id = ? AND progress_comment_id IS NULL', post.noteId]
 
-/** この1件の返信・更新の知らせが、もう届いている人（読んだ分も含む） */
+/** この1件の返信・更新・新しいつぶやきの知らせが、もう届いている人（読んだ分も含む） */
 export function toldOfPost(post: PostRef): Set<string> {
   const [where, id] = postWhere(post)
-  return new Set(getDb().prepare(`SELECT user_id FROM Notifications WHERE type = 'progress_reply' AND ${where}`).pluck().all(id) as string[])
+  return new Set(getDb().prepare(`SELECT user_id FROM Notifications WHERE type IN ('progress_reply', 'tweet') AND ${where}`).pluck().all(id) as string[])
 }
 
 /** まだ読んでいないリアクション・メンションの知らせのうち、keep が false を返したものを消す。消えた人の ID を返す */
@@ -397,6 +397,11 @@ export function withdrawAssignment(actorUserId: string, todoId: string, userId: 
   withdrawn.set(key, { actor: actorUserId, at: Date.now(), rows })
   if (withdrawn.size > WITHDRAWN_LIMIT) withdrawn.delete(withdrawn.keys().next().value!)
   return rows.length > 0
+}
+
+/** 外された人が自分で担当に戻ったとき、控えを捨てる（あとで片付けて戻したときに、前の知らせが出てこないように） */
+export function forgetWithdrawnAssignment(todoId: string, userId: string): void {
+  withdrawn.delete(withdrawnKey(todoId, userId))
 }
 
 /**

@@ -7,12 +7,12 @@ import { scheduleImpact, scheduleSignature, type ScheduleImpact, type DatedChild
 type Task = { id: string; status: string; list_mode: number; start_date: string | null; due_date: string | null }
 
 // 呼び出し側の更新トランザクション内で再計算し、親・後続・子の履歴を1つの操作にまとめる。
-// saved は、起点の欄をもう書いてあるときの、書く前の日程。
+// saved は、起点の欄をもう書いてあるときの、書く前の日程（asked_due は、欄に入れた期限）。
 export function saveSchedule<T extends Task>(
   db: Database.Database, root: string, lookup: (id: string) => T, maxDue: (id: string) => string | null,
   update: (before: T, dates: Pick<Task, 'start_date' | 'due_date'>) => void,
   operationId: string, now: string, userId: string | null | undefined,
-  edit?: ScheduleEdit & { expected: string }, saved?: Pick<Task, 'start_date' | 'due_date'>
+  edit?: ScheduleEdit & { expected: string }, saved?: Pick<Task, 'start_date' | 'due_date'> & { asked_due?: string | null }
 ): ScheduleImpact {
   const edges = db.prepare('SELECT predecessor_todo_id, successor_todo_id, lag_days FROM TodoDependencies ORDER BY created_at ASC')
     .all() as Array<{ predecessor_todo_id: string; successor_todo_id: string; lag_days: number }>

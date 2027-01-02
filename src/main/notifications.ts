@@ -1,4 +1,5 @@
 import { Notification } from 'electron'
+import { toLocalDateKey } from '../../server/src/shared/recurring-period'
 import { takeDueReminders } from '../../server/src/shared/reminders'
 import { getAllTodos, getDb, getSetting } from './db'
 
@@ -34,9 +35,16 @@ export function checkDueNotifications(open: (todoIds: string[]) => void): void {
   }
   if (isNaN(beforeDays) || beforeDays < 0) return
 
-  const checkDate = new Date()
-  checkDate.setDate(checkDate.getDate() + beforeDays)
-  const checkStr = `${checkDate.getFullYear()}-${String(checkDate.getMonth() + 1).padStart(2, '0')}-${String(checkDate.getDate()).padStart(2, '0')}`
+  // 「n日前から」なので、今日から n 日後までの期限を全部出す（起動しなかった日の分も、期限の日まで知らせる）
+  const today = toLocalDateKey(new Date())
+  const lastDate = new Date()
+  lastDate.setDate(lastDate.getDate() + beforeDays)
+  const lastDay = toLocalDateKey(lastDate)
+  const dueDay = (todo: { due_date: string | null }): string => todo.due_date?.slice(0, 10) ?? ''
+  const dayLabel = (day: string): string => {
+    const days = Math.round((Date.parse(day) - Date.parse(today)) / 86400000)
+    return days === 0 ? '今日' : days === 1 ? '明日' : `${days}日後`
+  }
 
   let todos: ReturnType<typeof getAllTodos>
   try {
@@ -46,17 +54,17 @@ export function checkDueNotifications(open: (todoIds: string[]) => void): void {
   }
 
   const dueTodos = todos.filter(
-    (t) => t.status !== 'done' && t.status !== 'archived' && t.due_date?.startsWith(checkStr)
-  )
+    (t) => t.status !== 'done' && t.status !== 'archived' && dueDay(t) >= today && dueDay(t) <= lastDay
+  ).sort((a, b) => dueDay(a).localeCompare(dueDay(b)))
   if (dueTodos.length === 0) return
 
-  const label = beforeDays === 0 ? '今日が期限' : `${beforeDays}日後が期限`
+  const label = beforeDays === 0 ? '今日が期限の' : '期限が近い'
   const body = dueTodos
     .slice(0, 5)
-    .map((t) => `• ${t.title}`)
+    .map((t) => beforeDays === 0 ? `• ${t.title}` : `• ${dayLabel(dueDay(t))}：${t.title}`)
     .join('\n') + (dueTodos.length > 5 ? `\n他${dueTodos.length - 5}件` : '')
 
-  const notification = new Notification({ title: `📋 ${label}のタスク (${dueTodos.length}件)`, body })
+  const notification = new Notification({ title: `📋 ${label}タスク (${dueTodos.length}件)`, body })
   shown.add(notification)
   notification.on('click', () => { shown.delete(notification); open(dueTodos.map((todo) => todo.id)) })
   notification.on('close', () => shown.delete(notification))

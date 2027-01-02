@@ -98,6 +98,7 @@ import {
   createNotification,
   withdrawAssignment,
   restoreAssignment,
+  forgetWithdrawnAssignment,
   markNotificationRead,
   markAllNotificationsRead,
   getNotificationLevels,
@@ -218,7 +219,11 @@ function retractAssignments(actorUserId: string, before: Set<string>, after: Tod
 function notifyNewAssignments(actorUserId: string, before: Set<string>, after: Todo): void {
   const changed = new Set<string>()
   for (const userId of assignedUserIds(after)) {
-    if (before.has(userId) || userId === actorUserId) continue
+    if (before.has(userId)) continue
+    if (userId === actorUserId) {
+      forgetWithdrawnAssignment(after.id, userId)
+      continue
+    }
     try {
       // 担当を選び間違えて戻しただけの人には、知らせ直さない
       const restored = restoreAssignment(actorUserId, after.id, userId)
@@ -276,9 +281,13 @@ function notifyAddedMentions(actor: string, note: ProgressNote, before: string, 
   const target = { todoId: note.todo_id, progressNoteId: note.id, progressCommentId: reply?.commentId }
   const post: PostRef = reply ? { commentId: reply.commentId } : { noteId: note.id }
   const gone = withdrawMentions(post, before, written, reply ? null : note.responder)
+  // 名前を消しても、回答者のままの人には知らせを残している。また名前を足したときに、同じ知らせを重ねない
+  const waiting = new Set(getDb().prepare("SELECT user_id FROM Notifications WHERE read_at IS NULL AND type = 'mention' AND title <> ? AND progress_note_id = ? AND progress_comment_id IS ?")
+    .pluck().all(RESPONDER_TITLE, note.id, reply?.commentId ?? null) as string[])
   notifyUnreadChanged(new Set([
     ...gone,
-    ...sendNotices(actor, target, mentionNotices(written, '進捗でメンションされました', `「${note.todo_title}」の進捗であなたがメンションされました`, before)),
+    ...sendNotices(actor, target, mentionNotices(written, '進捗でメンションされました', `「${note.todo_title}」の進捗であなたがメンションされました`, before)
+      .filter((notice) => !waiting.has(notice.userId ?? ''))),
     ...sendNotices(actor, target, otherReasons(post, gone, progressNotices(note, written, reply)))
   ]))
 }
@@ -1046,7 +1055,10 @@ dataRouter.post(
         }
         res.json(result)
       } finally {
-        try { fs.unlinkSync(tmpPath) } catch { /* 一時ファイルの削除失敗は無視 */ }
+        // 読むだけでも -wal と -shm ができることがある
+        for (const suffix of ['', '-wal', '-shm']) {
+          try { fs.rmSync(tmpPath + suffix, { force: true }) } catch { /* 一時ファイルの削除失敗は無視 */ }
+        }
       }
     } catch (e) {
       res.status(e instanceof TodoAccessError ? e.status : 400).json({ error: e instanceof Error ? e.message : 'エラーが発生しました' })

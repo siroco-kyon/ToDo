@@ -3,7 +3,8 @@ const ELECTRON_KEYS: Record<string, string> = {
   ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right', ' ': 'Space', '+': 'Plus'
 }
 const FUNCTION_KEY = /^F([1-9]|1\d|2[0-4])$/i
-const KEY = /^([A-Z0-9]|[!"#$%&'()*,\-./:;<=>?@[\\\]^_`{|}~]|Up|Down|Left|Right|Space|Plus|Enter|Return|Backspace|Delete|Insert|Home|End|PageUp|PageDown|PrintScreen)$/i
+// Electron は記号を US 配列のキーとして登録する。JIS 配列でも同じキーになる記号だけを使う（@ や : は、別のキーが登録されてしまう）
+const KEY = /^([A-Z0-9]|[,\-./<>?[\]{}]|Up|Down|Left|Right|Space|Plus|Enter|Return|Backspace|Delete|Insert|Home|End|PageUp|PageDown|PrintScreen)$/i
 const MODIFIER = /^(CommandOrControl|CmdOrCtrl|Command|Cmd|Control|Ctrl|Alt|Option|AltGr|Shift|Super|Meta)$/i
 const MAIN_MODIFIER = /^(CommandOrControl|CmdOrCtrl|Command|Cmd|Control|Ctrl|Alt|Option)$/i
 

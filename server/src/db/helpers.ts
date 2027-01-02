@@ -23,12 +23,11 @@ export function addDays(dateStr: string, days: number): string {
 
 export { normalizeTimeKey, shiftTimeKey } from '../shared/plan-time'
 
+/** 計測中の秒数。止めた記録と同じく始めた日に数えるので、windowStart より前に始めた計測は 0 */
 export function clampRunningSeconds(startTime: string, windowStart: Date, now: Date): number {
   const startMs = new Date(startTime).getTime()
-  const fromMs = Math.max(startMs, windowStart.getTime())
-  const toMs = now.getTime()
-  if (toMs <= fromMs) return 0
-  return Math.floor((toMs - fromMs) / 1000)
+  if (startMs < windowStart.getTime()) return 0
+  return Math.max(0, Math.floor((now.getTime() - startMs) / 1000))
 }
 
 export function average(values: number[]): number {

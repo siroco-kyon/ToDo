@@ -122,7 +122,29 @@ module.exports = function checkWorkLogs(api) {
       VALUES ('overlap', ?, ${source.user_id ? "'u1', " : ''}?, ?, 600, ?)`).run(first.id, time(15, 0), time(15, 10), time(15, 10))
     undo(move(first.id))
     assert.throws(() => api.change({ kind: 'edit', expected: mine(other.id)[0], start: time(14, 50), end: time(16, 30) }), /重なります/)
-    console.log('作業ログの修正・削除・取り消し、集計、完了時の停止を確認')
+
+    // 編集の「状態」でアーカイブしたときも、アーカイブのボタンと同じく計測を止めて記録する
+    const stored = api.createTodo({ title: '編集でしまう', status: 'active' })
+    startAt(stored.id, time(16, 30, 0))
+    assert.equal(api.complete(stored.id, { status: 'archived' }).stopped_timer_seconds, 25)
+    assert.equal(api.getRunningState(), undefined)
+    // アーカイブしたタスクを計測しているときも、止めた記録と同じく合計に入れる
+    const counted = () => [api.overview().summary.todayMinutes, api.overview().summary.weekMinutes, api.member?.().today_minutes]
+    const [today, week, member] = counted()
+    startAt(stored.id, time(16, 0))
+    assert.deepEqual(counted(), [today + 30, week + 30, member && member + 30])
+    // 日をまたいだ計測は始めた日に数える。今日の合計が、止めたとたんに減らない
+    db.prepare('UPDATE RunningState SET start_time=?').run(time(-1, 30))
+    assert.deepEqual(counted(), [today, week + 1020, member])
+    api.stopTimer()
+    assert.deepEqual(counted(), [today, week + 1020, member])
+    // 進捗レポートの「追加したタスク」でも、完了してからアーカイブしたかが分かる
+    const added = (id) => api.digest('2031-06-12').users[0].added_todos.find((row) => row.id === id)
+    assert.equal(added(stored.id).completed_at, null)
+    api.updateTodo(stored.id, { status: 'done' })
+    api.archiveTodo(stored.id)
+    assert.ok(added(stored.id).completed_at)
+    console.log('作業ログの修正・削除・取り消し、集計、完了・アーカイブ時の停止を確認')
   } finally {
     global.Date = RealDate
   }

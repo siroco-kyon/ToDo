@@ -57,8 +57,10 @@ test('保留・再開・ログ保存・依存関係を両モード共通のシ�
     require('../../tests/worklog-edits.cjs')({
       ...connection, ...todos, ...logs,
       change: (change: Parameters<typeof changeWorkLog>[2]) => changeWorkLog(db, 'u1', change),
+      createTodo: (data: Parameters<typeof todos.createTodo>[0]) => todos.createTodo(data, 'u1'),
       complete: (id: string, data: Parameters<typeof todos.updateTodo>[1]) => todos.updateTodo(id, data, 'u1'),
       startTimer: (id: string) => timer.startTimer('u1', id),
+      stopTimer: () => timer.stopTimer('u1'),
       startOther: (id: string) => timer.startTimer('u2', id),
       getRunningState: () => timer.getRunningState('u1'),
       verifyOther: (id: string) => {

@@ -69,7 +69,8 @@ async function main() {
         }
         return <GanttView todos={rows} categories={[]} currentUserId={null} onSelectTodo={id => { window.selected=id }} filters={filters} assigneeFilter={null} onApplyAssignee={() => {}}
           onShowToast={(message,type='success',action) => { window.toast={message,type,key:action?.key,label:action?.label,undo:action?.run} }}
-          onUpdateTodo={async (id,data) => { await window.saving; return window.update(id,data,true) }} users={window.users}/>
+          onUpdateTodo={async (id,data) => { await window.saving; return window.update(id,data,true) }} users={window.users}
+          {...window.propsForTest}/>
       }
       window.mount = (snapshot, restoreSettings = false) => {
         if (!restoreSettings) window.localStorage.setItem('gantt-view-settings', JSON.stringify({zoom:'detail',timeScale:'day',statusFilter:'all',rangeMode:'auto'}))
@@ -938,6 +939,13 @@ async function main() {
       await progressOf('document.querySelector("[data-gantt-todo-id=A] [aria-label*=の進捗]")','80');await pressUndo()
       assert.deepEqual(await js('(({progress,status,expected_values})=>[progress,status,expected_values])(window.updates.at(-1).data)'),[100,'active',{progress:80,status:'active'}])
       await js('window.update("A",{progress:0,status:"active"},true);void 0');await settle()
+      // 残ったチェック項目もまとめて済みにしたときは「元に戻す」を付けない（状態だけを戻すと食い違う）
+      await js('window.plainUpdate=window.update;window.update=(...args)=>({...window.plainUpdate(...args),steps_finished:true});void 0')
+      await progressOf('document.querySelector("[data-gantt-todo-id=A] [aria-label*=の進捗]")','100')
+      assert.deepEqual(await js('[window.toast.message,window.toast.label??null]'),['「バー検査」を完了にしました',null])
+      const finishedUpdates=await js('window.updates.length');await pressUndo()
+      assert.equal(await js('window.updates.length'),finishedUpdates,'Ctrl+Z でも戻さない')
+      await js('window.update=window.plainUpdate;window.update("A",{progress:0,status:"active"},true);void 0');await settle()
       // サブタスクは、完了した日時と状態も戻す。チェック項目も一緒に変えたときは「元に戻す」を付けない
       const childProgress='Array.from(document.querySelectorAll("[data-gantt-subtask-of=A] button")).find(e=>/%$/.test(e.textContent))'
       await js('window.childUpdate=window.api.subtaskUpdate;window.childUpdates=[];window.api.subtaskUpdate=async(id,data)=>{window.childUpdates.push(data);const {expected_values,stepDecision,restore_completed_at,...values}=data;return {...window.childrenForTest[0],status:values.progress===100?"done":"active",done:values.progress===100?1:0,...values}};window.childrenForTest=[{...window.datedChild[0],done:1,progress:100,status:"done",completed_at:"2026-10-08T01:00:00Z"}];for(const callback of window.listeners)callback("subtask")');await settle()
@@ -955,6 +963,22 @@ async function main() {
       await js('window.chart().scrollLeft+=window.snapshot().unitWidth*2;void 0');await settle()
       await js('window.dispatchEvent(new PointerEvent("pointerup",{clientX:100}))');await settle()
       assert.equal(await js('window.rows[0].due_date'),new Date(Date.parse(beforeScroll)+2*86400000).toISOString().slice(0,10))
+      // ◀▶・「今日」で流れている途中のバーを押しただけでは、日程を変えない（押した所で止める）
+      for (const wait of [30,90,150]) {
+        await js('window.updates.length=0;window.chart().scrollLeft=200;void 0');await settle()
+        await js('window.chart().scrollTo({left:1100,behavior:"smooth"});new Promise(done=>setTimeout(done,'+wait+'))')
+        await js('window.resizeBar("end",0)');await delay(400)
+        await js('window.dispatchEvent(new PointerEvent("pointerup",{clientX:100}))');await settle()
+        assert.equal(await js('window.updates.length'),0,'A press while the chart still scrolls must not move the bar: '+wait)
+      }
+      // 押した直後に表の左端が延びても（前の欄の保存や、ほかの人の変更）、押しただけのバーは動かさない
+      const firstStart=await js('window.rows[1].start_date'), leftEnd=await js('window.chart().scrollWidth')
+      await js('window.resizeBar("end",0);window.update("B",{start_date:"2025-11-05"},true);void 0');await delay(400)
+      assert.ok(await js('window.chart().scrollWidth')>leftEnd,'表の左端が延びていません')
+      await js('window.dispatchEvent(new PointerEvent("pointerup",{clientX:100}))');await settle()
+      assert.equal(await js('window.updates.filter(({id})=>id==="A").length'),0,'A press while the range grows must not move the bar')
+      await js('window.update("B",{start_date:'+JSON.stringify(firstStart)+'},true);void 0');await settle()
+      await js('window.chart().scrollLeft=200;void 0');await settle()
       // 小窓が開いているあいだの Ctrl+Z では戻さない。閉じたら戻せる
       const afterScroll=await js('window.rows[0].due_date')
       await js('window.cover=document.body.appendChild(document.createElement("dialog"));window.cover.showModal()');await pressUndo()
@@ -1007,6 +1031,8 @@ async function main() {
       assert.ok(barWidth>=8&&barWidth<16&&solid==='solid','A two-day bar stays short: '+[barWidth,solid])
       await js('window.update("A",{due_date:null})');await settle()
       assert.equal((await barBox())[2],'dashed')
+      // 月の表示で短くなったサブタスクのバーも、真ん中をつかんで動かせる
+      assert.ok(await js(\`document.querySelector('div[title*="子の予定"][style*="cursor: grab"] > div[style*="cursor: grab"]').offsetWidth\`)>=2,'A short subtask bar must keep a place to grab')
       assert.ok(await js('document.querySelector("[data-gantt-todo-id=A]").innerText.includes("期限なし")'))
       await js('window.update("A",{due_date:"2027-01-31"})');await settle()
       await js('window.resizeBar("end",0)');await settle();await release(1)
@@ -1053,6 +1079,24 @@ async function main() {
       assert.equal(await js('!!document.querySelector("[data-gantt-todo-id=A] button[aria-label$=進行中に戻す]")'),true)
       await js('window.toast.undo()')
       await until('window.rows[0].status==="active"','Menu hold could not be undone')
+      // 日付のある完了したタスクは、日付のない未完了のサブタスクが残っていても「未配置タスク」に入れない
+      await js('window.keptRows=window.rows;window.keptChildren=window.childrenForTest;window.stepsForTest=[];window.unmount();window.rows=[{...window.makeTodo("A","終わった予定","2026-10-01","2026-10-05",0),status:"done",progress:100},window.makeTodo("B","日付のない予定",null,null,1)];window.childrenForTest=[{...window.datedChild[0],start_date:null,due_date:null}];window.mount(null);localStorage.setItem("gantt-view-settings",JSON.stringify({states:["not_started","active","on_hold"]}));window.unmount();window.mount(null,true)')
+      await until('document.body.innerText.includes("日付なし")','No undated tasks')
+      assert.equal(await js('Array.from(document.querySelectorAll("button")).find(e=>e.textContent.startsWith("日付なし")).textContent'),'日付なし 1')
+      // サブタスクのために行だけ出ている親も、表には自分の日付を出す
+      await js('window.childrenForTest=window.datedChild;for(const callback of window.listeners)callback("subtask")')
+      await until('Boolean(document.querySelector("[data-gantt-todo-id=A]"))','The parent row of a dated subtask is missing')
+      assert.deepEqual(await js('Array.from(document.querySelector("[data-gantt-todo-id=A] .tarbo-gantt-left-grid").children).slice(1,3).map(e=>e.innerText)'),['10/1','10/5'])
+      // メンバーの「超過」の数から開いたら、状態の絞り込みによらず、その人が主担当のタスクだけを出す。印を外したら、ふだんの絞り込みに戻す
+      await js('window.unmount();window.childrenForTest=[];window.rows=[{status:"on_hold",assignee_id:"u1"},{status:"active",progress:100,assignee_id:"u1"},{status:"active",assignee_id:"u2"},{status:"active",assignee_id:"u1",due_date:"2026-10-20"}].map((data,i)=>({...window.makeTodo("M"+i,"数えた"+i,"2026-09-01","2026-10-01",i),...data}));window.propsForTest={assigneeFilter:["u1"],initialHealthFilter:"overdue",initialHealthAssigneeId:"u1"};localStorage.setItem("gantt-view-settings",JSON.stringify({states:["active"]}));window.mount(null,true)')
+      const countedRows='Array.from(document.querySelectorAll("[data-gantt-todo-id]")).map(e=>e.dataset.ganttTodoId).sort().join()'
+      const countedChip='document.querySelector(".hakobi-head-count[data-tone=red]")'
+      await until('!!window.chart()','Counted tasks did not open');await settle()
+      assert.deepEqual(await js('['+countedRows+','+countedChip+'.textContent.trim()]'),['M0,M1','期限超過 2 ×'])
+      await js(countedChip+'.click()');await settle()
+      assert.equal(await js(countedRows),'M1,M2,M3')
+      await js('window.unmount();window.propsForTest={};window.rows=window.keptRows;window.childrenForTest=window.keptChildren;window.mount(null)')
+      await until('!!window.chart()','Gantt did not return after the counted tasks');await settle()
       // 共有用に書き出す。個人用には担当を出さず、ガントで見えているタスクを1つの HTML にする
       await js('window.users=[];window.unmount();window.mount(null)')
       await until('!!window.chart()&&!!window.snapshot()?.unitWidth','Gantt did not load without users');await settle()

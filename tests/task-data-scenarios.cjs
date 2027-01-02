@@ -469,6 +469,25 @@ function checkStartOnlyEdit(api) {
   const both = make()
   api.updateTodo(both, { start_date: '2028-01-05', due_date: '2028-01-10' })
   assert.deepEqual(spanOf(api, both), ['2028-01-03', '2028-01-08'])
+  // 入れた期限が子の期限より前でも、長さは入れた日付で測る。早めたのに、期限と後続を後ろへずらさない
+  const early = make()
+  api.createSubTask(early, { title: '遅い子', start_date: '2028-01-08', due_date: '2028-01-11' })
+  const after = api.createTodo({ title: '早めた先の後続', start_date: '2028-01-13', due_date: '2028-01-14' })
+  api.createTodoDependency(early, after.id, 0)
+  api.updateTodo(early, { start_date: '2027-12-31', due_date: '2028-01-09' })
+  assert.deepEqual([spanOf(api, early), spanOf(api, after.id)], [['2028-01-03', '2028-01-12'], ['2028-01-13', '2028-01-14']])
+  api.updateTodo(early, { start_date: '2027-12-31', due_date: '2028-01-02' })
+  assert.deepEqual([spanOf(api, early), spanOf(api, after.id)], [['2028-01-03', '2028-01-11'], ['2028-01-12', '2028-01-13']], '子の期限より前にはしない')
+
+  // 開始日か期限だけの後続は、バーごと動かして先行に戻されても、もう片方を書き込まない
+  for (const [dates, moved] of [[{ start_date: '2028-01-03' }, ['2028-01-05', null]], [{ due_date: '2028-01-03' }, [null, '2028-01-05']]]) {
+    const before = api.createTodo({ title: '片方だけの先行', start_date: '2028-01-01', due_date: '2028-01-02' })
+    const only = api.createTodo({ title: '片方だけの後続', ...dates })
+    api.createTodoDependency(before.id, only.id, 0)
+    const expected = spanOf(api, only.id)
+    dragBar(api, only.id, 'move', ...moved)
+    assert.deepEqual(spanOf(api, only.id), expected)
+  }
 
   // 子の期限が開始より前でも、親の期限を外したときに開始より前の期限を入れない
   const parent = api.createTodo({ title: '期限を外す親', start_date: '2028-01-01', due_date: '2028-01-20' })

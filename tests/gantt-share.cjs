@@ -147,6 +147,7 @@ const find = (share, task) => tasksOf(share).find((item) => item.title === task.
   assert.deepEqual([find(withStartOnly, onTrack).subTasks[0].due, find(withStartOnly, onTrack).subTasks[0].delay], [null, null], '開始日だけのサブタスクは超過にしない')
   assert.deepEqual(find(share, held).delay, { text: '26日超過', kind: 'overdue' }, '保留中でも、期限を過ぎていれば画面の「超過」と同じに数える')
   assert.equal(find(share, noDue).delay, null)
+  assert.equal(getScheduleHealth(archived, getTodoBar(archived), '2027-02-01', schedule), null, 'アーカイブしたタスクは期限超過に数えない')
   const working = { ...schedule, workingDaysOnly: true }
   assert.equal(find(buildGanttShare(source({ schedule: working }), options()), behind).delay.text, getScheduleHealth(behind, getTodoBar(behind), todayKey, working).shortLabel, '土日・祝日を数えない設定も同じ')
 }
@@ -172,6 +173,11 @@ const find = (share, task) => tasksOf(share).find((item) => item.title === task.
   const style = text.slice(text.indexOf('<style>'), text.indexOf('</style>'))
   for (const [, name] of text.matchAll(/var\(--([\w-]+)/g)) assert.ok(style.includes(`--${name}:`) || text.includes(`--${name}:`), `--${name} の値がない`)
   assert.ok(style.includes('--gray-900:#ffffff'), '書き出す人のテーマに関係なくライト')
+
+  // 半年より離れた日付には、ガントの表と同じく年を付け、その分だけ列を広げる
+  const years = html(source({ todos: [todo('年またぎ', { start_date: '2026-03-01', due_date: '2027-01-20' })] }), options())
+  assert.ok(years.includes('<span class="c">2026/3/1</span><span class="c">1/20</span>') && years.includes('80px 80px 52px 72px'))
+  assert.ok(html(source({ todos: [onTrack] }), options()).includes('52px 52px 52px 72px'))
 
   // 個人用は担当を出さない
   const own = html(source({ users: [] }), options())

@@ -64,7 +64,9 @@ export function Toast({ toasts, onRemove }: Props): React.JSX.Element {
       const offset = sideWidth > 0 && window.innerWidth - sideWidth - 40 >= 280 ? sideWidth + 20 : 20
       setRightOffset(offset)
       // 文の長さと文字の大きさで行数が変わるので、出ている知らせの大きさをそのまま使う
-      const { width: toastsWidth, height: toastsHeight } = boxRef.current!.getBoundingClientRect()
+      const box = boxRef.current
+      if (!box) return
+      const { width: toastsWidth, height: toastsHeight } = box.getBoundingClientRect()
       const toastTop = window.innerHeight - 20 - toastsHeight
       const toastRight = window.innerWidth - offset
       const toastLeft = toastRight - toastsWidth

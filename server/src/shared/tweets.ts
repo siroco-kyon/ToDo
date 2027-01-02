@@ -145,9 +145,10 @@ export function getTweet(db: Database.Database, id: string, viewer: string | nul
 export function createTweet(db: Database.Database, body: unknown, parentId: string | null, viewer: string | null, requestId?: unknown): { tweet: Tweet; id: string; inserted: boolean } {
   const text = cleanBody(body)
   const id = requestedId(requestId)
-  const posted = db.prepare('SELECT user_id, parent_id FROM Tweets WHERE id = ?').get(id) as { user_id: string | null; parent_id: string | null } | undefined
+  const posted = db.prepare('SELECT user_id, parent_id, body FROM Tweets WHERE id = ?').get(id) as { user_id: string | null; parent_id: string | null; body: string } | undefined
   if (posted) {
-    if (posted.user_id !== viewer || posted.parent_id !== parentId) throw new Error(REQUEST_MISMATCH)
+    // 届いたあとで直した1件を返すと、いま送った文が残らないまま「投稿した」ことになる
+    if (posted.user_id !== viewer || posted.parent_id !== parentId || posted.body !== text) throw new Error(REQUEST_MISMATCH)
     return { tweet: getTweet(db, id, viewer)!, id, inserted: false }
   }
   // 届いたあとで進捗ログに移した投稿の送り直しで、同じ ID を2か所に作らない

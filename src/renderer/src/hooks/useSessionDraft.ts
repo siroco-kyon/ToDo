@@ -1,5 +1,5 @@
 import { useUnloadGuard } from './useUnloadGuard'
-import { useCallback, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useSyncExternalStore } from 'react'
 import { newSendId } from '../lib/sendOnce'
 
 interface SavedDraft {
@@ -40,6 +40,27 @@ function parse(value: string | null): SavedDraft | null {
 }
 
 const draftKey = (userId: string | null, kind: DraftKind, id: string): string => 'hakobi-edit:' + JSON.stringify([userId, kind, id])
+
+/** この人の書きかけが残っているか。空の文と、直す前と同じ文は数えない */
+function hasSessionDraft(userId: string | null): boolean {
+  const prefix = 'hakobi-edit:' + JSON.stringify([userId]).slice(0, -1) + ','
+  let stored: string[] = []
+  try { stored = Object.keys(window.sessionStorage) } catch { /* 使えないときは fallback だけを見る */ }
+  return [...new Set([...stored, ...fallback.keys()])].some((key) => {
+    const draft = key.startsWith(prefix) ? parse(read(key)) : null
+    return draft !== null && draft.text.trim() !== '' && (draft.text !== draft.base || draft.discussion)
+  })
+}
+
+/** ほかのタブへ移って残した書きかけは、読み直しでは消えないが、終了や接続し直しで窓を作り直すと消える。その前だけ引き止める */
+export function useSessionDraftCheck(userId: string | null): void {
+  useEffect(() => {
+    const onCheck = (event: Event): void => { if (hasSessionDraft(userId)) event.preventDefault() }
+    window.addEventListener('hakobi-check-drafts', onCheck)
+    return () => window.removeEventListener('hakobi-check-drafts', onCheck)
+  }, [userId])
+}
+
 /** 投稿は、つぶやきと進捗ログの間で移しても ID が同じ。書いている途中に移されても続けられるよう、同じキーにそろえる */
 const FAMILY: Partial<Record<DraftKind, DraftKind>> = { tweet: 'note', 'tweet-reply': 'comment' }
 const BEFORE: Partial<Record<DraftKind, DraftKind>> = { note: 'tweet', comment: 'tweet-reply' }
@@ -68,8 +89,8 @@ export function useSessionDraft(userId: string | null, kind: DraftKind, id: stri
   }
   const change = (next: string, flag = discussion, from = base): void => {
     const clean = next === original && !flag
-    // 書き直すまでは同じ番号で再試行する
-    const requestId = !clean && kind === 'report' ? newSendId() : undefined
+    // 文を書き直すまでは同じ番号で再試行する（「要相談」だけを変えても、届いていた1件と同じ報告）
+    const requestId = !clean && kind === 'report' ? (next === text && saved?.requestId) || newSendId() : undefined
     save(clean ? null : JSON.stringify({ text: next, base: from, discussion: flag, requestId }))
   }
   // 保存を待つ間に別の欄から書き直した場合、古い応答で消さない

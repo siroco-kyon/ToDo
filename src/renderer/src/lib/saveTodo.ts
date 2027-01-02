@@ -29,5 +29,6 @@ export async function saveTodo(id: string, data: UpdateTodoInput): Promise<Todo>
     if (draft.form.current && isBehindDialog(draft.form.current)) continue
     if (!(await draft.save())) throw new Error(`${draft.place}に書きかけの日程があり、保存できないため、完了にしていません`)
   }
-  return withStopNote(id, checked, (patch) => window.api.todoUpdate(id, patch))
+  const saved = await withStopNote(id, checked, (patch) => window.api.todoUpdate(id, patch))
+  return checked.stepDecision?.finish ? { ...saved, steps_finished: true } : saved
 }

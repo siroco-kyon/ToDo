@@ -145,6 +145,12 @@ test('終わったことを、後続の担当と頼んだ人に知らせる', as
     await assign(tanaka, job, null)
     await assign(suzuki, job, sato)
     assert.equal(assigned(sato).length, 2, 'ほかの人が担当に戻したときは知らせる')
+    await assign(suzuki, job, suzuki)
+    const before = assigned(sato)
+    await assign(sato, job, sato)
+    await send(suzuki, 'POST', `/todos/${job}/archive`)
+    await send(suzuki, 'POST', `/todos/${job}/unarchive`, { status: 'not_started' })
+    assert.deepEqual(assigned(sato), before, '自分で担当に戻ったあとは、前の知らせを戻さない')
 
     // 作った本人が片付けたら（まとめて追加の「元に戻す」）、本人が出した未読を消す。戻せば知らせも戻る
     clear()

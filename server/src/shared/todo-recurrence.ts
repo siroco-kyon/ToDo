@@ -69,6 +69,24 @@ function readBasis(source: Dates, recurrence: TodoRecurrence, rule?: string): St
   } catch { return null }
 }
 
+const dayOf = (value: string | null): string | null => value ? value.slice(0, 10) : null
+
+// 欄ごとに別の基準で進めるので、手で直した欄があると、開始日が期限を、サブタスクが本体の期限を追い越すことがある。
+// 追い越したときだけ、相手と同じ日に直してあった欄は相手の基準に合わせる。ほかは実日付だけを相手の日にそろえる（補正前の日付は残す）
+function keepOrder(row: Dates, saved: StoredBasis | null, start: Basis | null, due: Basis | null, limit: { day: string | null; due: Basis | null } | null) {
+  const edited = (value: string | null, previous?: Basis | null): boolean => previous?.actual !== dayOf(value)
+  const within = (value: string | null, previous: Basis | null | undefined, next: Basis | null, cap: Basis | null | undefined, capDay?: string | null): Basis | null => {
+    if (!next || !cap || next.actual <= cap.actual) return next
+    return edited(value, previous) && dayOf(value) === capDay ? cap : { ...next, actual: cap.actual }
+  }
+  // 期限だけを月末の開始日と同じ日に直したときは、手を付けていない開始日に合わせる
+  if (start && due && start.actual > due.actual && dayOf(row.start_date) === dayOf(row.due_date)
+    && edited(row.due_date, saved?.due) && !edited(row.start_date, saved?.start)) due = start
+  due = within(row.due_date, saved?.due, due, limit?.due, limit?.day)
+  start = due ? within(row.start_date, saved?.start, start, due, dayOf(row.due_date)) : within(row.start_date, saved?.start, start, limit?.due, limit?.day)
+  return { start, due }
+}
+
 // 休日補正前の日付と、短い月で丸める前の日を別に持つ。実際に保存した値と違えば、
 // その欄は手で変更されたので新しい基準にする。毎日は休日明けに同じ日を繰り返さない。
 // 長い休みで後ろへずれた前回と同じ日にならないよう、タスク本体（parent）の期限（なければ開始日）が
@@ -88,9 +106,10 @@ export function nextRecurrenceDates(source: Dates, recurrence: TodoRecurrence, a
   const anchor = parent.due_date ?? parent.start_date
   let cycles = 1
   while (anchor && advance(anchor, parent.due_date ? parentBasis?.due : parentBasis?.start, cycles)!.actual <= anchor.slice(0, 10)) cycles += 1
-  const saved = readBasis(source, recurrence)
-  const start = advance(source.start_date, saved?.start, cycles)
-  const due = advance(source.due_date, saved?.due, cycles)
+  const nextOf = (row: Dates, saved: StoredBasis | null, limit: Parameters<typeof keepOrder>[4]) =>
+    keepOrder(row, saved, advance(row.start_date, saved?.start, cycles), advance(row.due_date, saved?.due, cycles), limit)
+  const whole = nextOf(parent, parentBasis, null)
+  const { start, due } = source === parent ? whole : nextOf(source, readBasis(source, recurrence), { day: dayOf(parent.due_date), due: whole.due })
   return {
     start_date: start?.actual ?? null, due_date: due?.actual ?? null,
     recurrence_basis: JSON.stringify({ recurrence, start, due } satisfies StoredBasis)
@@ -107,7 +126,6 @@ const isDateKey = (value: unknown): value is string => typeof value === 'string'
 export function nextRuleDates(source: Dates, parent: Dates, recurrence: TodoRecurrence, rule: RecurrenceRule,
   offDays: OffDays, adjust: (day: string) => string) {
   const ruleText = formatRecurrenceRule(rule)
-  const dayOf = (value: string | null): string | null => value ? value.slice(0, 10) : null
   // 休日などでずらした日付がそのままなら、ずらす前の日付から数える（手で変えた日付は、その日付から）
   const baseOf = (current: string, previous?: Basis | null): string =>
     previous?.actual === current && isDateKey(previous.scheduled) ? previous.scheduled : current
@@ -123,17 +141,22 @@ export function nextRuleDates(source: Dates, parent: Dates, recurrence: TodoRecu
     if (rule.kind !== 'weeks' && isDateKey(previous?.scheduled) && previous.scheduled.slice(0, 7) === next.slice(0, 7)) {
       next = nextRuleDateKey(lastDayOfMonth(next), rule, offDays)
     }
+    // 長い休みで後ろへずれた前回と、同じ日にならないようにする
+    while (adjust(next) <= current) next = nextRuleDateKey(next, rule, offDays)
     days = daysBetweenKeys(base, next)
   }
-  const own = readBasis(source, recurrence, ruleText)
   const advance = (value: string | null, before?: Basis | null): Basis | null => {
     const from = dayOf(value)
     if (!from) return null
     const scheduled = addDaysToKey(baseOf(from, before), days)
     return { scheduled, actual: adjust(scheduled), day: Number(scheduled.slice(8)) }
   }
-  const start = advance(source.start_date, own?.start)
-  const due = advance(source.due_date, own?.due)
+  const nextOf = (row: Dates, limit: Parameters<typeof keepOrder>[4]) => {
+    const own = readBasis(row, recurrence, ruleText)
+    return keepOrder(row, own, advance(row.start_date, own?.start), advance(row.due_date, own?.due), limit)
+  }
+  const whole = nextOf(parent, null)
+  const { start, due } = source === parent ? whole : nextOf(source, { day: dayOf(parent.due_date), due: whole.due })
   return {
     start_date: start?.actual ?? null, due_date: due?.actual ?? null,
     recurrence_basis: JSON.stringify({ recurrence, rule: ruleText, start, due } satisfies StoredBasis)

@@ -55,6 +55,8 @@ async function main() {
         app.createTodoDependency(a2, b, 0)
         assert.equal(app.updateTodo(a, { status: 'done' }).next_ready, undefined, '先行が残っているうちは出さない')
         assert.deepEqual(app.updateTodo(a2, { progress: 100 }).next_ready, { title: '製造', from: null, count: 1 })
+        app.archiveTodo(a2)
+        assert.equal(app.updateTodo(a2, { status: 'done' }).next_ready, undefined, 'アーカイブも終わった扱いなので、完了に戻しても出し直さない')
 
         const hour = new Date(Date.now() + 3600000).toISOString()
         assert.equal(app.setReminder(db, b, null, hour), hour)
@@ -93,6 +95,13 @@ async function main() {
           assert.equal(shown.length, 2)
           shown[1].click()
           assert.deepEqual(pressed.map((ids) => [...ids].sort()), [[due], [due, second].sort()])
+          // 「2日前から」なら、今日から2日後までの期限を全部、近い順に出す
+          const later = (days) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + days).toLocaleDateString('sv-SE')
+          for (const [title, days] of [['あさって', 2], ['あした', 1], ['3日後', 3], ['過ぎた', -1]]) app.createTodo({ title, due_date: later(days) })
+          app.setSetting('notifyBeforeDays', '2')
+          hourly[0].run()
+          assert.equal(shown[2].options.title, '📋 期限が近いタスク (4件)')
+          assert.deepEqual(shown[2].options.body.split('\\n').map((line) => line.replace('これも', '')), ['• 今日：今日まで', '• 今日：今日まで', '• 明日：あした', '• 2日後：あさって'])
         } finally { globalThis.setInterval = original }
         console.log('task-notifications-desktop: ok')
       } finally { app.getDb().close() }

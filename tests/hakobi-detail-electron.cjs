@@ -2209,6 +2209,212 @@ async function runElectron() {
       assert.equal(await js('window.dt.blocks()'), true, '未送信のサブタスク名を引き止めません')
       await pick('textarea[aria-label=追加するサブタスク名]', '')
 
+      // 離れた画面に残した編集の書きかけは、窓を作り直すと消えるので引き止める。別の人の分・元と同じ文・空の文では引き止めない
+      await runDOM(() => {
+        window.dt.kept = (owner, text) => {
+          const key = 'hakobi-edit:' + JSON.stringify([owner, 'note', '離れた投稿'])
+          sessionStorage.setItem(key, JSON.stringify({ text, base: '元の文', discussion: false }))
+          const held = window.dt.blocks()
+          sessionStorage.removeItem(key)
+          return held
+        }
+      })
+      assert.deepEqual(await js('window.api.authGetCurrentUser().then(user=>[[user.id,"直した文"],["ほかの人","直した文"],[user.id,"元の文"],[user.id,""]].map(([owner,text])=>window.dt.kept(owner,text)))'), [true, false, false, false])
+      // 保存は届いて返事だけが途切れても、押し直せば残りまで保存して終わる（自分の変更とぶつからない）
+      const loseReply = (name) => withText((method) => {
+        const send = window.api[method]
+        window.api[method] = async (...args) => { window.api[method] = send; await send(...args); throw new Error('サーバーに接続できませんでした') }
+      }, name)
+      const children = () => runDOM(async () => (await window.api.subtaskGetByTodo(window.dt.id)).map(item => [item.title, item.progress, Boolean(item.done), item.start_date]))
+      const lost = await make({ title: '返事が途切れる作業', description: '前の説明', due_date: '2027-02-20' })
+      await runDOM(async () => {
+        const first = await window.api.subtaskCreate(window.dt.id, { title: '済んだ子', progress: 30 })
+        await window.api.subtaskUpdate(first.id, { done: true })
+        window.dt.child = (await window.api.subtaskCreate(window.dt.id, { title: '残る子' })).id
+      })
+      await show(lost)
+      await untilDOM(() => document.querySelectorAll('[data-subtask-row]').length === 2, '子が出ません')
+      await press('編集')
+      await untilDOM(() => !!document.querySelector('input[aria-label=タスク名]'), '「編集」の欄')
+      await loseReply('todoUpdate')
+      await pick('input[aria-label=タスク名]', '届いていた名前')
+      await pick('textarea[aria-label=説明]', '届いていた説明')
+      await pick('[data-subtask-row]:last-child input[placeholder=サブタスク名]', '残る子を直す')
+      await runDOM(() => document.querySelector('.hakobi-detail-check').click())
+      await delay(50)
+      await press('変更を保存')
+      await shows('サーバーに接続できませんでした 編集内容は保持しています', '返事が途切れた保存')
+      // 続けて、チェックを外した子だけが保存できて、次の子が失敗する
+      await runDOM(() => {
+        const send = window.api.subtaskUpdate
+        window.api.subtaskUpdate = async (id, data) => { if (id !== window.dt.child) return send(id, data); window.api.subtaskUpdate = send; throw new Error('次の子の保存失敗') }
+      })
+      await press('変更を保存')
+      await shows('次の子の保存失敗', '途中までの保存')
+      await untilDOM(() => document.querySelector('[data-subtask-row] input[type=range]').value === '30', '保存された進捗が欄に出ません')
+      await pick('[data-subtask-row] input[type=range]', '70')
+      await delay(50)
+      await press('変更を保存')
+      await untilDOM(() => !document.querySelector('input[aria-label=タスク名]'), '押し直しても「編集」が終わりません')
+      assert.deepEqual(await row(lost.id).then((todo) => [todo.title, todo.description]), ['届いていた名前', '届いていた説明'])
+      assert.deepEqual((await children()).map(item => item.slice(0, 3)), [['済んだ子', 70, false], ['残る子を直す', 0, false]])
+      // サブタスクより早い期限と空の期限は、サブタスクの期限で保存される。その返事が途切れても、押し直せば終わる
+      await runDOM(() => window.api.subtaskUpdate(window.dt.child, { due_date: '2027-02-18' }))
+      for (const [title, due] of [['早めた作業', '2027-02-10'], ['期限を消した作業', '']]) {
+        await runDOM(() => window.api.todoUpdate(window.dt.id, { due_date: '2027-02-20' }))
+        await delay(150)
+        await press('編集')
+        await untilDOM(() => !!document.querySelector('input[aria-label=タスク名]'), '「編集」の欄（期限）')
+        await loseReply('todoUpdate')
+        await pick('input[aria-label=タスク名]', title)
+        await pick('fieldset input[aria-label=期限]', due)
+        await delay(50)
+        await press('変更を保存')
+        await shows('サーバーに接続できませんでした 編集内容は保持しています', '返事が途切れた期限の保存')
+        await press('変更を保存')
+        await untilDOM(() => !document.querySelector('input[aria-label=タスク名]'), '押し直しても期限の「編集」が終わりません')
+        assert.deepEqual(await row(lost.id).then((todo) => [todo.title, todo.due_date]), [title, '2027-02-18'])
+      }
+      // 完了のタスクの進捗は、下げてから 100% に戻せば完了のまま。0% を通っても、進行中として保存する
+      for (const [steps, expected] of [[['80', '100'], ['done', 100]], [['0', '40'], ['active', 40]]]) {
+        await runDOM(async () => { await window.api.todoUpdate(window.dt.id, { status: 'active', progress: 60 }); await window.api.todoUpdate(window.dt.id, { status: 'done' }) })
+        await delay(150)
+        await press('編集')
+        await untilDOM(() => !!document.querySelector('input[type=range][aria-label=進捗率]'), '「編集」の進捗')
+        for (const step of steps) { await pick('input[type=range][aria-label=進捗率]', step); await delay(50) }
+        await press('変更を保存')
+        await untilDOM(() => !document.querySelector('input[type=range][aria-label=進捗率]'), '進捗の保存')
+        assert.deepEqual(await row(lost.id).then((todo) => [todo.status, todo.progress, Boolean(todo.completed_at)]), [...expected, expected[0] === 'done'])
+      }
+      // サブタスク1件の編集も同じ。ほかの人が変えた名前には上書きしない
+      const openChild = async () => {
+        await untilDOM(() => !!document.querySelector('[data-subtask-row]:last-child button[title=編集]'), '子の編集ボタン')
+        await runDOM(() => document.querySelector('[data-subtask-row]:last-child button[title=編集]').click())
+        await untilDOM(() => !!document.querySelector('input[aria-label=サブタスク名]'), '子の編集欄')
+      }
+      const saveChild = async () => { await delay(50); await press('保存') }
+      await openChild()
+      await loseReply('subtaskUpdate')
+      await pick('input[aria-label=サブタスク名]', '届いていた子')
+      await saveChild()
+      await until('window.dt.toast().includes("サーバーに接続できませんでした")&&!document.querySelector("input[aria-label=サブタスク名]").closest("fieldset").disabled', '子の保存の失敗')
+      await saveChild()
+      await untilDOM(() => !document.querySelector('input[aria-label=サブタスク名]'), '押し直しても子の編集が終わりません')
+      await openChild()
+      await loseReply('subtaskUpdate')
+      await pick('input[aria-label=サブタスク名]', '自分の名前')
+      await saveChild()
+      await delay(150)
+      await runDOM(() => window.api.subtaskUpdate(window.dt.child, { title: 'ほかの人の名前' }))
+      await saveChild()
+      await shows('「サブタスク名」が変更されています', 'ほかの人の変更')
+      assert.equal((await children())[1][0], 'ほかの人の名前')
+      await press('キャンセル')
+
+      // 消したサブタスクを戻せなかったら、もう一度押せる
+      await runDOM(() => document.querySelector('[data-subtask-row]:last-child button[title=サブタスクを削除]').click())
+      await untilDOM(() => !!document.querySelector('[role=alertdialog]'), '削除の確認')
+      // 確認には自動で答える仕掛けが残っていることがある
+      await runDOM(() => { const button = [...document.querySelectorAll('[role=alertdialog] button')].find(e => e.textContent === '削除する'); if (button) button.click() })
+      await shows('「ほかの人の名前」を削除しました', '子の削除')
+      await runDOM(() => {
+        const send = window.api.subtaskRestore
+        window.api.subtaskRestore = async () => { window.api.subtaskRestore = send; throw new Error('つながりません') }
+      })
+      await press('元に戻す')
+      await shows('サブタスクを元に戻せませんでした: つながりません', '戻せない知らせ')
+      await press('もう一度')
+      await until('window.api.subtaskGetByTodo(window.dt.id).then(items=>items.length===2)', 'もう一度押しても戻りません')
+
+      // 開いたまま日付が変わっても、足すサブタスクの開始日は今日（自分で変えた開始日はそのまま）
+      await runDOM(() => {
+        window.dt.Date = Date
+        window.Date = class extends window.dt.Date {
+          constructor(...args) { if (args.length) super(...args); else super(window.dt.Date.now() + 3 * 86400000) }
+          static now() { return window.dt.Date.now() + 3 * 86400000 }
+        }
+        const later = new Date()
+        window.dt.later = [later.getFullYear(), later.getMonth() + 1, later.getDate()].map(part => String(part).padStart(2, '0')).join('-')
+      })
+      const addChild = async (title) => {
+        await pick('textarea[aria-label=追加するサブタスク名]', title)
+        await delay(50)
+        await runDOM(() => document.querySelector('textarea[aria-label=追加するサブタスク名]').form.requestSubmit())
+        await until('window.api.subtaskGetByTodo(window.dt.id).then(items=>items.some(item=>item.title===' + JSON.stringify(title) + '))', 'サブタスクが足せません')
+      }
+      await addChild('日付が変わって足した子')
+      const startOf = async (title) => (await children()).find(item => item[0] === title)[3]
+      assert.equal(await startOf('日付が変わって足した子'), await js('window.dt.later'))
+      await runDOM(() => { window.Date = window.dt.Date })
+
+      // 繰り返すタスクを、子のあるテンプレートから「完了」で作っても、次回分に子とチェック項目が付く
+      await setTemplates([{ name: '週の点検', todo: { title: '週の点検', recurrence: 'weekly', recurrence_copy_subtasks: 1, due_date: '2027-02-05' }, steps: ['記録'], subTasks: [{ title: '集計' }] }])
+      await openQuickAdd()
+      await untilDOM(() => !!document.querySelector('#quick-add-input'), 'タスク追加が開きません')
+      await press('タスク')
+      await untilDOM(() => !!document.querySelector('#quick-add-template'), 'テンプレートの欄')
+      await pickTemplate('週の点検')
+      await untilDOM(() => document.querySelector('#quick-add-input').value === '週の点検', 'テンプレートが入りません')
+      await runDOM(() => { if (!document.querySelector('#quick-add-status')) [...document.querySelectorAll('button')].find(e => e.textContent.includes('詳しく設定')).click() })
+      await untilDOM(() => !!document.querySelector('#quick-add-status'), '状態の欄')
+      await pick('#quick-add-status', 'done')
+      await delay(50)
+      await runDOM(() => document.querySelector('#quick-add-input').form.requestSubmit())
+      await shows('「週の点検」を追加しました。毎週の次回分', '完了で作ったテンプレート')
+      assert.deepEqual(await runDOM(async () => {
+        const made = (await window.api.todoGetAll()).filter(todo => todo.title === '週の点検').sort((a, b) => a.due_date.localeCompare(b.due_date))
+        return Promise.all(made.map(async ({ id, status }) => [status, (await window.api.subtaskGetByTodo(id)).map(item => item.title), (await window.api.stepsGet(id)).map(step => step.title)]))
+      }), [['done', ['集計'], ['記録']], ['not_started', ['集計'], ['記録']]])
+
+      // ToDoリストの項目: 削除をやめても書きかけは残る。保存の返事が途切れても、押し直せば終わる
+      const checklist = await make({ title: '書きかけのリスト', list_mode: 1 })
+      await runDOM(() => window.api.subtaskCreate(window.dt.id, { title: '直す項目' }))
+      await show(checklist)
+      await untilDOM(() => [...document.querySelectorAll('button')].some(e => e.textContent === '直す項目'), '項目が出ません')
+      await press('直す項目')
+      await untilDOM(() => !!document.querySelector('input[aria-label=項目名]'), '項目の編集欄')
+      await pick('input[aria-label=項目名]', '長い書きかけ')
+      await answerConfirm(false)
+      await press('削除')
+      await until('window.confirmCount===1', '削除を確かめません')
+      await delay(150)
+      assert.equal(await js('document.querySelector("input[aria-label=項目名]")?.value'), '長い書きかけ', '削除をやめると書きかけが消えます')
+      await loseReply('subtaskUpdate')
+      await press('保存')
+      await delay(300)
+      await press('保存')
+      await untilDOM(() => !document.querySelector('input[aria-label=項目名]'), '押し直しても項目の編集が終わりません')
+      assert.equal((await children())[0][0], '長い書きかけ')
+
+      // サブタスクのチェックは、ダブルクリックでも1回だけ。親の期限が延びたら知らせる
+      const checked = await make({ title: 'チェックする作業', due_date: '2027-02-10' })
+      await runDOM(async () => { await window.api.subtaskCreate(window.dt.id, { title: '押す子', due_date: '2027-02-10' }) })
+      await show(checked)
+      await untilDOM(() => !!document.querySelector('.hakobi-detail-check'), '子のチェック')
+      const checkWith = (detail) => withText((value) => document.querySelector('.hakobi-detail-check').dispatchEvent(new MouseEvent('click', { bubbles: true, detail: value })), detail)
+      await runDOM(() => {
+        const send = window.api.subtaskUpdate
+        window.api.subtaskUpdate = async (...args) => { window.api.subtaskUpdate = send; return { ...await send(...args), parent_due_date_extended_to: '2027-02-12' } }
+      })
+      await checkWith(1)
+      await shows('サブタスク「押す子」を完了にしました。親タスクの期限を2027-02-12まで延長しました', 'チェックの知らせ')
+      await checkWith(2)
+      await delay(200)
+      assert.equal((await children())[0][2], true, 'ダブルクリックの2回目でチェックが外れます')
+      // キーで押したときの detail は 0
+      await checkWith(0)
+      await until('window.api.subtaskGetByTodo(window.dt.id).then(items=>!items[0].done)', 'キーでチェックを外せません')
+
+      // 読み込めなかった知らせは、あとから読み直せたら消える
+      await runDOM(() => {
+        const load = window.api.subtaskGetByTodo
+        window.api.subtaskGetByTodo = async () => { window.api.subtaskGetByTodo = load; throw new Error('つながりません') }
+        return load(window.dt.id).then(items => window.api.subtaskUpdate(items[0].id, { description: '1回目' }))
+      })
+      await untilDOM(() => document.body.innerText.includes('サブタスクを読み込めませんでした'), '読み込みの失敗が出ません')
+      await runDOM(async () => { await window.api.subtaskUpdate((await window.api.subtaskGetByTodo(window.dt.id))[0].id, { description: '2回目' }) })
+      await untilDOM(() => !document.body.innerText.includes('サブタスクを読み込めませんでした'), '読み直せたのに失敗の知らせが残っています')
+
       // 開いていたタスクが消えたら、理由を出す
       const gone = await make({ title: '消される作業' })
       await show(gone)

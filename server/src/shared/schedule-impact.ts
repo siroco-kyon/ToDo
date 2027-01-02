@@ -28,8 +28,8 @@ export function scheduleImpact(
   root: string, edges: Edge[], lookup: (id: string) => Task | undefined,
   latestChildDue: (id: string) => string | null, childrenOf: (id: string) => DatedChild[],
   edit?: ScheduleEdit, edits?: Map<string, ScheduleEdit>,
-  /** 日付の欄を直して、もう書いてあるとき。起点の、変える前の日付 */
-  written?: Dates
+  /** 日付の欄を直して、もう書いてあるとき。起点の、変える前の日付と、サブタスクに合わせて延ばす前の（欄に入れた）期限 */
+  written?: Dates & { asked_due?: string | null }
 ): ScheduleImpact {
   const incoming = new Map<string, Edge[]>()
   for (const edge of edges) {
@@ -68,8 +68,15 @@ export function scheduleImpact(
     const first = after.start_date && after.due_date && after.due_date < after.start_date
       ? after.due_date : after.start_date ?? after.due_date
     const constrained = required && first !== required
-    if (required && constrained) {
-      const duration = after.start_date && after.due_date ? Math.abs(day(after.due_date) - day(after.start_date)) : 0
+    if (required && constrained && direct?.move && first && !(after.start_date && after.due_date)) {
+      // 開始日か期限だけのタスクは、日程ごと動かしても、もう片方を書き込まない
+      if (after.start_date) after.start_date = required
+      else after.due_date = required
+    } else if (required && constrained) {
+      // 長さは、欄に入れた日付で測る。サブタスクに合わせて延ばした期限で測ると、早めたのに期限と後続が後ろへずれる
+      const asked = was && written?.asked_due?.slice(0, 10)
+      const end = asked && after.start_date && asked >= after.start_date ? asked : after.due_date
+      const duration = after.start_date && end ? Math.abs(day(end) - day(after.start_date)) : 0
       // 開始だけを変えて先行の日程に合わせ直すときは、期限を動かさない（変えた日数だけ、期限と後続までずれてしまう）
       const startOnly = was && after.start_date !== was.start_date && after.due_date && after.due_date === was.due_date
       after.start_date = required

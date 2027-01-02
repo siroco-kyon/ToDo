@@ -383,6 +383,16 @@ async function runElectron() {
     assert.equal(await js('document.querySelector("[role=tab][aria-selected=true]").textContent'),'報告')
     await main.loadURL(fixture.origin+'/?view=progress')
     await until('Boolean(document.querySelector(".post-start"))','Timeline ready')
+    // 読み込めなかったときは「投稿はまだありません」「0件」と出さず、読み直せる
+    await js('window.originalTimeline=window.api.progressNoteGetTimeline;window.api.progressNoteGetTimeline=async()=>{throw new Error("UX進捗取得失敗")};void 0')
+    await openTab('ガント')
+    await until('!document.querySelector(".post-start")','Timeline left')
+    await openTab('進捗')
+    await until('Boolean(document.querySelector(".post-start"))&&document.body.innerText.includes("読み込めませんでした。")','Timeline failure is shown')
+    assert.equal(await js('/投稿はまだありません|投稿 0件/.test(document.body.innerText)'),false,'A failed timeline is not empty data')
+    await js('window.api.progressNoteGetTimeline=window.originalTimeline;void 0')
+    await click('再読み込み')
+    await until('/投稿 \\d+件/.test(document.body.innerText)&&!document.body.innerText.includes("読み込めませんでした。")','Timeline retry')
     const nextDay = `window.RealDate=Date;window.Date=class extends RealDate{
       constructor(...args){super(...(args.length?args:[RealDate.now()+86400000]))}
     };window.dispatchEvent(new Event("focus"));void 0`
@@ -553,6 +563,8 @@ async function runElectron() {
     assert.equal(await js('Boolean('+toastButton('進捗ログに移す')+')'),false,'An outdated notice does not stay')
     await js(toastButton('元に戻す')+'.click();void 0')
     await until('!'+walk+'.querySelector("[data-open-task]")','Undo makes it a tweet again')
+    // 移せたのに応答だけが途切れても、移したものとして閉じる
+    await js('window.originalMove=window.api.tweetMoveToNote;window.api.tweetMoveToNote=async(...a)=>{await window.originalMove(...a);window.api.tweetMoveToNote=window.originalMove;throw new Error("UX応答なし")};void 0')
     await fromMenu('進捗ログに移す')
     await moveIt()
     await fromMenu('つぶやきに移す')
@@ -718,11 +730,12 @@ async function runElectron() {
     await until(detailDraft+'.value===""','The detail follows the row')
     await js('document.querySelector("#hakobi-side-panel button[aria-label=詳細を閉じる]").click();void 0')
     await until('document.body.innerText.includes("前回の報告はありません")','Previous report loaded')
-    await js('window.originalPost=window.api.progressNoteCreate;window.api.progressNoteCreate=async(id,body)=>{const n=await window.originalPost(id,body);if(body==="まとめAの報告"&&!window.lostOnce){window.lostOnce=true;throw new Error("UX応答なし")}return n};void 0')
+    await js('window.originalPost=window.api.progressNoteCreate;window.api.progressNoteCreate=async(id,body)=>{const n=await window.originalPost(id,body);if(!window.lostOnce){window.lostOnce=true;throw new Error("UX応答なし")}return n};void 0')
     await click('2件を投稿')
-    // 並び順によって残りは1件か2件になる（届かなかった行の後ろは送らない）
-    const retryBatch = 'Array.from(document.querySelectorAll("button")).find(b=>/^残り[12]件をもう一度$/.test(b.textContent)&&!b.disabled)'
+    // 届かなかった行の後ろは送らないので、2件とも残る。帯の件数とボタンの件数をそろえる
+    const retryBatch = 'Array.from(document.querySelectorAll("button")).find(b=>/^残り2件をもう一度$/.test(b.textContent)&&!b.disabled)'
     await until('Boolean('+retryBatch+')','Unsent rows stay')
+    assert.equal(await js('document.querySelector("[aria-label=まとめて報告]").innerText.includes("2件が残っています")'),true,'The footer counts the rows that the button sends')
     await js(retryBatch+'.click();void 0')
     await until('Array.from(document.querySelectorAll("[data-batch-row]")).filter(e=>e.textContent.includes("投稿済み")).length===2','Both rows posted')
     const batchBodies = (await js('window.api.progressNoteGetByRange("2000-01-01","2100-12-31")')).filter(n=>batchIds.includes(n.todo_id)).map(n=>n.body).sort()
@@ -773,6 +786,13 @@ async function runElectron() {
     await until('window.api.todoGetAll().then(rows=>rows.find(r=>r.id==='+JSON.stringify(batchIds[2])+').status==="done")','Complete a reported task')
     await delay(150)
     assert.equal(await js(batchDiscussion+'?.checked&&document.querySelector("'+batchRow+' textarea")?.value==="完了後にも残す"'),true,'Completing a task must not remove its report')
+    // 完了した行は100%で出して動かせなくする。この行で完了にしたときだけ、そう書いて戻せるようにする
+    const batchDone = id => js('(()=>{const row=document.querySelector("[data-batch-row=\\"'+id+'\\"]");const s=row.querySelector("[role=slider]");return [s.getAttribute("aria-valuenow"),s.getAttribute("aria-disabled"),row.innerText.includes("100%にしたので、完了になりました"),row.innerText.includes("完了しています"),Array.from(row.querySelectorAll("button")).some(b=>b.textContent==="元に戻す")].join()})()')
+    await until('document.querySelector("'+batchRow+'").innerText.includes("元に戻す")','The row offers to undo the completion')
+    assert.equal(await batchDone(batchIds[2]),'100,true,true,false,true','Completed by this row')
+    await js('window.api.todoUpdate('+JSON.stringify(batchIds[0])+',{progress:60}).then(t=>window.api.todoUpdate(t.id,{status:"done"})).then(()=>{})')
+    await until('document.querySelector("[data-batch-row=\\"'+batchIds[0]+'\\"]").innerText.includes("完了")','Completed elsewhere')
+    assert.equal(await batchDone(batchIds[0]),'100,true,false,true,false','Not completed by this row')
     await batchType(batchIds[2],'')
     await js(batchDiscussion+'.click();void 0')
     // 前回の報告が遅れて入って上の行が伸びても、書いている行は動かない
@@ -823,6 +843,20 @@ async function runElectron() {
     assert.equal(await js(inMovedGroup),false,'The card stays put while writing')
     await leaveField()
     await until(inMovedGroup,'The card moves after leaving the field')
+    // 応答だけが途切れたあと「要相談」を付けて送り直しても、同じ1件に印が付く
+    await js('window.originalPost=window.api.progressNoteCreate;window.api.progressNoteCreate=async(...a)=>{await window.originalPost(...a);window.api.progressNoteCreate=window.originalPost;throw new Error("UX応答なし")};void 0')
+    const reportField = movingCard+'.querySelector("textarea[aria-label=進捗ログ]")'
+    await js('if(!'+reportField+')Array.from('+movingCard+'.querySelectorAll("button")).find(b=>b.textContent==="報告の続き").click();void 0')
+    await until('Boolean('+reportField+')','The report field opens again')
+    const sendReport = () => js(reportField+'.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",ctrlKey:true,bubbles:true}));void 0')
+    const movedNotes = () => js('window.api.progressNoteGetByTodo('+JSON.stringify(movingId)+').then(rows=>rows.map(n=>[n.body,n.needs_discussion]))')
+    await sendReport()
+    await until('document.body.innerText.includes("UX応答なし")','The lost reply is announced')
+    await js('Array.from('+movingCard+'.querySelectorAll("label")).find(e=>e.textContent.includes("要相談として")).querySelector("input").click();void 0')
+    await delay(50)
+    await sendReport()
+    await until('!'+reportField+'?.value','The report is sent again')
+    assert.deepEqual(await movedNotes(),[['カテゴリが変わっても残る文',1]],'A resent report keeps one log with the new flag')
     await js('window.api.categoryGetAll().then(rows=>window.api.categoryDelete(rows.find(c=>c.name==="UX移動先").id))')
     await openHead('表示設定')
     await click('担当者順')
@@ -1691,6 +1725,17 @@ async function runElectron() {
     assert.deepEqual(await subTask(lanes.last),['on_hold',40,0],'進捗と状態の両方が戻る')
     await dropCard('段の子2',placeOf('t:'+lanes.parent,'done'))
     await until('Boolean(document.querySelector("[role=alertdialog]"))','もう一度聞く')
+    // 聞いているあいだにアーカイブされたら、完了にして戻さない
+    await js('window.api.todoArchive('+JSON.stringify(lanes.parent)+').then(()=>new Promise(done=>setTimeout(done,500)))')
+    await click('完了にする')
+    await until('Array.from(document.querySelectorAll("[data-toast]")).some(t=>t.textContent.includes("アーカイブされたので、完了にしていません"))','アーカイブしたことを知らせる')
+    assert.equal(await js('window.api.todoGetAll().then(all=>all.find(t=>t.id==='+JSON.stringify(lanes.parent)+').status)'),'archived')
+    await js('window.api.todoUnarchive('+JSON.stringify(lanes.parent)+').then(()=>undefined)')
+    await until(inPlace('段の子2','t:'+lanes.parent+'|done'),'段へ戻る')
+    await dropCard('段の子2',placeOf('t:'+lanes.parent,'on_hold'))
+    await until(inPlace('段の子2','t:'+lanes.parent+'|on_hold'),'保留中へ移す')
+    await dropCard('段の子2',placeOf('t:'+lanes.parent,'done'))
+    await until('Boolean(document.querySelector("[role=alertdialog]"))','戻したあとも聞く')
     await click('完了にする')
     await until('!('+cardOf('段の子2')+')&&document.body.innerText.includes("完了したタスクも出す")','完了したタスクの段は隠す')
     // カテゴリごと。段と列の両方を1回で変え、1回で戻す。畳んだ段は覚える
@@ -1716,6 +1761,35 @@ async function runElectron() {
     await main.loadURL(fixture.origin+'/?view=kanban&task='+lanes.parent)
     await until(inPlace('段の親','c:'+lanes.a+'|done'),'開くタスクの段は、畳んであっても開く')
     await js('localStorage.removeItem("hakobi-kanban-grouping");localStorage.removeItem("hakobi-kanban-folded");void 0')
+    // 残ったチェック項目もまとめて済みにしたら、状態だけを戻す「元に戻す」は出さない（カンバンのタスクとサブタスク・詳細）
+    for (const [grouping, title] of [['task','別の段の子'],['none','別の段の親']]) {
+      await js('(async()=>{const todo='+JSON.stringify(lanes.other)+',sub='+(grouping==='task'?'(await window.api.subtaskGetAll()).find(s=>s.title==="別の段の子").id':'null')+';await (sub?window.api.subtaskUpdate(sub,{status:"on_hold"}):window.api.todoUpdate(todo,{status:"on_hold"}));await window.api.stepsEdit({todo,sub,expected:JSON.stringify(await window.api.stepsGet(todo)),action:{kind:"add",titles:["残り"+(sub??"")]}});localStorage.setItem("hakobi-kanban-grouping",'+JSON.stringify(grouping)+')})()')
+      await main.loadURL(fixture.origin+'/?view=kanban')
+      await until('Boolean('+cardOf(title)+')','チェック項目のあるカード')
+      await js('(()=>{const card='+cardOf(title)+';card.focus();card.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowRight",altKey:true,bubbles:true,cancelable:true}))})()')
+      await until('Boolean(document.querySelector("dialog.hakobi-flow"))','残りのチェック項目を聞く')
+      await click('まとめて完了')
+      const finished='Array.from(document.querySelectorAll("[data-toast]")).findLast(t=>t.textContent.includes('+JSON.stringify('「'+title+'」を完了にしました')+'))'
+      await until('Boolean('+finished+')','完了を知らせる')
+      assert.equal(await js(finished+'.textContent.includes("元に戻す")'),false,title)
+    }
+    await js('localStorage.removeItem("hakobi-kanban-grouping");void 0')
+    // メンバーの「報告なし」の数から開いた報告は、カテゴリの絞り込みを外して出し、離れたら戻す
+    await js('(async()=>{const me=(await window.api.authGetCurrentUser()).id;await window.api.todoCreate({title:"報告のない作業",assignee_id:me,start_date:"2026-01-01",status:"active"});localStorage.setItem("hakobi-list-category:"+me,'+JSON.stringify(JSON.stringify([lanes.b]))+')})()')
+    await main.loadURL(fixture.origin+'/?view=team')
+    await until('Boolean(document.querySelector("button[aria-label*=報告なしのタスク]"))','報告なしの数')
+    const countedReports=await js('document.querySelector("button[aria-label*=報告なしのタスク]").textContent.trim()')
+    await js('document.querySelector("button[aria-label*=報告なしのタスク]").click();void 0')
+    await until('document.querySelector("#hakobi-main").innerText.replace(/\\s+/g," ").includes('+JSON.stringify('報告なし '+countedReports+' ')+')','押した数と同じ件数')
+    await openTab('ガント')
+    await until('Boolean(document.querySelector(".hakobi-view-header [aria-label=絞り込みを外す]"))','元の絞り込みへ戻る')
+    // 始めに読み込めなくても、つながったら自動で読み直す
+    main.webContents.session.webRequest.onBeforeRequest({urls:[fixture.origin+'/api/todos']},(_details,callback)=>callback({cancel:true}))
+    await main.loadURL(fixture.origin+'/?view=gantt')
+    await until('document.querySelector("#hakobi-main").innerText.includes("データを読み込めませんでした")','読み込めない')
+    main.webContents.session.webRequest.onBeforeRequest(null)
+    await js('window.api.todoUpdate('+JSON.stringify(lanes.other)+',{memo:"つながった"}).then(()=>undefined)')
+    await until('!document.querySelector("#hakobi-main").innerText.includes("データを読み込めませんでした")','再試行を押さなくても出る')
     console.log('HAKOBI UX checks passed: visible save, Ctrl+Enter, yearly preserved, record error/retry/order, column add failure/retention/single request/retry/focus, radio arrows, narrow plan menu, collapsible unscheduled, inline title error, keyboard plan placement, list roving tab, large-font list width and tab hint, recurring undo cleanup, empty title reason, overlapping block titles, gantt fill/scale event/settings escape, gantt row arrows, app confirm dialog')
     main.destroy(); app.exit(0)
   } catch(error) {

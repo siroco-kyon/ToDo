@@ -11,7 +11,7 @@ import { resetRecurringSteps, applyStepDecision, copyUncheckedSteps, installStep
 import { completesSubTask, installSubTaskStatus, saveSubTaskState, type SubTaskStatus } from '../../server/src/shared/subtask-status'
 import { installTweets } from '../../server/src/shared/tweets'
 import { installReminders } from '../../server/src/shared/reminders'
-import { nextReady, readySuccessors, type NextReady } from '../../server/src/shared/ready-successors'
+import { isFinished, nextReady, readySuccessors, type NextReady } from '../../server/src/shared/ready-successors'
 import { installCompanyDays } from '../../server/src/shared/company-days'
 export interface DesktopDownloadStat {
   version: string
@@ -531,12 +531,11 @@ function normalizePlanLane(value: number | null | undefined): number {
   return Math.max(0, Math.min(2, value))
 }
 
+/** 計測中の秒数。止めた記録と同じく始めた日に数えるので、windowStart より前に始めた計測は 0 */
 function clampRunningSeconds(startTime: string, windowStart: Date, now: Date): number {
   const startMs = new Date(startTime).getTime()
-  const fromMs = Math.max(startMs, windowStart.getTime())
-  const toMs = now.getTime()
-  if (toMs <= fromMs) return 0
-  return Math.floor((toMs - fromMs) / 1000)
+  if (startMs < windowStart.getTime()) return 0
+  return Math.max(0, Math.floor((now.getTime() - startMs) / 1000))
 }
 
 function average(values: number[]): number {
@@ -736,7 +735,7 @@ function keepTodoDueDateAfterSubTasks(before: Todo, data: UpdateTodoInput, listM
   return { ...data, due_date: requestedDueDate ? maxSubTaskDueDate : dueFromChildren(maxSubTaskDueDate, start) }
 }
 
-function resolveDependencyCascade(todoId: string, updatedAt: string, editOperationId?: string, drag?: UpdateTodoInput, saved?: Todo): ScheduleImpact {
+function resolveDependencyCascade(todoId: string, updatedAt: string, editOperationId?: string, drag?: UpdateTodoInput, saved?: Todo & { asked_due?: string | null }): ScheduleImpact {
   const operationId = editOperationId ?? crypto.randomUUID()
   const start_date = normalizeDateKey(drag?.start_date)
   const due_date = normalizeDateKey(drag?.due_date)
@@ -942,7 +941,7 @@ export function updateTodo(id: string, data: UpdateTodoInput, subTaskOperationId
     }
     const operationId = subTaskOperationId ?? crypto.randomUUID()
     const cascade: ScheduleImpact = needsCascade(before, getTodoById(id))
-      ? resolveDependencyCascade(id, now, operationId, undefined, before)
+      ? resolveDependencyCascade(id, now, operationId, undefined, { ...before, asked_due: data.due_date })
       : { tasks: [], children: [] }
     const updated = getTodoById(id)
     if (!subTaskOperationId) {
@@ -953,6 +952,10 @@ export function updateTodo(id: string, data: UpdateTodoInput, subTaskOperationId
       if (data.start_date === undefined && data.due_date === undefined) scheduleMovedCount = moved.tasks.filter((row) => row.id !== id || !before.list_mode || listMode).length
     }
     recordTodoChanges(before, updated, now, operationId, subTaskOperationId ? 'subtask' : 'direct')
+    // アーカイブのボタンと同じく、編集の「状態」で片付けたときも計測を止めて作業ログに残す
+    if (before.status !== 'archived' && updated.status === 'archived' && getRunningState()?.todo_id === id) {
+      stoppedSeconds = stopTimer(stopNoteOf(data)).duration_seconds
+    }
     if (before.status !== 'done' && updated.status === 'done') {
       if (getRunningState()?.todo_id === id) {
         stoppedSeconds = stopTimer(stopNoteOf(data)).duration_seconds
@@ -966,7 +969,7 @@ export function updateTodo(id: string, data: UpdateTodoInput, subTaskOperationId
   if (stoppedSeconds !== undefined) result.stopped_timer_seconds = stoppedSeconds
   if (scheduleUndoId) result.gantt_undo_id = scheduleUndoId
   if (scheduleMovedCount) result.schedule_moved_count = scheduleMovedCount
-  const next = before.status !== 'done' && result.status === 'done' ? nextReady(readySuccessors(db, id)) : undefined
+  const next = !isFinished(before.status) && result.status === 'done' ? nextReady(readySuccessors(db, id)) : undefined
   if (next) result.next_ready = next
   return result
 }
@@ -1849,9 +1852,12 @@ export function getOverviewData(query: OverviewQuery = {}): OverviewData {
 
   const running = getRunningState()
   const now = new Date()
-  const runningTodo = running ? todos.find((todo) => todo.id === running.todo_id) : null
-  const runningToday = running && runningTodo ? clampRunningSeconds(running.start_time, todayStart, now) : 0
-  const runningWeek = running && runningTodo ? clampRunningSeconds(running.start_time, weekStart, now) : 0
+  // 記録した時間（sumDesktopOverviewWorkSeconds）と同じく、アーカイブしたタスクを計測中の分も数える
+  const runningTodo = running ? getTodoById(running.todo_id) : null
+  const countsRunning = runningTodo && !runningTodo.is_personal && !runningTodo.legacy_excluded
+    && (includePrivate || runningTodo.category_id == null || !privateCategoryIds.has(runningTodo.category_id))
+  const runningToday = running && countsRunning ? clampRunningSeconds(running.start_time, todayStart, now) : 0
+  const runningWeek = running && countsRunning ? clampRunningSeconds(running.start_time, weekStart, now) : 0
   const eligibleTodoIds = new Set(todos.map((todo) => todo.id))
   const todoById = new Map(todos.map((todo) => [todo.id, todo] as const))
   const completedSubTasks = (db.prepare(
@@ -2250,7 +2256,7 @@ export function getProgressDigest(query: ProgressDigestQuery): ProgressDigest {
   const addedTodos = db
     .prepare(
       `SELECT t.id, t.title, t.status, t.progress, t.memo,
-              c.name AS category_name, c.color AS category_color, t.created_at
+              c.name AS category_name, c.color AS category_color, t.created_at, t.completed_at
        FROM Todos t LEFT JOIN Categories c ON t.category_id = c.id
        WHERE date(t.created_at, 'localtime') BETWEEN ? AND ? ${catClause}
        ORDER BY t.created_at ASC`
@@ -2584,6 +2590,7 @@ export interface ProgressDigestTodo {
   category_name: string | null
   category_color: string | null
   created_at: string
+  completed_at: string | null
 }
 
 export interface ProgressDigestCompletedTodo {

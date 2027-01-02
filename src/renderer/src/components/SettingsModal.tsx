@@ -212,7 +212,7 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
           todos.map((todo) => [
             todo.id, todo.title, todo.description, todo.memo,
             todo.category_name, todo.assignee_name,
-            STATUS_LABEL[todo.status] ?? todo.status, todo.priority, todo.status === 'done' ? 100 : todo.progress,
+            STATUS_LABEL[todo.status] ?? todo.status, todo.priority, todo.status === 'done' || (todo.status === 'archived' && todo.completed_at) ? 100 : todo.progress,
             todo.start_date, todo.due_date,
             todo.recurrence ? todoRecurrenceLabel(todo) ?? todo.recurrence : '',
             formatLocal(todo.created_at), formatLocal(todo.updated_at),
@@ -332,7 +332,12 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
 
   const handleKeyCapture = async (e: React.KeyboardEvent, index: number): Promise<void> => {
     if (e.nativeEvent.isComposing) return
-    if (e.key === 'Escape') { cancelEdit(); return }
+    if (e.key === 'Escape') {
+      // 窓の Esc まで届くと、設定ごと閉じてしまう
+      e.stopPropagation()
+      cancelEdit()
+      return
+    }
     const accelerator = captureKeyEvent(e)
     if (!accelerator) return
     const problem = acceleratorProblem(accelerator)
@@ -431,6 +436,8 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
   }
 
   const editingIndex = shortcuts.findIndex((s) => s.editing)
+  // ブラウザで開いたチーム用には、PC 全体のショートカットがない
+  const exportKey = !serverManaged || window.desktop ? shortcuts.find((s) => s.key === 'globalShortcutExport')?.value : undefined
   const offeredRelease = desktopRelease?.release ?? null
   const newerRelease = desktopContext && isNewerDesktopRelease(offeredRelease, desktopContext) ? offeredRelease : null
   // Members in a browser are offered the app; administrators also see what to share or why nothing is offered.
@@ -835,7 +842,7 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
             <button onClick={() => void exportCsv('worklogs')} disabled={exporting} style={secondaryBtn}>⏱ 作業ログCSV</button>
           </div>
           <p style={{ fontSize: 'var(--font-caption)', color: 'var(--text-subtle)', margin: '14px 0 12px' }}>
-            Markdown形式でタスク一覧を出力します（クリップボードへのコピーは Ctrl+Alt+E でも可能）。
+            Markdown形式で今日の作業ログを出力します{exportKey && `（クリップボードへのコピーは ${toDisplay(exportKey)} でも可能）`}。
           </p>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button onClick={() => void onExportClipboard()} style={secondaryBtn}>Markdownをコピー</button>

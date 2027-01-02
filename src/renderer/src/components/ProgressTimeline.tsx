@@ -246,6 +246,9 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
   const [sortMode, setSortMode] = useState<SortMode>(loadSortMode)
   const [selectedAuthorId, setSelectedAuthorId] = useState('')
   const [loading, setLoading] = useState(false)
+  /** 選んでいる期間を、一度も読み込めていない */
+  const [loadFailed, setLoadFailed] = useState(false)
+  const loadedRef = useRef(false)
   // 一覧の先頭を勝手に選ぶと別のタスクに誤投稿しやすいので、前回投稿したタスク（なければ未選択）から始める
   const lastTodoKey = lastTodoStorageKey(currentUser?.id)
   const [selectedTodoId, setSelectedTodoId] = useState(() => loadLastTodoId(lastTodoKey))
@@ -446,7 +449,10 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
   // 'refresh' はリストを表示したまま裏で差し替える(スクロール位置を保つため)
   const load = useCallback(async (mode: 'initial' | 'refresh' = 'refresh'): Promise<void> => {
     const seq = ++loadSeqRef.current
-    if (mode === 'initial') setLoading(true)
+    if (mode === 'initial') {
+      loadedRef.current = false
+      setLoading(true)
+    }
     try {
       const loaded = await loadTimeline(range.from, range.to, showTweets)
       if (seq !== loadSeqRef.current) return
@@ -454,10 +460,15 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
       heldFieldRef.current = field instanceof HTMLElement && field.matches('textarea') && feedRef.current?.contains(field)
         ? { field, top: field.getBoundingClientRect().top } : null
       setNotes(loaded.map(normalizeNote))
+      loadedRef.current = true
+      setLoadFailed(false)
     } catch (error) {
       if (seq !== loadSeqRef.current) return
       onShowToast(error instanceof Error ? error.message : '進捗を読み込めませんでした', 'error')
-      if (mode === 'initial') setNotes([])
+      if (loadedRef.current) return
+      setLoadFailed(true)
+      // 前に読み込めていた投稿は残す（隠すことにしたつぶやきは除く）
+      if (!showTweets) setNotes((previous) => previous.filter((note) => !isTweet(note)))
     } finally {
       if (mode === 'initial') setLoading(false)
     }
@@ -605,12 +616,17 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
   /** 書く場所を間違えた投稿を移す。undo は、知らせの「元に戻す」から戻すとき */
   const handleMoveToNote = async (item: TimelineItem, todo: Pick<Todo, 'id' | 'title'>, undo = false): Promise<boolean> => {
     try {
-      const moved = await timelineApi.moveToNote(item, todo.id)
+      const moved = await timelineApi.moveToNote(item, todo.id).catch(async (error: unknown) => {
+        // 移せたのに応答だけが途切れたときは、もう進捗ログになっている
+        const post = await findPost({ tweetId: item.id, date: getDateKeyFromIso(item.created_at) }, getTodayKey()).catch(() => null)
+        if (!post || isTweet(post)) throw error
+        return post
+      })
       // つぶやきを隠していると一覧にないので、入れ直す
       setNotes((previous) => previous.some((note) => note.id === moved.id) ? patchNote(previous, moved) : [...previous, normalizeNote(moved)])
-      rememberNoteTask(todo.id)
+      rememberNoteTask(moved.todo_id ?? todo.id)
       if (undo) onShowToast('進捗ログに戻しました', 'success', { key: moveToastKey(moved.id) })
-      else onShowToast(`「${todo.title}」の進捗ログに移しました`, 'success', { label: '元に戻す', run: () => void handleMoveToTweet(moved, true), key: moveToastKey(moved.id) })
+      else onShowToast(`「${moved.todo_title ?? todo.title}」の進捗ログに移しました`, 'success', { label: '元に戻す', run: () => void handleMoveToTweet(moved, true), key: moveToastKey(moved.id) })
       return true
     } catch (error) {
       onShowToast(error instanceof Error ? error.message : '進捗ログに移せませんでした', 'error')
@@ -976,7 +992,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
             </div>
           )}
         </HeaderPopover>
-        <span className="hakobi-head-text">投稿 {visibleNotes.length}件・返信 {totalComments}件</span>
+        <span className="hakobi-head-text">{loadFailed ? 'この期間の件数は未取得です' : `投稿 ${visibleNotes.length}件・返信 ${totalComments}件`}</span>
       </ViewHeader>
       <div role="group" aria-label="件数で絞り込み" style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', flexShrink: 0, padding: '8px 16px', borderBottom: '1px solid var(--slate-800)' }}>
         {filterChips.map((chip) => {
@@ -992,7 +1008,7 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
               title={muted ? `${chip.label}の投稿はありません` : chip.value === 'all' ? (active ? '絞り込まずに表示しています' : '絞り込みを外して、すべて表示します') : `${chip.title}${active ? '（もう一度押すと解除）' : ''}`}
               style={filterChipStyle(chip.color, active, muted)}
             >
-              {active && <span aria-hidden="true">✓ </span>}{chip.label} <span style={{ fontVariantNumeric: 'tabular-nums' }}>{count}</span>
+              {active && <span aria-hidden="true">✓ </span>}{chip.label} <span style={{ fontVariantNumeric: 'tabular-nums' }}>{loadFailed ? '…' : count}</span>
             </button>
           )
         })}
@@ -1121,7 +1137,13 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
           </div>
 
           {loading && <div style={emptyStyle}>読み込み中...</div>}
-          {!loading && visibleNotes.length === 0 && shownNotes.length === 0 && <div style={emptyStyle}>選択した期間・投稿者の投稿はまだありません。</div>}
+          {!loading && loadFailed && (
+            <div role="alert" style={emptyStyle}>
+              読み込めませんでした。{visibleNotes.length > 0 && '前に読み込んだ分だけを表示しています。'}
+              <button onClick={() => void load('initial')} style={{ ...inlineActionStyle, marginLeft: 8 }}>再読み込み</button>
+            </div>
+          )}
+          {!loading && !loadFailed && visibleNotes.length === 0 && shownNotes.length === 0 && <div style={emptyStyle}>選択した期間・投稿者の投稿はまだありません。</div>}
           {!loading && visibleNotes.length > 0 && shownNotes.length === 0 && (
             <div style={emptyStyle}>
               条件に合う投稿はありません。
