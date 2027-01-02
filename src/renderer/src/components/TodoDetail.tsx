@@ -982,6 +982,16 @@ export function TodoDetail({
       return
     }
     const taskPatch = buildEditPatch(editBaseRef.current, nextEditData)
+    // 欄の中では合っていても、開いているあいだにほかで変わった日付と逆さになるなら、欄に見えていない今の日程を添えて止める
+    const { start_date: start, due_date: due } = { ...scheduleOf(todo), ...taskPatch }
+    if ((taskPatch.start_date !== undefined || taskPatch.due_date !== undefined) && start && due && start > due) {
+      const now = changedScheduleText(scheduleOf({ ...todo, ...nextEditData }), scheduleOf({ ...todo, ...editBaseRef.current }), todo)
+      const message = `ほかの人か別の画面で変更されています。今は ${now} です。この日程に合わせて直すか、「編集をやめる」を押して開き直してください`
+      setFieldError({ field: 'dates', message })
+      onShowToast(message, 'error')
+      editStartDateInputRef.current?.focus()
+      return
+    }
     if (todo?.is_personal && taskPatch.is_personal === 0 && currentUser && !(await confirmAction('共有にすると、これまでの進捗ログや作業ログもチームに表示されます。共有しますか？', { confirmLabel: '共有する' }))) return
     const changedSubTasks = savable.flatMap((draft) => {
       const base = subTaskBasesRef.current.get(draft.id)
@@ -2802,8 +2812,7 @@ function QuickProperties({ todo, categories, users, latestSubTaskDue, onUpdate, 
   }
 
   // 開始日が期限より後なら、その場で知らせて保存させない
-  const start = schedulePatch.start_date === undefined ? todo.start_date : schedulePatch.start_date
-  const due = schedulePatch.due_date === undefined ? todo.due_date : schedulePatch.due_date
+  const { start_date: start, due_date: due } = { ...scheduleOf(todo), ...schedulePatch }
   const scheduleInvalid = Boolean(start && due && start > due)
   // 欄の中では合っているのに逆さになるのは、開いているあいだにほかで変わったとき。欄に見えていない今の日程を添える
   const ownMistake = Boolean(startDraft && dueDraft && startDraft > dueDraft)

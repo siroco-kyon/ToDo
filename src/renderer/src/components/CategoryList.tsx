@@ -72,7 +72,10 @@ export function CategoryList({ categories, selectedIds, onSelect, onAdd, onUpdat
   // 理由の分だけ欄が伸びても、「保存」が一覧の下に隠れないようにする
   const errorRef = useRef<HTMLParagraphElement>(null)
   useEffect(() => { errorRef.current?.closest('form')?.scrollIntoView({ block: 'nearest' }) }, [formError, overtaken.join()])
-  const shorten = (text: string): string => text.length > 40 ? `${Array.from(text).slice(0, 40).join('')}…` : text
+  const shorten = (text: string): string => {
+    const letters = Array.from(text)
+    return letters.length > 40 ? `${letters.slice(0, 40).join('')}…` : text
+  }
   const errorLine = (form: 'add' | 'edit'): React.ReactNode => formError?.form === form && <p ref={errorRef} role="alert" style={{ margin: '4px 0', color: 'var(--red-400)', fontSize: 'var(--font-caption)', overflowWrap: 'anywhere' }}>
     {/* 今の中身は編集の欄に隠れて見えないので、文に添える */}
     {form === 'edit' && latest && overtaken.length > 0

@@ -2115,6 +2115,29 @@ async function runElectron() {
       await runDOM(() => document.querySelector('form input[aria-label=期限]').form.requestSubmit())
       await untilDOM(() => /今は 期限 (2027\/)?2\/25 です/.test(document.querySelector('form input[aria-label=期限]')?.form.innerText ?? ''), '今の期限が出ません')
       await press('取消')
+      // 欄の中では合っていても、相手が早めた期限と逆さになるなら、今の期限を出して保存しない（日程の欄と「編集」の欄）
+      await runDOM(() => document.querySelector('[aria-label=日程を変更]').click())
+      await untilDOM(() => !!document.querySelector('form input[aria-label=開始日]'), '日程の欄')
+      await runDOM(async () => { await window.api.todoUpdate(window.dt.id, { due_date: '2027-02-22' }) })
+      await pick('form input[aria-label=開始日]', '2027-02-24')
+      await untilDOM(() => {
+        const form = document.querySelector('form input[aria-label=開始日]').form
+        return /今は 期限 (2027\/)?2\/22 です/.test(form.innerText) && form.querySelector('button[type=submit]').disabled
+      }, '逆さになる日程の欄に、今の期限が出ません')
+      await press('取消')
+      await press('編集')
+      await untilDOM(() => document.querySelector('input[aria-label=期限]')?.value === '2027-02-22', '「編集」の欄')
+      await runDOM(async () => { await window.api.todoUpdate(window.dt.id, { due_date: '2027-02-21' }) })
+      await pick('input[aria-label=開始日]', '2027-02-22')
+      await delay(50)
+      await press('変更を保存')
+      await untilDOM(() => /今は 期限 (2027\/)?2\/21 です/.test(document.querySelector('#detail-dates-error')?.innerText ?? ''), '逆さになる「編集」の欄に、今の期限が出ません')
+      assert.equal((await row(parentTask.id)).start_date, '2027-02-01')
+      await pick('input[aria-label=開始日]', '2027-02-19')
+      await delay(50)
+      await press('変更を保存')
+      await until('window.dt.get(window.dt.id).then(t=>t.start_date==="2027-02-19"&&t.due_date==="2027-02-21")', '今の期限に合わせて直しても保存できません')
+      await untilDOM(() => ![...document.querySelectorAll('button')].some(e => e.textContent === '編集をやめる'), '「編集」の欄が閉じません')
 
       // 複製はサブ担当とチェック項目も写し、知らせから開ける
       const source = await make({ title: '複製する作業', due_date: '2027-02-20', recurrence: 'weekly',
