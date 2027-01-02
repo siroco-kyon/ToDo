@@ -1,6 +1,10 @@
 /* カンバン。列の並びは KanbanView.tsx、横の段（カテゴリごと・タスクごと）は KanbanLanes.tsx */
 .hakobi-kanban-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 5px; }
 .hakobi-kanban-badges:empty { display: none; }
+/* 狭い列で期限・進捗・サブタスクが並びきらないときは、次の行へ送る */
+.hakobi-kanban-card-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 7px; }
+.hakobi-kanban-card-foot > * { white-space: nowrap; }
+.hakobi-kanban-subs { color: var(--slate-400); font-size: var(--font-caption); font-variant-numeric: tabular-nums; }
 .hakobi-kanban-grouping { display: inline-flex; align-items: center; gap: 8px; }
 .hakobi-kanban-check { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; color: var(--slate-300); font-size: var(--font-note); white-space: nowrap; cursor: pointer; }
 .hakobi-kanban-check > input { width: 15px; height: 15px; margin: 0; accent-color: var(--blue-600); cursor: pointer; }

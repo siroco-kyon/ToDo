@@ -1669,6 +1669,12 @@ async function runElectron() {
     // カテゴリごと。段と列の両方を1回で変え、1回で戻す。畳んだ段は覚える
     await click('カテゴリごと')
     await until(inPlace('段の親','c:'+lanes.a+'|done'),'カテゴリの段')
+    // サブタスクはカードにせず、何件済んだかをタスクのカードに出す。サブタスクのないタスクには出さない
+    const subBadge = title => js('('+cardOf(title)+').querySelector(".hakobi-kanban-subs")?.textContent??null')
+    assert.equal(await js('Boolean('+cardOf('段の子1')+')'),false,'カテゴリごとではサブタスクのカードを出さない')
+    assert.deepEqual([await subBadge('段の親'),await subBadge('別の段の親')],['サブタスク 2/2','サブタスク 0/1'])
+    assert.match(await js('('+cardOf('別の段の親')+').getAttribute("aria-label")'),/サブタスク 1件中0件完了/)
+    assert.equal(await js('Array.from(document.querySelectorAll("#hakobi-main [data-open-task]")).filter(c=>!c.getAttribute("aria-label").includes("サブタスク")).some(c=>c.querySelector(".hakobi-kanban-subs"))'),false)
     await dropCard('段の親',placeOf('c:'+lanes.b,'active'))
     await until(inPlace('段の親','c:'+lanes.b+'|active'),'別のカテゴリの進行中へ移る')
     await undoToast('カテゴリ「段の試験B」')

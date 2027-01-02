@@ -176,6 +176,7 @@ export function KanbanView({
           todo={item.todo}
           isRunning={runningTodoId === item.id}
           checklist={checklistSummaries?.get(item.id)}
+          subTasks={subTasksByTodo.get(item.id)}
           isPrivate={Boolean(item.todo.is_personal)}
           singleAssignee={singleAssignee}
           columnLabel={columnLabel}

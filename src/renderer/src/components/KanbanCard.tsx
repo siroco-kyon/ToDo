@@ -157,8 +157,10 @@ function doneDate(card: Pick<Todo, 'completed_at'> & { status: Todo['status'] })
   return card.status === 'done' && card.completed_at ? `${formatShortDate(isoToDateKey(card.completed_at))} 完了` : null
 }
 
-export function KanbanCard({ todo, isRunning, isPrivate, singleAssignee, checklist, columnLabel, hideCategory = false, ...actions }: CardActions & {
+export function KanbanCard({ todo, isRunning, isPrivate, singleAssignee, checklist, subTasks = [], columnLabel, hideCategory = false, ...actions }: CardActions & {
   todo: Todo; isRunning: boolean; isPrivate: boolean; singleAssignee: boolean
+  /** このタスクのサブタスク。カードにはせず、何件済んだかだけを出す */
+  subTasks?: readonly SubTask[]
   checklist?: ChecklistSummary
   columnLabel: string
   /** カテゴリの段の中では、同じ名前を1枚ずつ繰り返さない */
@@ -170,6 +172,9 @@ export function KanbanCard({ todo, isRunning, isPrivate, singleAssignee, checkli
   const isDone = todo.status === 'done'
   const doneText = doneDate(todo)
   const coAssignees = todo.co_assignees ?? []
+  // ToDoリストの項目は、上の ☑ の印で今回の分を出している
+  const subTotal = todo.list_mode ? 0 : subTasks.length
+  const subDone = subTasks.filter((sub) => sub.status === 'done').length
   // 読み上げ用のカードの名前。見た目の記号（!・繰り返し・担当の頭文字）ではなく言葉で伝える
   const cardLabel = [
     `${todo.title}（${columnLabel}）`,
@@ -178,6 +183,7 @@ export function KanbanCard({ todo, isRunning, isPrivate, singleAssignee, checkli
     todo.recurrence ? `繰り返し ${todoRecurrenceLabel(todo) ?? ''}`.trim() : null,
     doneText ?? (todo.due_date ? `期限 ${formatShortDate(todo.due_date)}${dueStateSuffix(todo.due_date, isDone)}` : null),
     prog > 0 ? `進捗 ${prog}%` : null,
+    subTotal > 0 ? `サブタスク ${subTotal}件中${subDone}件完了` : null,
     todo.assignee_name ? `担当 ${todo.assignee_name}` : null,
     isPrivate ? '自分だけ' : null,
     ...coAssignees.map((person) => `サブ担当 ${person.display_name}`),
@@ -218,8 +224,13 @@ export function KanbanCard({ todo, isRunning, isPrivate, singleAssignee, checkli
 
       <CardTitle title={todo.title} isDone={isDone} progress={prog} />
 
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 7 }}>
+      <div className="hakobi-kanban-card-foot">
         <CardDates dueDate={todo.due_date} isDone={isDone} doneText={doneText} prog={prog} />
+        {subTotal > 0 && (
+          <span className="hakobi-kanban-subs" title={`サブタスク: ${COLUMNS.map((column) => [column.label, subTasks.filter((sub) => sub.status === column.status).length] as const).filter(([, count]) => count > 0).map(([name, count]) => `${name} ${count}件`).join('・')}`}>
+            サブタスク {subDone}/{subTotal}
+          </span>
+        )}
         {((!singleAssignee && todo.assignee_name) || coAssignees.length > 0) && (
           <span style={{ display: 'inline-flex', alignItems: 'center', marginLeft: 'auto', gap: 2 }}>
             {todo.assignee_name && (
