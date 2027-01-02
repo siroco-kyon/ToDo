@@ -596,8 +596,9 @@ async function runElectron() {
     const madeBy = (title) => js('(' + (async (name) => {
       for (let i = 0; i < 100; i++) {
         const todo = (await window.api.todoGetAll()).find(item => item.title === name && item.id !== window.tasks.b.id)
-        const children = todo ? await window.api.subtaskGetByTodo(todo.id) : []
+        // 子のあとに手順ができるので、手順を先に読む（逆だと、子ができる前の一覧と組になることがある）
         const steps = todo ? await window.api.stepsGet(todo.id) : []
+        const children = todo ? await window.api.subtaskGetByTodo(todo.id) : []
         if (steps.length === 2) {
           const me = (await window.api.authGetCurrentUser()).id
           await window.api.todoDelete(todo.id)
