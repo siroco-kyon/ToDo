@@ -14,6 +14,7 @@ import { SimilarTasks } from './SimilarTasks'
 import { TemplateOrganizer } from './TemplateOrganizer'
 import { filledButtonStyle, mainButtonStyle, plainButtonStyle } from '../lib/buttonStyles'
 import { formatShortDate, toDateKey } from '../lib/dueDate'
+import { openOptionsOnKey } from '../lib/selectKeys'
 import { readPastedTable, type PastedTable } from '../lib/pasteTable'
 import { RecurrencePicker, type RecurrenceValue } from './RecurrencePicker'
 
@@ -892,7 +893,7 @@ export function QuickAddModal({
           {appending && (
             <div>
               <label htmlFor="quick-add-list" style={labelStyle}>追加先のToDoリスト</label>
-              <select id="quick-add-list" aria-label="追加先のToDoリスト" style={selectStyle} value={destination ? target : ''}
+              <select id="quick-add-list" aria-label="追加先のToDoリスト" style={selectStyle} value={destination ? target : ''} onKeyDown={openOptionsOnKey}
                 onChange={(event) => { setTarget(event.target.value); if (mail) setMail({ ...mail, includeText: false }); setSubmitError(null); inputRef.current?.focus() }}>
                 <option value="" disabled>リストを選択</option>
                 {options.map((list) => (

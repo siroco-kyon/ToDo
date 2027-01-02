@@ -389,7 +389,7 @@ function notifyCommentReaction(actorUserId: string, note: ProgressNote | undefin
 dataRouter.get('/categories', (_req, res) => run(res, () => getAllCategories()))
 dataRouter.post('/categories', (req, res) => run(res, () => createCategory(req.body.name, req.body.color, req.body.isPrivate), 'category'))
 dataRouter.put('/categories/:id', (req, res) =>
-  run(res, () => updateCategory(req.params.id, req.body.name, req.body.color, req.body.description, req.body.isPrivate), 'category'))
+  run(res, () => updateCategory(req.params.id, req.body), 'category'))
 dataRouter.delete('/categories/:id', (req, res) => run(res, () => deleteCategory(req.params.id), 'category'))
 dataRouter.post('/categories/:id/restore', (req, res) => run(res, () => restoreCategory(req.params.id), 'category'))
 dataRouter.post('/categories/reorder', (req, res) => run(res, () => reorderCategories(req.body.orderedIds), 'category'))

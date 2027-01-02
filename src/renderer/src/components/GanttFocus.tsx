@@ -4,6 +4,7 @@ import type { Category, ProgressNote, PublicUser, Todo, TodoDependency } from '.
 import { keepKnownAssignees, type AssigneeFilterValue } from '../lib/assigneeFilter'
 import { keepKnownCategories } from '../lib/categoryFilter'
 import type { GanttFilters, GanttPreview } from '../lib/savedGanttFilters'
+import { openOptionsOnKey } from '../lib/selectKeys'
 import { ganttStatesLabel, GANTT_STATE_LABELS, GANTT_STATES, OPEN_STATES, toggleGanttState, type GanttState } from '../lib/ganttStates'
 import { moveBetweenRows } from './AssigneeFilterPicker'
 import { FlowPanel } from './FlowPanel'
@@ -143,6 +144,7 @@ export function Responder({ note, users }: { note: ProgressNote; users: PublicUs
         <select
           className="flow-chip"
           value={note.responder || ''}
+          onKeyDown={openOptionsOnKey}
           onChange={(e) => {
             setError('')
             void window.api.discussionAssign(note.id, e.target.value || null).catch((err) => setError(err.message))

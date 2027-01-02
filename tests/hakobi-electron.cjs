@@ -289,6 +289,8 @@ async function run() {
   const secondTodo = await main.webContents.executeJavaScript('window.api.todoCreate(' + JSON.stringify({ title: '別タスクの下書き', assignee_id: user.id }) + ')')
   progress.webContents.send('hakobi:command', { type: 'progress-target', todoId: secondTodo.id })
   await until(progress, "document.querySelector('#quick-progress-task')?.value === " + JSON.stringify(secondTodo.id), 'Reopening progress did not change to task B')
+  // 矢印では一覧を開くだけ（1つ目で決まると、フォーカスが本文へ移って先のタスクを選べない）
+  assert.deepEqual(await progress.webContents.executeJavaScript("(() => { const select = document.querySelector('#quick-progress-task'); let opened = 0; select.showPicker = () => { opened++ }; const stopped = !select.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })); delete select.showPicker; return [stopped, opened, select.value] })()"), [true, 1, secondTodo.id])
   await setBody('Bだけの下書き')
   progress.webContents.send('hakobi:command', { type: 'progress-target', todoId: todo.id })
   await until(progress, "document.querySelector('#quick-progress-task')?.value === " + JSON.stringify(todo.id) + " && document.querySelector('#quick-progress-body')?.value === " + JSON.stringify(firstBody), 'Returning to task A did not restore its own draft')

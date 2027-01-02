@@ -1,5 +1,6 @@
 import { checkCategoryName } from '../shared/category-name'
 import { deleteCategoryIn, restoreCategoryIn } from '../shared/category-delete'
+import { updateCategoryIn, type UpdateCategoryInput } from '../shared/category-update'
 import crypto from 'crypto'
 import { getDb } from './connection'
 import type { Category } from './types'
@@ -21,11 +22,8 @@ export function createCategory(name: string, color: string, isPrivate = false): 
   return getDb().prepare('SELECT * FROM Categories WHERE id = ?').get(id) as Category
 }
 
-export function updateCategory(id: string, name: string, color: string, description: string, isPrivate = false): Category {
-  checkCategoryName(getDb(), name, id)
-  getDb()
-    .prepare('UPDATE Categories SET name = ?, color = ?, description = ?, is_private = ? WHERE id = ?')
-    .run(name, color, description, isPrivate ? 1 : 0, id)
+export function updateCategory(id: string, data: UpdateCategoryInput): Category {
+  updateCategoryIn(getDb(), id, data)
   return getDb().prepare('SELECT * FROM Categories WHERE id = ?').get(id) as Category
 }
 

@@ -18,6 +18,7 @@ interface PickerProps {
   users: PublicUser[]
   value: string | null
   onChange: (assigneeId: string | null) => void
+  onKeyDown?: React.KeyboardEventHandler<HTMLSelectElement>
   selectStyle?: React.CSSProperties
   unassignedLabel?: string
   /** 読み上げる名前（見出しと同じ言葉。既定は「担当」） */
@@ -29,6 +30,7 @@ export function AssigneePicker({
   users,
   value,
   onChange,
+  onKeyDown,
   selectStyle,
   unassignedLabel = '未割り当て',
   label = '担当'
@@ -42,6 +44,7 @@ export function AssigneePicker({
         value={value ?? ''}
         aria-label={label}
         onChange={(event) => onChange(event.target.value || null)}
+        onKeyDown={onKeyDown}
         style={{ ...baseSelectStyle, ...selectStyle }}
       >
         <option value="">{unassignedLabel}</option>

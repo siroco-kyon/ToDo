@@ -5,11 +5,16 @@ const { buildSync } = require('esbuild')
 const moduleValue = { exports: {} }
 const code = buildSync({ entryPoints: [path.resolve(__dirname, '../src/renderer/src/lib/editChanges.ts')], bundle: true, platform: 'node', format: 'cjs', write: false }).outputFiles[0].text
 vm.runInNewContext(code, { module: moduleValue, exports: moduleValue.exports })
-const patch = (base, draft) => JSON.parse(JSON.stringify(moduleValue.exports.buildEditPatch(base, draft)))
+const patch = (base, draft, current) => JSON.parse(JSON.stringify(moduleValue.exports.buildEditPatch(base, draft, current)))
 const original = { title: '元の名前', status: 'active', priority: 3, due_date: null, co_assignee_ids: ['b', 'a'] }
 assert.deepEqual(patch(original, { ...original, title: '新しい名前' }), { title: '新しい名前', expected_values: { title: '元の名前' } })
 assert.deepEqual(patch(original, { ...original, due_date: undefined, co_assignee_ids: ['a', 'b', 'a'] }), {})
 assert.deepEqual(patch(original, { ...original, due_date: '2026-10-20' }), { due_date: '2026-10-20', expected_values: { due_date: null } })
+// 今の値がもう書いた値と同じなら、その欄は送らない（ほかの人が別の値にした欄は、開いたときの値と照合する）
+assert.deepEqual(patch(original, { ...original, due_date: '2026-10-20', status: 'done' }, { ...original, due_date: '2026-10-20', status: 'on_hold' }), { status: 'done', expected_values: { status: 'active' } })
+// 繰り返しは細かい決まりとの組で1つの値。片方だけ変えても両方を照合する（ほかの人が変えたもう片方を黙って消さない）
+assert.deepEqual(patch({ recurrence: 'weekly', recurrence_rule: undefined, priority: 3 }, { recurrence: 'monthly', recurrence_rule: null, priority: 3 }),
+  { recurrence: 'monthly', recurrence_rule: null, expected_values: { recurrence: 'weekly', recurrence_rule: null } })
 const child = { id: 'child', title: '子', description: '説明', progress: 10, done: false }
 assert.deepEqual(patch(child, { ...child, progress: 40 }), { progress: 40, expected_values: { progress: 10 } })
 assert.deepEqual(patch(child, { ...child, done: true, progress: 100 }), { done: true, progress: 100, expected_values: { done: false, progress: 10 } })
@@ -31,7 +36,7 @@ assert.equal(lag(dates(null, null), dates('2027-06-01', null)), 0)
 assert.equal(lag(undefined, dates('2027-06-01', null)), 0)
 
 // 日程を保存したあとの知らせは、保存された値で書く
-const { savedScheduleNotice: notice, changedScheduleText } = load('scheduleNotice.ts')
+const { savedScheduleNotice: notice, changedScheduleText, schedulePatchOf } = load('scheduleNotice.ts')
 const year = new Date().getFullYear()
 const base = { start_date: `${year}-03-01`, due_date: `${year}-03-20`, recurrence: null, recurrence_rule: null }
 const sent = (values) => ({ ...values, expected_values: Object.fromEntries(Object.keys(values).map((key) => [key, base[key]])) })
@@ -46,9 +51,23 @@ assert.deepEqual(notice(sent({ start_date: `${year}-02-01` }), base, base, null)
 // 自分が送っていない欄（ほかの人が変えた開始日）は、元に戻す対象にしない
 assert.deepEqual(Object.keys(notice(sent({ due_date: `${year}-03-25` }), base, { ...base, start_date: `${year}-03-03`, due_date: `${year}-03-25`, gantt_undo_id: 'u' }, null).undo), ['due_date', 'expected_values'])
 assert.deepEqual(notice(sent({ recurrence: 'weekly' }), base, { ...base, recurrence: 'weekly' }, null),
-  { message: '繰り返しを「毎週」にしました', undo: { recurrence: null, expected_values: { recurrence: 'weekly' } } })
+  { message: '繰り返しを「毎週」にしました', undo: { recurrence: null, recurrence_rule: null, expected_values: { recurrence: 'weekly', recurrence_rule: null } } })
 assert.equal(changedScheduleText(sent({ due_date: `${year}-03-10` }), base, { ...base, start_date: `${year}-03-02`, due_date: `${year}-03-23` }), '期限 3/23')
 assert.equal(changedScheduleText(sent({ due_date: `${year}-03-10` }), base, base), '')
+// 保存は届いて返事だけが途切れたとき、自分の変更を「ほかの人の変更」と言わない
+assert.equal(changedScheduleText(sent({ due_date: `${year}-03-10` }), base, { ...base, due_date: `${year}-03-10` }), '')
+// 開始日だけを変えて、ほかで早まった期限と逆さになったときは、欄に見えていない今の期限を出す
+assert.equal(changedScheduleText({ ...base, start_date: `${year}-03-15` }, base, { ...base, due_date: `${year}-03-12` }), '期限 3/12')
+
+// 日程の欄からは、開いたときから自分が変えた分だけを送る
+const weekly = { ...base, recurrence: 'weekly' }
+const everyOther = { ...weekly, recurrence_rule: 'weeks:2:3' }
+assert.deepEqual(schedulePatchOf(base, base, { ...base, due_date: `${year}-03-25` }), {})
+assert.deepEqual(schedulePatchOf(base, { ...base, due_date: `${year}-03-25` }, { ...base, due_date: `${year}-03-25` }), {})
+assert.deepEqual(schedulePatchOf(base, weekly, weekly), {})
+// 「毎週」を選んだあとに、ほかの人が「2週ごと」にしたら、送ってぶつかりを知らせる。「2週ごと」を選んだあとに「なし」にされたときも同じ
+assert.deepEqual(schedulePatchOf(base, weekly, everyOther), { recurrence: 'weekly', recurrence_rule: null, expected_values: { recurrence: null, recurrence_rule: null } })
+assert.deepEqual(schedulePatchOf(weekly, everyOther, base), { recurrence: 'weekly', recurrence_rule: 'weeks:2:3', expected_values: { recurrence: 'weekly', recurrence_rule: null } })
 
 // 複製はサブ担当・サブタスク・チェック項目を写し、途中で失敗したら足りない分を返す
 const { addChildren, duplicateTask } = load('duplicateTask.ts')

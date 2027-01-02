@@ -1,8 +1,10 @@
 import { useUnloadGuard } from '../hooks/useUnloadGuard'
 import { useEditorFocus } from '../hooks/useEditorFocus'
 import { confirmAction } from '../lib/confirm'
-import React, { useState, useRef } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import type { Category } from '../types'
+import type { UpdateCategoryInput } from '../../../../server/src/shared/category-update'
+import { buildEditPatch } from '../lib/editChanges'
 import { textOnFill } from '../lib/theme'
 
 interface Props {
@@ -11,11 +13,12 @@ interface Props {
   selectedIds: string[]
   onSelect: (id: string | null) => void
   onAdd: (name: string, color: string, isPrivate: boolean) => Promise<void>
-  onUpdate: (id: string, name: string, color: string, description: string, isPrivate: boolean) => Promise<void>
+  onUpdate: (id: string, data: UpdateCategoryInput) => Promise<void>
   onDelete: (category: Category) => Promise<void>
   onReorder: (orderedIds: string[]) => Promise<void>
 }
 
+const FIELD_NAMES = { name: 'カテゴリ名', color: '色', description: '説明' }
 export const CATEGORY_COLORS = ['#6366f1', '#ec4899', '#f59e0b', '#10b981', '#3b82f6', '#ef4444', '#8b5cf6']
 
 export function CategoryList({ categories, selectedIds, onSelect, onAdd, onUpdate, onDelete, onReorder }: Props): React.JSX.Element {
@@ -29,8 +32,18 @@ export function CategoryList({ categories, selectedIds, onSelect, onAdd, onUpdat
   const [editDesc, setEditDesc] = useState('')
   const editingId = editFrom?.id ?? null
   // 編集中のカテゴリがほかの人に削除されると、欄ごと消える
-  const editChanged = Boolean(editFrom && categories.some((item) => item.id === editFrom.id) &&
-    (editFrom.name !== editName || editFrom.color !== editColor || (editFrom.description ?? '') !== editDesc))
+  const latest = categories.find((item) => item.id === editingId)
+  const fieldsOf = (category: Category): UpdateCategoryInput => ({ name: category.name, color: category.color, description: category.description ?? '' })
+  // 変えた欄だけを送る（ほかの人が変えた別の欄を、開いたときの中身に戻さない）
+  const editPatch: UpdateCategoryInput = editFrom ? buildEditPatch<UpdateCategoryInput>(
+    fieldsOf(editFrom),
+    { name: editName === editFrom.name ? editName : editName.trim(), color: editColor, description: editDesc },
+    latest && fieldsOf(latest)
+  ) : {}
+  const editChanged = Boolean(latest && editPatch.expected_values)
+  /** 自分が変えた欄のうち、ほかの人が先に変えた欄 */
+  const overtaken = (Object.keys(FIELD_NAMES) as Array<keyof typeof FIELD_NAMES>).filter((field) => latest && editPatch.expected_values
+    && field in editPatch.expected_values && fieldsOf(latest)[field] !== editPatch.expected_values[field])
   useUnloadGuard(() => editChanged || Boolean(adding && newName.trim()))
   // 欄を閉じたら、開いたボタンへキーの位置を戻す（続けてもう1つ足せる）
   const addFocus = useEditorFocus(adding)
@@ -56,7 +69,23 @@ export function CategoryList({ categories, selectedIds, onSelect, onAdd, onUpdat
       setSaving(null)
     }
   }
-  const errorLine = (form: 'add' | 'edit'): React.ReactNode => formError?.form === form && <p role="alert" style={{ margin: '4px 0', color: 'var(--red-400)', fontSize: 'var(--font-caption)', overflowWrap: 'anywhere' }}>{formError.message}</p>
+  // 理由の分だけ欄が伸びても、「保存」が一覧の下に隠れないようにする
+  const errorRef = useRef<HTMLParagraphElement>(null)
+  useEffect(() => { errorRef.current?.closest('form')?.scrollIntoView({ block: 'nearest' }) }, [formError, overtaken.join()])
+  const shorten = (text: string): string => {
+    const letters = Array.from(text)
+    return letters.length > 40 ? `${letters.slice(0, 40).join('')}…` : text
+  }
+  const errorLine = (form: 'add' | 'edit'): React.ReactNode => formError?.form === form && <p ref={errorRef} role="alert" style={{ margin: '4px 0', color: 'var(--red-400)', fontSize: 'var(--font-caption)', overflowWrap: 'anywhere' }}>
+    {/* 今の中身は編集の欄に隠れて見えないので、文に添える */}
+    {form === 'edit' && latest && overtaken.length > 0
+      ? <>ほかの人か別の画面で変更されています。今は、{overtaken.map((field, index) => <React.Fragment key={field}>
+        {index > 0 && '、'}{FIELD_NAMES[field]}が{field === 'color'
+          ? <span role="img" aria-label={latest.color} style={{ display: 'inline-block', width: 12, height: 12, margin: '0 3px', borderRadius: '50%', background: latest.color, verticalAlign: 'middle' }} />
+          : latest[field] ? `「${shorten(latest[field])}」` : '空'}
+      </React.Fragment>)}です。「×」で閉じて開き直すと、今の内容から変えられます（編集中の内容は消えます）</>
+      : formError.message}
+  </p>
 
   // ─── ドラッグ並び替え ──────────────────────────────────────
   const [draggedId, setDraggedId] = useState<string | null>(null)
@@ -112,10 +141,7 @@ export function CategoryList({ categories, selectedIds, onSelect, onAdd, onUpdat
   const handleUpdate = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault()
     if (!editFrom || !editName.trim()) return
-    // 何も変えていなければ送らない（ほかの人が先に変えた中身を、開いたときの中身に戻さない）
-    if (!editChanged) { setEditFrom(null); return }
-    const isPrivate = Boolean(categories.find((category) => category.id === editFrom.id)?.is_private)
-    if (await submit('edit', () => onUpdate(editFrom.id, editName.trim(), editColor, editDesc, isPrivate), 'カテゴリを変更できませんでした')) setEditFrom(null)
+    if (!editChanged || await submit('edit', () => onUpdate(editFrom.id, editPatch), 'カテゴリを変更できませんでした')) setEditFrom(null)
   }
 
   return (

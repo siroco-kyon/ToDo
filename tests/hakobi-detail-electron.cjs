@@ -596,8 +596,9 @@ async function runElectron() {
     const madeBy = (title) => js('(' + (async (name) => {
       for (let i = 0; i < 100; i++) {
         const todo = (await window.api.todoGetAll()).find(item => item.title === name && item.id !== window.tasks.b.id)
-        const children = todo ? await window.api.subtaskGetByTodo(todo.id) : []
+        // 子のあとに手順ができるので、手順を先に読む（逆だと、子ができる前の一覧と組になることがある）
         const steps = todo ? await window.api.stepsGet(todo.id) : []
+        const children = todo ? await window.api.subtaskGetByTodo(todo.id) : []
         if (steps.length === 2) {
           const me = (await window.api.authGetCurrentUser()).id
           await window.api.todoDelete(todo.id)
@@ -1217,14 +1218,35 @@ async function runElectron() {
     await delay(400)
     assert.ok(Math.abs(await cardTop() - cardAt) <= 2, 'The card came back ' + (await cardTop() - cardAt) + 'px away')
 
-    // パネルを開いたまま定例モードに入ったら、Ctrl+K の「進捗ログを書く」は、裏のパネルではなく、選んでいるカードの全画面の詳細に書く
+    // 裏のパネルに日程の書きかけがあるまま、定例のカードで完了にしても、見えない欄は保存もせず、完了も止めない
     await js(cards2 + '[1].click();void 0')
     await until(panelShows(titleA), 'The card did not open again')
+    const scheduleField = (label) => 'document.querySelector("#hakobi-side-panel form input[aria-label=' + label + ']")'
+    await js('document.querySelector("#hakobi-side-panel [aria-label=日程を変更]").click();void 0')
+    await until('Boolean(' + scheduleField('開始日') + ')', 'The schedule fields did not open')
+    for (const [label, value] of [['開始日', '2027-02-10'], ['期限', '2027-02-01']]) {
+      await js('(()=>{const i=' + scheduleField(label) + ';Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(i,"' + value + '");i.dispatchEvent(new Event("input",{bubbles:true}))})()')
+    }
+    const statusBefore = (await stored(tasks.a.id)).status
     await js('Array.from(document.querySelectorAll("[data-meeting-open]")).find(b=>!b.disabled).click();void 0')
     await until('Boolean(document.querySelector("[role=dialog][aria-label=定例モード]"))', 'Meeting mode did not open')
     const meetingTask = 'document.querySelector("[role=dialog][aria-label=定例モード] [data-open-task]")'
     await js('Array.from(document.querySelectorAll("[role=dialog][aria-label=定例モード] button")).find(b=>b.textContent==="1人目へ").click();void 0')
     await until('Boolean(' + meetingTask + ')', 'The first page of the meeting did not open')
+    const meetingStatus = 'Array.from(document.querySelectorAll("[role=dialog][aria-label=定例モード] select[aria-label=状態]")).find(e=>e.closest("article").querySelector("[data-open-task=\\"' + tasks.a.id + '\\"]"))'
+    await until('Boolean(' + meetingStatus + ')', 'The card is not on the first page of the meeting')
+    await js('(()=>{const s=' + meetingStatus + ';s.focus();Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,"value").set.call(s,"done");s.dispatchEvent(new Event("change",{bubbles:true}))})()')
+    await until('Boolean(document.querySelector("dialog.hakobi-flow[open]"))', 'The remaining checklist was not confirmed')
+    await js('Array.from(document.querySelectorAll("dialog.hakobi-flow button")).find(b=>b.textContent==="そのまま完了").click();void 0')
+    await until('Array.from(document.querySelectorAll("[role=status]")).some(e=>e.innerText.includes("を完了にしました"))', 'The draft behind the meeting blocked the completion')
+    assert.equal(await js('Boolean(document.activeElement.closest("[role=dialog][aria-label=定例モード]"))'), true, 'The focus went behind the meeting')
+    assert.equal((await stored(tasks.a.id)).status, 'done')
+    assert.deepEqual(await js('[' + scheduleField('開始日') + '.value,' + scheduleField('期限') + '.value]'), ['2027-02-10', '2027-02-01'], 'The draft behind the meeting was lost')
+    await js('window.api.todoUpdate(window.tasks.a.id,{status:"' + statusBefore + '"}).then(()=>undefined)')
+    await until(meetingStatus + '?.value==="' + statusBefore + '"', 'The card did not come back')
+    await js('Array.from(document.querySelectorAll("#hakobi-side-panel form button")).find(b=>b.textContent==="取消").click();void 0')
+    await until('!' + scheduleField('開始日'), 'The schedule fields did not close')
+    // パネルを開いたまま定例モードに入ったら、Ctrl+K の「進捗ログを書く」は、裏のパネルではなく、選んでいるカードの全画面の詳細に書く
     await js(meetingTask + '.focus();void 0')
     await fromPalette('進捗ログ', '進捗ログを書く')
     await until('new URLSearchParams(location.search).get("view")==="detail"&&document.activeElement?.getAttribute("aria-label")==="進捗ログを書く"', 'The palette wrote behind the meeting')
@@ -1451,7 +1473,7 @@ async function runElectron() {
     }
     await js('window.__autoConfirm?.disconnect()')
     // 開いただけなら、ほかの人が同じカテゴリを変えても、確かめずに移る。そのまま Enter を押しても送らない（ほかの人の変更を前の中身に戻さない）
-    await js('(async()=>{const [a,b]=window.editCategories;for(const c of [b,a])await window.api.categoryUpdate(c.id,c.name,c.color,c.name+"の説明",false)})()')
+    await js('(async()=>{const [a,b]=window.editCategories;for(const c of [b,a])await window.api.categoryUpdate(c.id,{description:c.name+"の説明"})})()')
     await until('document.body.innerText.includes("編集の分類1の説明")', 'Category change was not reloaded')
     await editCategory('編集の分類1')
     await until('document.activeElement?.value==="編集の分類1"', 'Could not leave an unchanged category')
@@ -1486,6 +1508,24 @@ async function runElectron() {
     await saveCategory()
     await js('void(window.acceptCategory(),window.api.categoryUpdate=window.realCategoryUpdate)')
     await until('Boolean(document.querySelector("button[aria-label=編集の分類1改を編集]"))', 'Category was not renamed')
+    // 変えた欄だけを送るので、編集中にほかの人が変えた色と説明は残る。同じ欄を先に変えられていたら、上書きせずに知らせる
+    const changeSecond = (data) => js('window.api.categoryUpdate(window.editCategories[1].id,' + JSON.stringify(data) + ').then(({name,color,description})=>[name,color,description])')
+    await editCategory('編集の分類2')
+    await changeSecond({ color: '#ef4444', description: 'ほかの人の説明' })
+    await typeCategory('編集の分類2改')
+    await saveCategory()
+    await until('Boolean(document.querySelector("button[aria-label=編集の分類2改を編集]"))', 'Second category was not renamed')
+    assert.deepEqual(await changeSecond({}), ['編集の分類2改', '#ef4444', 'ほかの人の説明'])
+    await editCategory('編集の分類2改')
+    await changeSecond({ name: '編集の分類2' })
+    await typeCategory('自分が付けた名前')
+    await saveCategory()
+    await until('document.querySelector("input[placeholder=カテゴリ名]")?.form.textContent.includes("今は、カテゴリ名が「編集の分類2」です")', 'Conflicting category name was not reported')
+    assert.equal((await changeSecond({}))[0], '編集の分類2')
+    // 同じ名前に直したときは、ぶつかりにしないで閉じる
+    await typeCategory('編集の分類2')
+    await saveCategory()
+    await until('Boolean(document.querySelector("button[aria-label=編集の分類2を編集]"))', 'Latest category name is not shown')
     // 編集中のカテゴリをほかの人が削除して元に戻しても、そのとき使っている所からフォーカスを取らない
     await editCategory('編集の分類2')
     await js('window.api.categoryDelete(window.editCategories[1].id)')
@@ -1931,6 +1971,99 @@ async function runElectron() {
       await shows('「続けて押すタスク」を完了にしました', '完了')
       assert.equal(await runDOM(() => { window.api.todoUpdate = window.dt.update; return window.dt.sent }), 1)
 
+      // 選ぶとすぐ保存する欄は、矢印や文字のキーでは値を変えずに一覧を開く（通り過ぎた項目を保存しない）
+      assert.deepEqual(await runDOM(() => {
+        const { showPicker } = HTMLSelectElement.prototype
+        let opened = 0
+        HTMLSelectElement.prototype.showPicker = () => { opened++ }
+        const stopped = ['状態', '優先度', 'カテゴリ', '担当'].map(label => ['ArrowDown', 'End', 'a', '2', 'Tab', ' '].map(key =>
+          !document.querySelector('select[aria-label=' + label + ']').dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))))
+        HTMLSelectElement.prototype.showPicker = showPicker
+        return { opened, stopped }
+      }), { opened: 16, stopped: Array(4).fill([true, true, true, true, false, false]) })
+
+      // 日程の欄を保存しないまま完了にしたら、先に保存する（選んだ繰り返しで次回分ができる）
+      const drafted = await make({ title: '日程を書きかけた作業', status: 'active', start_date: '2027-02-01', due_date: '2027-02-05' })
+      await runDOM(() => window.api.stepsEdit({ todo: window.dt.id, sub: null, expected: '[]', action: { kind: 'add', titles: ['残った手順'] } }))
+      await show(drafted)
+      await runDOM(() => document.querySelector('[aria-label=日程を変更]').click())
+      await untilDOM(() => !!document.querySelector('form select[aria-label=繰り返し]'), '日程の欄')
+      await pick('form select[aria-label=繰り返し]', 'weekly')
+      const finish = async (answer) => {
+        await press('✓ 完了にする')
+        await untilDOM(() => !!document.querySelector('dialog.hakobi-flow[open]'), '残った手順の確認')
+        await press(answer)
+      }
+      const saved = async () => { const { status, recurrence } = await row(drafted.id); return [status, recurrence] }
+      await finish('戻る')
+      await delay(150)
+      assert.deepEqual(await saved(), ['active', null])
+      // 保存できないときは完了にせず、直せるように欄を残す
+      await pick('form input[aria-label=開始日]', '2027-02-10')
+      await finish('そのまま完了')
+      await shows('タスクの詳細に書きかけの日程があり、保存できないため、完了にしていません', '完了')
+      assert.deepEqual(await saved(), ['active', null])
+      assert.equal(await runDOM(() => document.activeElement.getAttribute('aria-label')), '期限')
+      await pick('form input[aria-label=開始日]', '2027-02-01')
+      await finish('そのまま完了')
+      await shows('「日程を書きかけた作業」を完了にしました。毎週の次回分', '完了')
+      assert.deepEqual(await saved(), ['done', 'weekly'])
+
+      // 保留中は、進捗を100%にしても完了にならない。日程の書きかけは保存せずに残す
+      const held = await make({ title: '保留にした作業', status: 'on_hold', due_date: '2027-02-05' })
+      await show(held)
+      await runDOM(() => document.querySelector('[aria-label=日程を変更]').click())
+      await untilDOM(() => !!document.querySelector('form input[aria-label=期限]'), '日程の欄')
+      await pick('form input[aria-label=期限]', '2027-02-20')
+      await runDOM(() => { for (const type of ['keydown', 'keyup']) document.querySelector('[role=slider]').dispatchEvent(new KeyboardEvent(type, { key: 'End', bubbles: true, cancelable: true })) })
+      await shows('進捗を100%にしました', '保留中の進捗')
+      assert.deepEqual(await row(held.id).then((todo) => [todo.status, todo.progress, todo.due_date]), ['on_hold', 100, '2027-02-05'])
+      assert.equal(await js('document.querySelector("form input[aria-label=期限]").value'), '2027-02-20')
+      // 別の画面で同じ日に変えたあとは、ぶつかりにしないで完了にできる
+      await runDOM(() => window.api.todoUpdate(window.dt.id, { due_date: '2027-02-20' }))
+      await until('!window.dt.blocks()', '同じ日に変えたことが届きません')
+      await pick('select[aria-label=状態]', 'done')
+      await shows('「保留にした作業」を完了にしました', '同じ日の書きかけ')
+      await untilDOM(() => !document.querySelector('form input[aria-label=期限]'), '日程の欄が閉じません')
+      assert.deepEqual(await row(held.id).then((todo) => [todo.status, todo.due_date]), ['done', '2027-02-20'])
+
+      // 報告のカードの日程の欄も、保存しないまま完了にしたら先に保存する。次回分を作ったことも知らせる
+      const nextDue = async (todo) => (await js('window.api.todoGetAll()')).filter((item) => item.title === todo.title).map((item) => [item.status, item.start_date, item.due_date].join(' ')).sort()
+      const reported = await make({ title: '報告で終える作業', status: 'active', start_date: '2027-02-01', due_date: '2027-02-05', recurrence: 'weekly' })
+      await click('報告')
+      const toggle = 'document.querySelector("#hakobi-main button[aria-label=報告で終える作業の報告を開く]")'
+      await until('Boolean(' + toggle + ')', '報告の行がありません')
+      await js(toggle + '.click();void 0')
+      await untilDOM(() => !!document.querySelector('button[aria-label="「報告で終える作業」の開始日・期限を変更"]'), '報告のカードが開きません')
+      await runDOM(() => document.querySelector('button[aria-label="「報告で終える作業」の開始日・期限を変更"]').click())
+      await untilDOM(() => !!document.querySelector('article form input[aria-label=期限]'), '報告のカードの日程の欄')
+      // 開いているあいだに別の画面で変わった期限は、書きかけていなければ前の値に戻さない
+      await pick('article form input[aria-label=開始日]', '2027-02-02')
+      await runDOM(() => window.api.todoUpdate(window.dt.id, { due_date: '2027-02-09' }))
+      await until('document.querySelector("#hakobi-main").innerText.includes("2/9")', '別の画面で変えた期限が届きません')
+      await runDOM(() => {
+        const status = document.querySelector('article form input[aria-label=期限]').closest('article').querySelector('select[aria-label=状態]')
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(status, 'done')
+        status.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+      await shows('「報告で終える作業」を完了にしました。毎週の次回分', '報告のカード')
+      assert.deepEqual(await nextDue(reported), ['done 2027-02-02 2027-02-09', 'not_started 2027-02-09 2027-02-16'])
+
+      // カンバンでは、保存しているあいだに続けて押しても1回だけ送る（2回送ると、次回分を作った知らせが消える）
+      await make({ title: 'カンバンで終える作業', status: 'on_hold', due_date: '2027-02-05', recurrence: 'weekly',
+        assignee_id: await js('window.api.authGetCurrentUser().then(user=>user.id)') })
+      await click('カンバン')
+      await untilDOM(() => !!document.querySelector('#hakobi-main [data-open-task="' + window.dt.id + '"]'), 'カードがありません')
+      await runDOM(() => {
+        const send = window.api.todoUpdate
+        window.dt.sent = 0
+        window.api.todoUpdate = (...args) => { window.dt.sent++; return send(...args).finally(() => { window.api.todoUpdate = send }) }
+        const card = document.querySelector('#hakobi-main [data-open-task="' + window.dt.id + '"]')
+        for (let count = 0; count < 2; count++) card.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', altKey: true, bubbles: true, cancelable: true }))
+      })
+      await shows('「カンバンで終える作業」を完了にしました。毎週の次回分', 'カンバン')
+      assert.equal(await js('window.dt.sent'), 1)
+
       // 依存関係は今の間隔のまま足し、日数を打って後続が動いたら件数を知らせて元に戻せる
       const before = await make({ title: '先に終える作業', start_date: '2027-02-01', due_date: '2027-02-03' })
       const after = await make({ title: 'あとに続く作業', start_date: '2027-02-10', due_date: '2027-02-12' })
@@ -1982,6 +2115,29 @@ async function runElectron() {
       await runDOM(() => document.querySelector('form input[aria-label=期限]').form.requestSubmit())
       await untilDOM(() => /今は 期限 (2027\/)?2\/25 です/.test(document.querySelector('form input[aria-label=期限]')?.form.innerText ?? ''), '今の期限が出ません')
       await press('取消')
+      // 欄の中では合っていても、相手が早めた期限と逆さになるなら、今の期限を出して保存しない（日程の欄と「編集」の欄）
+      await runDOM(() => document.querySelector('[aria-label=日程を変更]').click())
+      await untilDOM(() => !!document.querySelector('form input[aria-label=開始日]'), '日程の欄')
+      await runDOM(async () => { await window.api.todoUpdate(window.dt.id, { due_date: '2027-02-22' }) })
+      await pick('form input[aria-label=開始日]', '2027-02-24')
+      await untilDOM(() => {
+        const form = document.querySelector('form input[aria-label=開始日]').form
+        return /今は 期限 (2027\/)?2\/22 です/.test(form.innerText) && form.querySelector('button[type=submit]').disabled
+      }, '逆さになる日程の欄に、今の期限が出ません')
+      await press('取消')
+      await press('編集')
+      await untilDOM(() => document.querySelector('input[aria-label=期限]')?.value === '2027-02-22', '「編集」の欄')
+      await runDOM(async () => { await window.api.todoUpdate(window.dt.id, { due_date: '2027-02-21' }) })
+      await pick('input[aria-label=開始日]', '2027-02-22')
+      await delay(50)
+      await press('変更を保存')
+      await untilDOM(() => /今は 期限 (2027\/)?2\/21 です/.test(document.querySelector('#detail-dates-error')?.innerText ?? ''), '逆さになる「編集」の欄に、今の期限が出ません')
+      assert.equal((await row(parentTask.id)).start_date, '2027-02-01')
+      await pick('input[aria-label=開始日]', '2027-02-19')
+      await delay(50)
+      await press('変更を保存')
+      await until('window.dt.get(window.dt.id).then(t=>t.start_date==="2027-02-19"&&t.due_date==="2027-02-21")', '今の期限に合わせて直しても保存できません')
+      await untilDOM(() => ![...document.querySelectorAll('button')].some(e => e.textContent === '編集をやめる'), '「編集」の欄が閉じません')
 
       // 複製はサブ担当とチェック項目も写し、知らせから開ける
       const source = await make({ title: '複製する作業', due_date: '2027-02-20', recurrence: 'weekly',

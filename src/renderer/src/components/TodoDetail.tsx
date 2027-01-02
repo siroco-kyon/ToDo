@@ -23,9 +23,11 @@ import { isProgressDraftSending, lockProgressDrafts } from '../lib/progressDraft
 import { CategorySelect } from './CategorySelect'
 import { WorkLogEditor } from './WorkLogEditor'
 import { holdStopNote } from '../lib/stopNoteDraft'
+import { holdScheduleDraft } from '../lib/saveTodo'
 import { timerStopNotice, workDuration, workLogRange } from '../lib/workLog'
 import { SaveTemplateDialog } from './SaveTemplateDialog'
 import { mergeText } from '../lib/mergeText'
+import { openOptionsOnKey } from '../lib/selectKeys'
 import { buildEditPatch } from '../lib/editChanges'
 import { ProgressSlider } from './ProgressSlider'
 import { NoteMenu, ProgressNoteThread } from './ProgressNoteThread'
@@ -55,7 +57,7 @@ import { tellUndone } from '../lib/recurrenceUndo'
 import { guardedUndo, restoredStatus, scheduleMovedNote, undoTodoUpdate } from '../lib/undoTodo'
 import { suggestedDependencyLag } from '../lib/dependencyLag'
 import { duplicateTask } from '../lib/duplicateTask'
-import { changedScheduleText, savedScheduleNotice, scheduleOf } from '../lib/scheduleNotice'
+import { changedScheduleText, latestScheduleText, savedScheduleNotice, scheduleOf, schedulePatchOf } from '../lib/scheduleNotice'
 import { activeRecurrenceRule } from '../../../../server/src/shared/recurrence-rule'
 import { RecurrencePicker, type RecurrenceValue } from './RecurrencePicker'
 import { confirmAction } from '../lib/confirm'
@@ -980,6 +982,16 @@ export function TodoDetail({
       return
     }
     const taskPatch = buildEditPatch(editBaseRef.current, nextEditData)
+    // 欄の中では合っていても、開いているあいだにほかで変わった日付と逆さになるなら、欄に見えていない今の日程を添えて止める
+    const { start_date: start, due_date: due } = { ...scheduleOf(todo), ...taskPatch }
+    if ((taskPatch.start_date !== undefined || taskPatch.due_date !== undefined) && start && due && start > due) {
+      const now = changedScheduleText(scheduleOf({ ...todo, ...nextEditData }), scheduleOf({ ...todo, ...editBaseRef.current }), todo)
+      const message = `ほかの人か別の画面で変更されています。今は ${now} です。この日程に合わせて直すか、「編集をやめる」を押して開き直してください`
+      setFieldError({ field: 'dates', message })
+      onShowToast(message, 'error')
+      editStartDateInputRef.current?.focus()
+      return
+    }
     if (todo?.is_personal && taskPatch.is_personal === 0 && currentUser && !(await confirmAction('共有にすると、これまでの進捗ログや作業ログもチームに表示されます。共有しますか？', { confirmLabel: '共有する' }))) return
     const changedSubTasks = savable.flatMap((draft) => {
       const base = subTaskBasesRef.current.get(draft.id)
@@ -2752,7 +2764,7 @@ function QuickProperties({ todo, categories, users, latestSubTaskDue, onUpdate, 
     recurrence: listMode ? scheduleBase.recurrence : repeatDraft.recurrence,
     recurrence_rule: listMode ? scheduleBase.recurrence_rule : repeatDraft.recurrence_rule
   }
-  const schedulePatch = buildEditPatch(scheduleBase, scheduleDraft)
+  const schedulePatch = schedulePatchOf(scheduleBase, scheduleDraft, todo)
   useDraftGuard(editingSchedule && Boolean(schedulePatch.expected_values))
   const isArchived = todo.status === 'archived'
   const scheduleErrorId = useId()
@@ -2800,27 +2812,38 @@ function QuickProperties({ todo, categories, users, latestSubTaskDue, onUpdate, 
   }
 
   // 開始日が期限より後なら、その場で知らせて保存させない
-  const start = schedulePatch.start_date === undefined ? todo.start_date : schedulePatch.start_date
-  const due = schedulePatch.due_date === undefined ? todo.due_date : schedulePatch.due_date
+  const { start_date: start, due_date: due } = { ...scheduleOf(todo), ...schedulePatch }
   const scheduleInvalid = Boolean(start && due && start > due)
+  // 欄の中では合っているのに逆さになるのは、開いているあいだにほかで変わったとき。欄に見えていない今の日程を添える
+  const ownMistake = Boolean(startDraft && dueDraft && startDraft > dueDraft)
+  const conflictNow = (scheduleInvalid && !ownMistake && changedScheduleText(scheduleDraft, scheduleBase, todo)) || scheduleNow
 
-  const saveSchedule = async (event: React.FormEvent): Promise<void> => {
-    event.preventDefault()
-    if (scheduleInvalid || saving) return
+  const scheduleFormRef = useRef<HTMLFormElement>(null)
+  const sendSchedule = async (): Promise<boolean> => {
+    if (stopAtUnfinishedDate(scheduleFormRef.current)) return false
     // 開いたときから自分が変えた欄だけを送る。元に戻すときも、保存された値を照合する。
     const data = schedulePatch
-    if (!data.expected_values) {
-      setEditingSchedule(false)
-      return
+    if (data.expected_values && scheduleInvalid) {
+      dueInputRef.current?.focus()
+      return false
     }
     const explain = async (): Promise<string> => {
-      const latest = (await window.api.todoGetAll().catch(() => [])).find((row) => row.id === todo.id)
-      const now = latest ? changedScheduleText(data, scheduleBase, latest) : ''
+      const now = await latestScheduleText(todo.id, data, scheduleBase)
       setScheduleNow(now)
       return now && `（今は ${now}）`
     }
-    if (await save(data, (saved) => savedScheduleNotice(data, scheduleBase, saved, latestSubTaskDue), explain)) setEditingSchedule(false)
+    if (data.expected_values && !(await save(data, (saved) => savedScheduleNotice(data, scheduleBase, saved, latestSubTaskDue), explain))) {
+      // 下まで送ったまま完了にしたときも、直す所が見えるようにする
+      scheduleFormRef.current?.scrollIntoView({ block: 'nearest' })
+      return false
+    }
+    setEditingSchedule(false)
+    return true
   }
+  // 「保存」を送っているあいだに完了にしたときは、もう一度送らずに、その結果を待つ
+  const scheduleRequest = useRef<Promise<boolean> | null>(null)
+  const saveSchedule = (): Promise<boolean> => scheduleRequest.current ??= sendSchedule().finally(() => { scheduleRequest.current = null })
+  useEffect(() => editingSchedule ? holdScheduleDraft({ todoId: todo.id, place: 'タスクの詳細', form: scheduleFormRef, onHold: todo.status === 'on_hold', save: saveSchedule }) : undefined)
 
   // 期限を延ばす近道（今の期限、なければ今日から）。押すと期限の欄に入る。保存は「保存」で
   const shiftDueDraft = (days: number): void => {
@@ -2851,6 +2874,7 @@ function QuickProperties({ todo, categories, users, latestSubTaskDue, onUpdate, 
             value={todo.status}
             disabled={saving}
             aria-label="状態"
+            onKeyDown={openOptionsOnKey}
             onChange={(event) => {
               setSaving(true)
               void onChangeStatus(event.target.value as Todo['status']).finally(() => setSaving(false))
@@ -2867,6 +2891,7 @@ function QuickProperties({ todo, categories, users, latestSubTaskDue, onUpdate, 
           value={todo.priority}
           disabled={saving || isArchived}
           aria-label="優先度"
+          onKeyDown={openOptionsOnKey}
           onChange={(event) => {
             const priority = Number(event.target.value)
             // 優先度・カテゴリ・担当も、知らせから元に戻せる（押し間違えたときに元の値を覚えていなくてよい）
@@ -2885,6 +2910,7 @@ function QuickProperties({ todo, categories, users, latestSubTaskDue, onUpdate, 
           value={todo.category_id ?? ''}
           disabled={saving || isArchived}
           aria-label="カテゴリ"
+          onKeyDown={openOptionsOnKey}
           onChange={(id, name) => void save({ category_id: id }, { message: `カテゴリを「${name}」にしました`, undo: { category_id: todo.category_id ?? null } })}
           style={{ ...compactSelectStyle, color: dataInk(todo.category_color ?? 'var(--slate-200)') }}
         />
@@ -2895,6 +2921,7 @@ function QuickProperties({ todo, categories, users, latestSubTaskDue, onUpdate, 
           <AssigneePicker
             users={users.filter((user) => user.is_active === 1 || user.id === todo.assignee_id)}
             value={todo.assignee_id}
+            onKeyDown={openOptionsOnKey}
             onChange={(assigneeId) => {
               if (assigneeId === todo.assignee_id) return
               void save({
@@ -2922,7 +2949,8 @@ function QuickProperties({ todo, categories, users, latestSubTaskDue, onUpdate, 
         <div style={fieldLabelStyle}>日程</div>
         {editingSchedule ? (
           <form
-            onSubmit={(event) => void saveSchedule(event)}
+            ref={scheduleFormRef}
+            onSubmit={(event) => { event.preventDefault(); if (!saving) void saveSchedule() }}
             onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); setEditingSchedule(false) } }}
             style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: 'var(--font-control)', color: 'var(--slate-400)' }}
           >
@@ -2975,14 +3003,14 @@ function QuickProperties({ todo, categories, users, latestSubTaskDue, onUpdate, 
                 />
               </div>
             )}
-            {scheduleInvalid && (
+            {scheduleInvalid && ownMistake && (
               <span id={scheduleErrorId} role="alert" style={{ width: '100%', fontSize: 'var(--font-caption)', color: 'var(--red-300)', fontWeight: 700 }}>
                 開始日が期限より後になっています。期限か開始日を直してください
               </span>
             )}
-            {scheduleNow && (
-              <span role="alert" style={{ width: '100%', fontSize: 'var(--font-caption)', color: 'var(--red-300)', fontWeight: 700 }}>
-                ほかの人か別の画面で変更されています。今は {scheduleNow} です。「取消」を押して開き直すと、今の日程から変えられます
+            {conflictNow && (
+              <span id={ownMistake ? undefined : scheduleErrorId} role="alert" style={{ width: '100%', fontSize: 'var(--font-caption)', color: 'var(--red-300)', fontWeight: 700 }}>
+                ほかの人か別の画面で変更されています。今は {conflictNow} です。「取消」を押して開き直すと、今の日程から変えられます
               </span>
             )}
             <button type="button" onClick={() => setEditingSchedule(false)} className="hakobi-detail-button">取消</button>
@@ -3005,7 +3033,7 @@ function QuickProperties({ todo, categories, users, latestSubTaskDue, onUpdate, 
               <button ref={scheduleButtonRef} onClick={openScheduleEditor} aria-label="日程を変更" className="hakobi-detail-button">変更</button>
             )}
             {recurrenceLabel && (
-              <span title="完了にすると次回分を自動で作ります。変えるときは「編集」から" style={{ fontSize: 'var(--font-caption)', color: 'var(--indigo-300)', border: '1px solid var(--indigo-700)', borderRadius: 99, padding: '1px 8px', whiteSpace: 'nowrap' }}>
+              <span title="完了にすると次回分を自動で作ります。変えるときは「変更」から" style={{ fontSize: 'var(--font-caption)', color: 'var(--indigo-300)', border: '1px solid var(--indigo-700)', borderRadius: 99, padding: '1px 8px', whiteSpace: 'nowrap' }}>
                 <LineIcon name="repeat" inline /> {recurrenceLabel}
               </span>
             )}

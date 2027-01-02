@@ -5,6 +5,7 @@ import { LineIcon } from '@renderer/components/LineIcon'
 import { MentionTextarea } from '@renderer/components/MentionTextarea'
 import type { PublicUser } from '@renderer/types'
 import { copyTextToClipboard } from '@renderer/lib/clipboard'
+import { openOptionsOnKey } from '@renderer/lib/selectKeys'
 import { HttpError, postQuickProgress, type QuickProgressRequest } from '../lib/client'
 import { elapsedTime, useDesktopContext, useDesktopTask } from './useDesktopTask'
 import { listProgressDrafts, progressDraftKey, readProgressDraft, transferProgressDraft, writeProgressDraft, type ProgressDraft } from './progressDrafts'
@@ -229,7 +230,7 @@ export function ProgressWindow(): React.JSX.Element {
       })}</ul>}
     </section>}
     <label htmlFor="quick-progress-task">タスク</label>
-    <select id="quick-progress-task" value={selectedId} disabled={pending || loading} onChange={(event) => selectTarget(event.target.value)}>
+    <select id="quick-progress-task" value={selectedId} disabled={pending || loading} onKeyDown={openOptionsOnKey} onChange={(event) => selectTarget(event.target.value)}>
       {!selectedId && <option value="">タスクを選択</option>}
       {selectedId && !available.some((todo) => todo.id === selectedId) && <option value={selectedId}>{draftRef.current.taskTitle ?? '前回の投稿先'}（削除済み・確認待ち）</option>}
       {available.map((todo) => <option key={todo.id} value={todo.id}>{todo.id === running?.todo_id ? '▶ ' : ''}{todo.title}{todo.assignee_id === user.id ? '（自分の担当）' : ''}{todo.status === 'archived' ? '（アーカイブ済み）' : ''}</option>)}

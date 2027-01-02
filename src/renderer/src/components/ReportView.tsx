@@ -14,6 +14,9 @@ import { ProgressSlider } from './ProgressSlider'
 import { ReportSettingsPanel } from './ReportSettingsPanel'
 import { tellUndone } from '../lib/recurrenceUndo'
 import { guardedUndo, restoredStatus, scheduleMovedNote, undoTodoUpdate } from '../lib/undoTodo'
+import { recurrenceDoneMessage } from '../lib/recurrence'
+import { holdScheduleDraft } from '../lib/saveTodo'
+import { changedScheduleText, latestScheduleText, scheduleOf, schedulePatchOf } from '../lib/scheduleNotice'
 import { conflictMessage } from '../lib/ganttNotice'
 import { isStepsCancelled } from '../lib/stepCompletion'
 import type { MeetingGroup } from './MeetingMode'
@@ -76,6 +79,7 @@ import { mainButtonStyle } from '../lib/buttonStyles'
 import { batchPendingScope, latestOwnNote } from '../lib/batchReport'
 import { clearReportReturn, findReportRow, readReportReturn, type ReportReturn } from '../lib/reportReturn'
 import { keepInPlace } from '../lib/taskOpener'
+import { openOptionsOnKey } from '../lib/selectKeys'
 import { ATTENTION_SECTIONS, attentionSectionOf, groupByAttention, missingInOtherSections, type AttentionSection } from '../lib/reportAttention'
 import { readLocalCheckpoint, type LateOf } from '../lib/meetingChanges'
 import { isAfterPeriodStart, isInPeriod, meetingPeriod, type ReportPeriod } from '../lib/meetingRange'
@@ -1692,7 +1696,8 @@ export function ReportView({ viewSwitch, todos: listedTodos, subTasks, categorie
       // メモは最終報告日時に、進捗・期限は期間中の変化の表示に影響するので取り直す
       await load()
       const completed = saved.status === 'done' && todo.status !== 'done' && (data.status === 'done' || data.progress === 100)
-      onShowToast((completed ? `「${saved.title}」を完了にしました` : successMessage) + timerStopNotice(saved) + scheduleMovedNote(saved), 'success', {
+      const next = completed ? recurrenceDoneMessage(saved) : null
+      onShowToast((completed ? `「${saved.title}」を完了にしました` : successMessage) + timerStopNotice(saved) + scheduleMovedNote(saved) + (next ? `。${next}` : ''), 'success', {
         label: '元に戻す',
         // 同じタスクの同じ項目を続けて変えたときは、知らせを1枚にまとめる
         key: `report:${todo.id}:${fields.sort().join(',')}`,
@@ -2179,7 +2184,7 @@ export function ReportView({ viewSwitch, todos: listedTodos, subTasks, categorie
             <nav aria-label={effectiveGroupMode === 'assignee' ? '担当者へ移動' : 'カテゴリへ移動'} style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               {groups.length > 1 && <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--font-control)', color: 'var(--text-subtle)' }}>
                 {effectiveGroupMode === 'assignee' ? '担当者へ移動' : 'カテゴリへ移動'}
-                <select value="" onChange={(event) => { if (event.target.value.startsWith('group:')) jumpToGroup(event.target.value.slice(6)) }} style={{ ...inputStyle, maxWidth: 'min(360px, 100%)' }}>
+                <select value="" onKeyDown={openOptionsOnKey} onChange={(event) => { if (event.target.value.startsWith('group:')) jumpToGroup(event.target.value.slice(6)) }} style={{ ...inputStyle, maxWidth: 'min(360px, 100%)' }}>
                   <option value="">選んで移動…</option>
                   {groups.map((group) => <option key={group.key} value={`group:${group.key}`}>{group.label}（{group.rows.length}件・報告なし {group.rows.filter((row) => row.needsReport).length}件）</option>)}
                 </select>
@@ -2814,6 +2819,7 @@ function ReportTaskCard({
   const { text: draft, change: setDraft, discussion: draftNeedsDiscussion } = reportDraft
   const [posting, setPosting] = useState(false)
   const [editingSchedule, setEditingSchedule] = useState(false)
+  const [scheduleBase, setScheduleBase] = useState(() => scheduleOf(todo))
   const [startDraft, setStartDraft] = useState('')
   const [dueDraft, setDueDraft] = useState('')
   // 保存できない日付は欄の下に出し、開始日の欄へフォーカスを移す
@@ -2823,7 +2829,9 @@ function ReportTaskCard({
   const memoEditor = useSessionDraft(actions.userId, 'memo', todo.id, todo.memo ?? '')
   const { text: memoDraft, base: memoBase, change: setMemoDraft } = memoEditor
   // 欄を開いただけで書いていないうちは、タスクの詳細などで書き換わったメモに入れ替える
-  const [saving, setSaving] = useState(false)
+  // 完了にするときは日程の保存と重なるので、送っている数で持つ
+  const [sending, setSending] = useState(0)
+  const saving = sending > 0
   const tone = freshnessTone(freshness)
   const dueColor = todo.status === 'done' ? '' : getDueDateColor(todo.due_date)
   const dueLabel = formatDueLabel(todo.due_date, todo.status)
@@ -2851,38 +2859,50 @@ function ReportTaskCard({
   }
 
   const updateField = async (data: UpdateTodoInput, successMessage: string): Promise<boolean> => {
-    setSaving(true)
+    setSending((count) => count + 1)
     const ok = await actions.onUpdateTask(todo, data, successMessage) !== null
-    setSaving(false)
+    setSending((count) => count - 1)
     return ok
   }
 
   const openScheduleEditor = (): void => {
-    setStartDraft(todo.start_date?.slice(0, 10) ?? '')
-    setDueDraft(todo.due_date?.slice(0, 10) ?? '')
+    const base = scheduleOf(todo)
+    setScheduleBase(base)
+    setStartDraft(base.start_date ?? '')
+    setDueDraft(base.due_date ?? '')
     setScheduleError('')
     setEditingSchedule(true)
   }
 
-  const saveSchedule = async (event: React.FormEvent): Promise<void> => {
-    event.preventDefault()
-    if (saving) return
-    if (startDraft && dueDraft && startDraft > dueDraft) {
-      setScheduleError('開始日は期限以前にしてください')
+  const scheduleFormRef = useRef<HTMLFormElement>(null)
+  const sendSchedule = async (): Promise<boolean> => {
+    if (stopAtUnfinishedDate(scheduleFormRef.current)) return false
+    // 開いたときから自分が変えた欄だけを送る（開いているあいだに、詳細やほかの人が変えた日付を戻さない）
+    const draft = { ...scheduleBase, start_date: startDraft || null, due_date: dueDraft || null }
+    const data = schedulePatchOf(scheduleBase, draft, todo)
+    const conflict = (now: string): string => `ほかの人か別の画面で変更されています。今は ${now} です。「キャンセル」を押して開き直すと、今の日程から変えられます`
+    const { start_date: start, due_date: due } = { ...scheduleOf(todo), ...data }
+    if (data.expected_values && start && due && start > due) {
+      // 欄の中では合っているのに逆さになるのは、開いているあいだにほかで変わったとき
+      const ownMistake = startDraft && dueDraft && startDraft > dueDraft
+      setScheduleError(ownMistake ? '開始日は期限以前にしてください' : conflict(changedScheduleText(draft, scheduleBase, todo)))
       scheduleStartInputRef.current?.focus()
-      return
+      return false
     }
-    const data: UpdateTodoInput = {}
-    const nextStart = startDraft || null
-    const nextDue = dueDraft || null
-    if (nextStart !== (todo.start_date?.slice(0, 10) ?? null)) data.start_date = nextStart
-    if (nextDue !== (todo.due_date?.slice(0, 10) ?? null)) data.due_date = nextDue
-    if (Object.keys(data).length === 0) {
-      setEditingSchedule(false)
-      return
+    if (data.expected_values && !(await updateField(data, '日程を更新しました'))) {
+      const now = await latestScheduleText(todo.id, data, scheduleBase)
+      if (now) setScheduleError(conflict(now))
+      // 右側の詳細などから完了にしたときも、直す所が見えるようにする
+      scheduleFormRef.current?.scrollIntoView({ block: 'nearest' })
+      return false
     }
-    if (await updateField(data, '日程を更新しました')) setEditingSchedule(false)
+    setEditingSchedule(false)
+    return true
   }
+  // 詳細と同じく、書きかけのまま完了にしたら先に保存する。送っているあいだに完了にしたときは、その結果を待つ
+  const scheduleRequest = useRef<Promise<boolean> | null>(null)
+  const saveSchedule = (): Promise<boolean> => scheduleRequest.current ??= sendSchedule().finally(() => { scheduleRequest.current = null })
+  useEffect(() => editingSchedule ? holdScheduleDraft({ todoId: todo.id, place: '報告のカード', form: scheduleFormRef, onHold: todo.status === 'on_hold', save: saveSchedule }) : undefined)
 
   const openMemoEditor = (): void => {
     setEditingMemo(true)
@@ -2933,6 +2953,7 @@ function ReportTaskCard({
           <select
             value={todo.status}
             disabled={saving}
+            onKeyDown={openOptionsOnKey}
             onChange={(event) => void updateField({ status: event.target.value as TodoStatus }, '状態を変えました')}
             aria-label="状態"
             title="状態を変える"
@@ -2974,7 +2995,8 @@ function ReportTaskCard({
 
         {editingSchedule ? (
           <form
-            onSubmit={(event) => void saveSchedule(event)}
+            ref={scheduleFormRef}
+            onSubmit={(event) => { event.preventDefault(); if (!saving) void saveSchedule() }}
             onKeyDown={(event) => { if (event.key === 'Escape') setEditingSchedule(false) }}
             style={{ display: 'flex', flexDirection: 'column', gap: 6, background: 'var(--gray-900)', border: '1px solid var(--slate-700)', borderRadius: 8, padding: 8 }}
           >

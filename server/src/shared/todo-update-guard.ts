@@ -11,6 +11,7 @@ const SUBTASK_FIELDS: Record<string, string> = {
   start_date: '開始日', due_date: '期限', progress: '進捗', done: '完了状態',
   recurrence: '項目の繰り返し', recurrence_workdays: '平日だけの設定', recurrence_day: '戻る曜日・日付'
 }
+const CATEGORY_FIELDS: Record<string, string> = { name: 'カテゴリ名', color: '色', description: '説明' }
 
 function canonical(field: string, value: unknown): unknown {
   if (field === 'co_assignee_ids') {
@@ -37,12 +38,12 @@ export function assertListDestination(
 }
 
 /** Compare edited fields inside the same DB transaction as their update. */
-export function assertExpectedValues(current: object, input: object, kind: 'todo' | 'subtask' = 'todo'): void {
+export function assertExpectedValues(current: object, input: object, kind: 'todo' | 'subtask' | 'category' = 'todo'): void {
   const update = input as Record<string, unknown>
   const expected = update.expected_values
   if (expected === undefined) return
   if (!expected || typeof expected !== 'object' || Array.isArray(expected)) throw new Error('更新前の情報が不正です。画面を開き直してください')
-  const fields = kind === 'todo' ? TODO_FIELDS : SUBTASK_FIELDS
+  const fields = { todo: TODO_FIELDS, subtask: SUBTASK_FIELDS, category: CATEGORY_FIELDS }[kind]
   const record = current as Record<string, unknown>
   for (const [field, value] of Object.entries(expected)) {
     if (!Object.prototype.hasOwnProperty.call(fields, field) || update[field] === undefined) throw new Error('更新前の情報が不正です。画面を開き直してください')
