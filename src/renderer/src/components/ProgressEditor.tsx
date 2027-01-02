@@ -49,6 +49,8 @@ export function ProgressEditor({ userId, kind, id, original, users, label, onSav
   const save = async (): Promise<void> => {
     if (!ready || pending.current) return
     pending.current = true
+    // 押した「保存」は送るあいだ押せなくなる。フォーカスを欄に残し、ほかの人が消した投稿でも、書いた文ごと残るようにする（useWritingHold）
+    textRef.current?.focus({ preventScroll: true })
     setSaving(true)
     try {
       if (await onSave(draft.text.trim())) {

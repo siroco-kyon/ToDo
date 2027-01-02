@@ -41,8 +41,26 @@ export function getUserById(id: string): UserRecord | undefined {
   return getDb().prepare('SELECT * FROM Users WHERE id = ? AND deleted_at IS NULL').get(id) as UserRecord | undefined
 }
 
+/** 登録するときの形。全角と半角・前後の空白の違いをそろえる */
+export const normalizeUsername = (username: string): string => username.normalize('NFKC').trim()
+
+/** 前に全角のまま登録したIDとも比べられるように、両方をそろえて比べる */
+const sameLoginId = (a: string, b: string): boolean => normalizeUsername(a).toLowerCase() === normalizeUsername(b).toLowerCase()
+
+/** 削除したメンバーのIDも使われているとみなす */
 export function isUsernameTaken(username: string): boolean {
-  return Boolean(getDb().prepare('SELECT 1 FROM Users WHERE username = ? COLLATE NOCASE').get(username))
+  return (getDb().prepare('SELECT username FROM Users').all() as Array<{ username: string }>).some((user) => sameLoginId(user.username, username))
+}
+
+/** 大文字と小文字・全角と半角・前後の空白の違いは、打ち間違いとして同じIDとみなす。ぴったり同じIDがあれば、そちらを使う */
+export function findLoginUser(username: string): UserRecord | undefined {
+  const exact = getDb().prepare('SELECT * FROM Users WHERE username = ? AND deleted_at IS NULL').get(username) as UserRecord | undefined
+  if (exact) return exact
+  const near = getDb().prepare('SELECT * FROM Users WHERE username = ? COLLATE NOCASE AND deleted_at IS NULL').all(normalizeUsername(username)) as UserRecord[]
+  // 前の版では、全角のIDをそのまま登録できた。半角の人が別にいれば、いままでどおりその人にする
+  const candidates = near.length ? near
+    : (getDb().prepare('SELECT * FROM Users WHERE deleted_at IS NULL').all() as UserRecord[]).filter((user) => sameLoginId(user.username, username))
+  return candidates.length === 1 ? candidates[0] : undefined
 }
 
 export function getUserByUsername(username: string): UserRecord | undefined {
@@ -100,10 +118,13 @@ export function updateUser(id: string, input: UpdateUserInput): PublicUser {
   })()
 }
 
-export function setUserPassword(id: string, passwordHash: string): void {
-  getDb()
-    .prepare('UPDATE Users SET password_hash = ?, updated_at = ? WHERE id = ?')
-    .run(passwordHash, new Date().toISOString(), id)
+/** 前のパスワードでログインしたままの画面を使えなくする。keepToken（変えた本人の今のログイン）だけ残す */
+export function setUserPassword(id: string, passwordHash: string, keepToken = ''): void {
+  const db = getDb()
+  db.transaction(() => {
+    db.prepare('UPDATE Users SET password_hash = ?, updated_at = ? WHERE id = ?').run(passwordHash, new Date().toISOString(), id)
+    db.prepare('DELETE FROM Sessions WHERE user_id = ? AND token <> ?').run(id, keepToken)
+  })()
 }
 
 // Deleted records remain for authorship and work history; login IDs stay reserved.

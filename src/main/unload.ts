@@ -20,12 +20,19 @@ export async function hasDraft(windows: BrowserWindow[], except?: WebContents): 
   return results.some(Boolean)
 }
 
-function confirmDiscard(quitting: boolean): boolean {
+const QUIT = { detail: '入力中の変更を破棄して終了しますか？', button: '破棄して終了' }
+const CLOSE = { detail: 'この画面で入力中の変更を破棄しますか？', button: '変更を破棄' }
+
+function confirmDiscard({ detail, button }: typeof QUIT): boolean {
   return dialog.showMessageBoxSync({
-    type: 'warning', title: 'HAKOBI', message: '未保存の変更があります',
-    detail: quitting ? '入力中の変更を破棄して終了しますか？' : 'この画面で入力中の変更を破棄しますか？',
-    buttons: ['入力を続ける', quitting ? '破棄して終了' : '変更を破棄'], defaultId: 0, cancelId: 0
+    type: 'warning', title: 'HAKOBI', message: '未保存の変更があります', detail,
+    buttons: ['入力を続ける', button], defaultId: 0, cancelId: 0
   }) === 1
+}
+
+/** 接続し直すと開いている画面を作り直すので、先に書きかけを調べて聞く。続けてよければ true */
+export async function confirmReconnect(windows: BrowserWindow[]): Promise<boolean> {
+  return !await hasDraft(windows) || confirmDiscard({ detail: '接続し直すと、入力中の変更は失われます。変更を破棄して接続しますか？', button: '破棄して接続' })
 }
 
 let checking = false
@@ -35,7 +42,7 @@ let discardApproved = false
 export function guardWindow(window: BrowserWindow): void {
   window.webContents.on('will-prevent-unload', event => {
     // このイベントでは preventDefault が、画面側の引き止めを取り消す。
-    if (discardApproved || confirmDiscard(app.isQuitting)) event.preventDefault()
+    if (discardApproved || confirmDiscard(app.isQuitting ? QUIT : CLOSE)) event.preventDefault()
     else {
       approved = false
       app.isQuitting = false
@@ -43,21 +50,32 @@ export function guardWindow(window: BrowserWindow): void {
   })
 }
 
+/**
+ * 書きかけを調べて聞いてから終了する。before は、終了すると決まってから行う（入力を続けるなら何も変えない）。
+ * 終了しなかったら false
+ */
+export async function confirmQuit(before?: () => void): Promise<boolean> {
+  if (checking) return false
+  checking = true
+  try {
+    const dirty = await hasDraft(BrowserWindow.getAllWindows())
+    if (dirty && !confirmDiscard(QUIT)) return false
+    before?.()
+    discardApproved = dirty
+    approved = true
+  } finally {
+    checking = false
+  }
+  app.quit()
+  return true
+}
+
 export function guardQuit(event: Electron.Event): void {
   if (approved) {
     app.isQuitting = true
     return
   }
-  const windows = BrowserWindow.getAllWindows()
-  if (!windows.length) return
+  if (!BrowserWindow.getAllWindows().length) return
   event.preventDefault()
-  if (checking) return
-  checking = true
-  void hasDraft(windows).then(dirty => {
-    checking = false
-    if (dirty && !confirmDiscard(true)) return
-    discardApproved = dirty
-    approved = true
-    app.quit()
-  })
+  void confirmQuit()
 }

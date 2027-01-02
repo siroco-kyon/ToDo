@@ -1,5 +1,5 @@
 // 知らせの「元に戻す」で送る内容（React に依存しない）。
-import type { Todo, UpdateTodoInput } from '../types'
+import type { SubTask, Todo, UpdateSubTaskInput, UpdateTodoInput } from '../types'
 
 /** 完了に戻すとき、前に完了した日時も戻す（今日の完了として数え直さない） */
 export function restoredCompletion(before: Pick<Todo, 'status' | 'completed_at'>): Pick<UpdateTodoInput, 'restore_completed_at'> {
@@ -42,4 +42,20 @@ export async function undoTodoUpdate(saved: Pick<Todo, 'gantt_undo_id'>, undo: U
   // 日程と状態は1回の保存で戻す（別々に送ると、状態を断られたときに日程だけ戻ってしまう）
   const { start_date: _start, due_date: _due, ...expected } = expected_values ?? {}
   await update({ ...rest, expected_values: expected, undo_schedule: saved.gantt_undo_id })
+}
+
+/** サブタスクの完了・進捗・日付の変更を戻すときに送る内容。完了と進捗は一緒に動くので、状態と進捗を両方戻す */
+export function subTaskUndo(before: SubTask, data: UpdateSubTaskInput, saved: SubTask): UpdateSubTaskInput {
+  const undo: UpdateSubTaskInput = {}
+  const expected: Record<string, unknown> = {}
+  if (data.done !== undefined || data.progress !== undefined) {
+    Object.assign(undo, { status: before.status, progress: before.progress }, before.completed_at && { restore_completed_at: before.completed_at })
+    Object.assign(expected, { status: saved.status, progress: saved.progress })
+  }
+  for (const field of ['start_date', 'due_date'] as const) {
+    if (data[field] === undefined) continue
+    undo[field] = before[field]
+    expected[field] = saved[field]
+  }
+  return { ...undo, expected_values: expected }
 }

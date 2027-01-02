@@ -2,6 +2,7 @@ import { LineIcon } from './LineIcon'
 import { plainButtonStyle } from '../lib/buttonStyles'
 import { LinkedText } from './LinkedText'
 import React, { useCallback, useEffect, useMemo, useState, useRef } from 'react'
+import { useBackdropClose } from '../hooks/useBackdropClose'
 import { useDialogFocus } from '../hooks/useDialogFocus'
 import { confirmAction } from '../lib/confirm'
 import { copyMarkdownToClipboard } from '../lib/clipboard'
@@ -9,6 +10,7 @@ import { writeTaskReportSnapshot } from '../lib/taskReportSnapshot'
 import { recurrenceKindLabel } from '../lib/recurrence'
 import { changeFieldLabel } from '../lib/changeFields'
 import { formatShortDate } from '../lib/dueDate'
+import { shownProgress } from '../lib/periodProgress'
 import { PeriodInputs } from './DateInput'
 import type {
   ProgressDigest,
@@ -143,6 +145,14 @@ function formatTaskChange(change: ProgressDigestTaskChange): string {
   return `${label}: ${formatChangeValue(change.field, change.old_value)} → ${formatChangeValue(change.field, change.new_value)}`
 }
 
+const progressText = (todo: { progress: number; status: TodoStatus }): string => `${shownProgress({ progress: todo.progress, done: todo.status === 'done' })}%`
+
+/** 本文は切らずに出す。2行目からは字下げして、同じ項目の続きとして読めるようにする（報告タブと同じ） */
+function bodyLines(lead: string, body: string, indent = ''): string[] {
+  const [first, ...rest] = body.split(/\r?\n/)
+  return [`${indent}- ${lead}${first}`, ...rest.map((line) => `${indent}  ${line}`)]
+}
+
 function buildTaskActivityGroups(user: ProgressDigestUser): TaskActivityGroup[] {
   const groups = new Map<string, TaskActivityGroup>()
   const ensureGroup = (
@@ -264,7 +274,7 @@ function authorLabel(name: string | null, team: boolean): string {
 function renderCommentThread(comments: ProgressNoteComment[], depth: number, team: boolean): string[] {
   const lines: string[] = []
   for (const comment of comments) {
-    lines.push(`${'  '.repeat(depth)}- ↳ ${team ? `${authorLabel(comment.author_name, team)}: ` : ''}${compactText(comment.body)}`)
+    lines.push(...bodyLines(`↳ ${team ? `${authorLabel(comment.author_name, team)}: ` : ''}`, comment.body, '  '.repeat(depth)))
     lines.push(...renderCommentThread(comment.replies, depth + 1, team))
   }
   return lines
@@ -288,7 +298,7 @@ export function perTaskReportToMarkdown(rows: TaskReportRow[], team: boolean): s
       const due = row.todo.due_date ? `期限 ${row.todo.due_date.slice(0, 10)}` : '期限なし'
       const priority = row.todo.priority >= 4 ? `・${'!'.repeat(row.todo.priority - 3)}` : ''
       const assignees = formatAssignees(row.todo)
-      lines.push(`#### ${row.todo.title}（${row.todo.progress}%・${due}${priority}）`)
+      lines.push(`#### ${row.todo.title}（${progressText(row.todo)}・${due}${priority}）`)
       if (assignees) lines.push(`- ${assignees}`)
       if (row.todo.memo) {
         lines.push(`> ${row.todo.memo.replace(/\r?\n/g, ' ')}`)
@@ -296,14 +306,14 @@ export function perTaskReportToMarkdown(rows: TaskReportRow[], team: boolean): s
       if (row.subTasks.length > 0) {
         for (const sub of row.subTasks) {
           const subDue = sub.due_date ? `期限 ${sub.due_date.slice(0, 10)}` : ''
-          lines.push(`- [${sub.done ? 'x' : ' '}] ${sub.title}（${sub.progress}%${subDue ? `・${subDue}` : ''}）`)
+          lines.push(`- [${sub.done ? 'x' : ' '}] ${sub.title}（${sub.done ? 100 : sub.progress}%${sub.status === 'on_hold' ? '・保留中' : ''}${subDue ? `・${subDue}` : ''}）`)
         }
       }
       if (row.notes.length === 0) {
         lines.push('- 進捗記録なし')
       } else {
         for (const note of row.notes) {
-          lines.push(`- ${`${formatDateTime(note.created_at)} ${authorLabel(note.author_name, team)}`.trim()}: ${compactText(note.body)}`)
+          lines.push(...bodyLines(`${`${formatDateTime(note.created_at)} ${authorLabel(note.author_name, team)}`.trim()}: `, note.body))
           lines.push(...renderCommentThread(note.comments, 1, team))
         }
       }
@@ -333,7 +343,7 @@ function digestToMarkdown(digest: ProgressDigest, perTaskReport: TaskReportRow[]
       lines.push('### 追加したタスク')
       for (const todo of user.added_todos) {
         const category = todo.category_name ? `［${todo.category_name}］` : ''
-        lines.push(`- [${STATUS_LABEL[todo.status]}] ${category}${todo.title}（${todo.progress}%）`)
+        lines.push(`- [${STATUS_LABEL[todo.status]}] ${category}${todo.title}（${progressText(todo)}）`)
       }
       lines.push('')
     }
@@ -342,7 +352,8 @@ function digestToMarkdown(digest: ProgressDigest, perTaskReport: TaskReportRow[]
       lines.push('### 完了したタスク')
       for (const todo of user.completed_todos) {
         const category = todo.category_name ? `［${todo.category_name}］` : ''
-        lines.push(`- [${STATUS_LABEL[todo.status]}] ${category}${todo.title}（${todo.progress}%）`)
+        // 完了したあとにアーカイブしたものも、完了として出す
+        lines.push(`- [${STATUS_LABEL[todo.status]}] ${category}${todo.title}（100%）`)
       }
       lines.push('')
     }
@@ -365,7 +376,7 @@ function digestToMarkdown(digest: ProgressDigest, perTaskReport: TaskReportRow[]
           if (event.kind === 'change' && event.change) {
             lines.push(`- ${formatDateTime(event.created_at)} 変更: ${formatTaskChange(event.change)}`)
           } else if (event.note) {
-            lines.push(`- ${formatDateTime(event.created_at)} 進捗ログ: ${compactText(event.note.body)}`)
+            lines.push(...bodyLines(`${formatDateTime(event.created_at)} 進捗ログ: `, event.note.body))
           }
         }
       }
@@ -375,9 +386,8 @@ function digestToMarkdown(digest: ProgressDigest, perTaskReport: TaskReportRow[]
     if (user.comments.length > 0) {
       lines.push('### コメント・返信')
       for (const comment of user.comments) {
-        const body = comment.body.replace(/\r?\n/g, ' ')
         const label = comment.parent_comment_id ? '返信' : 'コメント'
-        lines.push(`- ${formatDateTime(comment.created_at)} ${label}［${comment.todo_title}］${body}`)
+        lines.push(...bodyLines(`${formatDateTime(comment.created_at)} ${label}［${comment.todo_title}］`, comment.body))
       }
       lines.push('')
     }
@@ -389,6 +399,7 @@ function digestToMarkdown(digest: ProgressDigest, perTaskReport: TaskReportRow[]
 export function ProgressReportModal({ users, onClose, onShowToast, selfOnly = false, currentUser = null, includePrivate = true, visibleTodos, allTodos }: Props): React.JSX.Element {
   const dialogRef = useRef<HTMLDivElement>(null)
   useDialogFocus(dialogRef)
+  const backdrop = useBackdropClose(onClose)
   const today = new Date()
   const [from, setFrom] = useState(() => toDateInput(addDays(today, -6)))
   const [to, setTo] = useState(() => toDateInput(today))
@@ -574,12 +585,20 @@ export function ProgressReportModal({ users, onClose, onShowToast, selfOnly = fa
     setTo(toDateInput(end))
   }
 
-  const applyCalendarPreset = (period: 'month' | 'year'): void => {
+  const applyLastWeek = (): void => {
+    // 週は月曜始まり（報告タブの「先週」と同じ）
+    const now = new Date()
+    const monday = addDays(now, -((now.getDay() + 6) % 7))
+    setFrom(toDateInput(addDays(monday, -7)))
+    setTo(toDateInput(addDays(monday, -1)))
+  }
+
+  const applyCalendarPreset = (period: 'month' | 'lastMonth' | 'year'): void => {
     const now = new Date()
     const year = now.getFullYear()
-    const month = now.getMonth()
-    setFrom(toDateInput(new Date(year, period === 'month' ? month : 0, 1)))
-    setTo(toDateInput(new Date(year, period === 'month' ? month + 1 : 12, 0)))
+    const month = now.getMonth() - (period === 'lastMonth' ? 1 : 0)
+    setFrom(toDateInput(new Date(year, period === 'year' ? 0 : month, 1)))
+    setTo(toDateInput(new Date(year, period === 'year' ? 12 : month + 1, 0)))
   }
 
   const toggleMember = (id: string): void => {
@@ -600,11 +619,11 @@ export function ProgressReportModal({ users, onClose, onShowToast, selfOnly = fa
         position: 'fixed', inset: 0, background: 'var(--backdrop)',
         display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1100
       }}
-      onClick={(e) => e.target === e.currentTarget && onClose()}
+      {...backdrop}
     >
       <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="進捗レポート" style={{
         background: 'var(--surface-overlay)', borderRadius: 12, padding: 28, width: 680,
-        maxHeight: '88vh', overflowY: 'auto',
+        maxHeight: '88vh', overflowY: 'auto', overflowWrap: 'anywhere',
         boxShadow: 'var(--shadow-overlay)', border: '1px solid var(--slate-700)',
         display: 'flex', flexDirection: 'column', gap: 22
       }}>
@@ -629,10 +648,12 @@ export function ProgressReportModal({ users, onClose, onShowToast, selfOnly = fa
           <h3 style={sectionHead}>期間</h3>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 10, flexWrap: 'wrap' }}>
             <PeriodInputs name="レポートの期間" range={{ from, to }} onChange={(range) => { setFrom(range.from); setTo(range.to) }} style={dateInputStyle} />
-            <div style={{ display: 'flex', gap: 6, marginLeft: 4 }}>
+            <div style={{ display: 'flex', gap: 6, marginLeft: 4, flexWrap: 'wrap' }}>
               <button onClick={() => applyPreset(1)} style={presetBtn}>今日</button>
               <button onClick={() => applyPreset(7)} style={presetBtn}>7日間</button>
               <button onClick={() => applyPreset(30)} style={presetBtn}>30日間</button>
+              <button onClick={applyLastWeek} style={presetBtn}>先週</button>
+              <button onClick={() => applyCalendarPreset('lastMonth')} style={presetBtn}>先月</button>
               <button onClick={() => applyCalendarPreset('month')} style={presetBtn}>今月</button>
               <button onClick={() => applyCalendarPreset('year')} style={presetBtn}>今年</button>
             </div>
@@ -777,7 +798,7 @@ export function TaskReportCard({ row, team }: { row: TaskReportRow; team: boolea
   const assignees = formatAssignees(todo)
   const dueColor = getDueDateColor(todo.due_date)
   return (
-    <div style={{ borderRadius: 8, background: 'var(--slate-900)', padding: '10px 12px' }}>
+    <div style={{ borderRadius: 8, background: 'var(--slate-900)', padding: '10px 12px', overflowWrap: 'anywhere' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
         <span style={{ fontSize: 'var(--font-control)', color: 'var(--slate-200)', fontWeight: 700 }}>{todo.title}</span>
         {todo.priority >= 4 && (
@@ -785,7 +806,7 @@ export function TaskReportCard({ row, team }: { row: TaskReportRow; team: boolea
             {'!'.repeat(todo.priority - 3)}
           </span>
         )}
-        <span style={{ ...statBadge, marginLeft: 'auto' }}>{todo.progress}%</span>
+        <span style={{ ...statBadge, marginLeft: 'auto' }}>{progressText(todo)}</span>
         <span style={{ ...statBadge, ...(dueColor ? { color: dueColor, borderColor: `color-mix(in srgb, ${dueColor} 37.6%, transparent)` } : {}) }}>
           {todo.due_date ? `期限 ${formatShortDate(todo.due_date)}` : '期限なし'}
         </span>
@@ -804,7 +825,7 @@ export function TaskReportCard({ row, team }: { row: TaskReportRow; team: boolea
               <span style={{ color: sub.done ? 'var(--text-subtle)' : 'var(--slate-300)', textDecoration: sub.done ? 'line-through' : 'none', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1, minWidth: 0 }}>
                 {sub.title}
               </span>
-              <span style={rowMeta}>{sub.progress}%{sub.due_date ? `・期限 ${formatShortDate(sub.due_date)}` : ''}</span>
+              <span style={rowMeta}>{sub.done ? 100 : sub.progress}%{sub.status === 'on_hold' && <span style={{ color: 'var(--purple-300)' }}>・保留中</span>}{sub.due_date ? `・期限 ${formatShortDate(sub.due_date)}` : ''}</span>
             </div>
           ))}
         </div>
@@ -895,7 +916,7 @@ function UserDigestCard({ user }: { user: ProgressDigestUser }): React.JSX.Eleme
                       </span>
                     )}
                     <span style={rowTitle}>{todo.title}</span>
-                    <span style={rowMeta}>{todo.progress}%・{formatDateTime(todo.created_at)}</span>
+                    <span style={rowMeta}>{progressText(todo)}・{formatDateTime(todo.created_at)}</span>
                   </div>
                 ))}
               </div>
@@ -918,7 +939,7 @@ function UserDigestCard({ user }: { user: ProgressDigestUser }): React.JSX.Eleme
                       </span>
                     )}
                     <span style={rowTitle}>{todo.title}</span>
-                    <span style={rowMeta}>{todo.progress}%・{formatDateTime(todo.completed_at)}</span>
+                    <span style={rowMeta}>100%・{formatDateTime(todo.completed_at)}</span>
                   </div>
                 ))}
               </div>

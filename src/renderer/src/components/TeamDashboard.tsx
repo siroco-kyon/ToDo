@@ -83,8 +83,8 @@ export function TeamDashboard({ viewSwitch, onSelectTodo, onSelectMember, onSele
 
   useEffect(() => {
     const unsubscribe = window.api.onDataChanged((scope) => {
-      // 進捗ノートの投稿・いいねと、定例の記録、休業日はダッシュボードの集計に影響しない
-      if (scope === 'progress' || scope === 'meeting' || scope === 'calendar') return
+      // 定例の記録と休業日はダッシュボードの集計に影響しない（進捗ログは「報告なし」の数が変わる）
+      if (scope === 'meeting' || scope === 'calendar') return
       void load()
     })
     return () => unsubscribe()

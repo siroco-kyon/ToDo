@@ -1,4 +1,5 @@
 import { insertProgressNote, type ProgressPostOptions } from '../shared/progress-create'
+import { REQUEST_MISMATCH, requestedId } from '../shared/request-id'
 import crypto from 'crypto'
 import { CHANGES_BY_RANGE_SQL } from '../shared/change-history'
 import { getDb } from './connection'
@@ -298,21 +299,27 @@ export function createProgressNoteCommentWithId(
   noteId: string,
   userId: string,
   body: string,
-  parentCommentId?: string | null
-): { note: ProgressNote; commentId: string } {
+  parentCommentId?: string | null,
+  requestId?: unknown
+): { note: ProgressNote; commentId: string; inserted: boolean } {
   const trimmed = body.trim()
   if (!trimmed) throw new Error('コメントを入力してください')
   const parentId = parentCommentId || null
+  const id = requestedId(requestId)
+  const posted = getProgressNoteComment(id)
+  if (posted) {
+    if (posted.user_id !== userId || posted.note_id !== noteId || posted.parent_comment_id !== parentId) throw new Error(REQUEST_MISMATCH)
+    return { note: getProgressNote(noteId, userId) as ProgressNote, commentId: id, inserted: false }
+  }
   if (parentId) {
     const parent = getProgressNoteComment(parentId)
     if (!parent || parent.note_id !== noteId) throw new Error('返信先の投稿は削除されています')
   }
-  const id = crypto.randomUUID()
   const now = new Date().toISOString()
   getDb()
     .prepare('INSERT INTO ProgressNoteComments (id, note_id, parent_comment_id, user_id, body, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
     .run(id, noteId, parentId, userId, trimmed, now, now)
-  return { note: getProgressNote(noteId, userId) as ProgressNote, commentId: id }
+  return { note: getProgressNote(noteId, userId) as ProgressNote, commentId: id, inserted: true }
 }
 
 export function createProgressNoteComment(noteId: string, userId: string, body: string, parentCommentId?: string | null): ProgressNote {

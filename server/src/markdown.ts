@@ -1,13 +1,7 @@
 import { getSetting } from './db/settings'
 import { getTodayWorkLogs } from './db/worklogs'
 import type { TodayWorkLog } from './db/types'
-
-function applyTemplate(tpl: string, vars: Record<string, string>): string {
-  return Object.entries(vars).reduce(
-    (s, [k, v]) => s.replace(new RegExp(`\\{\\{${k}\\}\\}`, 'g'), v),
-    tpl
-  )
-}
+import { applyTemplate } from './shared/markdown-template'
 
 function formatTime(date: Date): string {
   return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`

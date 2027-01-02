@@ -45,7 +45,8 @@ export function useGanttFocus({ tasks, keep, visible, viewer, edges, ready, note
     const known = new Map(visible.map((task) => [task.id, task]))
     for (const edge of edges) {
       const prior = known.get(edge.predecessor_todo_id)
-      if (prior?.status !== 'done') waiting.add(edge.successor_todo_id)
+      // アーカイブした先行は終わったものとして数える（始められる後続の知らせと同じ）
+      if (prior?.status !== 'done' && prior?.status !== 'archived') waiting.add(edge.successor_todo_id)
     }
     const mine = new Set(notes.filter((n) => viewer && n.responder === viewer).map((n) => n.todo_id))
     const discussions = new Set(notes.map((n) => n.todo_id))

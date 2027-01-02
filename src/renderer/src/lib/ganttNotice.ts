@@ -4,8 +4,8 @@ interface Dates { start_date: string | null; due_date: string | null }
 interface Task extends Dates { id: string; title: string; assignee_id?: string | null; assignee_name?: string | null }
 interface Edge { predecessor_todo_id: string; successor_todo_id: string }
 
-/** 知らせに出す短い日付。半年より先や前だけ年を付ける（年末に「2027/1/7」と長く出さない） */
-function noticeDate(dateKey: string, today: string): string {
+/** 知らせと、ガントの表に出す短い日付。半年より先や前だけ年を付ける（年末に「2027/1/7」と長く出さない） */
+export function noticeDate(dateKey: string, today: string): string {
   const key = dateKey.slice(0, 10)
   const date = parseDateKey(key)
   const short = `${date.getMonth() + 1}/${date.getDate()}`

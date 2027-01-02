@@ -35,9 +35,14 @@ export function excludedFromTeamReport(id: string): boolean {
 }
 
 export function assertCanMakePersonal(id: string, owner: string, db = getDb()): void {
+  // 頼んだ人や定例の参加者から、知らせもなくタスクが消えないように
+  const author = db.prepare('SELECT u.display_name AS name FROM Todos t JOIN Users u ON u.id = t.created_by WHERE t.id = ? AND u.id <> ? AND u.deleted_at IS NULL')
+    .get(id, owner) as { name: string } | undefined
+  if (author) throw new Error(`${author.name}さんが作ったタスクなので、自分だけに変更できません`)
+  if (db.prepare('SELECT 1 FROM MeetingTodos WHERE todo_id = ?').get(id)) throw new Error('定例で決まったタスクなので、自分だけに変更できません')
   const incompatible = db.prepare(`SELECT
     EXISTS (SELECT 1 FROM TodoDependencies WHERE predecessor_todo_id = @id OR successor_todo_id = @id)
-    OR EXISTS (SELECT 1 FROM TodoCoAssignees WHERE todo_id = @id)
+    OR EXISTS (SELECT 1 FROM TodoCoAssignees WHERE todo_id = @id AND user_id <> @owner)
     OR EXISTS (SELECT 1 FROM SubTasks WHERE todo_id = @id AND (assignee_id IS NOT NULL AND assignee_id <> @owner OR created_by IS NOT NULL AND created_by <> @owner))
     OR EXISTS (SELECT 1 FROM ProgressNotes WHERE todo_id = @id AND user_id IS NOT @owner)
     OR EXISTS (SELECT 1 FROM ProgressNoteComments c JOIN ProgressNotes n ON n.id = c.note_id WHERE n.todo_id = @id AND c.user_id IS NOT @owner)

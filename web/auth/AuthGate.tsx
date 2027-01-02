@@ -4,6 +4,7 @@ import { fetchMe, type CurrentUser } from './session'
 import { LoginScreen } from './LoginScreen'
 import { UserProvider } from './UserContext'
 import { startServerClockSync } from '@renderer/lib/serverClock'
+import { filledButtonStyle } from '@renderer/lib/buttonStyles'
 
 type Phase =
   | { kind: 'loading' }
@@ -155,6 +156,13 @@ function Session({ user, onLogout, children }: { user: CurrentUser; onLogout: ()
   )
 }
 
+// 右下のタイマーの窓には、ログインの入力欄が収まらない
+const smallWindow = Boolean(window.desktop) && location.hash.startsWith('#hakobi-timer')
+const smallDialog: React.CSSProperties = {
+  display: 'flex', alignItems: 'center', justifyContent: 'center', flexWrap: 'wrap', gap: 10, padding: 14, borderRadius: 12,
+  border: '1px solid var(--slate-700)', background: 'var(--surface-overlay)', color: 'var(--slate-200)', fontSize: 'var(--font-note)'
+}
+
 function SessionDialog({ account, resume }: { account: CurrentUser; resume: (user: CurrentUser) => void }) {
   const ref = useRef<HTMLDialogElement>(null)
   React.useLayoutEffect(() => {
@@ -184,7 +192,11 @@ function SessionDialog({ account, resume }: { account: CurrentUser; resume: (use
     <dialog ref={ref} aria-label="再ログイン" onCancel={(e) => e.preventDefault()}
       onKeyDown={(e) => e.stopPropagation()}
       style={{ margin: 'auto', padding: 0, border: 0, background: 'transparent', borderRadius: 18 }}>
-      <LoginScreen resume={account} onSuccess={resume} />
+      {smallWindow ? <div style={smallDialog}>
+        <span>ログインが切れました</span>
+        {/* メイン画面でログインすると、上の check がこの窓も復帰させる */}
+        <button autoFocus onClick={() => void window.desktop?.openMain()} style={{ ...filledButtonStyle, padding: '6px 12px', whiteSpace: 'nowrap' }}>メイン画面でログイン</button>
+      </div> : <LoginScreen resume={account} onSuccess={resume} />}
     </dialog>
   )
 }

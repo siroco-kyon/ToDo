@@ -175,6 +175,8 @@ const api = {
   subtaskUpdate: (id: string, data: UpdateSubTaskInput): Promise<SubTask> =>
     invoke('subtask:update', id, data),
   subtaskDelete: (id: string): Promise<void> => invoke('subtask:delete', id),
+  /** 消したサブタスクを、実施の記録・変更履歴ごと元に戻す。戻すための控えがなければ null */
+  subtaskRestore: (id: string): Promise<SubTask | null> => invoke('subtask:restore', id),
 
   // Timer
   timerStart: (todoId: string): Promise<RunningState> =>

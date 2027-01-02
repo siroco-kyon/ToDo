@@ -86,6 +86,12 @@ function orderOpenItems(items: SubTask[], todayKey: string): SubTask[] {
   return [...overdue, ...items.filter((item) => !overdueIds.has(item.id))]
 }
 
+/** 期限が過ぎたものは期限の順に並ぶので、期限が違うものとは入れ替えられない（並び順を変えても見た目が動かない） */
+function dueBlockOf(item: SubTask, todayKey: string): string {
+  const due = item.due_date?.slice(0, 10) ?? ''
+  return !item.recurrence && due && due < todayKey ? due : ''
+}
+
 export function TodoChecklist({ addQueue, stepStore, viewer, todo, items: savedItems, users, disabled = false, compact = false, addInputRef, onItemsChange, onDelete, onShowToast }: Props): React.JSX.Element {
   const [title, setTitle] = useState('')
   const [repeat, setRepeat] = useState<ItemRepeatChoice>('')
@@ -227,12 +233,14 @@ export function TodoChecklist({ addQueue, stepStore, viewer, todo, items: savedI
     }
   }
 
+  const canPlace = (item: SubTask, target: SubTask | undefined): boolean => Boolean(target) && dueBlockOf(item, todayKey) === dueBlockOf(target!, todayKey)
+
   // 同じまとまりの中で、となりの項目と入れ替える（編集欄の ↑↓）
   const move = (item: SubTask, direction: -1 | 1): void => {
     const ids = displayedOf(groupOf(item)).map((candidate) => candidate.id)
     const from = ids.indexOf(item.id)
     const to = from + direction
-    if (from < 0 || to < 0 || to >= ids.length) return
+    if (from < 0 || to < 0 || to >= ids.length || !canPlace(item, displayedOf(groupOf(item))[to])) return
     ;[ids[from], ids[to]] = [ids[to], ids[from]]
     void reorderGroup(ids)
   }
@@ -240,7 +248,10 @@ export function TodoChecklist({ addQueue, stepStore, viewer, todo, items: savedI
   // ドラッグした項目を、落とした項目の前か後ろへ動かしたときの並び（同じまとまりの中だけ）。並びが変わらないときは null
   const droppedIds = (target: SubTask, position: DropPosition): string[] | null => {
     if (!dragging || dragging.group !== groupOf(target)) return null
-    return moveIdTo(displayedOf(dragging.group).map((item) => item.id), dragging.id, target.id, position)
+    const shown = displayedOf(dragging.group)
+    const ids = moveIdTo(shown.map((item) => item.id), dragging.id, target.id, position)
+    const blocks = new Map(shown.map((item) => [item.id, dueBlockOf(item, todayKey)]))
+    return ids?.every((id, index) => blocks.get(id) === blocks.get(shown[index].id)) ? ids : null
   }
 
   const dropOn = (target: SubTask, position: DropPosition): void => {
@@ -326,8 +337,8 @@ export function TodoChecklist({ addQueue, stepStore, viewer, todo, items: savedI
           key={item.id}
           item={item}
           users={users}
-          canMoveUp={movable && index > 0}
-          canMoveDown={movable && index < groupItems.length - 1}
+          canMoveUp={movable && canPlace(item, groupItems[index - 1])}
+          canMoveDown={movable && canPlace(item, groupItems[index + 1])}
           onMove={(direction) => move(item, direction)}
           onDirtyChange={setEditorDirty}
           onCancel={() => void changeEditor(null)}

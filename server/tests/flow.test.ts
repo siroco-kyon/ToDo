@@ -108,6 +108,18 @@ test('checklists, dependency-aware batches, response assignments and access boun
     await edit({ kind: 'demote', title: '検査する' }, id)
     const open = await getRows()
     assert.equal(open.length, 2)
+    // チェック項目は状態を持てないので、保留中・進行中のサブタスクは黙って変換しない
+    const held = await create('/todos/' + b.id + '/subtasks', { title: '返事待ち', status: 'on_hold' })
+    const refusedDemote = await call('owner', '/steps', 'POST', { todo: b.id, sub: held.id, expected: JSON.stringify(open), action: { kind: 'demote', title: '返事待ち' } })
+    assert.match((await refusedDemote.json()).error, /状態.*変換できません/)
+    // 削除と「元に戻す」は、同じ権限で見る。控えがなければ null
+    await call('owner', '/subtasks/' + held.id, 'DELETE')
+    assert.equal((await (await call('member', `/subtasks/${held.id}/restore`, 'POST')).json()).id, held.id)
+    await call('owner', '/subtasks/' + held.id, 'DELETE')
+    assert.equal(await (await call('owner', '/subtasks/missing/restore', 'POST')).json(), null)
+    const secretChild = await create('/todos/' + privateTask.id + '/subtasks', { title: '非公開の子' })
+    await call('owner', '/subtasks/' + secretChild.id, 'DELETE')
+    for (const [who, status] of [['member', 404], ['admin', 403], ['owner', 200]] as const) assert.equal((await call(who, `/subtasks/${secretChild.id}/restore`, 'POST')).status, status)
     assert.equal((await call('owner', '/todos/' + b.id, 'PUT', { list_mode: 1 })).status, 400)
     await post('/todos/' + b.id, { status: 'done', stepDecision: { expected: JSON.stringify(open), finish: true } }, 'PUT')
     assert.ok((await getRows()).every((row: { done: number }) => row.done))
@@ -327,6 +339,11 @@ test('checklists, dependency-aware batches, response assignments and access boun
     await post('/todos/' + hidden.id, { assignee_id: owner.id }, 'PUT')
     await post('/todos/' + hidden.id + '/progress-notes', { body: '@別メンバー 確認してください' })
     assert.deepEqual((await signalsOf(() => call('owner', '/todos/' + hidden.id, 'PUT', { is_personal: 1 }))).filter((signal) => signal.startsWith('unread')), ['unread 0'])
+    // 共有に戻すと子も見えるようになる。ToDoリストの再開と復元では、前の周期のチェックが戻る
+    assert.deepEqual(await signalsOf(() => call('owner', '/todos/' + hidden.id, 'PUT', { is_personal: 0 })), ['todo', 'subtask'])
+    assert.deepEqual(await signalsOf(() => call('owner', '/todos/' + list.id, 'PUT', { status: 'done' })), ['todo', 'subtask'])
+    await call('owner', `/todos/${list.id}/archive`, 'POST')
+    assert.deepEqual(await signalsOf(() => call('owner', `/todos/${list.id}/unarchive`, 'POST')), ['todo', 'subtask'])
     const closing = once(socket, 'close')
     socket.close()
     await closing

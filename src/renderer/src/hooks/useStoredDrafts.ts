@@ -2,13 +2,35 @@ import { useUnloadGuard } from './useUnloadGuard'
 import React, { useEffect, useState } from 'react'
 import { announceProgressDraftChanges, subscribeProgressDraftChanges } from '../lib/legacyProgressDrafts'
 
-/** いま端末に残っている書きかけ */
-export function readStoredDrafts(key: string): Record<string, string> {
+// 端末に残せなかった（容量不足など）文。残っている古い文を「いまの書きかけ」として読むと、画面と違う文を投稿して、書いた文を消してしまう
+const unsaved = new Map<string, string>()
+
+/** いまの書きかけ1つ。端末に残せなかったときは、この窓で最後に書いた文 */
+export function readDraftText(key: string): string {
+  const text = unsaved.get(key)
+  if (text !== undefined) return text
+  try { return window.localStorage.getItem(key) ?? '' } catch { return '' }
+}
+
+/** 端末に残し、同じ書きかけを出しているほかの欄に知らせる。残せなくても、この窓では続きを書ける */
+export function writeDraftText(key: string, text: string): void {
   try {
-    const parsed = JSON.parse(window.localStorage.getItem(key) ?? '{}') as unknown
+    if (text) window.localStorage.setItem(key, text)
+    else window.localStorage.removeItem(key)
+    unsaved.delete(key)
+  } catch { unsaved.set(key, text) }
+  announceProgressDraftChanges([key])
+}
+
+function parseDrafts(text: string): Record<string, string> {
+  try {
+    const parsed = JSON.parse(text || '{}') as unknown
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, string> : {}
   } catch { return {} }
 }
+
+/** いまの書きかけ（送り先ごとの一覧） */
+export const readStoredDrafts = (key: string): Record<string, string> => parseDrafts(readDraftText(key))
 
 /** この文が端末に残っているか。残っていれば、再読み込みやログアウトで失われないので引き止めない */
 export function isDraftStored(key: string, text: string): boolean {
@@ -48,16 +70,15 @@ export function useStoredDrafts(key: string): [Record<string, string>, React.Dis
   useUnloadGuard(() => {
     const written = Object.entries(state.values).filter(([, value]) => typeof value === 'string' && value.trim().length > 0)
     if (!written.length) return false
-    const stored = readStoredDrafts(state.key)
-    return written.some(([id, value]) => stored[id] !== value)
+    let stored = ''
+    try { stored = window.localStorage.getItem(state.key) ?? '' } catch { /* 読めなければ残っていない */ }
+    const kept = parseDrafts(stored)
+    return written.some(([id, value]) => kept[id] !== value)
   })
   const update: React.Dispatch<React.SetStateAction<Record<string, string>>> = (value) => {
     const values = typeof value === 'function' ? value(readStoredDrafts(key)) : value
     setState({ key, values })
-    try {
-      window.localStorage.setItem(key, JSON.stringify(values))
-      announceProgressDraftChanges([key])
-    } catch { /* 覚えられなくても、書き続けられる */ }
+    writeDraftText(key, JSON.stringify(values))
   }
   return [state.key === key ? state.values : {}, update]
 }

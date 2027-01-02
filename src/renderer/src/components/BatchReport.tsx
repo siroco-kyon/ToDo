@@ -1,13 +1,14 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useUnloadGuard } from '../hooks/useUnloadGuard'
 import { useWritingHold } from '../hooks/useWritingHold'
-import { isDraftStored, readStoredDrafts, useStoredDrafts } from '../hooks/useStoredDrafts'
+import { isDraftStored, readDraftText, readStoredDrafts, useStoredDrafts, writeDraftText } from '../hooks/useStoredDrafts'
 import { changesSince, factLines, latestOwnNote, nextActionOf, ownWorkSince, progressFact, replaceFactLine, sendReports, withFactLines, type ChangesSince, type OwnWork, type SendState } from '../lib/batchReport'
 import { diffDaysFromToday, formatShortDate, isoToDateKey, parseDateOnly, toDateKey } from '../lib/dueDate'
 import { restAfterSent } from '../lib/draftText'
-import { announceProgressDraftChanges, subscribeProgressDraftChanges } from '../lib/legacyProgressDrafts'
+import { subscribeProgressDraftChanges } from '../lib/legacyProgressDrafts'
 import { isProgressDraftSending, lockProgressDrafts } from '../lib/progressDraftLock'
 import { mainButtonStyle, plainButtonStyle } from '../lib/buttonStyles'
+import { forgetSend, noteSend } from '../lib/sendOnce'
 import { serverNow } from '../lib/serverClock'
 import { keepInPlace, rowInView } from '../lib/taskOpener'
 import { formatMinutes } from '../lib/workHours'
@@ -45,16 +46,8 @@ interface PreviousInfo {
 
 // 詳細の進捗ログの欄と同じ下書きを使う（どちらから書いても続きになる）
 const draftKey = (userId: string, todoId: string): string => `progress-note-draft:${userId}:${todoId}`
-function readDraft(userId: string, todoId: string): string {
-  try { return window.localStorage.getItem(draftKey(userId, todoId)) ?? '' } catch { return '' }
-}
-function writeDraft(userId: string, todoId: string, value: string): void {
-  try {
-    if (value) window.localStorage.setItem(draftKey(userId, todoId), value)
-    else window.localStorage.removeItem(draftKey(userId, todoId))
-    announceProgressDraftChanges([draftKey(userId, todoId)])
-  } catch { /* 残せなくても、このまま書いて投稿できる */ }
-}
+const readDraft = (userId: string, todoId: string): string => readDraftText(draftKey(userId, todoId))
+const writeDraft = (userId: string, todoId: string, value: string): void => writeDraftText(draftKey(userId, todoId), value)
 
 const discussionKey = (userId: string): string => 'batch-discussion:' + userId
 // 送ったのに応答がなく、投稿できたか分からない文。画面を離れて送り直しても、同じ文を2件にしない
@@ -71,7 +64,8 @@ function readAttempt(value: string | undefined): SendState | null {
 /** 未報告が0件でも、報告済みの行や完了後の書きかけに戻れるようにする */
 export function canReopenBatch(rows: BatchReportRow[], userId: string): boolean {
   const discussion = readStoredDrafts(discussionKey(userId))
-  return rows.some(({ todo, extra }) => extra || discussion[todo.id] || (todo.status === 'done' && readDraft(userId, todo.id)))
+  const attempts = readStoredDrafts(attemptKey(userId))
+  return rows.some(({ todo, extra }) => extra || discussion[todo.id] || ((todo.status === 'done' || attempts[todo.id]) && readDraft(userId, todo.id)))
 }
 
 /** 自分の担当で、まだ報告していないタスクを1枚に並べ、書いた分だけをまとめて投稿する */
@@ -132,7 +126,8 @@ export function BatchReport({ rows, startAt, userId, mentionUsers, periodFrom, p
   for (const { todo, pending, extra } of rows) {
     const id = todo.id
     if (order.has(id)) continue
-    if (pending || discussion[id] || (todo.status === 'done' && readDraft(userId, id))) order.set(id, 'pending')
+    // 届いたか分からない文は、届いていると「報告済み」になる。隠すと、残った下書きを詳細からもう一度投稿してしまう
+    if (pending || discussion[id] || ((todo.status === 'done' || attempts[id]) && readDraft(userId, id))) order.set(id, 'pending')
     else if (extra && showReported) order.set(id, 'extra')
   }
   const extra = rows.filter((row) => row.extra && order.get(row.todo.id) !== 'pending')
@@ -278,13 +273,18 @@ export function BatchReport({ rows, startAt, userId, mentionUsers, periodFrom, p
         }
       }), {
         userId,
-        create: (todoId, body, needsDiscussion) => window.api.progressNoteCreate(todoId, body, { needsDiscussion }),
+        create: async (todoId, body, needsDiscussion) => {
+          const note = await window.api.progressNoteCreate(todoId, body, { needsDiscussion })
+          // 詳細から送って応答が途切れた1件が返ってきたときも、ここで付けた「要相談」を残す
+          return needsDiscussion && !note.needs_discussion ? window.api.progressNoteSetNeedsDiscussion(note.id, true) : note
+        },
         listNotes: (todoId) => window.api.progressNoteGetByTodo(todoId),
         setNeedsDiscussion: (id, value) => window.api.progressNoteSetNeedsDiscussion(id, value)
       }, (id, state) => {
         setStates((current) => ({ ...current, [id]: state }))
         if (state.status !== 'sending') keepAttempt(id, state)
         if (state.status === 'sent') {
+          forgetSend(noteSend(userId, id, cleanProgressNote(sentDrafts.get(id) ?? '')))
           const rest = restAfterSent(readDraft(userId, id), sentDrafts.get(id) ?? '')
           writeDraft(userId, id, rest)
           if (!rest) checkDiscussion(id, false)

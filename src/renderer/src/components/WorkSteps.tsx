@@ -6,6 +6,7 @@ import { isPlannable } from '../lib/planAgenda'
 import { revealAboveAddBar } from '../lib/addBar'
 import { isFocusLost } from '../lib/focusKeeper'
 import { openOptionsOnKey } from '../lib/selectKeys'
+import { changeStepTemplates, readStepTemplates, type StepTemplate } from '../lib/stepTemplates'
 import { useDraftGuard } from '../hooks/useDraftGuard'
 import { FlowPanel } from './FlowPanel'
 
@@ -136,8 +137,6 @@ export function useStepButton(props: Display) {
   }
 }
 
-type Template = { name: string; titles: string[] }
-const templateKey = 'workStepTemplates'
 function StepPanel({ todo, sub, childrenList, store, close }: Display & { close: () => void }): React.JSX.Element {
   const all = store.byTodo.get(todo.id) ?? []
   const items = all.filter((s) => s.subtask_id === (sub ?? null))
@@ -155,7 +154,7 @@ function StepPanel({ todo, sub, childrenList, store, close }: Display & { close:
   const [editing, setEditing] = useState<{ id: string; from: string; title: string } | null>(null)
   const editingRef = useRef(editing)
   editingRef.current = editing
-  const [templates, setTemplates] = useState<Template[]>([])
+  const [templates, setTemplates] = useState<StepTemplate[]>([])
   const [savingTemplate, setSavingTemplate] = useState(false)
   const [name, setName] = useState('')
   const [ready, setReady] = useState(false)
@@ -184,27 +183,21 @@ function StepPanel({ todo, sub, childrenList, store, close }: Display & { close:
     if (editing.title !== editing.from) setError(`名前を直していた項目は、ほかの人が削除したか移しました。書いていた名前:「${editing.title}」`)
   }, [items])
   useEffect(() => {
-    window.api
-      .settingsGet(templateKey)
-      .then((value) => {
-        if (value) {
-          const parsed: unknown = JSON.parse(value)
-          if (!Array.isArray(parsed) || !parsed.every(t => typeof t?.name === 'string' && Array.isArray(t.titles) &&
-            t.titles.every((title: unknown) => typeof title === 'string'))) throw new Error()
-          setTemplates(parsed)
-        }
+    readStepTemplates()
+      .then((saved) => {
+        setTemplates(saved)
         setReady(true)
       })
       .catch(() => setError('テンプレートを読み込めませんでした'))
   }, [])
-  async function saveTemplates(next: Template[]): Promise<void> {
+  async function saveTemplate(change: Parameters<typeof changeStepTemplates>[0]): Promise<void> {
     setSavingTemplate(true)
+    setError('')
     try {
-      await window.api.settingsSet(templateKey, JSON.stringify(next))
-      setTemplates(next)
-      setName('')
-    } catch {
-      setError('テンプレートを保存できませんでした')
+      setTemplates(await changeStepTemplates(change))
+      if ('add' in change) setName('')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'テンプレートを保存できませんでした')
     } finally {
       setSavingTemplate(false)
     }
@@ -486,7 +479,7 @@ function StepPanel({ todo, sub, childrenList, store, close }: Display & { close:
                   <button onClick={() => setDraft([draft, ...t.titles].filter(Boolean).join('\n'))}>
                     {t.name}（{t.titles.length}件）を入力
                   </button>
-                  <button disabled={savingTemplate} onClick={() => void saveTemplates(templates.filter((x) => x !== t))}>削除</button>
+                  <button disabled={savingTemplate} onClick={() => void saveTemplate({ remove: t })}>削除</button>
                 </div>
               ))}
               <div className="flow-row">
@@ -498,7 +491,7 @@ function StepPanel({ todo, sub, childrenList, store, close }: Display & { close:
                 />
                 <button
                   disabled={savingTemplate || !ready || !name.trim() || !items.length || templates.some((t) => t.name === name.trim())}
-                  onClick={() => void saveTemplates([...templates, { name: name.trim(), titles: items.map((s) => s.title) }])}
+                  onClick={() => void saveTemplate({ add: { name: name.trim(), titles: items.map((s) => s.title) } })}
                 >
                   項目名を保存
                 </button>
@@ -509,7 +502,7 @@ function StepPanel({ todo, sub, childrenList, store, close }: Display & { close:
         {!todo.list_mode && child && !items.length && (
           <details>
             <summary>タスク直下のチェック項目に変換</summary>
-            日程・担当・説明・途中の進捗・履歴がない場合のみ、サブタスクを項目に置き換えます。
+            日程・担当・説明・進行中などの状態・途中の進捗・履歴がない場合のみ、サブタスクを項目に置き換えます。
             <button onClick={() => void run({ kind: 'demote', title: child.title })}>変換する</button>
           </details>
         )}

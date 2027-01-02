@@ -3,6 +3,7 @@ import fs from 'fs'
 import path from 'path'
 import { createHash } from 'crypto'
 import type { ConnectionProfile, DesktopPreferences } from '../shared/desktop'
+import { acceleratorProblem, normalizeAccelerator } from '../shared/accelerator'
 import { normalizeTimerSize } from './timer-sizing'
 import type { TimerSizes } from './timer-sizing'
 import { normalizeMainWindow } from './main-window-bounds'
@@ -49,7 +50,8 @@ export function makeProfile(name: string, input: string): ConnectionProfile {
   return { id: createHash('sha256').update(url).digest('hex').slice(0, 24), name: label, url }
 }
 
-export function validatePreferences(patch: Partial<DesktopPreferences>): Partial<DesktopPreferences> {
+/** saved: 保存済みの設定を読むとき。前の版で選べたキーが1つあるだけで、接続先まで読めなくならないようにする */
+export function validatePreferences(patch: Partial<DesktopPreferences>, saved = false): Partial<DesktopPreferences> {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error('設定が不正です。')
   const result: Partial<DesktopPreferences> = {}
   for (const key of ['showTimer', 'timerCompact', 'alwaysOnTop', 'hideTaskTitle', 'showNotifications', 'notificationSound', 'launchAtLogin'] as const) {
@@ -66,8 +68,13 @@ export function validatePreferences(patch: Partial<DesktopPreferences>): Partial
   for (const key of ['globalShortcutFocus', 'globalShortcutQuickAdd', 'globalShortcutExport', 'globalShortcutProgress'] as const) {
     if (key in patch) {
       const value = patch[key]
-      if (typeof value !== 'string' || value.length > 100 || !/^[A-Za-z0-9+\s]*$/.test(value)) throw new Error('ショートカットの形式が不正です。')
-      result[key] = value
+      if (typeof value !== 'string' || value.length > 100) {
+        if (saved) continue
+        throw new Error('ショートカットの形式が不正です。')
+      }
+      const problem = value && !saved ? acceleratorProblem(value) : null
+      if (problem) throw new Error(problem)
+      result[key] = normalizeAccelerator(value)
     }
   }
   return result
@@ -85,7 +92,7 @@ export function readDesktopConfig(): DesktopConfig {
     const parsed = JSON.parse(fs.readFileSync(configPath(), 'utf8')) as DesktopConfig
     const profile = parsed.profile ? makeProfile(parsed.profile.name, parsed.profile.url) : null
     const mode = parsed.mode === 'server' && profile ? 'server' : parsed.mode === 'local' ? 'local' : fallback.mode
-    const preferences = { ...DEFAULT_PREFERENCES, ...validatePreferences(parsed.preferences ?? {}) }
+    const preferences = { ...DEFAULT_PREFERENCES, ...validatePreferences(parsed.preferences ?? {}, true) }
     const p = parsed.timerPosition
     const timerPosition = p && Number.isFinite(p.x) && Number.isFinite(p.y) ? { x: Math.round(p.x), y: Math.round(p.y) } : undefined
     const timerSizes = {

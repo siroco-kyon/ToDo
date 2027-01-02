@@ -209,11 +209,59 @@ module.exports = function checkTodoList(api) {
     'チェックした日を含む水曜始まりの週に付け直す')
   api.updateSubTask(moved.id, { recurrence: 'daily' })
   assert.deepEqual(keysOf(moved.id, '2026-09-28', '2026-10-05').checked, ['2026-09-28', '2026-10-05'], '毎日に変えるとチェックした日に戻る')
-  // 同じ周期に重なったチェックは1件にまとめる（毎日→毎週）
+  // 同じ周期に重なったチェックは1回と数える（毎日→毎週）。記録は残し、毎日に戻したら元の数に戻る
   insertCheck.run('check-tue', moved.id, dayList.id, '2026-10-06', local(2026, 10, 6, 9).toISOString())
   api.updateSubTask(moved.id, { recurrence: 'weekly' })
   assert.deepEqual(keysOf(moved.id, '2026-09-28', '2026-10-11').checked, ['2026-09-28', '2026-10-05'])
-  assert.equal(countChecks(moved.id), 2, '10/5 と 10/6 のチェックは同じ週の1件になる')
+  api.updateSubTask(moved.id, { recurrence: 'daily' })
+  assert.deepEqual(keysOf(moved.id, '2026-09-28', '2026-10-11').checked, ['2026-09-28', '2026-10-05', '2026-10-06'], '選び間違えて戻しても、チェックの記録を失わない')
+  // 毎日のチェックが同じ週に2件あっても、毎週にしてからチェックを外すと、その週は未実施になる
+  const thisWeek = api.createSubTask(dayList.id, { title: '今週の確認', recurrence: 'weekly', recurrence_day: new Date().getDay() })
+  insertCheck.run('check-this-1', thisWeek.id, dayList.id, '2000-01-01', new Date().toISOString())
+  api.updateSubTask(thisWeek.id, { done: true })
+  api.updateSubTask(thisWeek.id, { done: false })
+  assert.equal(countChecks(thisWeek.id), 0)
+
+  // 決まりを変える前の記録が同じ周期の番号を使っていても、今日のチェックを数える
+  insertCheck.run('check-old-key', thisWeek.id, dayList.id, today, local(2026, 10, 6, 9).toISOString())
+  api.updateSubTask(thisWeek.id, { done: true })
+  assert.deepEqual(keysOf(thisWeek.id, today, today).checked, [today])
+
+  // 済みの項目を繰り返しにしたら、画面と同じく今の回は済みと数える
+  const wasOnce = api.createSubTask(dayList.id, { title: '済みから毎日へ' })
+  api.updateSubTask(wasOnce.id, { done: true })
+  api.updateSubTask(wasOnce.id, { recurrence: 'daily' })
+  assert.deepEqual(keysOf(wasOnce.id, today, today).checked, [today])
+  const longAgo = api.createSubTask(dayList.id, { title: '前に済んだもの' })
+  setCompleted(longAgo.id, local(2026, 10, 1))
+  api.updateSubTask(longAgo.id, { recurrence: 'daily' })
+  assert.equal(countChecks(longAgo.id), 0, '前の回の済みは、今の回の記録にしない')
+
+  // チェックを外した項目は 0%。ふつうのタスクに戻しても、途中まで進んだようには見せない
+  const unchecked = api.createTodo({ title: '外した項目', status: 'active', list_mode: 1 })
+  const items = [{ recurrence: 'daily' }, {}].map((data) => api.createSubTask(unchecked.id, { title: '項目', ...data, progress: 100 }))
+  for (const item of items) assert.equal(api.updateSubTask(item.id, { done: false }).progress, 0)
+  // 前の版が 99% にした行も直す
+  db.prepare('UPDATE SubTasks SET progress = 99 WHERE id = ?').run(items[0].id)
+  api.updateTodo(unchecked.id, { list_mode: 0 })
+  assert.deepEqual(api.getSubTasksByTodo(unchecked.id).map((item) => [item.status, item.progress]), [['not_started', 0], ['not_started', 0]])
+
+  // 期限より後の項目があるリストをタスクに変えたら、その場で期限をそろえる（あとで名前を直したときに動かないように）
+  const late = api.createTodo({ title: '期限より後の項目', list_mode: 1, start_date: '2028-01-04', due_date: '2028-01-08' })
+  const lateItem = api.createSubTask(late.id, { title: '項目', due_date: '2028-01-15' })
+  const turned = api.updateTodo(late.id, { list_mode: 0 })
+  assert.deepEqual([turned.due_date, Boolean(turned.gantt_undo_id), turned.schedule_moved_count], ['2028-01-15', true, undefined])
+  api.updateSubTask(lateItem.id, { title: '名前だけ変更' })
+  assert.equal(api.getTodoById(late.id).due_date, '2028-01-15')
+  assert.equal(api.updateTodo(api.createTodo({ title: '期限なし', list_mode: 1 }).id, { list_mode: 0 }).due_date, null)
+
+  // 消した繰り返しの項目を元に戻すと、実施の記録も戻る
+  const recorded = keysOf(moved.id, '2026-09-28', '2026-10-11')
+  const order = api.getSubTasksByTodo(dayList.id).map((item) => item.id)
+  api.deleteSubTask(moved.id)
+  api.restoreSubTask(moved.id)
+  assert.deepEqual(keysOf(moved.id, '2026-09-28', '2026-10-11'), recorded)
+  assert.deepEqual(api.getSubTasksByTodo(dayList.id).map((item) => item.id), order)
 
   // 毎年。月日は「月×100＋日」（10月18日 → 1018）。未設定は1月1日、2/29 は平年なら 2/28 に戻る
   const yearlyList = api.createTodo({ title: '毎年の項目', status: 'active', list_mode: 1 })

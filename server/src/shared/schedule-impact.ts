@@ -70,11 +70,15 @@ export function scheduleImpact(
     const constrained = required && first !== required
     if (required && constrained) {
       const duration = after.start_date && after.due_date ? Math.abs(day(after.due_date) - day(after.start_date)) : 0
-      // 開始だけを後ろへずらして先行の日程まで戻されるときは、期限を動かさない（縮めた分だけ期限が早まってしまう）
-      const pulledBack = was?.start_date && after.start_date && after.due_date && after.due_date === was.due_date
-        && after.start_date > was.start_date && required < after.start_date
+      // 開始だけを変えて先行の日程に合わせ直すときは、期限を動かさない（変えた日数だけ、期限と後続までずれてしまう）
+      const startOnly = was && after.start_date !== was.start_date && after.due_date && after.due_date === was.due_date
       after.start_date = required
-      if (!pulledBack && (!task.list_mode || after.due_date)) after.due_date = plus(required, duration)
+      if (!startOnly) {
+        if (!task.list_mode || after.due_date) after.due_date = plus(required, duration)
+      } else if (required > after.due_date!) {
+        // 期限より後まで押されるときは、元の長さのまま後ろへずらす
+        after.due_date = plus(required, was.start_date ? Math.abs(day(was.due_date!) - day(was.start_date)) : 0)
+      }
     }
     // 直接変えたタスクの子は、日程ごと動かしたときだけ動かす。連鎖で動くタスクの子は、いつも同じ日数だけ動かす
     const delta = was ? (direct?.move ? shiftDays(before, after) : 0) : constrained && first ? day(required!) - day(first) : 0

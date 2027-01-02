@@ -15,6 +15,12 @@ export function stopNoteOf(data: { stop_note?: unknown }): string | undefined {
 type ActiveStatus = 'not_started' | 'active' | 'on_hold' | 'done'
 const ACTIVE_STATUSES: readonly string[] = ['not_started', 'active', 'on_hold', 'done'] satisfies ActiveStatus[]
 
+/** アーカイブしたあとにほかの画面で戻して進めたタスクを、遅れて押した「元に戻す」で前の状態に戻さない */
+export function assertStillArchived(todo: { status: string } | undefined): void {
+  if (!todo) throw new Error('タスクが見つかりません。再読み込みしてください')
+  if (todo.status !== 'archived') throw new Error('このタスクは、もうアーカイブから戻されています。今の状態のままにしました')
+}
+
 /** アーカイブから復元するときの状態。変更履歴の最後のアーカイブの直前に戻し、履歴がなければ残っている日時と進捗から決める */
 export function statusBeforeArchive(db: Database.Database, todo: { id: string; completed_at: string | null; on_hold_since: string | null; progress: number }): ActiveStatus {
   const last = db.prepare("SELECT old_value FROM TodoChangeLogs WHERE todo_id = ? AND field = 'status' AND new_value = 'archived' ORDER BY created_at DESC, rowid DESC LIMIT 1")

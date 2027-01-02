@@ -29,7 +29,7 @@ type Reverse = { kind: 'child'; id: string; dates: Dates } | Exclude<EdgeChange,
 const conflict = '日程または依存関係が変更されたため元に戻せません。最新の予定を確認してください。'
 
 // 先行条件と、予定が連鎖する範囲だけを照合する。タスク名などの編集は妨げない。
-function snapshot(db: Db, root: string) {
+function snapshot(db: Db, root: string, from?: string) {
   const edges = db.prepare('SELECT id, predecessor_todo_id, successor_todo_id, lag_days FROM TodoDependencies ORDER BY id').all() as Edge[]
   const ids = new Set(dependencyCascadeOrder(root, edges))
   const task = db.prepare('SELECT id, start_date, due_date, list_mode FROM Todos WHERE id = ?')
@@ -39,10 +39,14 @@ function snapshot(db: Db, root: string) {
     if (!row) throw new Error(conflict)
     return row
   })
+  const inbound = edges.filter(edge => ids.has(edge.successor_todo_id))
+  // 動かないほうの先行（外した・つないだ相手も）の日程。変わっていたら、控えの日付は先行と食い違う
+  const outside = [...new Set([...inbound.map(edge => edge.predecessor_todo_id), ...(from ? [from] : [])])].filter(id => !ids.has(id)).sort()
   return {
     tasks,
     children: [...ids].map(id => children.all(id)),
-    edges: edges.filter(edge => ids.has(edge.successor_todo_id))
+    edges: inbound,
+    predecessors: outside.map(id => task.get(id))
   }
 }
 
@@ -61,7 +65,7 @@ function changesBetween(now: Snapshot, before: Snapshot): ScheduleImpact {
   return { tasks: changed(now.tasks, before.tasks), children: changed(now.children.flat() as Row[], before.children.flat() as Row[]) }
 }
 type Entry = { owner: string } & (
-  | { root: string; before: Snapshot; after: Snapshot; reverse: Reverse }
+  | { root: string; from?: string; before: Snapshot; after: Snapshot; reverse: Reverse }
   | { impact: ScheduleImpact; context: ScheduleContext })
 // 画面には操作IDだけを返す。DBを替えたときや再起動後は以前の控えを使わない。
 const history = new WeakMap<Db, Map<string, Entry>>()
@@ -75,8 +79,8 @@ function add(db: Db, entry: Entry): string {
   return key
 }
 
-function remember(db: Db, owner: string, root: string, before: Snapshot, reverse: Reverse): string {
-  return add(db, { owner, root, before, after: snapshot(db, root), reverse })
+function remember(db: Db, owner: string, root: string, before: Snapshot, reverse: Reverse, from?: string): string {
+  return add(db, { owner, root, from, before, after: snapshot(db, root, from), reverse })
 }
 
 /** タスクの日程を保存した直後（同じトランザクションの中）に呼ぶ。後続・サブタスクまで、変える前の日付に戻せるようにする */
@@ -121,10 +125,12 @@ export function changeGantt(db: Db, owner: string, action: GanttChange, ops: Act
     if (action.kind !== 'undo') {
       const root = action.kind === 'create' ? action.to : (db.prepare('SELECT successor_todo_id FROM TodoDependencies WHERE id = ?')
         .get(action.id) as Edge | undefined)?.successor_todo_id
+      const from = action.kind === 'create' ? action.from : (db.prepare('SELECT predecessor_todo_id FROM TodoDependencies WHERE id = ?')
+        .get(action.id) as Edge | undefined)?.predecessor_todo_id
       if (!root) throw new Error('依存関係が見つかりません')
       ops.access(root)
       const before = snapshot(db, root)
-      return remember(db, owner, root, before, changeEdge(db, action, ops))
+      return remember(db, owner, root, before, changeEdge(db, action, ops), from)
     }
 
     const entry = history.get(db)?.get(action.id)
@@ -139,9 +145,9 @@ export function changeGantt(db: Db, owner: string, action: GanttChange, ops: Act
       history.get(db)?.delete(action.id)
       return null
     }
-    const { root, before, after, reverse } = entry
+    const { root, from, before, after, reverse } = entry
     for (const task of after.tasks) ops.access(task.id)
-    if (JSON.stringify(snapshot(db, root)) !== JSON.stringify(after)) throw new Error(conflict)
+    if (JSON.stringify(snapshot(db, root, from)) !== JSON.stringify(after)) throw new Error(conflict)
 
     // 逆操作でも連鎖する。まだ元と異なる日程は、後続・サブタスクとも控えの日付をそのまま書く。
     if (reverse.kind === 'child') ops.child(reverse.id, reverse.dates)

@@ -9,12 +9,14 @@ import crypto from 'crypto'
 import { assertCanMakePersonal, isPersonalTodo } from './todo-access'
 import { getRunningState, stopTimer } from './timer'
 import { getDb } from './connection'
+import { REQUEST_MISMATCH, requestedId } from '../shared/request-id'
 import { assertDateInputs } from '../shared/date-key'
 import { assertExpectedValues } from '../shared/todo-update-guard'
+import { checkTodoInput } from '../shared/todo-input'
 import { dueFromChildren, moveChildren, needsCascade, saveSchedule } from '../shared/save-schedule'
 import { rememberSchedule } from '../shared/gantt-undo'
 import { editedSchedule } from '../shared/schedule-restore'
-import { restoredCompletedAt, statusBeforeArchive, stopNoteOf } from '../shared/completion'
+import { restoredCompletedAt, assertStillArchived, statusBeforeArchive, stopNoteOf } from '../shared/completion'
 import type { ScheduleImpact } from '../shared/schedule-impact'
 import { isTodoRecurrence, normalizeTodoRecurrence } from '../shared/todo-recurrence'
 import { activeRecurrenceRule, recurrenceRuleLabel, recurrenceRuleToSave } from '../shared/recurrence-rule'
@@ -34,6 +36,10 @@ const TODO_SELECT = `
   LEFT JOIN Users u ON t.assignee_id = u.id
 `
 
+// ガントや一括で主担当にした人がサブ担当にもいたら、二重に見せない（行は残す。担当を元に戻すと、サブ担当にも戻る）
+const withoutAssignee = (coAssignees: TodoCoAssignee[], assigneeId: string | null): TodoCoAssignee[] =>
+  coAssignees.filter((coAssignee) => coAssignee.user_id !== assigneeId)
+
 // サブ担当を todo にぶら下げる。一覧は全件分を一括で引いて JS 側でグループ化する
 function attachCoAssignees(todos: Todo[]): Todo[] {
   if (todos.length === 0) return todos
@@ -52,7 +58,7 @@ function attachCoAssignees(todos: Todo[]): Todo[] {
     if (list) list.push(coAssignee)
     else byTodo.set(todo_id, [coAssignee])
   }
-  for (const todo of todos) todo.co_assignees = byTodo.get(todo.id) ?? []
+  for (const todo of todos) todo.co_assignees = withoutAssignee(byTodo.get(todo.id) ?? [], todo.assignee_id)
   return todos
 }
 
@@ -67,7 +73,7 @@ export function getAllTodos(): Todo[] {
 export function getTodoById(id: string): Todo {
   const todo = getDb().prepare(`${TODO_SELECT} WHERE t.id = ?`).get(id) as Todo
   if (todo) {
-    todo.co_assignees = getDb()
+    todo.co_assignees = withoutAssignee(getDb()
       .prepare(
         `SELECT ca.user_id, u.display_name, u.color
          FROM TodoCoAssignees ca
@@ -75,7 +81,7 @@ export function getTodoById(id: string): Todo {
          WHERE ca.todo_id = ?
          ORDER BY u.display_name ASC`
       )
-      .all(id) as TodoCoAssignee[]
+      .all(id) as TodoCoAssignee[], todo.assignee_id)
   }
   return todo
 }
@@ -146,6 +152,9 @@ function applyTodoUpdate(id: string, data: UpdateTodoInput, updatedAt: string): 
   if (data.status !== undefined) {
     fields.push('status = ?')
     values.push(data.status)
+    // アーカイブの日時は状態とそろえる（ないとどの一覧にも出ず、戻したのに残っていると定例で取りやめに見える）
+    if (data.status === 'archived') { fields.push("archived_at = CASE WHEN status = 'archived' THEN COALESCE(archived_at, ?) ELSE ? END"); values.push(updatedAt, updatedAt) }
+    else fields.push('archived_at = NULL')
     if (data.status === 'on_hold') {
       fields.push("on_hold_since = CASE WHEN status = 'on_hold' THEN on_hold_since ELSE COALESCE(on_hold_since, ?) END")
       values.push(restoredCompletedAt(data.restore_on_hold_since, updatedAt) ?? updatedAt)
@@ -162,9 +171,9 @@ function applyTodoUpdate(id: string, data: UpdateTodoInput, updatedAt: string): 
   if (data.priority !== undefined) { fields.push('priority = ?'); values.push(data.priority) }
   if (data.progress !== undefined) {
     fields.push('progress = ?'); values.push(data.progress)
-    // 進捗100%で自動完了（status を明示指定しておらず、保留中ではない時のみ）。
+    // 進捗100%で自動完了（status を明示指定しておらず、保留中・アーカイブではない時のみ）。
     // updateTodo 側が done 遷移を検知して繰り返し次回分も生成する。
-    if (data.status === undefined && data.progress >= 100 && getTodoById(id).status !== 'on_hold') {
+    if (data.status === undefined && data.progress >= 100 && !['on_hold', 'archived'].includes(getTodoById(id).status)) {
       fields.push('status = ?'); values.push('done')
       fields.push('completed_at = COALESCE(completed_at, ?)'); values.push(updatedAt)
     } else if (data.status === undefined && data.progress > 0 && getTodoById(id).status === 'not_started') {
@@ -203,7 +212,10 @@ function getMaxSubTaskDueDate(todoId: string): string | null {
   return normalizeDateKey(row.max_due_date)
 }
 
-function keepTodoDueDateAfterSubTasks(id: string, data: UpdateTodoInput, listMode: boolean, startDate: string | null): UpdateTodoInput {
+function keepTodoDueDateAfterSubTasks(before: Todo, data: UpdateTodoInput, listMode: boolean): UpdateTodoInput {
+  const { id, start_date: startDate } = before
+  // ToDoリストは項目より前の期限も持てる。タスクに変えるときは、ここでそろえる（あとで子の名前を直しただけのときに、日程が動かないように）
+  if (data.due_date === undefined && before.list_mode && !listMode) data = { ...data, due_date: before.due_date }
   if (data.due_date === undefined || listMode) return data
   const maxSubTaskDueDate = getMaxSubTaskDueDate(id)
   const requestedDueDate = normalizeDateKey(data.due_date)
@@ -258,24 +270,37 @@ function dependencyCreatesCycle(predecessorTodoId: string, successorTodoId: stri
   return false
 }
 
-export function createTodo(data: CreateTodoInput, createdByUserId: string | null = null): Todo {
+/** onCreated は、新しく作ったときだけ呼ぶ（送り直しで前の1件を返したときは、担当に知らせ直さない） */
+export function createTodo(data: CreateTodoInput, createdByUserId: string | null = null, onCreated?: (todo: Todo) => void): Todo {
+  const id = requestedId(data.requestId)
   // サブ担当を含むテンプレートも一度で作る。担当が無効なら、親だけを残さない。
-  return getDb().transaction(() => {
-    const todo = insertTodo(data, createdByUserId)
-    if (!data.co_assignee_ids?.length) return todo
-    if (data.is_personal) throw new Error('自分だけのタスクには他の担当者を付けられません')
-    replaceCoAssignees(todo.id, data.co_assignee_ids, todo.created_at)
-    return getTodoById(todo.id)
+  const { todo, inserted } = getDb().transaction(() => {
+    const posted = getTodoById(id) as Todo | undefined
+    if (posted) {
+      // そのあと誰かが変えていても、作った本人のものなら今の1件を返す
+      if (posted.created_by !== createdByUserId || (posted.personal_owner_id && posted.personal_owner_id !== createdByUserId)) throw new Error(REQUEST_MISMATCH)
+      return { todo: posted, inserted: false }
+    }
+    let todo = insertTodo(id, checkTodoInput(data, true), createdByUserId)
+    if (data.co_assignee_ids?.length) {
+      if (data.is_personal) throw new Error('自分だけのタスクには他の担当者を付けられません')
+      replaceCoAssignees(todo.id, data.co_assignee_ids, todo.created_at)
+      todo = getTodoById(todo.id)
+    }
+    // 完了で作ったときも、完了にしたときと同じく次回分を作る
+    const nextId = todo.status === 'done' ? spawnNextRecurrence(todo) : undefined
+    return { todo: nextId ? { ...todo, recurrence_created_id: nextId } : todo, inserted: true }
   })()
+  if (inserted) onCreated?.(todo)
+  return todo
 }
 
-function insertTodo(data: CreateTodoInput, createdByUserId: string | null): Todo {
+function insertTodo(id: string, data: CreateTodoInput, createdByUserId: string | null): Todo {
   const owner = data.is_personal ? createdByUserId : null
   if (data.is_personal && !owner) throw new Error('自分だけのタスクには持ち主が必要です')
   assertAssignableUser(owner ?? data.assignee_id)
   assertDateInputs(data)
   const db = getDb()
-  const id = crypto.randomUUID()
   const now = new Date().toISOString()
   const status = data.status ?? 'not_started'
   const listMode = data.list_mode ? 1 : 0
@@ -331,7 +356,8 @@ function spawnNextRecurrence(source: Todo): string | undefined {
   const dates = calculate(source)
   if (recurringCopyExists(getDb(), true, source, recurrence, dates)) return
 
-  const next = createTodo(
+  const next = insertTodo(
+    crypto.randomUUID(),
     {
       title: source.title,
       description: source.description,
@@ -411,6 +437,7 @@ function tellTaskState(before: Todo, after: Todo, userId: string | null): ReadyS
 }
 
 export function updateTodo(id: string, data: UpdateTodoInput, changedByUserId: string | null = null, subTaskOperationId?: string): Todo {
+  data = checkTodoInput(data)
   assertAssignableUser(data.assignee_id)
   assertDateInputs(data)
   const db = getDb()
@@ -433,6 +460,8 @@ export function updateTodo(id: string, data: UpdateTodoInput, changedByUserId: s
       if (!before.personal_owner_id) {
         if (before.assignee_id && before.assignee_id !== owner) throw new Error('他のメンバーの担当タスクは自分だけに変更できません')
         assertCanMakePersonal(id, owner)
+        // 主担当にもなっている本人のサブ担当の行（画面には出していない）
+        db.prepare('DELETE FROM TodoCoAssignees WHERE todo_id = ?').run(id)
         db.prepare('UPDATE DiscussionState SET responder=NULL WHERE note IN (SELECT id FROM ProgressNotes WHERE todo_id=?)').run(id)
         db.prepare('DELETE FROM TodoSubscriptions WHERE todo_id = ? AND user_id <> ?').run(id, owner)
         const gone = db.prepare('DELETE FROM Notifications WHERE (todo_id = ? OR cause_todo_id = ?) AND user_id <> ? RETURNING user_id').all(id, id, owner) as Array<{ user_id: string }>
@@ -445,7 +474,7 @@ export function updateTodo(id: string, data: UpdateTodoInput, changedByUserId: s
     const listMode = data.list_mode !== undefined ? Boolean(data.list_mode) : Boolean(before.list_mode)
     // ToDoリストにするときは、繰り返し（次回分の作成）を外す。期限はそのまま（なしにするかは画面で選ぶ）
     const listModeData: UpdateTodoInput = data.list_mode && !before.list_mode ? { ...data, recurrence: null, recurrence_rule: null } : data
-    const constrainedData = keepTodoDueDateAfterSubTasks(id, listModeData, listMode, before.start_date)
+    const constrainedData = keepTodoDueDateAfterSubTasks(before, listModeData, listMode)
     applyTodoUpdate(id, constrainedData, now)
     if (constrainedData.status === 'on_hold') {
       const running = db.prepare('SELECT user_id FROM RunningState WHERE todo_id = ?').all(id) as Array<{ user_id: string }>
@@ -457,6 +486,8 @@ export function updateTodo(id: string, data: UpdateTodoInput, changedByUserId: s
     // ToDoリストの項目は、済みかどうかだけを持つ
     if (data.list_mode && !before.list_mode) db.prepare('UPDATE SubTasks SET work_state = NULL WHERE todo_id = ?').run(id)
     if (before.list_mode && data.list_mode !== undefined && !data.list_mode) {
+      // 前の版は、繰り返しの項目のチェックを外すと 99% にしていた
+      db.prepare('UPDATE SubTasks SET progress = 0 WHERE todo_id = ? AND recurrence IS NOT NULL AND done = 0 AND progress = 99').run(id)
       db.prepare('UPDATE SubTasks SET recurrence = NULL, recurrence_workdays = 0, recurrence_day = NULL WHERE todo_id = ?').run(id)
     }
     const operationId = subTaskOperationId ?? crypto.randomUUID()
@@ -468,7 +499,8 @@ export function updateTodo(id: string, data: UpdateTodoInput, changedByUserId: s
       const moved = editedSchedule(before, updated, cascade)
       scheduleUndoId = rememberSchedule(db, changedByUserId ?? '', moved)
       // 日付を送っていないのに動いたとき（完了の取り消しなど）だけ、件数を知らせる
-      if (data.start_date === undefined && data.due_date === undefined) scheduleMovedCount = moved.tasks.length
+      // （ToDoリストをタスクに変えて、項目に合わせて延びた本人の期限は数えない）
+      if (data.start_date === undefined && data.due_date === undefined) scheduleMovedCount = moved.tasks.filter((row) => row.id !== id || !before.list_mode || listMode).length
     }
     recordTodoChanges(before, updated, changedByUserId, now, operationId, subTaskOperationId ? 'subtask' : 'direct')
     if (before.status !== 'done' && updated.status === 'done') {
@@ -527,6 +559,7 @@ export function unarchiveTodo(id: string, changedByUserId: string | null = null,
   const db = getDb()
   const now = new Date().toISOString()
   const before = getTodoById(id)
+  assertStillArchived(before)
   const restoreStatus = status ?? statusBeforeArchive(db, before)
   db.transaction(() => {
     db.prepare("UPDATE Todos SET status = ?, archived_at = NULL, completed_at = CASE WHEN ? = 'done' THEN completed_at ELSE NULL END, on_hold_since = CASE WHEN ? = 'on_hold' THEN COALESCE(on_hold_since, ?) ELSE NULL END, updated_at = ? WHERE id = ?").run(restoreStatus, restoreStatus, restoreStatus, now, now, id)

@@ -156,6 +156,8 @@ export interface TodoCoAssignee {
 }
 
 export interface CreateTodoInput {
+  /** 応答が途切れて送り直したときに、同じ1件と分かるための番号（shared/request-id.ts） */
+  requestId?: string
   title: string
   description?: string
   memo?: string
@@ -259,6 +261,7 @@ export interface CalendarSubTask extends SubTask {
 }
 
 export interface CreateSubTaskInput {
+  requestId?: string
   expected_list_personal?: boolean
   title: string
   description?: string
@@ -267,6 +270,8 @@ export interface CreateSubTaskInput {
   due_date?: string | null
   /** 初めの状態。省略すると進捗率から決まる */
   status?: SubTaskStatus
+  /** 削除を「元に戻す」で作り直すときの、前に完了した日時 */
+  restore_completed_at?: string
   progress?: number
   recurrence?: 'daily' | 'weekly' | 'monthly' | 'yearly' | null
   recurrence_workdays?: number

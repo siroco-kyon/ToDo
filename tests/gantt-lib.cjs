@@ -61,6 +61,16 @@ assert.equal(dueAfterStart('2027-01-02', { start: '2026-12-30', due: '2027-01-02
 assert.equal(dueAfterStart('2027-01-08', { start: null, due: '2027-01-02' }), '2027-01-08', '期限だけのタスクは1日のバーになる')
 assert.equal(dueAfterStart('2027-01-08', { start: '2026-12-30', due: null }), null)
 
+// 「＋」で足すサブタスクの初めの日付。親の期間の中に入れ、親を前や後ろへ延ばさない
+const { newSubTaskDates } = load('ganttScale.ts')
+for (const [start_date, due_date, expected, why] of [
+  ['2027-01-06', '2027-01-12', ['2027-01-06', '2027-01-12'], 'これから始まる親は、親の開始から'],
+  ['2026-12-28', '2027-01-12', ['2027-01-02', '2027-01-12'], '始まっている親は今日から'],
+  ['2026-12-20', '2026-12-29', ['2026-12-29', '2026-12-29'], '期限を過ぎた親は期限の日'],
+  ['2026-12-20', null, ['2027-01-02', ''], '期限のない親には期限を付けない'],
+  [null, '2027-01-12', ['2027-01-02', '2027-01-12'], '期限だけの親']
+]) assert.deepEqual(Object.values(newSubTaskDates({ start_date, due_date }, '2027-01-02')), expected, why)
+
 const { scheduleNotice, batchNotice, batchUndoNotice, movedTasks, cascadeNotice, shortRange, conflictMessage } = load('ganttNotice.ts')
 const notice = (start_date, due_date, rest = {}) => scheduleNotice({ title: '更新', dates: { start_date, due_date }, ...rest }, '2026-12-28')
 assert.equal(notice('2026-12-30', '2027-01-07', { followers: 1 }), '「更新」を 12/30〜1/7 にしました。後続1件も移動')

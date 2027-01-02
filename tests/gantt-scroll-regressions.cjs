@@ -868,7 +868,7 @@ async function main() {
       await js('window.dispatchEvent(new PointerEvent("pointermove",{clientX:100+window.snapshot().unitWidth}));window.flush()');await settle()
       await js('window.update("A",{due_date:"2027-02-10"})');await settle()
       await js('window.dispatchEvent(new PointerEvent("pointerup",{clientX:100+window.snapshot().unitWidth}))');await settle()
-      assert.deepEqual(await js('[window.rows[0].due_date,window.toast.type,window.toast.message]'),['2027-02-10','error','ほかの人が変えています'])
+      assert.deepEqual(await js('[window.rows[0].due_date,window.toast.type,window.toast.message]'),['2027-02-10','error','「バー検査」の日程を変えられませんでした。ほかの人が変えています'])
       await js('window.update("A",{due_date:"2027-01-31"})');await settle()
       // 動かしてから Esc で取り消したら、離しても詳細を開かない。次に押したときは開く
       const pressBar=(steps)=>js('(async()=>{const bar=Array.from(document.querySelectorAll("div")).find(e=>e.title.includes("バー検査")&&e.style.cursor==="grab").querySelector("div[style*=grab]");window.selected=null;'
@@ -923,6 +923,60 @@ async function main() {
       await settle(); await release(3)
       assert.equal(await js('window.childChange?.due_date'),'2026-10-12')
       assert.deepEqual(await js('window.childChange.expected_values'),{ start_date:'2026-10-08', due_date:'2026-10-09' })
+      // 開始日だけのサブタスク。過ぎても期限超過にせず、表の期限は空のまま。動かしても期限を書き込まない
+      await js('window.datedChild=window.childrenForTest;window.childrenForTest=[{...window.datedChild[0],due_date:null}];for(const callback of window.listeners)callback("subtask")');await settle()
+      const childCells=()=>js('Array.from(document.querySelector("[data-gantt-subtask-of=A] .tarbo-gantt-left-grid").children).slice(1,3).map(e=>e.innerText)')
+      assert.deepEqual(await childCells(),['10/8','-'])
+      assert.equal(await js(\`document.querySelector('div[title*="子の予定"][style*="cursor: grab"]').title.includes("期限超過")\`),false)
+      await js(\`document.querySelector('div[title*="子の予定"][style*="cursor: grab"] > div[style*="cursor: grab"]').dispatchEvent(new PointerEvent("pointerdown",{bubbles:true,clientX:100}))\`)
+      await settle(); await release(3)
+      assert.deepEqual(await js('[window.childChange.start_date,window.childChange.due_date]'),['2026-10-11',null])
+      await js('window.childrenForTest=window.datedChild;for(const callback of window.listeners)callback("subtask")');await settle()
+      // 進捗を戻すとき、100% のまま進行中だったタスクは完了にせず、状態も一緒に比べる
+      const progressOf=(row,value)=>js('(()=>{const cell='+row+';cell.click()})()').then(settle).then(()=>setActive(value)).then(()=>pressActive('Enter')).then(settle)
+      await js('window.update("A",{progress:100,status:"active"},true);void 0');await settle()
+      await progressOf('document.querySelector("[data-gantt-todo-id=A] [aria-label*=の進捗]")','80');await pressUndo()
+      assert.deepEqual(await js('(({progress,status,expected_values})=>[progress,status,expected_values])(window.updates.at(-1).data)'),[100,'active',{progress:80,status:'active'}])
+      await js('window.update("A",{progress:0,status:"active"},true);void 0');await settle()
+      // サブタスクは、完了した日時と状態も戻す。チェック項目も一緒に変えたときは「元に戻す」を付けない
+      const childProgress='Array.from(document.querySelectorAll("[data-gantt-subtask-of=A] button")).find(e=>/%$/.test(e.textContent))'
+      await js('window.childUpdate=window.api.subtaskUpdate;window.childUpdates=[];window.api.subtaskUpdate=async(id,data)=>{window.childUpdates.push(data);const {expected_values,stepDecision,restore_completed_at,...values}=data;return {...window.childrenForTest[0],status:values.progress===100?"done":"active",done:values.progress===100?1:0,...values}};window.childrenForTest=[{...window.datedChild[0],done:1,progress:100,status:"done",completed_at:"2026-10-08T01:00:00Z"}];for(const callback of window.listeners)callback("subtask")');await settle()
+      await progressOf(childProgress,'80');await pressUndo()
+      assert.deepEqual(await js('window.childUpdates.at(-1)'),{progress:100,status:'done',restore_completed_at:'2026-10-08T01:00:00Z',expected_values:{progress:80,status:'active'}})
+      await js('window.childrenForTest=[{...window.datedChild[0],status:"not_started"}];window.stepsForTest=[{id:"s",todo_id:"A",subtask_id:"C",title:"手順",done:0,auto:1}];for(const callback of window.listeners)callback("subtask")');await settle()
+      await progressOf(childProgress,'100')
+      await js('Array.from(document.querySelectorAll("dialog button")).find(e=>e.textContent.startsWith("手動に戻して")).click()');await settle()
+      assert.deepEqual(await js('[window.toast.message,window.toast.label??null]'),['サブタスク「子の予定」の進捗を100%にしました（0%から）',null])
+      await js('window.stepsForTest=[];window.api.subtaskUpdate=window.childUpdate;window.childrenForTest=window.datedChild;for(const callback of window.listeners)callback("subtask");void 0');await settle()
+      // つかんだまま横へ送っても、送った分だけ日付が動く（ポインターの下の日付に置く）
+      const beforeScroll=await js('window.rows[0].due_date')
+      await js('window.chart().scrollLeft=200;void 0');await settle()
+      await js('window.resizeBar("end",0)');await settle()
+      await js('window.chart().scrollLeft+=window.snapshot().unitWidth*2;void 0');await settle()
+      await js('window.dispatchEvent(new PointerEvent("pointerup",{clientX:100}))');await settle()
+      assert.equal(await js('window.rows[0].due_date'),new Date(Date.parse(beforeScroll)+2*86400000).toISOString().slice(0,10))
+      // 小窓が開いているあいだの Ctrl+Z では戻さない。閉じたら戻せる
+      const afterScroll=await js('window.rows[0].due_date')
+      await js('window.cover=document.body.appendChild(document.createElement("dialog"));window.cover.showModal()');await pressUndo()
+      assert.equal(await js('window.rows[0].due_date'),afterScroll)
+      await js('window.cover.close();window.cover.remove()');await pressUndo()
+      assert.equal(await js('window.rows[0].due_date'),beforeScroll)
+      // 依存関係の線は、Esc か pointercancel でつながずにやめる
+      for (const stop of ['new KeyboardEvent("keydown",{key:"Escape"})','new PointerEvent("pointercancel")',null]) {
+        const linked=await js(\`(async () => {
+          const wait=()=>new Promise(done=>setTimeout(done,80)), change=window.api.ganttChange, calls=[]
+          window.api.ganttChange=async(action)=>{calls.push(action.kind);throw new Error('線の検査')}
+          const bar=Array.from(document.querySelectorAll('[data-gantt-todo-id=A] div')).find(e=>e.title.includes('バー検査')&&e.style.cursor==='grab').getBoundingClientRect()
+          document.querySelector('[data-gantt-todo-id=B] [title="ドラッグして依存関係を追加"]').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,cancelable:true,button:0}));await wait()
+          window.dispatchEvent(new PointerEvent('pointermove',{clientX:bar.left+20,clientY:bar.top+5}));await wait()
+          \${stop?'window.dispatchEvent('+stop+');await wait();':''}
+          window.dispatchEvent(new PointerEvent('pointerup',{clientX:bar.left+20,clientY:bar.top+5}));await wait()
+          window.api.ganttChange=change
+          return calls
+        })()\`)
+        assert.deepEqual(linked,stop?[]:['create'],'Dependency drag stopped by '+stop)
+      }
+      await settle()
       // 一度失敗しても前の行を残し、自動で読み直す。
       await js(\`(() => {
         window.attempts = 0

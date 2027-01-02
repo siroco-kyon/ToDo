@@ -104,6 +104,10 @@ function main(): void {
     if (result.skippedOrphans > 0) {
       console.log(`  スキップ      : ${result.skippedOrphans} 件（参照先が無い、または不正な親子関係のデータ）`)
     }
+    const { tweets, reminders, companyDays } = result.notImported
+    if (tweets + reminders + companyDays > 0) {
+      console.log(`  取り込まないもの: つぶやき ${tweets} 件、あとで知らせる ${reminders} 件、休業日・行事 ${companyDays} 件`)
+    }
     console.log('==============================================')
     if (args.dryRun) {
       console.log('問題なければ --dry-run を外して再実行してください。')

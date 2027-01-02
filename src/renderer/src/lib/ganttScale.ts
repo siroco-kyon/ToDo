@@ -17,6 +17,17 @@ export function dueAfterStart(start: string, before: { start: string | null; due
   return addDays(before.due, diffCalendarDays(start, from))
 }
 
+/**
+ * 「＋」で足すサブタスクの初めの日付。開始は今日か親の開始の遅いほう（今日のままだと、先に始まる親まで前へ動く）で、親の期限は過ぎない。
+ * 親に期限がなければ、子の期限も空にする（入れると、親にも期限が付く）
+ */
+export function newSubTaskDates(parent: { start_date: string | null; due_date: string | null }, today: string): { startDate: string; dueDate: string } {
+  const dueDate = parent.due_date?.slice(0, 10) ?? ''
+  const from = parent.start_date?.slice(0, 10) ?? ''
+  const startDate = from > today ? from : today
+  return { startDate: dueDate && startDate > dueDate ? dueDate : startDate, dueDate }
+}
+
 export function addDays(dateStr: string, days: number): string {
   const date = parseDateKey(dateStr)
   date.setDate(date.getDate() + days)

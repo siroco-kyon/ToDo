@@ -2,7 +2,7 @@ import crypto from 'crypto'
 import bcrypt from 'bcryptjs'
 import type { NextFunction, Request, Response } from 'express'
 import { getDb } from './db/connection'
-import { countUsers, createUser, getUserById, toPublicUser } from './db/users'
+import { countUsers, createUser, findLoginUser, getUserById, toPublicUser } from './db/users'
 import type { PublicUser, Session, UserRecord } from './db/types'
 import { ADMIN_PASSWORD, ADMIN_USERNAME, SESSION_COOKIE, SESSION_TTL_DAYS } from './config'
 
@@ -119,14 +119,6 @@ export function requireAdmin(req: Request, res: Response, next: NextFunction): v
     return
   }
   next()
-}
-
-/** 大文字と小文字・全角と半角・前後の空白の違いは、打ち間違いとして同じIDとみなす。ぴったり同じIDがあれば、そちらを使う */
-function findLoginUser(username: string): UserRecord | undefined {
-  const exact = getDb().prepare('SELECT * FROM Users WHERE username = ? AND deleted_at IS NULL').get(username) as UserRecord | undefined
-  if (exact) return exact
-  const near = getDb().prepare('SELECT * FROM Users WHERE username = ? COLLATE NOCASE AND deleted_at IS NULL').all(username.normalize('NFKC').trim()) as UserRecord[]
-  return near.length === 1 ? near[0] : undefined
 }
 
 export function verifyCredentials(username: string, password: string): UserRecord | null {

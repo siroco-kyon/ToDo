@@ -1,9 +1,11 @@
 import { LineIcon } from './LineIcon'
 import React, { useState, useEffect, useRef } from 'react'
+import { useBackdropClose } from '../hooks/useBackdropClose'
 import { useDialogFocus } from '../hooks/useDialogFocus'
 import { toCsv, downloadCsv, dateStamp } from '../lib/csv'
 import type { AdminBackupInfo, Todo } from '../types'
 import type { DesktopContext, DesktopPreferences } from '../../../shared/desktop'
+import { acceleratorProblem, normalizeAccelerator } from '../../../shared/accelerator'
 import { desktopDownloadPageUrl, fetchDesktopRelease, isLoopbackOrigin, isNewerDesktopRelease, type DesktopReleaseStatus } from '../lib/desktopRelease'
 import { LegacyDraftRecoveryModal } from './LegacyDraftRecoveryModal'
 import { FONT_PRESETS, FONT_SCALE_PRESETS } from '../lib/fontSettings'
@@ -91,7 +93,7 @@ function captureKeyEvent(e: React.KeyboardEvent): string | null {
   if (key.length === 1) key = key.toUpperCase()
   // ファンクションキーはそのまま (F1-F12)
   modifiers.push(key)
-  return modifiers.join('+')
+  return normalizeAccelerator(modifiers.join('+'))
 }
 
 const MEETING_WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土']
@@ -117,6 +119,7 @@ function settingsTabStyle(active: boolean): React.CSSProperties {
 export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, fontFamily, onFontFamilyChange, fontScale, onFontScaleChange, canManageUsers = false, serverManaged = false, onManageUsers, onNotificationSettings, onProgressReport, onDesktopImport, onMySummary, onExportClipboard, onExportFile }: Props): React.JSX.Element {
   const dialogRef = useRef<HTMLDivElement>(null)
   useDialogFocus(dialogRef)
+  const backdrop = useBackdropClose(onClose)
   const [exporting, setExporting] = useState(false)
   // 定例の曜日（サーバー版の管理者だけ）。前日の17時に、報告がまだのタスクがある人へ知らせる
   const [meetingWeekday, setMeetingWeekday] = useState<string>('')
@@ -163,7 +166,7 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
     try {
       await window.api.authChangePassword(passwordForm.current, passwordForm.next)
       setPasswordForm({ current: '', next: '', confirm: '' })
-      onShowToast('パスワードを変えました。次のログインから新しいパスワードを使います')
+      onShowToast('パスワードを変えました。ほかの端末では、新しいパスワードでログインし直してください')
     } catch (error) {
       setPasswordError(error instanceof Error ? error.message : 'パスワードを変えられませんでした')
     } finally {
@@ -205,25 +208,27 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
       if (kind === 'todos') {
         const todos = await window.api.todoGetAll()
         downloadCsv(`tasks_${dateStamp()}.csv`, toCsv(
-          ['ID', 'タイトル', '説明', 'メモ', 'カテゴリ', '担当者', '状態', '優先度', '進捗(%)', '開始日', '期限', '繰り返し', '作成日時', '更新日時'],
+          ['ID', 'タイトル', '説明', 'メモ', 'カテゴリ', '担当者', '状態', '優先度', '進捗(%)', '開始日', '期限', '繰り返し', '作成日時', '更新日時', 'サブ担当'],
           todos.map((todo) => [
             todo.id, todo.title, todo.description, todo.memo,
             todo.category_name, todo.assignee_name,
-            STATUS_LABEL[todo.status] ?? todo.status, todo.priority, todo.progress,
+            STATUS_LABEL[todo.status] ?? todo.status, todo.priority, todo.status === 'done' ? 100 : todo.progress,
             todo.start_date, todo.due_date,
             todo.recurrence ? todoRecurrenceLabel(todo) ?? todo.recurrence : '',
-            formatLocal(todo.created_at), formatLocal(todo.updated_at)
+            formatLocal(todo.created_at), formatLocal(todo.updated_at),
+            (todo.co_assignees ?? []).map((assignee) => assignee.display_name).join('、')
           ])
         ))
       } else if (kind === 'subtasks') {
         const [todos, subTasks] = await Promise.all([window.api.todoGetAll(), window.api.subtaskGetAll()])
         const titleById = new Map(todos.map((todo) => [todo.id, todo.title]))
         downloadCsv(`subtasks_${dateStamp()}.csv`, toCsv(
-          ['ID', 'タスク', 'サブタスク', 'メモ', '開始日', '期限', '進捗(%)', '完了', '完了日時', '作成日時'],
+          ['ID', 'タスク', 'サブタスク', 'メモ', '開始日', '期限', '進捗(%)', '完了', '完了日時', '作成日時', '状態', '担当'],
           subTasks.map((sub) => [
             sub.id, titleById.get(sub.todo_id) ?? sub.todo_id, sub.title, sub.description,
             sub.start_date, sub.due_date, sub.done ? 100 : sub.progress ?? 0, sub.done ? '済' : '',
-            sub.completed_at ? formatLocal(sub.completed_at) : '', formatLocal(sub.created_at)
+            sub.completed_at ? formatLocal(sub.completed_at) : '', formatLocal(sub.created_at),
+            STATUS_LABEL[sub.status] ?? '', sub.assignee_name
           ])
         ))
       } else {
@@ -294,7 +299,7 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
     // 設定値を読み込む
     shortcuts.forEach((s, i) => {
       window.api.settingsGet(s.key).then((v) => {
-        if (v) setShortcuts((prev) => prev.map((p, pi) => pi === i ? { ...p, value: v } : p))
+        if (v) setShortcuts((prev) => prev.map((p, pi) => pi === i ? { ...p, value: normalizeAccelerator(v) } : p))
       })
     })
     window.api.settingsGet('archiveRetentionDays').then((v) => { if (v !== null) setArchiveRetentionDays(v) })
@@ -330,6 +335,8 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
     if (e.key === 'Escape') { cancelEdit(); return }
     const accelerator = captureKeyEvent(e)
     if (!accelerator) return
+    const problem = acceleratorProblem(accelerator)
+    if (problem) { onShowToast(problem, 'error'); return }
 
     // 競合チェック
     const conflict = shortcuts.find((s, i) => i !== index && s.value === accelerator)
@@ -479,7 +486,7 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
         position: 'fixed', inset: 0, background: 'var(--backdrop)',
         display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000
       }}
-      onClick={(e) => e.target === e.currentTarget && onClose()}
+      {...backdrop}
     >
       <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="設定" style={{
         background: 'var(--surface-overlay)', borderRadius: 12, padding: 24, width: 'min(36rem, 94vw)',

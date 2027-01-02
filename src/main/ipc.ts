@@ -51,6 +51,7 @@ import {
   createSubTask,
   updateSubTask,
   deleteSubTask,
+  restoreSubTask,
   resetRecurringSubTasks,
   getSubTaskCheckSummaries,
   getProgressNotesByTodo,
@@ -87,7 +88,7 @@ import type {
 import { exportMarkdown } from './markdown'
 import { pickAndSetIcon, resetIcon, getIconDataUrl } from './icon'
 import { getDataDir, setDataDir, isFirstLaunch, getDefaultDataDir } from './config'
-import { reregisterShortcuts } from './shortcuts'
+import { changeShortcut, isShortcutSetting, reregisterShortcuts } from './shortcuts'
 import { runArchiveCleanupSafely } from './archive'
 import { changeLocalDataDirectory } from './data-migration'
 import { toLocalDateKey } from '../../server/src/shared/recurring-period'
@@ -158,12 +159,13 @@ export function registerIpcHandlers(
       ? undoScheduleAnd(stepDb(), undo_schedule, () => applyGanttChange({ kind: 'undo', id: undo_schedule }), () => updateTodo(id, patch))
       : updateTodo(id, patch)
     broadcastDataChange('todo')
-    // 日程が動くと後続の子も動き、繰り返しの次回分は子を引き継ぐ
-    if (undo_schedule || updated.gantt_undo_id || updated.recurrence_created_id || data.stepDecision || data.list_mode !== undefined) broadcastDataChange('subtask')
+    // 日程が動くと後続の子も動き、繰り返しの次回分は子を引き継ぐ。終えた ToDoリストを再開すると、前の周期のチェックが戻る
+    if (undo_schedule || updated.gantt_undo_id || updated.recurrence_created_id || data.stepDecision || data.list_mode !== undefined
+      || data.is_personal !== undefined || (updated.list_mode && data.status !== undefined)) broadcastDataChange('subtask')
     return updated
   })
   ipcMain.handle('todo:archive', handleMutation('todo', (id: string) => archiveTodo(id)))
-  ipcMain.handle('todo:unarchive', handleMutation('todo', (id: string, status?: 'not_started' | 'active' | 'on_hold' | 'done') => unarchiveTodo(id, status)))
+  ipcMain.handle('todo:unarchive', handleMutation(['todo', 'subtask'], (id: string, status?: 'not_started' | 'active' | 'on_hold' | 'done') => unarchiveTodo(id, status)))
   ipcMain.handle('todo:delete', handleMutation('todo', (id: string) => deleteTodo(id)))
   ipcMain.handle('todoReminder:get', (_, id: string) => getReminder(stepDb(), id, null))
   ipcMain.handle('todoReminder:set', handleMutation('todo', (id: string, remindAt: string | null) => setReminder(stepDb(), id, null, remindAt)))
@@ -191,6 +193,7 @@ export function registerIpcHandlers(
   ipcMain.handle('subtask:update', handleMutation(['subtask', 'todo'], (id: string, data: UpdateSubTaskInput) =>
     data.gantt_move ? moveGanttChild(stepDb(), 'local', id, () => updateSubTask(id, data)) : updateSubTask(id, data)))
   ipcMain.handle('subtask:delete', handleMutation('subtask', (id: string) => deleteSubTask(id)))
+  ipcMain.handle('subtask:restore', handleMutation(['subtask', 'todo'], (id: string) => restoreSubTask(id)))
 
   // Timer
   ipcMain.handle('timer:start', handleMutation('todo', (todoId: string) => startTimer(todoId)))
@@ -286,7 +289,7 @@ export function registerIpcHandlers(
 
   // Settings
   ipcMain.handle('settings:get', (_, key: string) => getSetting(key) ?? null)
-  ipcMain.handle('settings:set', (_, key: string, value: string) => setSetting(key, value))
+  ipcMain.handle('settings:set', (_, key: string, value: string) => isShortcutSetting(key) ? changeShortcut(key, value) : setSetting(key, value))
 
   // Icon
   ipcMain.handle('icon:getDataUrl', () => getIconDataUrl())

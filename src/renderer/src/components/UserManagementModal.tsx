@@ -2,6 +2,7 @@ import { LineIcon } from './LineIcon'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { plainButtonStyle } from '../lib/buttonStyles'
 import { DesktopDownloadStats } from './DesktopDownloadStats'
+import { useBackdropClose } from '../hooks/useBackdropClose'
 import { useDialogFocus } from '../hooks/useDialogFocus'
 import type { CreateUserInput, PublicUser, UpdateUserInput, UserRole, UserDeletePreview } from '../types'
 
@@ -29,6 +30,7 @@ export function UserManagementModal({ currentUserId, onClose, onShowToast, onCha
   useDialogFocus(dialogRef)
   const [deletePreview, setDeletePreview] = useState<UserDeletePreview | null>(null)
   const actionPending = useRef(false)
+  const backdrop = useBackdropClose(() => { if (!actionPending.current) onClose() })
   const [users, setUsers] = useState<PublicUser[]>([])
   const [loading, setLoading] = useState(true)
   const [busyId, setBusyId] = useState<string | null>(null)
@@ -36,11 +38,8 @@ export function UserManagementModal({ currentUserId, onClose, onShowToast, onCha
   const [pwdId, setPwdId] = useState<string | null>(null)
   const [pwdValue, setPwdValue] = useState('')
 
-  // Inline editor draft for the currently expanded row.
-  const [editName, setEditName] = useState('')
-  const [editRole, setEditRole] = useState<UserRole>('member')
-  const [editColor, setEditColor] = useState(USER_COLORS[0])
-  const [editActive, setEditActive] = useState(true)
+  /** 編集で変えた項目だけ。変えていない項目は今の値を出し、送らない（ほかの管理者が無効にした人を、名前の変更で有効に戻さない） */
+  const [edited, setEdited] = useState<UpdateUserInput>({})
 
   // Create form.
   const [newUsername, setNewUsername] = useState('')
@@ -101,10 +100,7 @@ export function UserManagementModal({ currentUserId, onClose, onShowToast, onCha
   const beginEdit = (user: PublicUser): void => {
     setPwdId(null)
     setEditId(user.id)
-    setEditName(user.display_name)
-    setEditRole(user.role)
-    setEditColor(user.color)
-    setEditActive(user.is_active === 1)
+    setEdited({})
   }
 
   useEffect(() => window.api.onDataChanged((scope) => {
@@ -181,20 +177,25 @@ export function UserManagementModal({ currentUserId, onClose, onShowToast, onCha
   }
 
   const handleSaveEdit = async (user: PublicUser): Promise<void> => {
-    if (!editName.trim()) {
+    const name = (edited.display_name ?? user.display_name).trim()
+    if (!name) {
       onShowToast('表示名を入力してください', 'error')
       return
     }
     const patch: UpdateUserInput = {
-      display_name: editName.trim(),
-      role: editRole,
-      color: editColor,
-      is_active: editActive
+      ...(name !== user.display_name && { display_name: name }),
+      ...(edited.role !== undefined && edited.role !== user.role && { role: edited.role }),
+      ...(edited.color !== undefined && edited.color !== user.color && { color: edited.color }),
+      ...(edited.is_active !== undefined && edited.is_active !== (user.is_active === 1) && { is_active: edited.is_active })
+    }
+    if (Object.keys(patch).length === 0) {
+      closeRow()
+      return
     }
     setBusyId(user.id)
     try {
       await window.api.userUpdate(user.id, patch)
-      onShowToast(`「${editName.trim()}」を更新しました`)
+      onShowToast(`「${name}」を更新しました`)
       closeRow()
       await load()
       onChanged()
@@ -229,7 +230,7 @@ export function UserManagementModal({ currentUserId, onClose, onShowToast, onCha
         position: 'fixed', inset: 0, background: 'var(--backdrop)',
         display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1100
       }}
-      onClick={(e) => e.target === e.currentTarget && !actionPending.current && onClose()}
+      {...backdrop}
     >
       <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="ユーザー管理" tabIndex={-1} style={{
         outline: 'none',
@@ -299,14 +300,14 @@ export function UserManagementModal({ currentUserId, onClose, onShowToast, onCha
                       <form onSubmit={(event) => { event.preventDefault(); if (!rowBusy) void handleSaveEdit(user) }} style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
                         <div>
                           <label style={fieldLabel}>表示名</label>
-                          <input autoFocus aria-label="表示名" value={editName} onChange={(e) => setEditName(e.target.value)} style={inputStyle} />
+                          <input autoFocus aria-label="表示名" value={edited.display_name ?? user.display_name} onChange={(e) => setEdited((previous) => ({ ...previous, display_name: e.target.value }))} style={inputStyle} />
                         </div>
                         <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
                           <div>
                             <label style={fieldLabel}>権限</label>
                             <select
-                              value={editRole}
-                              onChange={(e) => setEditRole(e.target.value as UserRole)}
+                              value={edited.role ?? user.role}
+                              onChange={(e) => setEdited((previous) => ({ ...previous, role: e.target.value as UserRole }))}
                               disabled={isSelf}
                               title={isSelf ? '自分自身の管理者権限は変更できません' : undefined}
                               style={{ ...inputStyle, width: 140, opacity: isSelf ? 0.5 : 1 }}
@@ -319,8 +320,8 @@ export function UserManagementModal({ currentUserId, onClose, onShowToast, onCha
                             <label style={fieldLabel}>状態</label>
                             <select
                               aria-label="状態"
-                              value={editActive ? 'active' : 'inactive'}
-                              onChange={(e) => setEditActive(e.target.value === 'active')}
+                              value={edited.is_active ?? user.is_active === 1 ? 'active' : 'inactive'}
+                              onChange={(e) => setEdited((previous) => ({ ...previous, is_active: e.target.value === 'active' }))}
                               disabled={isSelf}
                               title={isSelf ? '自分自身は無効化できません' : undefined}
                               style={{ ...inputStyle, width: 200, opacity: isSelf ? 0.5 : 1 }}
@@ -332,7 +333,7 @@ export function UserManagementModal({ currentUserId, onClose, onShowToast, onCha
                         </div>
                         <div>
                           <label style={fieldLabel}>カラー</label>
-                          <ColorSwatches value={editColor} onChange={setEditColor} />
+                          <ColorSwatches value={edited.color ?? user.color} onChange={(color) => setEdited((previous) => ({ ...previous, color }))} />
                         </div>
                         <div style={{ display: 'flex', gap: 8, marginTop: 2 }}>
                           <button type="submit" style={primaryBtn} disabled={rowBusy}>
@@ -359,6 +360,9 @@ export function UserManagementModal({ currentUserId, onClose, onShowToast, onCha
                           {rowBusy ? '設定中…' : '設定'}
                         </button>
                         <button type="button" onClick={closeRow} style={secondaryBtn} disabled={rowBusy}>キャンセル</button>
+                        {user.id !== currentUserId && <div style={{ flexBasis: '100%', fontSize: 'var(--font-caption)', color: 'var(--text-subtle)' }}>
+                          この人が開いている画面では、新しいパスワードでのログインが必要になります（入力中の内容は残ります）。
+                        </div>}
                       </form>
                     )}
                   </div>

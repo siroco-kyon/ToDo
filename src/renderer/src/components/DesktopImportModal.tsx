@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useRef } from 'react'
+import { useBackdropClose } from '../hooks/useBackdropClose'
 import { useDialogFocus } from '../hooks/useDialogFocus'
 import type { DesktopImportResult, PublicUser } from '../types'
 
@@ -13,6 +14,7 @@ interface Props {
 export function DesktopImportModal({ users, onClose, onShowToast }: Props): React.JSX.Element {
   const dialogRef = useRef<HTMLDivElement>(null)
   useDialogFocus(dialogRef)
+  const backdrop = useBackdropClose(onClose)
   const [file, setFile] = useState<File | null>(null)
   const [targetUserId, setTargetUserId] = useState('')
   const [busy, setBusy] = useState(false)
@@ -52,6 +54,10 @@ export function DesktopImportModal({ users, onClose, onShowToast }: Props): Reac
   }
 
   const activeUsers = users.filter((user) => user.is_active === 1)
+  const left = result?.notImported
+  const leftBehind = left
+    ? [['つぶやき', left.tweets], ['あとで知らせる', left.reminders], ['休業日・行事', left.companyDays]].filter(([, count]) => count).map(([label, count]) => `${label} ${count}件`)
+    : []
 
   return (
     <div
@@ -59,7 +65,7 @@ export function DesktopImportModal({ users, onClose, onShowToast }: Props): Reac
         position: 'fixed', inset: 0, background: 'var(--backdrop)',
         display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1100
       }}
-      onClick={(e) => e.target === e.currentTarget && onClose()}
+      {...backdrop}
     >
       <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="デスクトップDBの取り込み" style={{
         background: 'var(--surface-overlay)', borderRadius: 12, padding: 28, width: 560,
@@ -129,6 +135,11 @@ export function DesktopImportModal({ users, onClose, onShowToast }: Props): Reac
                 {result.skippedOrphans > 0 && <ResultRow label="スキップ" value={result.skippedOrphans} note="（参照先が無い、または不正なデータ）" />}
               </tbody>
             </table>
+            {leftBehind.length > 0 && (
+              <p style={{ margin: '10px 0 0', fontSize: 'var(--font-caption)', color: 'var(--amber-400)', lineHeight: 1.6 }}>
+                取り込まないもの：{leftBehind.join('、')}。つぶやきは自分だけの場所に書いた文なので、チームには入れません。ほかは、このサーバーで設定し直してください。
+              </p>
+            )}
             {!!result.categoryConflicts?.length && (
               <p role="alert" style={{ margin: '10px 0 0', fontSize: 'var(--font-caption)', color: 'var(--amber-400)' }}>
                 次の同名カテゴリは集計除外の設定が異なるため、サーバー側の設定を維持します：{result.categoryConflicts.join('、')}

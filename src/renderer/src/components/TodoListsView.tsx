@@ -6,6 +6,7 @@ import { checklistHeadingText, isActiveList, isMyList, summarizeChecklist } from
 import { TodoChecklist } from './TodoChecklist'
 import { dataInk } from '../lib/theme'
 import { confirmAction } from '../lib/confirm'
+import { prepareSubTaskRestore } from '../lib/restoreSubTask'
 import { mainButtonStyle } from '../lib/buttonStyles'
 import { HeaderPopover } from './HeaderPopover'
 import { LineIcon } from './LineIcon'
@@ -71,15 +72,14 @@ export function TodoListsView({ viewSwitch, todos, childrenList, itemsByTodo, us
     }
   }
 
-  // 削除は確認してから。トーストの「元に戻す」で同じ位置に作り直す
+  // 削除は確認してから。トーストの「元に戻す」で、実施の記録ごと同じ位置に戻す
   const deleteItem = async (todo: Todo, id: string): Promise<void> => {
     const items = itemsByTodo.get(todo.id) ?? []
     const target = items.find((item) => item.id === id)
     const hasSteps = stepStore.byTodo.get(todo.id)?.some(step => step.subtask_id === id)
-    const warning = hasSteps ? '\nチェック項目はリスト直下に残ります。元に戻した後は手動で移動してください。' : ''
+    const warning = hasSteps ? '\nチェック項目はリスト直下に残ります（元に戻すと、この項目に戻ります）。' : ''
     if (!target || !(await confirmAction(`「${target.title}」を削除しますか？` + warning, { confirmLabel: '削除する', danger: true }))) return
-    const originalIndex = items.findIndex((item) => item.id === id)
-    const remainingIds = items.filter((item) => item.id !== id).map((item) => item.id)
+    const restore = prepareSubTaskRestore(items, target, true)
     try {
       await window.api.subtaskDelete(id)
     } catch (error) {
@@ -89,25 +89,10 @@ export function TodoListsView({ viewSwitch, todos, childrenList, itemsByTodo, us
     onItemsChange(todo.id, (previous) => previous.filter((item) => item.id !== id))
     onShowToast(`「${target.title}」を削除しました`, 'success', {
       label: '元に戻す',
-      run: () => {
-        void (async () => {
-          const created = await window.api.subtaskCreate(todo.id, {
-            title: target.title,
-            description: target.description,
-            assignee_id: target.assignee_id,
-            start_date: target.start_date,
-            due_date: target.due_date,
-            recurrence: target.recurrence,
-            recurrence_workdays: target.recurrence_workdays,
-            recurrence_day: target.recurrence_day
-          })
-          if (target.done && !created.done) await window.api.subtaskUpdate(created.id, { done: true })
-          const ordered = [...remainingIds]
-          ordered.splice(Math.max(0, originalIndex), 0, created.id)
-          await window.api.subtaskReorder(todo.id, ordered)
-          onShowToast('項目を元の位置へ戻しました')
-        })().catch((error) => onShowToast(error instanceof Error ? error.message : '元に戻せませんでした', 'error'))
-      }
+      run: () => void restore().then(
+        ({ message, failed }) => onShowToast(message, failed ? 'error' : 'success'),
+        (error: unknown) => onShowToast(error instanceof Error ? error.message : '元に戻せませんでした', 'error')
+      )
     })
   }
 

@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3'
-import { hasTerms, normalizeText, searchTerms } from './text-match'
+import { hasTerms, searchTerms, searchText } from './text-match'
 
 // 過去の記録（進捗ログ・返信・つぶやき・定例のメモ）を文で探す。Ctrl+K の「記録」に使う。
 // サーバー版と個人用デスクトップ版で共通。viewer は見ている人の ID で、個人用では null（Users・定例の表がない）。
@@ -62,10 +62,10 @@ export function searchRecords(
   ]
   const found: RecordHit[] = []
   for (const row of db.prepare(sources.join(' UNION ALL ')).iterate(team ? { viewer } : {}) as IterableIterator<RecordHit>) {
-    const body = normalizeText(row.body)
+    const body = searchText(row.body)
     // 「台帳 佐藤」のように、書いた人やタスク名でも絞れる。ただし、どれか1語は文にあるものだけ
     if (!terms.some((term) => body.includes(term))) continue
-    if (hasTerms(body, terms) || hasTerms(`${body}\n${normalizeText([row.author_name, row.todo_title, row.member_name].filter(Boolean).join('\n'))}`, terms)) found.push(row)
+    if (hasTerms(body, terms) || hasTerms(`${body}\n${searchText([row.author_name, row.todo_title, row.member_name].filter(Boolean).join('\n'))}`, terms)) found.push(row)
   }
   found.sort((a, b) => b.at.localeCompare(a.at))
   return { hits: found.slice(0, Math.min(MAX_HITS, Math.max(1, Math.floor(limit) || 1))), total: found.length }

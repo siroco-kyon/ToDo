@@ -112,7 +112,7 @@ export function taskLanes(todos: readonly Todo[], subTasksByTodo: ReadonlyMap<st
   }
 }
 
-/** マスに初めから出すカードと、隠した数。keep のカード（移した直後・詳細を開いている）は必ず出す */
+/** マスに初めから出すカードと、隠した数。keep のカード（移した直後・詳細を開いている・そこで足した）は必ず出す */
 export function shownItems(items: readonly KanbanItem[], expanded: boolean, keep: ReadonlyArray<string | null | undefined>): { shown: KanbanItem[]; hidden: number } {
   // 完了したタスクは、いつものカンバンと同じく最近の分だけにする。サブタスクは、段の進み具合が分かるように日数では隠さない
   const kept = (item: KanbanItem): boolean => keep.includes(item.id)

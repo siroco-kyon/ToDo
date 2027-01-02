@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useRef } from 'react'
 import { filledButtonStyle, plainButtonStyle } from '../lib/buttonStyles'
+import { useBackdropClose } from '../hooks/useBackdropClose'
 import { useDialogFocus } from '../hooks/useDialogFocus'
 import type { PublicUser } from '../types'
 import { copyTextToClipboard } from '../lib/clipboard'
@@ -20,6 +21,7 @@ interface Props {
 export function LegacyDraftRecoveryModal({ onClose, onShowToast }: Props): React.JSX.Element {
   const dialogRef = useRef<HTMLDivElement>(null)
   useDialogFocus(dialogRef)
+  const pressBackdrop = useBackdropClose(() => { if (!restoring) onClose() })
   const [user, setUser] = useState<PublicUser | null>(null)
   const [titles, setTitles] = useState<Record<string, string>>({})
   const [drafts, setDrafts] = useState<LegacyProgressDraft[]>([])
@@ -86,7 +88,7 @@ export function LegacyDraftRecoveryModal({ onClose, onShowToast }: Props): React
     catch { onShowToast('下書きをコピーできませんでした', 'error') }
   }
 
-  return <div style={backdrop} onClick={(event) => { if (event.target === event.currentTarget && !restoring) onClose() }}>
+  return <div style={backdrop} {...pressBackdrop}>
     <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="旧版の下書きを復元" style={panel}>
       <header style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
         <h2 style={{ fontSize: 'var(--font-title)', margin: 0 }}>旧版の下書きを復元</h2>

@@ -8,12 +8,13 @@ import { MentionTextarea } from './MentionTextarea'
 import { ProgressNoteHelpers, cleanProgressNote } from './ProgressNoteHelpers'
 import { keepTyping, useComposerFocus } from '../hooks/useComposerFocus'
 import { countPostponements } from '../lib/dueChanges'
+import { periodProgress, shownProgress, type PeriodProgress } from '../lib/periodProgress'
 import { behindDaysLabel, behindDaysOf, isBehindSchedule, isScheduleTracked, loadScheduleSettings } from '../lib/scheduleHealth'
 import { ProgressNoteThread, discussionBadgeStyle } from './ProgressNoteThread'
 import { ProgressSlider } from './ProgressSlider'
 import { ReportSettingsPanel } from './ReportSettingsPanel'
 import { tellUndone } from '../lib/recurrenceUndo'
-import { guardedUndo, restoredStatus, scheduleMovedNote, undoTodoUpdate } from '../lib/undoTodo'
+import { guardedUndo, restoredStatus, scheduleMovedNote, subTaskUndo, undoTodoUpdate } from '../lib/undoTodo'
 import { recurrenceDoneMessage } from '../lib/recurrence'
 import { holdScheduleDraft } from '../lib/saveTodo'
 import { changedScheduleText, latestScheduleText, scheduleOf, schedulePatchOf } from '../lib/scheduleNotice'
@@ -109,7 +110,8 @@ interface Props {
   /** 全画面の詳細へ移る（定例モードは画面全体を覆うので、右のパネルが見えない） */
   onOpenTodoFull: (id: string) => void
   onUpdateTodo: (id: string, data: UpdateTodoInput) => Promise<Todo>
-  onUpdateSubTask: (id: string, data: UpdateSubTaskInput) => Promise<void>
+  /** 保存した直後のサブタスクを返す。ほかの行も一緒に変わって、元に戻しきれないときは null */
+  onUpdateSubTask: (id: string, data: UpdateSubTaskInput) => Promise<SubTask | null>
   onCreateSubTask: (todoId: string, data: CreateSubTaskInput) => Promise<void>
   onShowToast: ShowToast
   /** タブの中の画面の切り替え（上の段のいちばん左に出す） */
@@ -145,7 +147,7 @@ const ORDER_TITLE: Record<ReportOrder, string> = {
 }
 const SETTINGS_POPOVER_ID = 'report-view-settings'
 
-type PeriodPreset = 'thisWeek' | 'lastWeek' | '7' | '14' | '30' | 'custom'
+type PeriodPreset = 'thisWeek' | 'lastWeek' | 'lastMonth' | '7' | '14' | '30' | 'custom'
 /** 件数チップを押して絞り込む条件。myNeedsReport は「自分の未報告」の案内から使う */
 type QuickFilter = 'all' | 'needsReport' | 'discussion' | 'onHold' | 'overdue' | 'behind' | 'postponed' | 'myNeedsReport'
 type GroupMode = 'assignee' | 'category'
@@ -179,9 +181,7 @@ interface ReportRow extends ChangeSummary {
 }
 
 /** 期間中の進捗・期限の変化（タスク・サブタスク共通） */
-interface ChangeSummary {
-  /** 期間の最初の進捗率（期間中に進捗の変更がなければ null） */
-  progressStart: number | null
+interface ChangeSummary extends PeriodProgress {
   /** 期間中の期限の変更（古い順） */
   dueChanges: TodoChangeEntry[]
   /** 期間中に期限を後ろへずらした回数 */
@@ -224,6 +224,7 @@ const STALE_DAYS = 14
 const PRESETS: Array<{ value: Exclude<PeriodPreset, 'custom'>; label: string; title: string }> = [
   { value: 'thisWeek', label: '今週', title: '今週の月曜日から今日まで' },
   { value: 'lastWeek', label: '先週', title: '先週の月曜日から日曜日まで' },
+  { value: 'lastMonth', label: '先月', title: '先月の1日から末日まで' },
   { value: '7', label: '直近7日', title: '今日を含む直近7日間' },
   { value: '14', label: '直近14日', title: '今日を含む直近14日間' },
   { value: '30', label: '直近30日', title: '今日を含む直近30日間' }
@@ -353,6 +354,12 @@ function presetRange(preset: Exclude<PeriodPreset, 'custom'>, todayKey: string):
     lastSunday.setDate(lastSunday.getDate() - 1)
     return { from: toDateKey(lastMonday), to: toDateKey(lastSunday) }
   }
+  if (preset === 'lastMonth') {
+    return {
+      from: toDateKey(new Date(today.getFullYear(), today.getMonth() - 1, 1)),
+      to: toDateKey(new Date(today.getFullYear(), today.getMonth(), 0))
+    }
+  }
   const from = new Date(today)
   from.setDate(from.getDate() - (Number(preset) - 1))
   return { from: toDateKey(from), to: toDateKey(today) }
@@ -388,6 +395,12 @@ function formatDateTime(iso: string): string {
   const hh = String(date.getHours()).padStart(2, '0')
   const mm = String(date.getMinutes()).padStart(2, '0')
   return `${date.getMonth() + 1}/${date.getDate()} ${hh}:${mm}`
+}
+
+/** CSV の日時の列。年がないと、Excel が開いた年の日付にしてしまう */
+function formatDateTimeWithYear(iso: string): string {
+  const [year, month, day] = isoToDateKey(iso).split('-')
+  return `${year}/${month}/${day} ${formatDateTime(iso).split(' ')[1]}`
 }
 
 function formatDaysAgo(iso: string): string {
@@ -523,9 +536,9 @@ function buildRow(
     freshness = 'quiet'
   }
 
-  const summary = summarizeChanges(changes.filter((change) => change.subtask_id == null))
+  const summary = summarizeChanges(changes.filter((change) => change.subtask_id == null), todo, todo.status === 'done', range)
   const subTaskSummaries = new Map(subTasks.map((subTask) => [subTask.id, {
-    ...summarizeChanges(changes.filter((change) => change.subtask_id === subTask.id)),
+    ...summarizeChanges(changes.filter((change) => change.subtask_id === subTask.id), subTask, subTask.done === 1, range),
     addedInPeriod: isInPeriod(subTask.created_at, range)
   }]))
 
@@ -533,13 +546,13 @@ function buildRow(
   return { todo, place: todo, subTasks, notes, lastReportAt, lastMemoAt, freshness, needsReport: missing, reportedInPeriod: memberNotes.length > 0 || memoUpdatedInPeriod, ...summary, subTaskSummaries, discussions, checkSummaries, behind }
 }
 
-function summarizeChanges(changes: TodoChangeEntry[]): ChangeSummary {
-  // 期間中の最初の変更の「変更前」が、期間開始時点の値
-  const progressChanges = changes.filter((change) => change.field === 'progress')
-  const progressStart = progressChanges.length > 0 ? Number(progressChanges[0].old_value ?? 0) : null
+function summarizeChanges(changes: TodoChangeEntry[], item: { progress: number; completed_at: string | null }, done: boolean, range: ReportPeriod): ChangeSummary {
+  // 期間が終わったあとに完了したものは、期間中の変化には数えない
+  const completion = done && item.completed_at != null && isoToDateKey(item.completed_at) <= range.to
+    ? { progress: item.progress, inPeriod: isInPeriod(item.completed_at, range) } : null
   const dueChanges = changes.filter((change) => change.field === 'due_date')
   const postponedCount = countPostponements(dueChanges)
-  return { progressStart, dueChanges, postponedCount }
+  return { ...periodProgress(changes.filter((change) => change.field === 'progress'), completion), dueChanges, postponedCount }
 }
 
 function groupRows(rows: ReportRow[], mode: GroupMode, users: PublicUser[], currentUserId: string | null, selectedUserId: string | null = null): ReportGroup[] {
@@ -732,16 +745,16 @@ function statusSummary(row: ReportRow, separator: string): string {
 }
 
 /** 期間中の進捗の変化。変更がなければ null */
-function progressDeltaText(summary: ChangeSummary, current: number): string | null {
-  if (summary.progressStart === null) return null
-  const delta = current - summary.progressStart
+function progressDeltaText(summary: ChangeSummary): string | null {
+  if (summary.progressStart === null || summary.progressEnd === null) return null
+  const delta = summary.progressEnd - summary.progressStart
   const sign = delta > 0 ? `+${delta}` : delta < 0 ? `${delta}` : '±0'
-  return `${summary.progressStart}% → ${current}%（${sign}）`
+  return `${summary.progressStart}% → ${summary.progressEnd}%（${sign}）`
 }
 
-function progressDeltaColor(summary: ChangeSummary, current: number): string {
-  if (summary.progressStart === null) return 'var(--text-subtle)'
-  const delta = current - summary.progressStart
+function progressDeltaColor(summary: ChangeSummary): string {
+  if (summary.progressStart === null || summary.progressEnd === null) return 'var(--text-subtle)'
+  const delta = summary.progressEnd - summary.progressStart
   if (delta > 0) return 'var(--green-300)'
   if (delta < 0) return 'var(--red-300)'
   return 'var(--slate-400)'
@@ -766,16 +779,19 @@ function dueChangeText(summary: ChangeSummary): string | null {
 }
 
 /** サブタスクの期間中の変化（追加・進捗・期限）。何もなければ null */
-function subTaskChangeText(subTask: SubTask, summary: SubTaskChangeSummary | undefined): string | null {
+function subTaskChangeText(summary: SubTaskChangeSummary | undefined): string | null {
   if (!summary) return null
   const parts: string[] = []
   if (summary.addedInPeriod) parts.push('期間中に追加')
-  const delta = progressDeltaText(summary, subTask.progress)
+  const delta = progressDeltaText(summary)
   if (delta) parts.push(`期間中 ${delta}`)
   const due = dueChangeText(summary)
   if (due) parts.push(due)
   return parts.length > 0 ? parts.join('・') : null
 }
+
+const todoProgress = (todo: Todo): number => shownProgress({ progress: todo.progress, done: todo.status === 'done' })
+const subTaskProgress = (subTask: SubTask): number => shownProgress({ progress: subTask.progress, done: subTask.done === 1 })
 
 function assigneeText(todo: Todo): string {
   const co = (todo.co_assignees ?? []).map((assignee) => assignee.display_name)
@@ -828,7 +844,7 @@ function rowToMarkdown(row: ReportRow, heading: string, options: MarkdownOptions
   // ToDoリストは進捗率と期限を使わない
   const lines = [todo.list_mode
     ? `${heading} ${todo.title}（${statusSummary(row, '・')}）`
-    : `${heading} ${todo.title}（${todo.progress}%・${statusSummary(row, '・')}）`]
+    : `${heading} ${todo.title}（${todoProgress(todo)}%・${statusSummary(row, '・')}）`]
   if (todo.status === 'on_hold') {
     const hold = getOnHoldInfo(todo.on_hold_since)
     lines.push(`- 保留開始: ${hold.sinceLabel} / ${hold.durationLabel}`)
@@ -836,7 +852,7 @@ function rowToMarkdown(row: ReportRow, heading: string, options: MarkdownOptions
   lines.push(todo.list_mode && !todo.due_date
     ? `- 期間: 開始 ${todo.start_date?.slice(0, 10) ?? '未設定'}・期限なし`
     : `- 期間: 開始 ${todo.start_date?.slice(0, 10) ?? '未設定'} / 期限 ${todo.due_date?.slice(0, 10) ?? '未設定'}`)
-  const delta = todo.list_mode ? null : progressDeltaText(row, row.todo.progress)
+  const delta = todo.list_mode ? null : progressDeltaText(row)
   if (delta) lines.push(`- 期間中の進捗: ${delta}`)
   const dueChange = dueChangeText(row)
   if (dueChange) lines.push(`- 期限の変更: ${dueChange}`)
@@ -872,9 +888,10 @@ function rowToMarkdown(row: ReportRow, heading: string, options: MarkdownOptions
       const meta = [
         subTask.assignee_name,
         subTask.due_date ? `期限 ${subTask.due_date.slice(0, 10)}` : null,
-        `${subTask.progress}%`
+        `${subTaskProgress(subTask)}%`,
+        subTask.status === 'on_hold' ? '保留中' : null
       ].filter(Boolean).join('・')
-      const change = subTaskChangeText(subTask, row.subTaskSummaries.get(subTask.id))
+      const change = subTaskChangeText(row.subTaskSummaries.get(subTask.id))
       lines.push(`  - [${subTask.done ? 'x' : ' '}] ${subTask.title}（${meta}${change ? `・${change}` : ''}）`)
     }
   }
@@ -949,10 +966,10 @@ function reportToCsv(groups: ReportGroup[], subTaskMode: ReportSubTaskMode, peri
         todo.status === 'on_hold' ? getOnHoldInfo(todo.on_hold_since).durationLabel : '',
         todo.start_date?.slice(0, 10) ?? '',
         todo.due_date?.slice(0, 10) ?? '',
-        todo.list_mode ? '' : todo.progress,
-        todo.list_mode ? listProgressText(row, period) : progressDeltaText(row, row.todo.progress) ?? '',
+        todo.list_mode ? '' : todoProgress(todo),
+        todo.list_mode ? listProgressText(row, period) : progressDeltaText(row) ?? '',
         dueChangeText(row) ?? '',
-        row.lastReportAt ? formatDateTime(row.lastReportAt) : '',
+        row.lastReportAt ? formatDateTimeWithYear(row.lastReportAt) : '',
         row.discussions.length > 0 ? `${row.discussions.length}件` : '',
         notesToPlainText(row.notes),
         todo.memo.trim()
@@ -984,13 +1001,13 @@ function reportToCsv(groups: ReportGroup[], subTaskMode: ReportSubTaskMode, peri
           todo.category_name ?? '未分類',
           todo.title,
           subTask.title,
-          `${subTask.done ? '完了' : '未完了'}${summary?.addedInPeriod ? '（期間中に追加）' : ''}`,
+          `${STATUS_LABEL[subTask.status]}${summary?.addedInPeriod ? '（期間中に追加）' : ''}`,
           '',
           '',
           subTask.start_date?.slice(0, 10) ?? '',
           subTask.due_date?.slice(0, 10) ?? '',
-          subTask.progress,
-          summary ? progressDeltaText(summary, subTask.progress) ?? '' : '',
+          subTaskProgress(subTask),
+          summary ? progressDeltaText(summary) ?? '' : '',
           summary ? dueChangeText(summary) ?? '' : '',
           '',
           '',
@@ -1653,10 +1670,20 @@ export function ReportView({ viewSwitch, todos: listedTodos, subTasks, categorie
 
   const updateSubTask = useCallback(async (subTask: SubTask, data: UpdateSubTaskInput, successMessage: string): Promise<boolean> => {
     try {
-      await onUpdateSubTask(subTask.id, data)
+      const saved = await onUpdateSubTask(subTask.id, data)
       // 進捗・期限は期間中の変化の表示に、期限は親タスクの期限延長にも影響するので取り直す
       await load()
-      onShowToast(successMessage)
+      const undo = saved && subTaskUndo(subTask, data, saved)
+      onShowToast(successMessage, 'success', undo ? {
+        label: '元に戻す',
+        key: `report-sub:${subTask.id}:${Object.keys(data).sort().join(',')}`,
+        run: () => {
+          void onUpdateSubTask(subTask.id, undo).then(
+            async () => { await load(); onShowToast('元に戻しました') },
+            (error: unknown) => { if (!isStepsCancelled(error)) onShowToast(conflictMessage(error, '元に戻せませんでした'), 'error') }
+          )
+        }
+      } : undefined)
       return true
     } catch (error) {
       if (!isStepsCancelled(error)) onShowToast(error instanceof Error ? error.message : 'サブタスクを更新できませんでした', 'error')
@@ -1689,7 +1716,8 @@ export function ReportView({ viewSwitch, todos: listedTodos, subTasks, categorie
     const fields = Object.keys(data).filter((key) => key !== 'expected_values')
     const previous = Object.fromEntries(fields.map((key) => [key, (todo as unknown as Record<string, unknown>)[key] ?? null])) as UpdateTodoInput
     // 進捗で状態も変わる（100%で完了、未着手から進行中）ので、戻すときは状態も一緒に戻す
-    if (data.progress !== undefined && data.status === undefined && (data.progress >= 100 || todo.status === 'not_started')) previous.status = todo.status
+    // 「進行中のまま100%」だったものも、状態を送らずに100%へ戻すと、完了になって次の回まで作られる
+    if (data.progress !== undefined && data.status === undefined && (data.progress >= 100 || todo.progress >= 100 || todo.status === 'not_started')) previous.status = todo.status
     if (previous.status) Object.assign(previous, restoredStatus(todo))
     try {
       const saved = await onUpdateTodo(todo.id, data)
@@ -1801,9 +1829,9 @@ export function ReportView({ viewSwitch, todos: listedTodos, subTasks, categorie
       reasons,
       due: todo.status === 'done' ? '完了' : todo.due_date ? `期限 ${formatShortDate(todo.due_date)}` : '期限なし',
       dueColor: todo.status === 'done' ? undefined : getDueDateColor(todo.due_date),
-      progress: todo.list_mode ? '' : `${todo.progress}%`,
-      progressDelta: todo.list_mode || row.progressStart === null || row.progressStart === todo.progress ? null : `${todo.progress > row.progressStart ? '+' : ''}${todo.progress - row.progressStart}`,
-      progressDeltaColor: progressDeltaColor(row, todo.progress),
+      progress: todo.list_mode ? '' : `${todoProgress(todo)}%`,
+      progressDelta: todo.list_mode || row.progressStart === null || row.progressEnd === null || row.progressStart === row.progressEnd ? null : `${row.progressEnd > row.progressStart ? '+' : ''}${row.progressEnd - row.progressStart}`,
+      progressDeltaColor: progressDeltaColor(row),
       latest: topic
         ? { text: topic.body.trim().split('\n')[0], meta: `${getAuthorName(topic.author_name)} ${formatShortDate(isoToDateKey(topic.created_at))}` }
         : listText ? { text: listText.split('\n')[0], meta: '' } : null
@@ -2427,9 +2455,9 @@ function SubTaskRow({ subTask, summary, actions }: { subTask: SubTask; summary: 
   const [saving, setSaving] = useState(false)
   const done = subTask.done === 1
   const dueColor = done ? '' : getDueDateColor(subTask.due_date)
-  const change = subTaskChangeText(subTask, summary)
+  const change = subTaskChangeText(summary)
   const changeColor = summary && summary.progressStart !== null
-    ? progressDeltaColor(summary, subTask.progress)
+    ? progressDeltaColor(summary)
     : summary && summary.postponedCount > 0 ? 'var(--amber-200)' : 'var(--blue-300)'
 
   const run = async (data: UpdateSubTaskInput, successMessage: string): Promise<boolean> => {
@@ -2488,7 +2516,7 @@ function SubTaskRow({ subTask, summary, actions }: { subTask: SubTask; summary: 
           disabled={saving}
           onChange={(event) => void run(
             { done: event.target.checked },
-            event.target.checked ? 'サブタスクを完了にしました' : 'サブタスクを未完了に戻しました'
+            event.target.checked ? `サブタスク「${subTask.title}」を完了にしました` : `サブタスク「${subTask.title}」を未完了に戻しました`
           )}
           style={{ width: 18, height: 18, accentColor: 'var(--green-500)', cursor: 'pointer', flexShrink: 0, margin: 3, transform: 'translateY(1px)' }}
         />
@@ -2561,7 +2589,7 @@ function SubTaskRow({ subTask, summary, actions }: { subTask: SubTask; summary: 
           </button>
         )}
         <ProgressSlider
-          value={subTask.progress}
+          value={subTaskProgress(subTask)}
           height={5}
           valueMinWidth={34}
           label={`${subTask.title}の進捗率`}
@@ -2839,7 +2867,7 @@ function ReportTaskCard({
   const hold = getOnHoldInfo(todo.on_hold_since)
   const memo = todo.memo.trim()
   // ToDoリストは進捗率を使わないので、切り替える前の進捗の変化も出さない
-  const progressDelta = todo.list_mode ? null : progressDeltaText(row, row.todo.progress)
+  const progressDelta = todo.list_mode ? null : progressDeltaText(row)
   const dueChange = dueChangeText(row)
   const canPost = !posting && cleanProgressNote(draft).length > 0
   const memoChanged = memoEditor.dirty && !memoEditor.conflict
@@ -3043,11 +3071,13 @@ function ReportTaskCard({
         {!todo.list_mode && (
           <div>
             <ProgressSlider
-              value={todo.progress}
+              value={todoProgress(todo)}
+              // 完了は100%で出すので、動かしても数字に出ない。直すときは状態を戻してから
+              disabled={todo.status === 'done'}
               label={`${todo.title}の進捗率`}
               onCommit={(progress) => updateField({ progress }, `進捗を${progress}%に更新しました`)}
             />
-            <div style={{ fontSize: 'var(--font-caption)', color: progressDeltaColor(row, row.todo.progress), marginTop: -2 }}>
+            <div style={{ fontSize: 'var(--font-caption)', color: progressDeltaColor(row), marginTop: -2 }}>
               {progressDelta ? `期間中 ${progressDelta}` : '期間中の進捗の変更なし'}
             </div>
           </div>

@@ -96,8 +96,9 @@ export function NotificationPanel({
     ;(listRef.current?.querySelector<HTMLElement>(`[data-mark-read="${CSS.escape(next)}"]`) ?? titleRef.current)?.focus()
   }, [readingId])
 
+  // 上に開いた Ctrl+K を Esc で閉じたときは、ここまで閉じない
   useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent): void => { if (event.key === 'Escape') onClose() }
+    const handleKeyDown = (event: KeyboardEvent): void => { if (event.key === 'Escape' && !event.defaultPrevented) onClose() }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [onClose])
@@ -107,7 +108,7 @@ export function NotificationPanel({
 
   return (
     <div style={backdropStyle} onMouseDown={onClose}>
-      <section ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="notification-title" style={panelStyle} onMouseDown={(event) => event.stopPropagation()}>
+      <section ref={dialogRef} role="dialog" aria-modal="true" data-below-palette="" aria-labelledby="notification-title" style={panelStyle} onMouseDown={(event) => event.stopPropagation()}>
         <header style={headerStyle}>
           <div>
             <h2 id="notification-title" ref={titleRef} tabIndex={-1} style={titleStyle}>{showSettings ? '通知の受け取り方' : '通知'}</h2>

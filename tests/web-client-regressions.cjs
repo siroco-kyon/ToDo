@@ -1,13 +1,14 @@
 const assert = require('node:assert/strict')
 const path = require('node:path')
 const vm = require('node:vm')
+const { webcrypto } = require('node:crypto')
 const { buildSync } = require('esbuild')
 
 const root = path.resolve(__dirname, '..')
 const bundle = buildSync({ entryPoints: [path.join(root, 'web/lib/client.ts')], bundle: true, platform: 'node', format: 'cjs', write: false,
   alias: { '@renderer': path.join(root, 'src/renderer/src') } }).outputFiles[0].text
 
-function createClient(fallbackSucceeds = true, fakeTimers = false) {
+function createClient(fallbackSucceeds = true, fakeTimers = false, session = new Map()) {
   const events = { deniedWrites: 0, fallbackCalls: 0, removed: 0, requests: [], timers: new Map() }
   const sockets = []
   class WebSocket {
@@ -22,11 +23,12 @@ function createClient(fallbackSucceeds = true, fakeTimers = false) {
     closest() { return null }
   }
   const module = { exports: {} }
-  const context = vm.createContext({ module, exports: module.exports, require, console, URLSearchParams, URL, Blob, AbortController, WebSocket, location: { protocol: 'http:', host: 'localhost', pathname: '/', hash: '' },
+  const context = vm.createContext({ module, exports: module.exports, require, console, crypto: webcrypto, URLSearchParams, URL, Blob, AbortController, WebSocket, location: { protocol: 'http:', host: 'localhost', pathname: '/', hash: '' },
     setTimeout: fakeTimers ? (callback, ms) => { const id = {}; events.timers.set(id, { callback: () => { events.timers.delete(id); callback() }, ms }); return id } : setTimeout,
     clearTimeout: fakeTimers ? (id) => events.timers.delete(id) : clearTimeout,
     navigator: { clipboard: { writeText: async () => { events.deniedWrites++; throw new Error('Write permission denied') } } },
-    window: { isSecureContext: true, addEventListener() {}, location: { reload() {} }, localStorage: { removeItem() {} } },
+    window: { isSecureContext: true, addEventListener() {}, location: { reload() {} }, localStorage: { removeItem() {} },
+      sessionStorage: { getItem: (key) => session.get(key) ?? null, setItem: (key, value) => session.set(key, value) } },
     HTMLElement,
     document: {
       activeElement: new HTMLElement(),
@@ -142,6 +144,49 @@ async function main() {
   assert.ok(writeDeadline, 'writes have a default deadline')
   writeDeadline.callback()
   await writeRejection
+  // 保存できたのに応答が途切れたら、同じ内容を送り直しても同じ番号にする（サーバーが1件と分かる）。送れたら新しい番号にする
+  const stored = new Map()
+  const resend = (lost) => {
+    const client = createClient(true, false, stored)
+    client.events.respond = () => { if (lost) throw new TypeError('Failed to fetch'); return { status: 200, data: {} } }
+    client.bind({ userId: 'a', expired() {} })
+    return client
+  }
+  const idOf = (client) => JSON.parse(client.events.requests.at(-1).options.body).requestId
+  const sends = {
+    note: (api, text) => api.progressNoteCreate('task', text),
+    reply: (api, text) => api.progressNoteCommentCreate('note', text, null),
+    resolve: (api, text) => api.discussionResolve('note', text),
+    tweet: (api, text) => api.tweetCreate(text),
+    tweetReply: (api, text) => api.tweetCreate(text, 'tweet'),
+    todo: (api, text) => api.todoCreate({ title: text }),
+    subtask: (api, text) => api.subtaskCreate('task', { title: text })
+  }
+  const used = new Set()
+  for (const [name, send] of Object.entries(sends)) {
+    const first = resend(true)
+    await assert.rejects(send(first.api, '同じ文'))
+    const id = idOf(first)
+    assert.match(id, /^[a-f0-9]{32}$/, name)
+    assert.ok(!used.has(id), `${name}: 送り先が違えば別の番号`)
+    used.add(id)
+    await assert.rejects(send(first.api, '書き直した文'))
+    assert.notEqual(idOf(first), id, `${name}: 文が違えば別の番号`)
+    const reloaded = resend(false)
+    await send(reloaded.api, '同じ文')
+    assert.equal(idOf(reloaded), id, `${name}: 読み直したあとも同じ番号で送り直す`)
+    await send(reloaded.api, '同じ文')
+    assert.notEqual(idOf(reloaded), id, `${name}: 送れたあとの同じ文は、もう1件として送る`)
+  }
+  const twice = resend(false)
+  await Promise.all([twice.api.todoCreate({ title: '続けて同じ名前' }), twice.api.todoCreate({ title: '続けて同じ名前' })])
+  assert.equal(new Set(twice.events.requests.filter(({ options }) => options.body).map(({ options }) => JSON.parse(options.body).requestId)).size, 2, '応答を待たずに同じ名前を足したら2件')
+  const refused = resend(false)
+  refused.events.respond = () => ({ status: 400, data: { error: '断りました' } })
+  await assert.rejects(refused.api.tweetCreate('断られた文'), /断りました/)
+  const refusedId = idOf(refused)
+  await assert.rejects(refused.api.tweetCreate('断られた文'), /断りました/)
+  assert.notEqual(idOf(refused), refusedId, 'サーバーが断った番号は使い続けない')
   // 別ウィンドウのガントは詳細を持たないので、新しいタブで開く。ふつうの画面では、その画面の中で開く
   const pages = createClient()
   const opened = [], navigated = []

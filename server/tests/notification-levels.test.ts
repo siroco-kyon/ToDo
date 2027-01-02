@@ -82,14 +82,16 @@ test('通知は種類ごとに、なし・一覧・ポップアップを選べ�
       const comment = createProgressNoteCommentWithId(note.id, ken, '返信')
       const tweet = createTweet(db, 'ひとこと', null, ken)
       const response = createTweet(db, 'ひとことへの返信', tweet.id, ken)
-      for (const route of [`/progress-notes/${post.id}`, `/progress-note-comments/${comment.commentId}`, `/tweets/${tweet.id}`, `/tweets/${response.id}`]) {
+      // 名前を外したら、メンションの1件で済ませていた、ほかの理由（更新通知・返信先・新しいつぶやき）の知らせに替わる
+      for (const [route, other] of [[`/progress-notes/${post.id}`, ['progress_reply']], [`/progress-note-comments/${comment.commentId}`, ['progress_reply']],
+        [`/tweets/${tweet.id}`, ['tweet']], [`/tweets/${response.id}`, []]] as Array<[string, string[]]>) {
         db.exec('DELETE FROM Notifications')
         for (const body of ['@aoiから', '追記 @aoi @aoi', 'いったん外す']) {
           const result = await fetch(`http://127.0.0.1:${port}/api${route}`, {
             method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ body })
           })
           assert.equal(result.status, 200, await result.text())
-          assert.deepEqual(listNotifications(aoi).map(row => row.type), ['mention'], route)
+          assert.deepEqual(listNotifications(aoi).map(row => row.type), body === 'いったん外す' ? other : ['mention'], route)
         }
       }
     } finally {

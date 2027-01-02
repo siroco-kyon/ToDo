@@ -23,6 +23,9 @@ export interface ToastMessage {
 /** 知らせが重なると困る、操作中の部品（本文全体や小窓そのものにフォーカスがあるだけなら、下に出したままにする） */
 const CONTROLS = 'input, textarea, select, button, a[href], [contenteditable="true"], [role="button"], [role="slider"], [role="combobox"]'
 
+/** 重ねて出す知らせの数。続けて動かすと、知らせが画面の高さを超えて積み上がっていた */
+const VISIBLE_TOASTS = 4
+
 interface Props {
   toasts: ToastMessage[]
   onRemove: (id: number) => void
@@ -35,6 +38,19 @@ export function Toast({ toasts, onRemove }: Props): React.JSX.Element {
   const [place, setPlace] = useState<'bottom' | 'top' | 'left'>('bottom')
   const [rightOffset, setRightOffset] = useState(20)
   const boxRef = useRef<HTMLDivElement>(null)
+  // マウスとフォーカスは別の知らせにあることがある（どちらの知らせも畳まない）
+  const [heldIds, setHeldIds] = useState<{ mouse: number | null; focus: number | null }>({ mouse: null, focus: null })
+  const hold = (by: 'mouse' | 'focus', id: number, on: boolean): void =>
+    setHeldIds((held) => on ? { ...held, [by]: id } : held[by] === id ? { ...held, [by]: null } : held)
+  const [showAll, setShowAll] = useState(false)
+  // 多いときは、済んだ操作の知らせを古いものから畳む。失敗・案内・押そうとしている知らせは、必ず出す。
+  // 畳んだものも部品は残し、出した時からの時間で消す
+  const foldable = toasts.filter((toast) => toast.type === 'success' && !toast.stay && toast.id !== heldIds.mouse && toast.id !== heldIds.focus)
+  const room = Math.max(1, VISIBLE_TOASTS - (toasts.length - foldable.length))
+  const older = foldable.slice(0, Math.max(0, foldable.length - room))
+  const folded = new Set(showAll ? [] : older.map((toast) => toast.id))
+  const hasOlder = older.length > 0
+  useEffect(() => { if (!hasOlder) setShowAll(false) }, [hasOlder])
   useEffect(() => {
     if (toasts.length === 0) return
     const update = (): void => {
@@ -93,23 +109,38 @@ export function Toast({ toasts, onRemove }: Props): React.JSX.Element {
       document.removeEventListener('focusin', update)
       window.removeEventListener('resize', update)
     }
-  }, [toasts.length])
+  }, [toasts.length, showAll])
   return (
     <div ref={boxRef} style={{
       position: 'fixed', ...(place === 'top' ? { top: 72 } : { bottom: 20 }), ...(place === 'left' ? { left: 20 } : { right: rightOffset }),
       display: 'flex', flexDirection: 'column', alignItems: place === 'left' ? 'flex-start' : 'flex-end', gap: 8, zIndex: 9999,
-      pointerEvents: 'none'
+      pointerEvents: showAll ? 'auto' : 'none',
+      // 全部出して画面より高くなったら、中で送れるようにする
+      ...(showAll && { maxHeight: 'calc(100vh - 92px)', overflowY: 'auto' })
     }} aria-live="polite" aria-atomic="false">
+      {hasOlder && (
+        <button type="button" data-toast="" aria-live="off" aria-expanded={showAll} onClick={() => setShowAll(!showAll)} style={{ padding: '4px 10px', border: '1px solid var(--slate-600)', borderRadius: 8, background: 'var(--surface-overlay)', color: 'var(--slate-200)', boxShadow: 'var(--shadow-overlay)', fontSize: 'var(--font-note)', cursor: 'pointer', pointerEvents: 'auto' }}>
+          {showAll ? '古い知らせを隠す' : `ほか ${older.length}件の知らせ`}
+        </button>
+      )}
       {toasts.map((t) => (
-        <ToastItem key={t.id} toast={t} onRemove={onRemove} />
+        <ToastItem key={t.id} toast={t} folded={folded.has(t.id)} onHold={hold} onRemove={onRemove} />
       ))}
     </div>
   )
 }
 
-function ToastItem({ toast, onRemove }: { toast: ToastMessage; onRemove: (id: number) => void }): React.JSX.Element {
+function ToastItem({ toast, folded, onHold, onRemove }: {
+  toast: ToastMessage
+  /** 新しい知らせに場所を譲って、見せていない */
+  folded: boolean
+  onHold: (by: 'mouse' | 'focus', id: number, on: boolean) => void
+  onRemove: (id: number) => void
+}): React.JSX.Element {
   // マウスを乗せている・フォーカスがあるあいだは消さない（「元に戻す」を押す前に消えないように）
-  const [held, setHeld] = useState(false)
+  const [holding, setHolding] = useState({ mouse: false, focus: false })
+  const held = holding.mouse || holding.focus
+  const setHeld = (by: 'mouse' | 'focus', on: boolean): void => { setHolding((now) => ({ ...now, [by]: on })); onHold(by, toast.id, on) }
   const quiet = toast.type === 'success' && !toast.actionLabel
   const neutral = quiet || toast.type === 'info'
   // キーボードで知らせに入る前にいた場所。押して知らせが消えたら、そこへ戻す（ページの先頭に飛ばないように）
@@ -139,14 +170,14 @@ function ToastItem({ toast, onRemove }: { toast: ToastMessage; onRemove: (id: nu
     <div
       data-toast
       role={toast.type === 'error' ? 'alert' : 'status'}
-      onPointerEnter={() => setHeld(true)}
-      onPointerLeave={() => setHeld(false)}
+      onPointerEnter={() => setHeld('mouse', true)}
+      onPointerLeave={() => setHeld('mouse', false)}
       onFocus={(event) => {
-        setHeld(true)
+        setHeld('focus', true)
         const from = event.relatedTarget
         if (from instanceof HTMLElement && !event.currentTarget.contains(from)) returnFocusRef.current = from
       }}
-      onBlur={() => setHeld(false)}
+      onBlur={() => setHeld('focus', false)}
       onKeyDown={(event) => {
         if (event.key !== 'Escape') return
         event.preventDefault()
@@ -156,7 +187,7 @@ function ToastItem({ toast, onRemove }: { toast: ToastMessage; onRemove: (id: nu
       style={{
       padding: quiet ? '4px 8px 4px 12px' : '10px 16px',
       // 文が折り返しても、「元に戻す」「×」は右に並べたままにする（× だけ次の行に落ちない）
-      display: 'flex',
+      display: folded ? 'none' : 'flex',
       alignItems: 'center',
       // 長い文は折り返す（横に長く伸びて、画面の中ほどのメニューやボタンを覆わないように）
       maxWidth: 'min(28rem, calc(100vw - 40px))',
@@ -168,7 +199,7 @@ function ToastItem({ toast, onRemove }: { toast: ToastMessage; onRemove: (id: nu
       boxShadow: 'var(--shadow-overlay)',
       pointerEvents: 'auto', userSelect: 'none'
     }}>
-      <span style={{ flex: '1 1 auto', minWidth: 0 }}>{toast.type === 'success' ? <span aria-hidden="true" style={{ color: quiet ? 'var(--green-400)' : undefined }}>✓ </span> : toast.type === 'info' ? 'ⓘ ' : '✗ '}{toast.message}
+      <span style={{ flex: '1 1 auto', minWidth: 0, overflowWrap: 'anywhere' }}>{toast.type === 'success' ? <span aria-hidden="true" style={{ color: quiet ? 'var(--green-400)' : undefined }}>✓ </span> : toast.type === 'info' ? 'ⓘ ' : '✗ '}{toast.message}
         {toast.also && toast.actionLabel && toast.onAction && (
           <span style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>{actionButton(toast.actionLabel, toast.onAction)}{actionButton(toast.also.label, toast.also.run)}</span>
         )}

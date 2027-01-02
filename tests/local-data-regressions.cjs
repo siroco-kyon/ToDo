@@ -11,7 +11,7 @@ const temporary = fs.mkdtempSync(path.join(modules, '.local-data-regressions-'))
 
 async function main() {
   await build({
-    stdin: { contents: "export * from './db'; export * from './archive'; export * from './config'; export * from './data-migration'; export { openLocalData } from './local-data'; export { registerIpcHandlers } from './ipc'", resolveDir: path.join(root, 'src/main'), loader: 'ts' },
+    stdin: { contents: "export * from './db'; export * from './archive'; export * from './config'; export * from './data-migration'; export { openLocalData } from './local-data'; export { registerIpcHandlers } from './ipc'; export { registerShortcuts } from './shortcuts'", resolveDir: path.join(root, 'src/main'), loader: 'ts' },
     outfile: path.join(temporary, 'local.cjs'), platform: 'node', format: 'cjs', bundle: true, packages: 'external',
     plugins: [{ name: 'isolated-electron-api', setup(builder) {
       builder.onResolve({ filter: /^electron$/ }, () => ({ path: 'electron', namespace: 'fixture' }))
@@ -31,11 +31,23 @@ fs.mkdirSync(profile)
 const handlers = new Map()
 const dialogs = []
 const sent = []
+// PC 全体のショートカット。taken はほかのアプリが使っているキー
+const keys = new Map()
+const taken = new Set()
 // 起動時の案内で押すボタンと、選ぶフォルダ
 const presses = []
 const picks = []
 globalThis.__localData = { electron: {
   app: { isPackaged: false, getPath: (name) => name === 'userData' ? profile : path.join(temporary, 'app-data') },
+  globalShortcut: {
+    register: (key, run) => {
+      if (/Arrow|Process/.test(key)) throw new TypeError('conversion failure')
+      if (taken.has(key) || keys.has(key)) return false
+      keys.set(key, run)
+      return true
+    },
+    unregister: (key) => keys.delete(key), unregisterAll: () => keys.clear()
+  },
   ipcMain: { handle: (name, handler) => handlers.set(name, handler) },
   BrowserWindow: { getAllWindows: () => [{ webContents: { send: (...args) => sent.push(args) } }] },
   dialog: { showMessageBox: async (_window, options) => { dialogs.push(options); return { response: 0 } },
@@ -398,6 +410,44 @@ try {
     assert.deepEqual(sent, [['data:changed', 'todo'], ['data:changed', 'todo']])
     assert.equal(api.getWorkLogsByTodo(id).length, 1)
     console.log('PASS timer: start and stop notify every window')
+  }
+
+  // 別の窓で消した投稿を直しても、保存できたことにしない
+  {
+    reset()
+    const { id } = api.createTodo({ title: '消される投稿' })
+    const note = api.createProgressNote(id, '進捗')
+    handlers.get('progressNote:delete')({}, note.id)
+    assert.throws(() => handlers.get('progressNote:update')({}, note.id, '長い追記'), /進捗ログが見つかりません/)
+    console.log('PASS progress: editing a deleted note fails instead of returning nothing')
+  }
+
+  // ショートカット: 登録できたときだけ保存し、1つだめでもほかを止めない
+  {
+    reset()
+    handlers.clear()
+    api.registerIpcHandlers({}, () => {}, () => {}, () => {}, () => {})
+    const window = { ready: [], isDestroyed: () => false, once: (_event, run) => window.ready.push(run) }
+    const set = (key, value) => handlers.get('settings:set')({}, key, value)
+    api.setSetting('globalShortcutQuickAdd', 'CommandOrControl+Alt+ArrowUp')
+    api.setSetting('globalShortcutExport', 'CommandOrControl+Alt+Process')
+    api.registerShortcuts(window)
+    assert.deepEqual([...keys.keys()], ['CommandOrControl+Alt+Up', 'CommandOrControl+Alt+T'])
+    dialogs.length = 0
+    window.ready.forEach((run) => run())
+    assert.match(dialogs[0].detail, /Markdownコピー/)
+    set('globalShortcutExport', 'CommandOrControl+Alt+ArrowLeft')
+    assert.equal(api.getSetting('globalShortcutExport'), 'CommandOrControl+Alt+Left')
+    taken.add('CommandOrControl+Alt+K')
+    for (const [value, reason] of [['CommandOrControl+Alt+K', /使われている/], ['A', /組み合わせて/], ['Shift+A', /組み合わせて/], ['CommandOrControl+Process', /使えません/]]) {
+      assert.throws(() => set('globalShortcutExport', value), reason)
+      assert.equal(api.getSetting('globalShortcutExport'), 'CommandOrControl+Alt+Left')
+      assert.ok(keys.has('CommandOrControl+Alt+Left') && keys.size === 3, value)
+    }
+    set('globalShortcutExport', 'F9')
+    handlers.get('shortcuts:reregister')({})
+    assert.deepEqual([...keys.keys()].sort(), ['CommandOrControl+Alt+T', 'CommandOrControl+Alt+Up', 'F9'])
+    console.log('PASS shortcuts: saved only after registration; a bad or occupied key never disables the others')
   }
 
   // 保存先を開けない・見つからないときは、空の一覧で始めずに案内を出す

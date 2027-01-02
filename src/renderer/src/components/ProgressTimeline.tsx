@@ -531,8 +531,8 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
 
   useEffect(() => {
     const unsubscribe = window.api.onDataChanged((scope) => {
-      // 'todo' はタスク名やカテゴリの変更をノート表示に反映するために必要
-      if (scope === 'progress' || scope === 'todo') void load()
+      // 'todo' と 'category' は、タスク名やカテゴリの変更をノート表示に反映するために必要
+      if (scope === 'progress' || scope === 'todo' || scope === 'category') void load()
     })
     return () => unsubscribe()
   }, [load])

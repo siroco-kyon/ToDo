@@ -230,7 +230,7 @@ async function run() {
   const user = await main.webContents.executeJavaScript('(async () => { const response = await fetch("/api/auth/login", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(' + JSON.stringify({ username: fixture.username, password: fixture.password }) + ') }); if (!response.ok) throw new Error("Fixture login failed"); return (await response.json()).user })()')
   await main.loadURL(fixture.origin)
   await until(main, "document.body.innerText.includes('ガント') && !document.querySelector('input[autocomplete=username]')", 'Authenticated main App did not render')
-  const todo = await main.webContents.executeJavaScript('window.api.todoCreate(' + JSON.stringify({ title: fixture.taskTitle, assignee_id: user.id, status: 'in_progress' }) + ')')
+  const todo = await main.webContents.executeJavaScript('window.api.todoCreate(' + JSON.stringify({ title: fixture.taskTitle, assignee_id: user.id, status: 'active' }) + ')')
   const running = await main.webContents.executeJavaScript('window.api.timerStart(' + JSON.stringify(todo.id) + ')')
   assert.equal(running.todo_id, todo.id)
   await main.webContents.executeJavaScript('window.fixtureDateNow = Date.now; Date.now = () => window.fixtureDateNow() + 600000; void 0')

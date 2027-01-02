@@ -3,7 +3,7 @@ import type { Todo } from '../types'
 import { formatShortDate, isoToDateKey } from '../lib/dueDate'
 import { isRecentlyDone } from '../lib/kanbanOrder'
 import { taskOptionLabel, taskScheduleLabel } from '../lib/taskLabel'
-import { hasTerms, normalizeText, searchTerms } from '../lib/textSearch'
+import { hasTerms, searchTerms, searchText } from '../lib/textSearch'
 import { HeaderPopover } from './HeaderPopover'
 import { LineIcon } from './LineIcon'
 import './dependency-picker.css'
@@ -62,7 +62,7 @@ function TaskOptions({ tasks, value, onChange, label, clearable = true, oldDoneO
     const words = searchTerms(query)
     const matches = tasks.filter((task) => {
       if (oldDoneOnSearch && words.length === 0 && task.status === 'done' && !isRecentlyDone(task)) return false
-      const text = normalizeText([taskOptionLabel(task), task.assignee_name, task.category_name, task.due_date].join(' '))
+      const text = searchText([taskOptionLabel(task), task.assignee_name, task.category_name, task.due_date].join(' '))
       return hasTerms(text, words)
     })
     return matches.sort((a, b) => Number(a.status === 'done') - Number(b.status === 'done'))
