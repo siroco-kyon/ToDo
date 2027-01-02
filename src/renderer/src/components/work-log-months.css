@@ -1,0 +1,82 @@
+/* 作業時間の「月別」（WorkLogMonthly.tsx） */
+.hakobi-months-nav { display: inline-flex; align-items: center; gap: 6px; }
+.hakobi-months-body { flex: 1; min-height: 0; overflow: auto; padding: 0 16px 16px; container: work-log-months / inline-size; }
+.hakobi-months-empty { padding: 32px; color: var(--text-subtle); font-size: var(--font-control); text-align: center; }
+.hakobi-months-empty small { display: block; margin-top: 10px; font-size: var(--font-note); }
+.hakobi-months-error { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; padding: 12px 16px; border: 1px solid var(--red-500); border-radius: 10px; color: var(--slate-200); font-size: var(--font-control); }
+.hakobi-months {
+  width: 100%;
+  min-width: 47rem;
+  max-width: 80rem;
+  border-collapse: separate;
+  border-spacing: 0;
+  table-layout: fixed;
+  color: var(--slate-200);
+  font-size: var(--font-control);
+  font-variant-numeric: tabular-nums;
+}
+.hakobi-months[aria-busy="true"] { opacity: 0.55; }
+.hakobi-months :is(th, td) {
+  width: 6.5rem;
+  height: 38px;
+  padding: 0 8px;
+  box-sizing: border-box;
+  border-bottom: 1px solid var(--gray-800);
+  font-weight: 400;
+  text-align: right;
+  white-space: nowrap;
+}
+.hakobi-months th:first-child { width: auto; text-align: left; }
+.hakobi-months :is(th, td):last-child { width: 7.2rem; }
+.hakobi-months th > span:first-child { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.hakobi-months small { flex-shrink: 0; color: var(--text-subtle); font-size: var(--font-caption); }
+.hakobi-months thead th {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  height: 44px;
+  padding-bottom: 6px;
+  border-bottom-color: var(--slate-700);
+  background: var(--slate-900);
+  color: var(--slate-400);
+  font-size: var(--font-note);
+  line-height: 1.3;
+  vertical-align: bottom;
+}
+.hakobi-months thead small { display: block; }
+.hakobi-months-now { margin-left: 4px; color: var(--text-subtle); font-size: var(--font-caption); }
+.hakobi-months-category { cursor: pointer; }
+.hakobi-months-category > th, .hakobi-months tfoot :is(th, td) { font-weight: 700; }
+.hakobi-months-category:hover > * { background: color-mix(in srgb, var(--slate-700) 18%, transparent); }
+.hakobi-months-category i { flex-shrink: 0; width: 9px; height: 9px; border-radius: 99px; }
+.hakobi-months-toggle {
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--text-subtle);
+  font-size: var(--font-note);
+  cursor: pointer;
+}
+.hakobi-months-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.hakobi-months-task > th { padding-left: 61px; }
+.hakobi-months-task > td { color: var(--slate-400); }
+.hakobi-months-task button { padding: 4px 0; border: none; background: none; color: var(--slate-200); font-size: inherit; text-align: left; white-space: nowrap; cursor: pointer; }
+.hakobi-months .hakobi-months-running { color: var(--green-400); }
+.hakobi-months td.hakobi-months-total { color: var(--green-400); font-weight: 700; }
+.hakobi-months-task > td.hakobi-months-total { color: var(--slate-200); font-weight: 400; }
+.hakobi-months tfoot :is(th, td) { border-top: 1px solid var(--slate-700); border-bottom: none; }
+.hakobi-months :is(thead, tfoot) th:first-child { padding-left: 61px; }
+.hakobi-months-zero { color: var(--text-subtle); opacity: 0.6; font-weight: 400; }
+
+/* 右に詳細を開いているときなど、幅が狭いとき。月の列を詰めて、名前の幅を残す */
+@container work-log-months (max-width: 60rem) {
+  .hakobi-months :is(th, td) { width: 5.2rem; padding: 0 4px; }
+  .hakobi-months :is(th, td):last-child { width: 5.8rem; }
+  .hakobi-months td { font-size: var(--font-note); }
+  .hakobi-months th > span:first-child { gap: 6px; }
+  .hakobi-months-toggle { width: 22px; }
+  .hakobi-months-task > th, .hakobi-months :is(thead, tfoot) th:first-child { padding-left: 47px; }
+}

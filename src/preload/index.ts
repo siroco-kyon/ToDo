@@ -1,4 +1,5 @@
 import type { WorkLogChange } from '../../server/src/shared/worklog-edit'
+import type { WorkLogMonths } from '../../server/src/shared/worklog-months'
 import type { PlanMove } from '../../server/src/shared/plan-time'
 import type { GanttChange } from '../../server/src/shared/gantt-undo'
 import type { UpdateCategoryInput } from '../../server/src/shared/category-update'
@@ -198,6 +199,9 @@ const api = {
     invoke('worklog:getByDate', dateStr),
   worklogGetSummary: (days: number): Promise<WorkLogSummaryRow[]> =>
     invoke('worklog:getSummary', days),
+  /** 月別の合計。自分の記録だけ。月は YYYY-MM で、両端を含む */
+  worklogGetMonthly: (fromMonth: string, toMonth: string): Promise<WorkLogMonths> =>
+    invoke('worklog:getMonthly', fromMonth, toMonth),
   overviewGetData: (query: OverviewQuery = {}): Promise<OverviewData> => invoke('overview:getData', query),
 
   // Daily plan

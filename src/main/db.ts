@@ -1,3 +1,4 @@
+import { getWorkLogMonths, type WorkLogMonths } from '../../server/src/shared/worklog-months'
 import { installWorkLogVersion, changeWorkLog, type WorkLogChange } from '../../server/src/shared/worklog-edit'
 import { checkCategoryName } from '../../server/src/shared/category-name'
 import { deleteCategoryIn, restoreCategoryIn } from '../../server/src/shared/category-delete'
@@ -1646,6 +1647,11 @@ export function getWorkLogsSummary(days: number): WorkLogSummaryRow[] {
        ORDER BY wl.start_time DESC`
     )
     .all(from.toISOString()) as WorkLogSummaryRow[]
+}
+
+/** 月別の合計（YYYY-MM から YYYY-MM まで） */
+export function getWorkLogsMonthly(fromMonth: string, toMonth: string): WorkLogMonths {
+  return getWorkLogMonths(db, null, fromMonth, toMonth)
 }
 
 interface OverviewSubTaskRollup {

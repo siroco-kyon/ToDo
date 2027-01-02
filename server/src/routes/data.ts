@@ -57,7 +57,7 @@ import {
 import { startTimer, stopTimer, getRunningState } from '../db/timer'
 import { createQuickProgress, cutExpectedTimer, stopExpectedTimer } from '../db/desktop'
 import { changeWorkLog } from '../shared/worklog-edit'
-import { getWorkLogsByTodo, getAllWorkLogRows, getWorkLogsByDate, getWorkLogsSummary } from '../db/worklogs'
+import { getWorkLogsByTodo, getAllWorkLogRows, getWorkLogsByDate, getWorkLogsSummary, getWorkLogsMonthly } from '../db/worklogs'
 import { getUserById, listUsers } from '../db/users'
 import { getDb } from '../db/connection'
 import { importDesktopDb } from '../import/import-desktop-db'
@@ -609,6 +609,8 @@ dataRouter.get('/worklogs/by-date', (req, res) =>
   run(res, () => getWorkLogsByDate(req.user!.id, String(req.query.date ?? ''))))
 dataRouter.get('/worklogs/summary', (req, res) =>
   run(res, () => getWorkLogsSummary(req.user!.id, Number(req.query.days ?? 7))))
+dataRouter.get('/worklogs/monthly', (req, res) =>
+  run(res, () => getWorkLogsMonthly(req.user!.id, String(req.query.from ?? ''), String(req.query.to ?? ''))))
 
 // ─── Overview ─────────────────────────────────────────────────
 dataRouter.get('/overview', (req, res) => run(res, () => getOverviewData({

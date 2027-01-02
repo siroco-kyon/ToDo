@@ -2756,7 +2756,7 @@ export function App(): React.JSX.Element {
               onCarryOver={handleCarryOverPlan}
             />
           ) : activeView === 'log' ? (
-            <WorkLogSummary showToast={showToast} viewSwitch={viewSwitch} hiddenTodoIds={hiddenPrivateTodoIds} tasks={sortedLensTodos}
+            <WorkLogSummary showToast={showToast} multiUser={multiUser} viewSwitch={viewSwitch} hiddenTodoIds={hiddenPrivateTodoIds} tasks={sortedLensTodos}
               runningTodo={runningTodo} timerStartTime={timerStartTime} onSelectTodo={openTodoDetail} />
           ) : activeView === 'progress' ? (
             <ProgressTimeline

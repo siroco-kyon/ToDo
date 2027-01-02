@@ -40,6 +40,7 @@ import {
   getAllWorkLogRows,
   getWorkLogsByDate,
   getWorkLogsSummary,
+  getWorkLogsMonthly,
   getOverviewData,
   getDailyPlanItems,
   addDailyPlanItem,
@@ -211,6 +212,7 @@ export function registerIpcHandlers(
   ipcMain.handle('worklog:getAll', () => getAllWorkLogRows())
   ipcMain.handle('worklog:getByDate', (_, dateStr: string) => getWorkLogsByDate(dateStr))
   ipcMain.handle('worklog:getSummary', (_, days: number) => getWorkLogsSummary(days))
+  ipcMain.handle('worklog:getMonthly', (_, fromMonth: string, toMonth: string) => getWorkLogsMonthly(fromMonth, toMonth))
   ipcMain.handle('overview:getData', (_, query: OverviewQuery = {}) => getOverviewData(query))
 
   // Daily plan

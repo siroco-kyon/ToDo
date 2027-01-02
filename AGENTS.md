@@ -95,7 +95,7 @@ src/renderer/src/lib/saveTodo.ts              App のタスクの保存（完了
 src/renderer/src/hooks/useAutosaveText.ts     詳細の説明・メモの自動保存（離れる前に保存を終える。文の持ち方は useTextDraft.ts、保存前の入力の知らせは useDraftGuard.ts）
 src/renderer/src/components/PlanView.tsx      計画（その日の一覧と時間割）
 src/renderer/src/components/PlanAgenda.tsx    計画の左の一覧（並びの決まりは lib/planAgenda.ts、「空き」の計算は lib/workHours.ts）
-src/renderer/src/components/WorkLogSummary.tsx 作業ログ
+src/renderer/src/components/WorkLogSummary.tsx 作業ログ（「月別」の表は WorkLogMonthly.tsx、組み立てと CSV は lib/workLogMonths.ts、両版共通の集計は server/src/shared/worklog-months.ts）
 src/renderer/src/components/ReportView.tsx    報告タブ（定例用。担当者別に進捗ログを返信まで全文表示・鮮度判定）
 src/renderer/src/components/ReportAttentionRow.tsx 報告タブの1行表示（並びの区分は lib/reportAttention.ts）
 src/renderer/src/components/BatchReport.tsx    まとめて報告（計算と1件ずつの送信は lib/batchReport.ts）

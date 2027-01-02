@@ -44,6 +44,7 @@ import { taskReportSnapshotKey } from '@renderer/lib/taskReportSnapshot'
 import { copyTextToClipboard } from '@renderer/lib/clipboard'
 import { taskLinkFor } from '@renderer/lib/urlState'
 import { noteSend, sendOnce } from '@renderer/lib/sendOnce'
+import type { WorkLogMonths } from '../../server/src/shared/worklog-months'
 import type { DesktopPreferences } from '../../src/shared/desktop'
 
 // ─── HTTP plumbing ────────────────────────────────────────────
@@ -491,6 +492,7 @@ export const api: Api = {
   worklogGetAll: () => get<WorkLogSummaryRow[]>('/worklogs/all'),
   worklogGetByDate: (dateStr) => get<WorkLogSummaryRow[]>('/worklogs/by-date', { date: dateStr }),
   worklogGetSummary: (days) => get<WorkLogSummaryRow[]>('/worklogs/summary', { days }),
+  worklogGetMonthly: (from, to) => get<WorkLogMonths>('/worklogs/monthly', { from, to }),
   overviewGetData: (query: OverviewQuery = {}) => get<OverviewData>('/overview', {
     assigneeId: query.assigneeId === null ? undefined : query.assigneeId,
     includePrivate: query.includePrivate === false ? 'false' : undefined
