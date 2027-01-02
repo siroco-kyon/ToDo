@@ -5,6 +5,7 @@ import { formatClock, type MinutesPerson } from '../lib/meetingMinutes'
 import type { MeetingNoteView } from '../lib/meetingNotes'
 import type { DecisionDraft } from '../lib/meetingProgress'
 import type { Category, PublicUser } from '../types'
+import { useComposerFocus } from '../hooks/useComposerFocus'
 import { DateInput } from './DateInput'
 import { MeetingTaskRow, meetingDetailStyle, meetingRowStyle } from './MeetingTaskRow'
 
@@ -45,6 +46,7 @@ export function MeetingDecisions({ users, categories, initial, draft, onDraftCha
   onCreate: (decision: NewDecision) => Promise<boolean>
   onOpenTodo: (id: string) => void
 }): React.JSX.Element {
+  const { inputRef, boxRef, focusForSend } = useComposerFocus<HTMLInputElement>()
   const [creating, setCreating] = useState(false)
   const [duePicks, setDuePicks] = useState(0)
   const { assigneeId, categoryId } = { ...initial, ...draft }
@@ -54,6 +56,9 @@ export function MeetingDecisions({ users, categories, initial, draft, onDraftCha
   const create = async (event: React.FormEvent): Promise<void> => {
     event.preventDefault()
     if (!ready) return
+    focusForSend()
+    // 送信待ちに次の名前を打てるようにしておく。失敗しても元の名前が残る。
+    if (document.activeElement === inputRef.current) inputRef.current?.select()
     setCreating(true)
     const created = await onCreate({ title: draft.title.trim(), due: draft.due, assigneeId, categoryId })
     setCreating(false)
@@ -65,8 +70,9 @@ export function MeetingDecisions({ users, categories, initial, draft, onDraftCha
     <section style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
       <h2 style={headingStyle}>決まったことをタスクにする</h2>
       <form onSubmit={(event) => void create(event)} style={{ display: 'contents' }}>
-      <div style={{ display: 'flex', gap: 6 }}>
+      <div ref={boxRef} style={{ display: 'flex', gap: 6 }}>
         <input
+          ref={inputRef}
           value={draft.title}
           onChange={(event) => onDraftChange({ ...draft, title: event.target.value })}
           aria-label="決まったこと（タスク名）"
