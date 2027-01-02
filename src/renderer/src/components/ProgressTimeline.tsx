@@ -616,12 +616,17 @@ export function ProgressTimeline({ todos, users = [], currentUser = null, focusT
   /** 書く場所を間違えた投稿を移す。undo は、知らせの「元に戻す」から戻すとき */
   const handleMoveToNote = async (item: TimelineItem, todo: Pick<Todo, 'id' | 'title'>, undo = false): Promise<boolean> => {
     try {
-      const moved = await timelineApi.moveToNote(item, todo.id)
+      const moved = await timelineApi.moveToNote(item, todo.id).catch(async (error: unknown) => {
+        // 移せたのに応答だけが途切れたときは、もう進捗ログになっている
+        const post = await findPost({ tweetId: item.id, date: getDateKeyFromIso(item.created_at) }, getTodayKey()).catch(() => null)
+        if (!post || isTweet(post)) throw error
+        return post
+      })
       // つぶやきを隠していると一覧にないので、入れ直す
       setNotes((previous) => previous.some((note) => note.id === moved.id) ? patchNote(previous, moved) : [...previous, normalizeNote(moved)])
-      rememberNoteTask(todo.id)
+      rememberNoteTask(moved.todo_id ?? todo.id)
       if (undo) onShowToast('進捗ログに戻しました', 'success', { key: moveToastKey(moved.id) })
-      else onShowToast(`「${todo.title}」の進捗ログに移しました`, 'success', { label: '元に戻す', run: () => void handleMoveToTweet(moved, true), key: moveToastKey(moved.id) })
+      else onShowToast(`「${moved.todo_title ?? todo.title}」の進捗ログに移しました`, 'success', { label: '元に戻す', run: () => void handleMoveToTweet(moved, true), key: moveToastKey(moved.id) })
       return true
     } catch (error) {
       onShowToast(error instanceof Error ? error.message : '進捗ログに移せませんでした', 'error')

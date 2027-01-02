@@ -510,13 +510,13 @@ export function App(): React.JSX.Element {
     void loadSelectedPlan(planDate).catch((error) => showToast(error instanceof Error ? error.message : '予定を読み込めませんでした', 'error'))
   }, [isFirstLaunch, loadSelectedPlan, planDate, showToast])
 
-  // 開いたまま日付が変わったら、今日の予定と、ToDoリストのその日の分も読み直す（つながっていなければ、つながったときに読み直される）
+  // 開いたまま日付が変わったら、今日の予定と、ToDoリストのその日の分、期限の通知も読み直す（つながっていなければ、つながったときに読み直される）
   const loadedDayRef = useRef(todayKey)
   useEffect(() => {
     if (loadedDayRef.current === todayKey) return
     loadedDayRef.current = todayKey
-    void Promise.all([loadTodos(), loadAllSubTasks()]).catch(() => undefined)
-  }, [loadAllSubTasks, loadTodos, todayKey])
+    void Promise.all([loadTodos(), loadAllSubTasks(), currentUser && loadNotifications()]).catch(() => undefined)
+  }, [currentUser, loadAllSubTasks, loadNotifications, loadTodos, todayKey])
 
   const timer = useTimer(loadTodos)
   const { isRunning, runningTodoId, startTime: timerStartTime, sync: syncTimer } = timer

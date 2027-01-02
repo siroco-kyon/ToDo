@@ -563,6 +563,8 @@ async function runElectron() {
     assert.equal(await js('Boolean('+toastButton('進捗ログに移す')+')'),false,'An outdated notice does not stay')
     await js(toastButton('元に戻す')+'.click();void 0')
     await until('!'+walk+'.querySelector("[data-open-task]")','Undo makes it a tweet again')
+    // 移せたのに応答だけが途切れても、移したものとして閉じる
+    await js('window.originalMove=window.api.tweetMoveToNote;window.api.tweetMoveToNote=async(...a)=>{await window.originalMove(...a);window.api.tweetMoveToNote=window.originalMove;throw new Error("UX応答なし")};void 0')
     await fromMenu('進捗ログに移す')
     await moveIt()
     await fromMenu('つぶやきに移す')
