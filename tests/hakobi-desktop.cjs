@@ -1227,7 +1227,7 @@ async function main() {
   assert.match(saved.dialogs.at(-1).detail, /設定は変更していません/)
   saved.invalidShortcuts.add('Ctrl+Alt+Insert')
   assert.throws(() => saved.invoke('hakobi:preferences', mainWindow, { globalShortcutFocus: 'Ctrl+Alt+Insert' }), /登録できません/)
-  for (const key of ['A', 'Shift+A', 'Bogus', 'Ctrl+Alt+Process']) assert.throws(() => saved.invoke('hakobi:preferences', mainWindow, { globalShortcutFocus: key }), /組み合わせてください|使えません/, key)
+  for (const key of ['A', 'Shift+A', 'Bogus', 'Ctrl+Alt+Process', 'Ctrl+Alt+@']) assert.throws(() => saved.invoke('hakobi:preferences', mainWindow, { globalShortcutFocus: key }), /組み合わせてください|使えません/, key)
   assert.deepEqual([...saved.shortcuts.keys()], [...originalShortcuts.keys()])
   assert.throws(() => saved.invoke('hakobi:preferences', mainWindow, { globalShortcutProgress: 'Ctrl+Alt+T' }), /重複/)
   assert.deepEqual([...saved.shortcuts.keys()], [...originalShortcuts.keys()])
@@ -1378,6 +1378,12 @@ async function main() {
   assert.equal(startupConflict.readSaved().preferences.alwaysOnTop, false, 'unrelated settings should remain usable after a startup conflict')
   await startupConflict.invoke('hakobi:preferences', startupConflictMain, { globalShortcutFocus: 'CommandOrControl+Alt+ArrowUp' })
   assert.ok(startupConflict.shortcuts.has('CommandOrControl+Alt+Up'), 'an arrow key gets the name Electron accepts, and another occupied key does not stop the change')
+  // 起動時に取れなかったのと同じキーを押し直したら、登録を試す
+  const retrySameKey = () => startupConflict.invoke('hakobi:preferences', startupConflictMain, { globalShortcutProgress: 'CommandOrControl+Alt+P' })
+  assert.throws(retrySameKey, /進捗をすぐ書く.*登録できません/)
+  startupConflict.blockedShortcuts.clear()
+  await retrySameKey()
+  assert.ok(startupConflict.shortcuts.has('CommandOrControl+Alt+P'), 'the same key is registered once it is free')
   await startupConflict.invoke('hakobi:preferences', startupConflictMain, { globalShortcutProgress: 'Ctrl+Alt+Q' })
   assert.equal(startupConflict.shortcuts.size, 4)
 

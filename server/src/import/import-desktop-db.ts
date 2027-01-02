@@ -27,7 +27,8 @@ import { activeRecurrenceRule, formatRecurrenceRule } from '../shared/recurrence
  *    not inserted again as a note.
  *
  * Re-running is safe: every insert uses INSERT OR IGNORE / unique constraints,
- * so already-imported rows are left untouched.
+ * so already-imported rows are left untouched. Change history is added only for
+ * tasks and subtasks inserted in the same run, so it never disagrees with them.
  */
 export interface ImportResult {
   categories: number
@@ -272,13 +273,14 @@ export function importDesktopDb(options: ImportOptions): ImportResult {
 
     // SubTasks
     const validSubTaskIds = new Set<string>()
+    const newSubTaskIds = new Set<string>()
     for (const sub of srcSubTasks) {
       const todoId = asText(sub.todo_id)
       if (!validTodoIds.has(todoId)) {
         result.skippedOrphans += 1
         continue
       }
-      result.subTasks += insertSubTask.run(
+      const changes = insertSubTask.run(
         asText(sub.id),
         todoId,
         asText(sub.title),
@@ -298,6 +300,8 @@ export function importDesktopDb(options: ImportOptions): ImportResult {
         asNullableText(sub.recurrence_basis),
         workStateOf(sub.work_state)
       ).changes
+      if (changes) newSubTaskIds.add(asText(sub.id))
+      result.subTasks += changes
       const stored = findSubTask.get(asText(sub.id)) as { todo_id: string } | undefined
       if (stored?.todo_id === todoId) validSubTaskIds.add(asText(sub.id))
     }
@@ -340,6 +344,12 @@ export function importDesktopDb(options: ImportOptions): ImportResult {
 
     // TodoDependencies
     const privateTodo = webDb.prepare('SELECT 1 FROM Todos WHERE id = ? AND personal_owner_id IS NOT NULL')
+    // 前に取り込んだあと、サーバーで逆向きにつないでいることがある
+    const closesLoop = webDb.prepare(
+      `WITH RECURSIVE later(id) AS (
+         SELECT ? UNION SELECT d.successor_todo_id FROM TodoDependencies d JOIN later ON d.predecessor_todo_id = later.id
+       ) SELECT 1 FROM later WHERE id = ?`
+    )
     for (const dep of srcDependencies) {
       const predId = asText(dep.predecessor_todo_id)
       const succId = asText(dep.successor_todo_id)
@@ -347,7 +357,7 @@ export function importDesktopDb(options: ImportOptions): ImportResult {
         result.skippedOrphans += 1
         continue
       }
-      if ([predId, succId].some((id) => privateTodo.get(id))) {
+      if ([predId, succId].some((id) => privateTodo.get(id)) || closesLoop.get(succId, predId)) {
         result.skippedOrphans += 1
         continue
       }
@@ -501,6 +511,7 @@ export function importDesktopDb(options: ImportOptions): ImportResult {
         result.skippedOrphans += 1
         continue
       }
+      if (!newTasks.has(todoId)) continue
       result.todoChanges += insertTodoChange.run(
         asText(change.id), todoId, targetUserId, asText(change.field), asStoredText(change.old_value),
         asStoredText(change.new_value), asNullableText(change.created_at) ?? now,
@@ -515,6 +526,7 @@ export function importDesktopDb(options: ImportOptions): ImportResult {
         result.skippedOrphans += 1
         continue
       }
+      if (!newSubTaskIds.has(subTaskId)) continue
       result.subTaskChanges += insertSubTaskChange.run(
         asText(change.id), subTaskId, todoId, targetUserId, asText(change.field), asStoredText(change.old_value),
         asStoredText(change.new_value), asNullableText(change.created_at) ?? now,

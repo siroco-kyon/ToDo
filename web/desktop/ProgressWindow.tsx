@@ -45,7 +45,8 @@ export function ProgressWindow(): React.JSX.Element {
   const draftRef = useRef<ProgressDraft>(readProgressDraft(localStorage, user.id, selectedId))
   const [body, setBody] = useState(draftRef.current.body)
   const [pending, setPending] = useState(false)
-  useUnloadGuard(() => pending || Boolean(body.trim()))
+  // この PC に控えた文は開き直せば残っているので、控えられなかったときだけ引き止める
+  useUnloadGuard(() => pending || (Boolean(body.trim()) && readProgressDraft(localStorage, user.id, selectedId).body !== body))
   const pendingRef = useRef(false)
   const queuedTarget = useRef<string | null>(null)
   const active = useRef(true)

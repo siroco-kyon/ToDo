@@ -2209,6 +2209,18 @@ async function runElectron() {
       assert.equal(await js('window.dt.blocks()'), true, '未送信のサブタスク名を引き止めません')
       await pick('textarea[aria-label=追加するサブタスク名]', '')
 
+      // 離れた画面に残した編集の書きかけは、窓を作り直すと消えるので引き止める。別の人の分・元と同じ文・空の文では引き止めない
+      await runDOM(() => {
+        window.dt.kept = (owner, text) => {
+          const key = 'hakobi-edit:' + JSON.stringify([owner, 'note', '離れた投稿'])
+          sessionStorage.setItem(key, JSON.stringify({ text, base: '元の文', discussion: false }))
+          const held = window.dt.blocks()
+          sessionStorage.removeItem(key)
+          return held
+        }
+      })
+      assert.deepEqual(await js('window.api.authGetCurrentUser().then(user=>[[user.id,"直した文"],["ほかの人","直した文"],[user.id,"元の文"],[user.id,""]].map(([owner,text])=>window.dt.kept(owner,text)))'), [true, false, false, false])
+
       // 開いていたタスクが消えたら、理由を出す
       const gone = await make({ title: '消される作業' })
       await show(gone)

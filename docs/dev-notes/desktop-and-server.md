@@ -40,12 +40,12 @@
 
 - メイン画面の大きさ・位置・最大化は `hakobi-desktop.json` の `mainWindow` に、個人用とチーム接続で同じ値として持つ（`src/main/main-window-bounds.ts`）。最大化中は `getNormalBounds()` を使い、隠れている・最小化しているあいだの値は使わない。開くときは、重なりの大きい画面の作業領域に収める。読み込めない値は無視する
 - 個人用の起動は `openLocalData()`（`src/main/local-data.ts`）を通す。`config.json` があるのに、読めない・保存先に `todo.db` がない・開けないときは、空のデータを作らずに案内（もう一度試す・別のフォルダを選ぶ・終了）を出す。`config.json` がないときだけを初めての利用とみなす。選んだフォルダは、開けたときだけ保存先にする
-- 期限の通知（`startDueNotifications`）は、起動時か初めての設定が終わったときに始める。押すと、1件ならそのタスク、2件以上なら「今日」の予定（`navigation:openPlan`）を開く
+- 期限の通知（`startDueNotifications`）は、起動時か初めての設定が終わったときに始める。「何日前から」が n なら、今日から n 日後までの期限を全部出す。押すと、1件ならそのタスク、2件以上なら「今日」の予定（`navigation:openPlan`）を開く
 - 個人用の `timer:start`・`timer:stop` も、サーバー版と同じく `todo` の `data:changed` を出す
 
 ## PC 全体のショートカット
 
-- キーの名前の読み替え（ArrowUp → Up など）と、使えるキーの決まり（Ctrl か Alt が要る。F1〜F24 は単独でもよい）は `src/shared/accelerator.ts`。画面と main の両方で使う。保存済みのキーには決まりを当てず、読み替えだけする
+- キーの名前の読み替え（ArrowUp → Up など）と、使えるキーの決まり（Ctrl か Alt が要る。F1〜F24 は単独でもよい。Electron は記号を US 配列で読むので、JIS 配列でも同じキーになる `, - . / [ ]` などだけ）は `src/shared/accelerator.ts`。画面と main の両方で使う。保存済みのキーには決まりを当てず、読み替えだけする
 - 新しいキーは、登録できたときだけ保存し、できなければ前のキーに戻す。1つ登録できなくても、ほかのキーは使えるようにし、起動時に使えなかったキーを知らせる（個人用は `src/main/shortcuts.ts`、チーム接続は `registerRemoteShortcuts`）
 
 ## ログインと接続の回復

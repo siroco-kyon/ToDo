@@ -439,7 +439,7 @@ try {
     set('globalShortcutExport', 'CommandOrControl+Alt+ArrowLeft')
     assert.equal(api.getSetting('globalShortcutExport'), 'CommandOrControl+Alt+Left')
     taken.add('CommandOrControl+Alt+K')
-    for (const [value, reason] of [['CommandOrControl+Alt+K', /使われている/], ['A', /組み合わせて/], ['Shift+A', /組み合わせて/], ['CommandOrControl+Process', /使えません/]]) {
+    for (const [value, reason] of [['CommandOrControl+Alt+K', /使われている/], ['A', /組み合わせて/], ['Shift+A', /組み合わせて/], ['CommandOrControl+Process', /使えません/], ['CommandOrControl+Alt+@', /使えません/]]) {
       assert.throws(() => set('globalShortcutExport', value), reason)
       assert.equal(api.getSetting('globalShortcutExport'), 'CommandOrControl+Alt+Left')
       assert.ok(keys.has('CommandOrControl+Alt+Left') && keys.size === 3, value)

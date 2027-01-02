@@ -332,7 +332,12 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
 
   const handleKeyCapture = async (e: React.KeyboardEvent, index: number): Promise<void> => {
     if (e.nativeEvent.isComposing) return
-    if (e.key === 'Escape') { cancelEdit(); return }
+    if (e.key === 'Escape') {
+      // 窓の Esc まで届くと、設定ごと閉じてしまう
+      e.stopPropagation()
+      cancelEdit()
+      return
+    }
     const accelerator = captureKeyEvent(e)
     if (!accelerator) return
     const problem = acceleratorProblem(accelerator)

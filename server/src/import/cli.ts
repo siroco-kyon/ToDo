@@ -102,7 +102,7 @@ function main(): void {
       console.log(`  公開設定の相違: ${result.categoryConflicts.join('、')}（同名カテゴリはサーバーの設定を維持しました）`)
     }
     if (result.skippedOrphans > 0) {
-      console.log(`  スキップ      : ${result.skippedOrphans} 件（参照先が無い、または不正な親子関係のデータ）`)
+      console.log(`  スキップ      : ${result.skippedOrphans} 件（参照先が無い、先行・後続が循環する、または不正な親子関係のデータ）`)
     }
     const { tweets, reminders, companyDays } = result.notImported
     if (tweets + reminders + companyDays > 0) {

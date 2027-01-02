@@ -3,6 +3,7 @@ import { shiftTimeKey, type PlanMove } from '../../../server/src/shared/plan-tim
 import type { Step } from '../../../server/src/shared/steps'
 import type { UpdateCategoryInput } from '../../../server/src/shared/category-update'
 import { useUnloadGuard } from './hooks/useUnloadGuard'
+import { useSessionDraftCheck } from './hooks/useSessionDraft'
 import { isStepsCancelled, withSteps } from './lib/stepCompletion'
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
@@ -1945,6 +1946,7 @@ export function App(): React.JSX.Element {
     const { failures, pending } = ganttAdd.queue.snapshot()
     return pending || failures.length > 0 || Boolean(ganttAdd.draft.title.trim())
   })
+  useSessionDraftCheck(currentUser?.id ?? null)
   const startManualOrder = useCallback((ganttSwitched: boolean) => {
     if (sortField === 'sort_order' && !ganttSwitched) return
     setSortField('sort_order')

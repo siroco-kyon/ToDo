@@ -302,7 +302,7 @@ async function run() {
   await new Promise((resolve) => { progress.webContents.once('did-finish-load', resolve); progress.reload() })
   await until(progress, "document.querySelector('#quick-progress-body')?.value === " + JSON.stringify(firstBody) + " && document.querySelector('button.primary')?.disabled === false", 'Progress draft did not survive reload')
   await until(progress, "document.querySelector('.hakobi-mention-layer [data-mention=recipient]')?.textContent === '@動作確認メンバー'", '下書きから復元した進捗でも敬称の手前まで宛先を色分けする')
-  assert.equal(confirmedDraftReload, true, 'The unsaved progress draft must ask before reloading')
+  assert.equal(confirmedDraftReload, false, 'A progress draft stored on this PC must not ask before reloading')
   assert.equal(await progress.webContents.executeJavaScript("document.querySelector('.primary-actions').getBoundingClientRect().bottom <= innerHeight"), true, 'Progress footer controls fall outside the window')
   await capture(progress, 'progress')
   await progress.webContents.executeJavaScript("document.querySelector('#quick-progress-body').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', ctrlKey: true, bubbles: true }))")
@@ -507,6 +507,15 @@ async function run() {
   assert.ok(await main.webContents.executeJavaScript("document.body.innerText.includes('通知をデスクトップに表示')"), 'The desktop notification setting is missing')
   await until(main, "document.body.innerText.includes('このPCのバージョン: 1.0.4 以前') && document.body.innerText.includes('新しいバージョン 9.9.9 を配布しています')", 'Settings did not compare the installed app with the published installer')
   // 配布の案内（管理者向け）は「チーム管理」、旧版の下書きは「データ」のタブにある
+  // ショートカットのキーを待っているあいだの Esc は、変更をやめるだけで設定は閉じない
+  await main.webContents.executeJavaScript("document.querySelector('[role=dialog][aria-label=設定] button[title=クリックして変更]').click()")
+  await until(main, "document.activeElement?.matches('[role=dialog][aria-label=設定] input[readonly]')", 'The shortcut capture did not start')
+  // 合成したイベントでは再描画が間に入らず、設定ごと閉じる不具合が出ないので、本物のキーを送る
+  main.focus()
+  main.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' })
+  main.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Escape' })
+  await until(main, "!document.body.innerText.includes('キーを押してください…')", 'Escape did not cancel the shortcut capture')
+  assert.equal(await main.webContents.executeJavaScript("Boolean(document.querySelector('[role=dialog][aria-label=設定]'))"), true, 'Escape during the shortcut capture closed the settings')
   await until(main, "Array.from(document.querySelectorAll('[role=dialog][aria-label=設定] [role=tab]')).some((tab) => tab.textContent === 'チーム管理')", 'Admins did not get the team management tab in settings')
   await main.webContents.executeJavaScript("Array.from(document.querySelectorAll('[role=dialog][aria-label=設定] [role=tab]')).find((tab) => tab.textContent === 'チーム管理').click()")
   await until(main, "document.body.innerText.includes(" + JSON.stringify(fixture.origin + '/download') + ") && document.body.innerText.includes('このPC（サーバー）から開いているため')", 'Admins on the server PC must be told not to share its localhost URL')
