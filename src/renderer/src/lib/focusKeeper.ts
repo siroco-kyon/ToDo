@@ -25,7 +25,9 @@ export function keepFocusInPlace(fallback: () => HTMLElement | null): () => void
     if (!(event.target instanceof HTMLElement) || event.target === document.body) return
     parked = null
     last = event.target
-    region = event.target.closest<HTMLElement>(REGION)
+    // 未完了のチェック項目などの確認は body 直下の dialog で開く。
+    // 閉じたときに元の欄が保存中なら、確認を開いた小窓や区分けに戻す。
+    region = event.target.closest<HTMLElement>(REGION) ?? (event.target.closest('dialog:modal') ? region : null)
   }
   // 部品が無効になったときのフォーカスの外れは、無効になったあとに届く
   const handleFocusOut = (event: FocusEvent): void => {
