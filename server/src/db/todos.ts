@@ -138,6 +138,11 @@ function recordTodoChanges(
     if (beforeValues[field] === afterValues[field]) continue
     insert.run(crypto.randomUUID(), after.id, userId, field, beforeValues[field], afterValues[field], createdAt, operationId, reason)
   }
+  // まだ読んでいない期限の知らせは、終えた・延ばした・担当を外れたときに既読になる。受け取っていた人の未読の件数を、保存のあとに送り直す
+  if (['status', 'due_date', 'assignee', 'co_assignees'].some((field) => beforeValues[field] !== afterValues[field])) {
+    const waiting = getDb().prepare("SELECT 1 FROM Notifications WHERE user_id = ? AND read_at IS NULL AND type = 'task_due' AND todo_id = ? LIMIT 1")
+    touchNotified([before.assignee_id, ...(before.co_assignees ?? []).map((row) => row.user_id)].filter((id): id is string => Boolean(id && waiting.get(id, after.id))))
+  }
 }
 
 function applyTodoUpdate(id: string, data: UpdateTodoInput, updatedAt: string): void {

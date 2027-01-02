@@ -2,6 +2,7 @@ import type Database from 'better-sqlite3'
 import crypto from 'node:crypto'
 import HolidayJp from '@holiday-jp/holiday_jp'
 import { isCheckStale, isItemRecurrence } from './recurring-period'
+import { REQUEST_MISMATCH, requestedId } from './request-id'
 
 export type Step = {
   id: string
@@ -24,7 +25,8 @@ export type StepAction =
   | { kind: 'move'; id: string; target: string | null }
   | { kind: 'order'; id: string; to: string }
   | { kind: 'remove' | 'promote'; id: string }
-export type StepEdit = { todo: string; sub: string | null; expected: string; action: StepAction }
+/** requestId は、項目を足すときの送信番号（前の版の画面は送らない） */
+export type StepEdit = { todo: string; sub: string | null; expected: string; action: StepAction; requestId?: string }
 
 // 繰り返しで親と子を作った同じトランザクション内で呼ぶ。チェック日時と今日の印は移さない。
 export function copyUncheckedSteps(db: Database.Database, source: string, next: string, children: Map<string, string>): void {
@@ -144,13 +146,20 @@ export function editSteps(db: Database.Database, actor: string, edit: StepEdit, 
       (db.prepare('SELECT * FROM SubTasks WHERE id=? AND todo_id=?').get(id, todo) as Child) || invalid()
     if (sub !== null) child(sub)
     const all = steps(db, actor, todo)
+    const request = requestedId(op.kind === 'add' ? edit.requestId : undefined)
+    // 応答が途切れて送り直された追加なら、もう足してあるので今の中身を返す
+    const posted = db.prepare('SELECT todo_id, title FROM WorkSteps WHERE id=?').get(request + '-0') as Pick<Step, 'todo_id' | 'title'> | undefined
+    if (op.kind === 'add' && posted) {
+      if (posted.todo_id !== todo || posted.title !== clean(op.titles?.[0])) throw new Error(REQUEST_MISMATCH)
+      return all
+    }
     if (JSON.stringify(all) !== edit.expected) return invalid()
     const list = all.filter((row) => row.subtask_id === sub)
     const affected = new Set([sub])
     let rank = all.length ? all[all.length - 1].rank : 0
-    const add = (parent: string | null, title: string, done = 0): void => {
+    const add = (parent: string | null, title: string, done = 0, id: string = crypto.randomUUID()): void => {
       db.prepare('INSERT INTO WorkSteps(id,todo_id,subtask_id,title,done,rank) VALUES(?,?,?,?,?,?)').run(
-        crypto.randomUUID(),
+        id,
         todo,
         parent,
         clean(title),
@@ -161,7 +170,7 @@ export function editSteps(db: Database.Database, actor: string, edit: StepEdit, 
     if (op.kind === 'add') {
       if (!Array.isArray(op.titles) || !op.titles.length || op.titles.length > 200)
         throw new Error('一度に追加できるのは1〜200件です')
-      for (const title of op.titles) add(sub, title)
+      op.titles.forEach((title, index) => add(sub, title, 0, request + '-' + index))
     } else if (op.kind === 'finish') {
       const includeChildren = !sub && op.includeChildren === true
       db.prepare('UPDATE WorkSteps SET done=1, checked_at=? WHERE done=0 AND todo_id=? AND (? OR subtask_id IS ?)').run(

@@ -463,7 +463,9 @@ export const api: Api = {
   // SubTasks
   batchTodos: request=>post('/batch-todos',request),
   stepsGet: (todo) => get('/steps', todo ? { todo } : undefined),
-  stepsEdit: (edit) => post('/steps', edit),
+  stepsEdit: (edit) => edit.action.kind === 'add'
+    ? createOnce('step', [edit.todo, edit.sub, edit.action.titles], (requestId) => post('/steps', { ...edit, requestId }))
+    : post('/steps', edit),
   subtaskGetByTodo: (todoId) => get<SubTask[]>(`/todos/${todoId}/subtasks`),
   subtaskGetAll: () => get<SubTask[]>('/subtasks'),
   subtaskGetForCalendar: () => get<CalendarSubTask[]>('/subtasks/calendar'),

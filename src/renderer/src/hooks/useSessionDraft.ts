@@ -68,8 +68,8 @@ export function useSessionDraft(userId: string | null, kind: DraftKind, id: stri
   }
   const change = (next: string, flag = discussion, from = base): void => {
     const clean = next === original && !flag
-    // 書き直すまでは同じ番号で再試行する
-    const requestId = !clean && kind === 'report' ? newSendId() : undefined
+    // 文を書き直すまでは同じ番号で再試行する（「要相談」だけを変えても、届いていた1件と同じ報告）
+    const requestId = !clean && kind === 'report' ? (next === text && saved?.requestId) || newSendId() : undefined
     save(clean ? null : JSON.stringify({ text: next, base: from, discussion: flag, requestId }))
   }
   // 保存を待つ間に別の欄から書き直した場合、古い応答で消さない

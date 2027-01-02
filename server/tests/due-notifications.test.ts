@@ -42,6 +42,37 @@ test('期限の通知は今のタスクに合わせる（完了・延期で既�
     assert.notEqual(dueOf('資料作成')[0].read_at, null, '期限を延ばしたら既読')
     assert.equal(notifications.countUnreadNotifications('u1'), 1)
 
+    // 終えた・延ばした・担当を外れたら、受け取っていた人の未読の件数を送り直す。知らせのない人には送らない
+    const { takeTouchedUsers } = await import('../src/db/task-events')
+    db.prepare(`INSERT INTO Users (id, username, display_name, password_hash, role, color, is_active, created_at, updated_at)
+      VALUES ('u2', 'u2', '鈴木', 'hash', 'member', '#22c55e', 1, ?, ?)`).run(now, now)
+    const waiting = (title: string) => {
+      const todo = todos.createTodo({ title, status: 'active', assignee_id: 'u2', co_assignee_ids: ['u1'], due_date: dateKey(1) }, 'u1')
+      notifications.countUnreadNotifications('u2')
+      notifications.countUnreadNotifications('u1')
+      takeTouchedUsers()
+      return todo.id
+    }
+    const shift = (ids: string[]) => {
+      const request = { ids, kind: 'shift' as const, days: 30, business: false }
+      const { signature } = todos.batchTodos(request, 'u1', () => undefined)
+      todos.batchTodos({ ...request, expected: signature }, 'u1', () => undefined)
+    }
+    for (const [name, change, told] of [
+      ['完了', (id) => todos.updateTodo(id, { status: 'done' }, 'u1'), ['u1', 'u2']],
+      ['延期', (id) => todos.updateTodo(id, { due_date: dateKey(30) }, 'u2'), ['u1', 'u2']],
+      ['担当替え', (id) => todos.updateTodo(id, { assignee_id: null, co_assignee_ids: [] }, 'u1'), ['u1', 'u2']],
+      ['アーカイブ', (id) => todos.archiveTodo(id, 'u1'), ['u1', 'u2']],
+      ['一括の移動', (id) => shift([id]), ['u1', 'u2']],
+      ['名前だけ', (id) => todos.updateTodo(id, { title: '別の名前' }, 'u1'), []]
+    ] as Array<[string, (id: string) => unknown, string[]]>) {
+      const id = waiting(name)
+      change(id)
+      assert.deepEqual(takeTouchedUsers().sort(), told, name)
+      todos.deleteTodo(id)
+      takeTouchedUsers()
+    }
+
     // 前の日に出した期限の通知が未読のまま残っていても、今日の分を出すときに既読にして、同じタスクの通知を重ねない
     const yesterday = new Date(Date.now() - 36 * 60 * 60 * 1000).toISOString()
     db.prepare("UPDATE Notifications SET created_at = ? WHERE user_id = 'u1' AND type = 'task_due' AND read_at IS NULL").run(yesterday)

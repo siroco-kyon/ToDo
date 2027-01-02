@@ -160,7 +160,8 @@ async function main() {
     tweet: (api, text) => api.tweetCreate(text),
     tweetReply: (api, text) => api.tweetCreate(text, 'tweet'),
     todo: (api, text) => api.todoCreate({ title: text }),
-    subtask: (api, text) => api.subtaskCreate('task', { title: text })
+    subtask: (api, text) => api.subtaskCreate('task', { title: text }),
+    step: (api, text) => api.stepsEdit({ todo: 'task', sub: null, expected: '[]', action: { kind: 'add', titles: [text] } })
   }
   const used = new Set()
   for (const [name, send] of Object.entries(sends)) {

@@ -1587,7 +1587,9 @@ export function ReportView({ viewSwitch, todos: listedTodos, subTasks, categorie
     const trimmed = body.trim()
     if (!trimmed) return false
     try {
-      await window.api.progressNoteCreate(todo.id, trimmed, { needsDiscussion, requestId })
+      const note = await window.api.progressNoteCreate(todo.id, trimmed, { needsDiscussion, requestId })
+      // 応答が途切れて届いていた1件が返ってきたときも、いま選んだ「要相談」に合わせる（そのあと相談済みになった分は戻さない）
+      if (Boolean(note.needs_discussion) !== needsDiscussion && !note.resolved_at) await window.api.progressNoteSetNeedsDiscussion(note.id, needsDiscussion)
       setReportedNowIds((previous) => new Set(previous).add(todo.id))
       await load()
       onShowToast('進捗ログを投稿しました')

@@ -308,7 +308,8 @@ export function createProgressNoteCommentWithId(
   const id = requestedId(requestId)
   const posted = getProgressNoteComment(id)
   if (posted) {
-    if (posted.user_id !== userId || posted.note_id !== noteId || posted.parent_comment_id !== parentId) throw new Error(REQUEST_MISMATCH)
+    // 届いたあとで直した1件を返すと、いま送った文が残らないまま「投稿した」ことになる
+    if (posted.user_id !== userId || posted.note_id !== noteId || posted.parent_comment_id !== parentId || posted.body !== trimmed) throw new Error(REQUEST_MISMATCH)
     return { note: getProgressNote(noteId, userId) as ProgressNote, commentId: id, inserted: false }
   }
   if (parentId) {

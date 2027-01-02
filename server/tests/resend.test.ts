@@ -7,6 +7,7 @@ import test from 'node:test'
 import express from 'express'
 import cookieParser from 'cookie-parser'
 import type { ProgressNote, SubTask, Todo, UserNotification } from '../src/db/types'
+import type { Step } from '../src/shared/steps'
 import type { Tweet } from '../src/shared/tweets'
 
 test('応答が途切れて送り直しても2件にならず、外したリアクション・直した@の知らせは残らない', async () => {
@@ -126,6 +127,27 @@ test('応答が途切れて送り直しても2件にならず、外したリア�
     await readAll()
     for (const body of ['@葵 もう1件', 'もう1件']) await ok('rina', `/progress-note-comments/${plainId}`, { body }, 'PUT')
     assert.deepEqual(await titles('aoi'), [])
+    // 新しいつぶやきの知らせも、もう届いている人には重ねない
+    await ok('rina', '/notification-levels', { type: 'tweet', level: 'list' })
+    const news = await ok<Tweet>('aoi', '/tweets', { body: 'お知らせ' })
+    for (const body of ['@里奈 お知らせ', 'お知らせ']) await ok('aoi', `/tweets/${news.id}`, { body }, 'PUT')
+    assert.deepEqual(await titles('rina'), ['新しいつぶやき'])
+    await ok('rina', '/notification-levels', { type: 'tweet', level: 'off' })
+    await readAll()
+    // 届いたあとで直した投稿を、送り直しの結果として返さない（いま送った文がどこにも残らない）
+    await ok('ken', `/progress-note-comments/${id('d')}`, { body: '直した返信' }, 'PUT')
+    assert.equal((await call('ken', `/progress-notes/${note.id}/comments`, { body: '@里奈 了解', requestId: id('d') })).status, 400)
+    await ok('aoi', `/tweets/${tweet.id}`, { body: '直したつぶやき' }, 'PUT')
+    assert.equal((await call('aoi', '/tweets', { body: '@健 昼休み', requestId: id('f') })).status, 400)
+    await readAll()
+    // チェック項目: 送り直しは、ほかの人の変更をはさんでも今の中身を返す。番号を送らない画面からは、そのまま足せる
+    const addSteps = { todo: todo.id, sub: null, expected: '[]', action: { kind: 'add', titles: ['発注', '検収'] }, requestId: id('4') }
+    const added = await ok<Step[]>('aoi', '/steps', addSteps)
+    const { requestId: _sent, ...old } = addSteps
+    await ok('ken', '/steps', { ...old, expected: JSON.stringify(added) })
+    assert.equal((await ok<Step[]>('aoi', '/steps', addSteps)).length, 4)
+    assert.equal((await call('aoi', '/steps', { ...addSteps, action: { kind: 'add', titles: ['別の項目'] } })).status, 400)
+    assert.equal(count('WorkSteps'), 4)
     // 届いたあとで種類を移した投稿を送り直しても、同じ番号で2か所に作らない
     const sent = { body: '移す前の報告', requestId: id('2') }
     const landed = await ok<ProgressNote>('aoi', `/todos/${todo.id}/progress-notes`, sent)
@@ -142,6 +164,7 @@ test('応答が途切れて送り直しても2件にならず、外したリア�
     await ok('aoi', `/progress-notes/${asked.id}`, { body: '相談です' }, 'PUT')
     assert.deepEqual(await titles('ken'), ['進捗でメンションされました'])
     await ok('aoi', `/progress-notes/${asked.id}`, { body: '@健 相談です' }, 'PUT')
+    assert.deepEqual(await titles('ken'), ['進捗でメンションされました'], '残してある知らせに重ねない')
     await ok('aoi', `/progress-notes/${asked.id}`, { body: '@里奈 相談です' }, 'PUT')
     assert.deepEqual([await titles('ken'), await titles('rina')], [[], ['進捗でメンションされました']])
   } finally {
