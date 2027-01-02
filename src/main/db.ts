@@ -2,6 +2,7 @@ import { installWorkLogVersion, changeWorkLog, type WorkLogChange } from '../../
 import { checkCategoryName } from '../../server/src/shared/category-name'
 import { deleteCategoryIn, restoreCategoryIn } from '../../server/src/shared/category-delete'
 import { deleteSubTaskIn, restoreSubTaskIn } from '../../server/src/shared/subtask-delete'
+import { promoteSubTaskIn, undoPromoteIn } from '../../server/src/shared/subtask-promote'
 import { updateCategoryIn, type UpdateCategoryInput } from '../../server/src/shared/category-update'
 import { normalizeTimeKey, shiftTimeKey } from '../../server/src/shared/plan-time'
 import { insertProgressNote, type ProgressPostOptions } from '../../server/src/shared/progress-create'
@@ -73,6 +74,17 @@ export function switchDatabase(dir: string, commit?: () => void): void {
     throw error
   }
   if (previous?.open) previous.close()
+}
+
+/** 別のフォルダにある DB を今の版の形にそろえて閉じる。使っている DB は開いたまま変えない */
+export function upgradeDatabase(dir: string, finish: () => void): void {
+  const previous = db
+  // switchDatabase は前の接続を閉じるので、いったん外しておく
+  db = undefined as unknown as Database.Database
+  try {
+    switchDatabase(dir, finish)
+    db.close()
+  } finally { db = previous }
 }
 
 function createTables(): void {
@@ -1509,6 +1521,17 @@ export function restoreSubTask(id: string): SubTask | null {
   })()
 }
 
+/** サブタスクを1つのタスクに変える。もう変わっていれば、そのタスクを返す */
+export function promoteSubTask(id: string): Todo {
+  promoteSubTaskIn(db, id, null)
+  return getTodoById(id)
+}
+
+/** 1つのタスクに変えたのを取り消す */
+export function undoPromoteSubTask(id: string): SubTask {
+  return undoPromoteIn(db, id, () => restoreSubTask(id))
+}
+
 // ─── Timer ────────────────────────────────────────────────────
 
 export function startTimer(todoId: string): RunningState {
@@ -1531,13 +1554,13 @@ export function startTimer(todoId: string): RunningState {
   })()
 }
 
-export function stopTimer(note?: string): WorkLog {
+export function stopTimer(note?: string, until = new Date()): WorkLog {
   return db.transaction(() => {
     const running = db.prepare('SELECT * FROM RunningState WHERE id = 1').get() as RunningState | undefined
     if (!running) {
       throw new Error('実行中のタイマーがありません')
     }
-    const endTime = new Date().toISOString()
+    const endTime = until.toISOString()
     const startMs = new Date(running.start_time).getTime()
     const endMs = new Date(endTime).getTime()
     const durationSeconds = Math.floor((endMs - startMs) / 1000)
@@ -2382,6 +2405,27 @@ export interface AdminBackupInfo {
   latestAt: string | null
 }
 
+/** 個人用の自動バックアップ1つ */
+export interface LocalBackupFile {
+  name: string
+  /** daily: 1日1回の自動の分。before_restore: 戻す直前のデータ */
+  kind: 'daily' | 'before_restore'
+  /** 取った日時（ISO）。時刻が分からなければ日付だけ（YYYY-MM-DD） */
+  takenAt: string
+  bytes: number
+}
+
+/** 個人用の自動バックアップの状態 */
+export interface LocalBackupInfo {
+  directory: string
+  /** 自動の分を残す数 */
+  keep: number
+  /** 新しい順 */
+  files: LocalBackupFile[]
+  /** 直近の自動バックアップを取れなかったとき */
+  failure: { at: string; reason: string } | null
+}
+
 export interface PublicUser {
   id: string
   username: string
@@ -2411,7 +2455,7 @@ export interface UpdateUserInput {
 }
 
 /** User-specific notification shown in the server build. Desktop returns none. */
-export type NotificationType = 'progress_reply' | 'task_assigned' | 'progress_reaction' | 'task_due' | 'mention' | 'report_reminder' | 'tweet' | 'task_ready' | 'request_done' | 'reminder'
+export type NotificationType = 'progress_reply' | 'task_assigned' | 'progress_reaction' | 'task_due' | 'mention' | 'report_reminder' | 'tweet' | 'task_ready' | 'request_done' | 'request_delayed' | 'reminder'
 /** 通知の受け取り方。off=受け取らない、list=一覧だけ、popup=デスクトップ版のポップアップも */
 export type NotificationLevel = 'off' | 'list' | 'popup'
 

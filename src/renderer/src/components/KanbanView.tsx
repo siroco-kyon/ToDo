@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } 
 import type { Category, SubTask, SubTaskStatus, Todo } from '../types'
 import type { ChecklistSummary } from '../lib/todoList'
 import { RECENT_DONE_DAYS, isOverdueCard, isRecentlyDone } from '../lib/kanbanOrder'
-import { KANBAN_GROUPINGS, canPlace, placeKey, todoCells, type KanbanGrouping, type KanbanItem, type KanbanPlace } from '../lib/kanbanLanes'
+import { KANBAN_GROUPINGS, canPlace, partLaneTodos, placeKey, todoCells, type KanbanGrouping, type KanbanItem, type KanbanPlace } from '../lib/kanbanLanes'
 import { groupSubTasks } from '../lib/taskFilters'
 import { COLUMNS, KanbanCard, KanbanSubTaskCard } from './KanbanCard'
 import { KanbanLanes, type LaneBoard } from './KanbanLanes'
@@ -41,6 +41,10 @@ interface Props {
   focusTodoId?: string | null
   singleAssignee: boolean
   todos: Todo[]
+  /** 担当の絞り込みだけで外れたタスク。「タスクごと」で、people のサブタスクがあれば段にする */
+  othersTodos: Todo[]
+  /** 担当の絞り込みで選んだ人（lib/kanbanLanes.ts の subTaskPeople） */
+  people: string[]
   /** タスクごとの段に並べるサブタスク（全タスク分） */
   subTasks: SubTask[]
   categories: Category[]
@@ -69,7 +73,7 @@ const emptyActionStyle: React.CSSProperties = {
 }
 
 export function KanbanView({
-  todos, subTasks, categories, runningTodoId, singleAssignee, focusTodoId = null, filters, addDraft, onSelectTodo, onMoveTodo, onMoveSubTask, onCreate, dataLoading = false, onShowAll, onAddTodo, checklistSummaries
+  todos, othersTodos, people, subTasks, categories, runningTodoId, singleAssignee, focusTodoId = null, filters, addDraft, onSelectTodo, onMoveTodo, onMoveSubTask, onCreate, dataLoading = false, onShowAll, onAddTodo, checklistSummaries
 }: Props): React.JSX.Element {
   const [grouping, setGrouping] = useState(readGrouping)
   const chooseGrouping = (next: KanbanGrouping): void => {
@@ -108,20 +112,41 @@ export function KanbanView({
   const subTasksByTodo = useMemo(() => groupSubTasks(subTasks), [subTasks])
 
   const [showOlderDone, setShowOlderDone] = useState(false)
-  // Ctrl+K や通知から開いたカードが画面の外なら、見える所まで送る
-  const focusCardShown = Boolean(focusTodoId && todos.some((todo) => todo.id === focusTodoId))
-  useEffect(() => {
-    if (focusTodoId && focusCardShown) revealHiddenTask(focusTodoId)
-  }, [focusCardShown, focusTodoId])
-
   // 最後に移したカードは、並びの後ろのほうに入っても「ほか N件」に隠さない
   const [movedId, setMovedId] = useState<string | null>(null)
   // この画面で「＋」から足したカードも、多いマスの「ほか N件」に隠さない
   const [addedIds, setAddedIds] = useState<string[]>([])
+  // 押して詳細を開いたサブタスクは、詳細で担当を変えても、開いているあいだは段から消さない
+  const [openedSub, setOpenedSub] = useState<SubTask | null>(null)
+  const openedSubId = openedSub && openedSub.todo_id === focusTodoId ? openedSub.id : null
+  const keepIds = useMemo(() => [movedId, focusTodoId, openedSubId, ...addedIds], [addedIds, focusTodoId, movedId, openedSubId])
+  /** 隠さずに残していたカードを、残すのをやめる */
+  const releaseCards = (ids: readonly string[]): void => {
+    setMovedId((previous) => (previous && ids.includes(previous) ? null : previous))
+    setAddedIds((previous) => previous.filter((id) => !ids.includes(id)))
+    setOpenedSub((previous) => (previous && ids.includes(previous.id) ? null : previous))
+  }
+  // 選ぶ人を変えたら、前の人で動かした・足したサブタスクのために、関係のない段を残さない
+  useEffect(() => { releaseCards(subTasks.map((sub) => sub.id)) }, [people])
+  // 見出しを押して詳細を開いた段と、追加欄を開いている段は、ほかの人が担当を変えて選んだ人の分がなくなっても、そのあいだは残す
+  const [openedLaneId, setOpenedLaneId] = useState<string | null>(null)
+  const openLaneId = openedLaneId === focusTodoId ? openedLaneId : null
+  const addingLaneId = addingKey?.startsWith('t:') ? addingKey.slice(2, addingKey.lastIndexOf('|')) : null
+  const partTodos = useMemo(
+    () => (grouping === 'task' ? partLaneTodos(othersTodos, subTasksByTodo, people, keepIds, [openLaneId, addingLaneId]) : []),
+    [addingLaneId, grouping, keepIds, openLaneId, othersTodos, people, subTasksByTodo]
+  )
+
+  // Ctrl+K や通知から開いたカードが画面の外なら、見える所まで送る
+  const focusCardShown = Boolean(focusTodoId && [...todos, ...partTodos].some((todo) => todo.id === focusTodoId))
+  useEffect(() => {
+    if (focusTodoId && focusCardShown) revealHiddenTask(focusTodoId)
+  }, [focusCardShown, focusTodoId])
+
   /** place へ移す。動かしているあいだにほかの人が変えていても、いまの状態と比べて、変わるものだけを送る */
   const move = (held: KanbanItem, place: Partial<KanbanPlace>): void | Promise<void> => {
     const sub = held.kind === 'sub' ? subTasks.find((candidate) => candidate.id === held.id) : undefined
-    const todo = todos.find((candidate) => candidate.id === held.todo.id)
+    const todo = [...todos, ...partTodos].find((candidate) => candidate.id === held.todo.id)
     if (!todo || (held.kind === 'sub' && !sub)) return undefined
     setMovedId(held.id)
     const item: KanbanItem = sub ? { kind: 'sub', id: sub.id, sub, todo } : { kind: 'todo', id: todo.id, todo }
@@ -176,7 +201,10 @@ export function KanbanView({
       isOpen: item.kind === 'todo' && focusTodoId === item.id,
       autoFocus: focusAfterMoveId === item.id,
       onFocused: clearFocusAfterMove,
-      onSelect: () => onSelectTodo(item.todo.id),
+      onSelect: () => {
+        if (item.kind === 'sub') setOpenedSub(item.sub)
+        onSelectTodo(item.todo.id)
+      },
       onMove: (direction: -1 | 1) => moveColumn(item, direction),
       onMoveLane: lane?.onMoveLane,
       onDragStart: () => setDragged(item),
@@ -305,7 +333,7 @@ export function KanbanView({
     )
   }
 
-  const board: LaneBoard = { dragged, dragOver, dropProps, renderCard, renderAddButton, renderAddForm, moveByKeyboard, focusAfterMoveId, keepIds: [movedId, focusTodoId, ...addedIds], focusTodoId, runningTodoId, onSelectTodo }
+  const board: LaneBoard = { dragged, dragOver, dropProps, renderCard, renderAddButton, renderAddForm, moveByKeyboard, focusAfterMoveId, keepIds, releaseCards, focusTodoId, runningTodoId, onSelectTodo: (id) => { setOpenedLaneId(id); onSelectTodo(id) } }
   const header = (tools?: React.ReactNode): React.JSX.Element => (
     <ViewHeader name="カンバン">
       {filters.assignee}<FilterPopover parts={filters} />
@@ -320,7 +348,7 @@ export function KanbanView({
       {tools}
     </ViewHeader>
   )
-  const emptyMessage = !dataLoading && COLUMNS.every((column) => byStatus[column.status].length === 0) && (
+  const emptyMessage = !dataLoading && partTodos.length === 0 && COLUMNS.every((column) => byStatus[column.status].length === 0) && (
     <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', padding: '12px 12px 0', fontSize: 'var(--font-control)', color: 'var(--slate-300)' }}>
       <span>{onShowAll || filters.labels.length > 0 ? 'この条件で出せるタスクはありません。' : 'まだタスクがありません。'}</span>
       {filters.labels.length > 0 && <button type="button" onClick={filters.clear} style={emptyActionStyle}>絞り込みを外す</button>}
@@ -332,7 +360,7 @@ export function KanbanView({
   if (grouping !== 'none') {
     return (
       <div style={{ height: '100%', display: 'flex', flexDirection: 'column', boxSizing: 'border-box' }}>
-        <KanbanLanes key={grouping} grouping={grouping} todos={todos} categories={categories} categoryIds={filters.categoryIds} subTasksByTodo={subTasksByTodo} board={board} header={header} message={emptyMessage} />
+        <KanbanLanes key={grouping} grouping={grouping} todos={todos} partTodos={partTodos} people={people} categories={categories} categoryIds={filters.categoryIds} subTasksByTodo={subTasksByTodo} board={board} header={header} message={emptyMessage} />
       </div>
     )
   }

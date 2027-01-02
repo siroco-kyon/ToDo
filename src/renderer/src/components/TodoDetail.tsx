@@ -92,6 +92,8 @@ interface Props {
   onUnarchive?: (id: string) => Promise<void>
   /** ほかの画面（チーム・報告など）から開いたとき、その画面へ戻るボタン */
   returnTo?: { label: string; onReturn: () => void } | null
+  /** サブタスクを1つのタスクにしたことを、「元に戻す」と「開く」付きで知らせる */
+  onSubTaskPromoted: (created: Todo, promoted: { message: string; undo: () => void }) => void
   /** 依存関係の相手を、いまの場所（右のパネルか全画面）のまま開く */
   onOpenLinked: (id: string) => void
   /** 依存関係からたどって来たとき、元のタスクへ戻るボタン */
@@ -247,6 +249,7 @@ export function TodoDetail({
   onDelete,
   onUnarchive,
   returnTo = null,
+  onSubTaskPromoted,
   onOpenLinked,
   linkedFrom = null,
   goneTitle = null,
@@ -785,6 +788,22 @@ export function TodoDetail({
     else await changeStatus(todo.progress > 0 ? 'active' : 'not_started', '完了を取り消しました')
   }
 
+  /** 「元に戻す」で戻したサブタスクを画面に出す。「編集」の中なら、消したときの書きかけ（base・draft）ごと欄へ戻す */
+  const showRestoredSubTask = async (restored: SubTask, base?: EditableSubTask, draft?: EditableSubTask): Promise<void> => {
+    if (liveTodoIdRef.current !== restored.todo_id) return
+    await loadSubTasks(restored.todo_id)
+    if (!editingRef.current || liveTodoIdRef.current !== restored.todo_id) return
+    const order = (await window.api.subtaskGetByTodo(restored.todo_id)).map((item) => item.id)
+    const fresh = createEditableSubTasks([restored])[0]
+    subTaskBasesRef.current.set(restored.id, base ? { ...base, id: restored.id } : fresh)
+    const row = base && draft ? { ...draft, id: restored.id } : fresh
+    setEditableSubTasks((previous) => {
+      if (previous.some((item) => item.id === row.id)) return previous
+      const next = previous.findIndex((item) => order.indexOf(item.id) > order.indexOf(row.id))
+      return next < 0 ? [...previous, row] : [...previous.slice(0, next), row, ...previous.slice(next)]
+    })
+  }
+
   const handleDeleteSubTask = async (subTaskId: string): Promise<void> => {
     const target = subTasks.find((item) => item.id === subTaskId)
     // ほかの人が先に消していたら、残してある行を片付けるだけ
@@ -814,19 +833,8 @@ export function TodoDetail({
       run: () => void (async () => {
         const { subTask: restored, message, failed } = await restore()
         onShowToast(message, failed ? 'error' : 'success')
-        await loadSubTasks(todoId)
-        if (!editingRef.current || liveTodoIdRef.current !== todoId) return
-        const order = (await window.api.subtaskGetByTodo(todoId)).map((item) => item.id)
         // 消したあとに「編集」を開き直していたら、古い書きかけは使わない
-        const base = bases === subTaskBasesRef.current ? bases.get(subTaskId) : undefined
-        const fresh = createEditableSubTasks([restored])[0]
-        subTaskBasesRef.current.set(restored.id, base ? { ...base, id: restored.id } : fresh)
-        const row = base && draft ? { ...draft, id: restored.id } : fresh
-        setEditableSubTasks((previous) => {
-          if (previous.some((item) => item.id === row.id)) return previous
-          const next = previous.findIndex((item) => order.indexOf(item.id) > order.indexOf(row.id))
-          return next < 0 ? [...previous, row] : [...previous.slice(0, next), row, ...previous.slice(next)]
-        })
+        await showRestoredSubTask(restored, bases === subTaskBasesRef.current ? bases.get(subTaskId) : undefined, draft)
       })().catch((error: unknown) => onShowToast(`サブタスクを元に戻せませんでした: ${error instanceof Error ? error.message : '通信に失敗しました'}`, 'error'))
     })
   }
@@ -859,6 +867,38 @@ export function TodoDetail({
       })
     } catch (error) {
       if (!isStepsCancelled(error)) onShowToast(error instanceof Error ? error.message : 'サブタスクを更新できませんでした', 'error')
+    } finally {
+      pendingSubTasks.current.delete(subTask.id)
+    }
+  }
+
+  // サブタスクを1つのタスクに変える。すぐ戻せるので確かめない
+  const handlePromoteSubTask = async (subTask: SubTask): Promise<void> => {
+    if (pendingSubTasks.current.has(subTask.id)) return
+    pendingSubTasks.current.add(subTask.id)
+    // 編集の欄を閉じた直後に読み直しが届いても、「ほかの人が削除しました」と取り違えない
+    editingSubTasksRef.current.delete(subTask.id)
+    const rows = subTasksRef.current.map((item) => item.id)
+    const at = rows.indexOf(subTask.id)
+    try {
+      const created = await window.api.subtaskPromote(subTask.id)
+      // 行が消えるので、次の行（なければ前の行）の名前へフォーカスを移す
+      const rowOf = (id: string | undefined): string => `[data-subtask-row="${CSS.escape(id ?? '')}"]`
+      if (isFocusLost() || document.activeElement?.closest(rowOf(subTask.id))) {
+        subTaskListRef.current?.querySelector<HTMLElement>(`${rowOf(rows[at + 1] ?? rows[at - 1])} [data-subtask-title]`)?.focus({ preventScroll: true })
+      }
+      setSubTasks((previous) => previous.filter((item) => item.id !== subTask.id))
+      onSubTaskPromoted(created, {
+        message: `「${created.title}」を1つのタスクにしました`,
+        undo: () => void window.api.subtaskPromoteUndo(subTask.id).then(async (restored) => {
+          onShowToast(`「${restored.title}」をサブタスクに戻しました${restored.parent_due_date_extended_to ? `。親タスクの期限を${restored.parent_due_date_extended_to}まで延長しました` : ''}`)
+          await showRestoredSubTask(restored)
+        }).catch((error: unknown) => onShowToast(error instanceof Error ? error.message : 'サブタスクに戻せませんでした', 'error'))
+      })
+    } catch (error) {
+      onShowToast(`「${subTask.title}」を1つのタスクにできませんでした: ${error instanceof Error ? error.message : '通信に失敗しました'}`, 'error')
+      // ほかの人が先に消していたら、残してある行も片付ける
+      void loadSubTasks(subTask.todo_id)
     } finally {
       pendingSubTasks.current.delete(subTask.id)
     }
@@ -1810,6 +1850,7 @@ export function TodoDetail({
                           if (updated.parent_due_date_extended_to) onShowToast(`親タスクの期限を${updated.parent_due_date_extended_to}まで延長しました`)
                         }}
                         onDelete={() => void handleDeleteSubTask(subTask.id)}
+                        onPromote={todo.status === 'archived' ? undefined : () => void handlePromoteSubTask(subTask)}
                         onEditingChange={(open) => {
                           if (open) { editingSubTasksRef.current.set(subTask.id, 'open'); return }
                           if (editingSubTasksRef.current.get(subTask.id) === 'removed') setSubTasks((previous) => previous.filter((item) => item.id !== subTask.id))
@@ -2529,7 +2570,7 @@ interface SubTaskDraft {
 
 // 閲覧モードでもサブタスク単体をその場で編集できる項目。
 // ✎ でフォームに切り替わり、保存するとそのサブタスクだけ即時更新される。
-function ReadonlySubTaskItem({ subTask, users, steps, onChangeState, onSave, onDelete, onEditingChange, onShowToast }: {
+function ReadonlySubTaskItem({ subTask, users, steps, onChangeState, onSave, onDelete, onPromote, onEditingChange, onShowToast }: {
   subTask: SubTask
   users: PublicUser[]
   /** チェックリスト（☑）の印。まだ手順がないときは、行にマウスを乗せると出る */
@@ -2538,6 +2579,8 @@ function ReadonlySubTaskItem({ subTask, users, steps, onChangeState, onSave, onD
   onChangeState: (data: Pick<UpdateSubTaskInput, 'done' | 'status'>) => Promise<void>
   onSave: (data: UpdateSubTaskInput) => Promise<void>
   onDelete: () => void
+  /** 1つのタスクに変える（できないときは渡さない） */
+  onPromote?: () => void
   /** 編集の欄を開いた・閉じた */
   onEditingChange: (open: boolean) => void
   onShowToast: (message: string, type?: 'success' | 'error') => void
@@ -2604,15 +2647,16 @@ function ReadonlySubTaskItem({ subTask, users, steps, onChangeState, onSave, onD
     }
   }
 
-  const handleSave = async (): Promise<void> => {
-    if (savingRef.current || stopAtUnfinishedDate(editorRef.current)) return
+  /** 保存して欄を閉じたら true */
+  const handleSave = async (): Promise<boolean> => {
+    if (savingRef.current || stopAtUnfinishedDate(editorRef.current)) return false
     if (!draft.title.trim()) {
       onShowToast('サブタスク名を入力してください', 'error')
-      return
+      return false
     }
     if (draft.start_date && draft.due_date && draft.start_date > draft.due_date) {
       onShowToast('サブタスクの日付が不正です', 'error')
-      return
+      return false
     }
     savingRef.current = true
     setSaveError('')
@@ -2621,11 +2665,13 @@ function ReadonlySubTaskItem({ subTask, users, steps, onChangeState, onSave, onD
       const patch = buildEditPatch(baseRef.current, { ...draft, title: draft.title.trim() })
       if (Object.keys(patch).length) await onSave(patch)
       setEditing(false)
+      return true
     } catch (error) {
-      if (isStepsCancelled(error)) return
+      if (isStepsCancelled(error)) return false
       const message = error instanceof Error ? error.message : 'サブタスクを更新できませんでした'
       setSaveError(message)
       onShowToast(message, 'error')
+      return false
     } finally {
       savingRef.current = false
       setSaving(false)
@@ -2682,9 +2728,15 @@ function ReadonlySubTaskItem({ subTask, users, steps, onChangeState, onSave, onD
             style={{ width: '100%', accentColor: progressColor(draft.progress) }}
           />
         </label>
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
-          <button onClick={() => setEditing(false)} className="hakobi-detail-button">キャンセル</button>
-          <button onClick={() => void handleSave()} disabled={saving} className="hakobi-detail-button is-main">{saving ? '保存中...' : '保存'}</button>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+          {onPromote && (
+            // 書きかけは保存してから変える（書いた内容のままタスクになる）
+            <button onClick={() => void handleSave().then((saved) => { if (saved) onPromote() })} title="親タスクから外して、独立したタスクにします。チェック項目と変更履歴も移ります" className="hakobi-detail-button">1つのタスクにする</button>
+          )}
+          <div style={{ display: 'flex', gap: 6, marginLeft: 'auto' }}>
+            <button onClick={() => setEditing(false)} className="hakobi-detail-button">キャンセル</button>
+            <button onClick={() => void handleSave()} disabled={saving} className="hakobi-detail-button is-main">{saving ? '保存中...' : '保存'}</button>
+          </div>
         </div>
       </fieldset>
     )
@@ -2696,7 +2748,7 @@ function ReadonlySubTaskItem({ subTask, users, steps, onChangeState, onSave, onD
     <div className="hakobi-detail-row">
       <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
         <SubTaskCheck done={done} title={subTask.title} onClick={() => void onChangeState({ done: !done })} />
-        <button ref={titleRef} type="button" onClick={() => startEditing()} title="押すと編集できます" style={{ ...subTaskTextButtonStyle, flex: 1, minWidth: 0, padding: '3px 0', fontSize: 'var(--font-control)', lineHeight: 1.5, color: done ? 'var(--slate-500)' : 'var(--slate-200)', textDecoration: done ? 'line-through' : 'none', overflowWrap: 'anywhere' }}>{subTask.title}</button>
+        <button ref={titleRef} type="button" data-subtask-title="" onClick={() => startEditing()} title="押すと編集できます" style={{ ...subTaskTextButtonStyle, flex: 1, minWidth: 0, padding: '3px 0', fontSize: 'var(--font-control)', lineHeight: 1.5, color: done ? 'var(--slate-500)' : 'var(--slate-200)', textDecoration: done ? 'line-through' : 'none', overflowWrap: 'anywhere' }}>{subTask.title}</button>
         {steps}
         <button onClick={() => startEditing()} title="編集" aria-label={`${subTask.title}を編集`} style={subTaskIconButtonStyle}>✎</button>
         <button onClick={onDelete} title="サブタスクを削除" aria-label={`${subTask.title}を削除`} style={subTaskIconButtonStyle}>削除</button>

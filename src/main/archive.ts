@@ -1,6 +1,8 @@
 import { deleteTodo, getDb, getSetting } from './db'
+import { isCleanupPaused } from './local-backup'
 
 export function runArchiveCleanup(): void {
+  if (isCleanupPaused()) return
   const db = getDb()
   let archivedCount = 0
   let workLogCount = 0

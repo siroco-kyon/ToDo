@@ -8,7 +8,8 @@ import { moveNoteToTweet, moveTweetToNote } from '../../server/src/shared/move-p
 import { getReminder, setReminder } from '../../server/src/shared/reminders'
 import { showDueReminders } from './notifications'
 import { deleteCompanyDay, listCompanyDays, saveCompanyDay, type CompanyDayInput } from '../../server/src/shared/company-days'
-import { ipcMain, dialog, BrowserWindow } from 'electron'
+import { ipcMain, dialog, shell, BrowserWindow } from 'electron'
+import fs from 'fs'
 import type { NativeImage } from 'electron'
 import {
   getAllCategories,
@@ -52,6 +53,8 @@ import {
   updateSubTask,
   deleteSubTask,
   restoreSubTask,
+  promoteSubTask,
+  undoPromoteSubTask,
   resetRecurringSubTasks,
   getSubTaskCheckSummaries,
   getProgressNotesByTodo,
@@ -91,6 +94,7 @@ import { getDataDir, setDataDir, isFirstLaunch, getDefaultDataDir } from './conf
 import { changeShortcut, isShortcutSetting, reregisterShortcuts } from './shortcuts'
 import { runArchiveCleanupSafely } from './archive'
 import { changeLocalDataDirectory } from './data-migration'
+import { getLocalBackupInfo, runDailyBackup } from './local-backup'
 import { toLocalDateKey } from '../../server/src/shared/recurring-period'
 
 const applyGanttChange = (action: GanttChange): string | null => changeGantt(stepDb(), 'local', action, {
@@ -104,7 +108,8 @@ export function registerIpcHandlers(
   openGanttWindow: () => void,
   openTodoInMainWindow: (todoId: string) => void,
   openTaskReportWindow: () => void,
-  onSetupComplete: () => void = () => {}
+  onSetupComplete: () => void = () => {},
+  restoreBackup: (name: unknown) => Promise<boolean> = async () => false
 ): void {
   const broadcastDataChange = (scope: 'category' | 'todo' | 'subtask' | 'plan' | 'progress' | 'calendar'): void => {
     for (const window of BrowserWindow.getAllWindows()) {
@@ -129,6 +134,8 @@ export function registerIpcHandlers(
   const remind = (): void => { if (!isFirstLaunch() && showDueReminders(openTodoInMainWindow)) broadcastDataChange('todo') }
   remind()
   const dayCheck = setInterval(() => {
+    // 日付が変わったときの片付けより前の状態を残す
+    if (!isFirstLaunch()) runDailyBackup()
     remind()
     const dayKey = toLocalDateKey(new Date())
     if (dayKey === lastDayKey) return
@@ -194,6 +201,8 @@ export function registerIpcHandlers(
     data.gantt_move ? moveGanttChild(stepDb(), 'local', id, () => updateSubTask(id, data)) : updateSubTask(id, data)))
   ipcMain.handle('subtask:delete', handleMutation('subtask', (id: string) => deleteSubTask(id)))
   ipcMain.handle('subtask:restore', handleMutation(['subtask', 'todo'], (id: string) => restoreSubTask(id)))
+  ipcMain.handle('subtask:promote', handleMutation(['subtask', 'todo'], (id: string) => promoteSubTask(id)))
+  ipcMain.handle('subtask:promoteUndo', handleMutation(['subtask', 'todo'], (id: string) => undoPromoteSubTask(id)))
 
   // Timer
   ipcMain.handle('timer:start', handleMutation('todo', (todoId: string) => startTimer(todoId)))
@@ -323,12 +332,20 @@ export function registerIpcHandlers(
       setDataDir(dir)
     }
     initDb()
+    runDailyBackup()
     const warning = runArchiveCleanupSafely()
     if (warning) void dialog.showMessageBox(mainWindow, { type: 'warning', title: 'HAKOBI — データ保持期間', message: 'データの整理をスキップしました', detail: warning, buttons: ['閉じる'] }).catch(console.error)
     onSetupComplete()
   })
 
   ipcMain.handle('data:changeDir', (_, newDir: string) => changeLocalDataDirectory(newDir))
+  ipcMain.handle('dataBackup:info', () => getLocalBackupInfo())
+  ipcMain.handle('dataBackup:restore', (_, name: unknown) => restoreBackup(name))
+  ipcMain.handle('dataBackup:openFolder', async () => {
+    const { directory } = getLocalBackupInfo()
+    if (!fs.existsSync(directory)) throw new Error('バックアップのフォルダは、まだありません')
+    if (await shell.openPath(directory)) throw new Error('フォルダを開けませんでした')
+  })
 
   // Window navigation
   ipcMain.handle('window:openGantt', () => {

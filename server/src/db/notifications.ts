@@ -24,7 +24,7 @@ export interface CreateNotificationInput {
 /** 選んでいない人の受け取り方。リアクションは数が多いので一覧だけ、新しいつぶやきは選んだ人だけに知らせる */
 const DEFAULT_LEVELS: Record<NotificationType, NotificationLevel> = {
   task_assigned: 'popup', mention: 'popup', progress_reply: 'popup', progress_reaction: 'list', task_due: 'popup', report_reminder: 'popup', tweet: 'off',
-  task_ready: 'list', request_done: 'list', reminder: 'popup'
+  task_ready: 'list', request_done: 'list', request_delayed: 'list', reminder: 'popup'
 }
 
 export function getNotificationLevels(userId: string): Record<NotificationType, NotificationLevel> {
@@ -67,7 +67,7 @@ const NOTIFICATION_SELECT = `
   LEFT JOIN Tweets thread ON thread.id = tweet.thread_id
 `
 
-type NotificationRow = Omit<UserNotification, 'popup' | 'excerpt'> & { written: string | null; replied_to: string | null }
+type NotificationRow = Omit<UserNotification, 'popup' | 'excerpt'> & { written: string | null; replied_to: string | null; delayed_tasks: string | null }
 
 /** 書かれた文を出す種類。リアクションと期限などは、文がなくても用件が分かる */
 const EXCERPT_TYPES: ReadonlySet<NotificationType> = new Set(['mention', 'progress_reply', 'tweet'])
@@ -82,7 +82,7 @@ export function oneLine(text: string, length: number): string {
   return letters.length > length ? `${letters.slice(0, length).join('')}…` : letters.join('')
 }
 
-function toNotification({ written, replied_to: repliedTo, ...row }: NotificationRow, levels: Record<NotificationType, NotificationLevel>): UserNotification {
+function toNotification({ written, replied_to: repliedTo, delayed_tasks: _delayed, ...row }: NotificationRow, levels: Record<NotificationType, NotificationLevel>): UserNotification {
   // つぶやきの通知の本文は「元の文」であなたが… の形で残っているので、「」の中を今の文に置き換える
   const quoted = row.type === 'progress_reply' ? repliedTo : written
   return {

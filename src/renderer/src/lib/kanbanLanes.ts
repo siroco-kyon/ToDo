@@ -1,4 +1,5 @@
 import type { Category, SubTask, SubTaskStatus, Todo } from '../types'
+import { NO_ASSIGNEE, isRequested, type AssigneeFilterValue } from './assigneeFilter'
 import { compareDoneCards, compareOpenCards, isRecentlyDone } from './kanbanOrder'
 
 /** カンバンのまとめ方。none は段に分けない、いつもの4列 */
@@ -16,6 +17,8 @@ export interface KanbanPlace {
   /** null は未分類 */
   categoryId?: string | null
   todoId?: string
+  /** ここで足すサブタスクの担当。渡さなければ親の主担当にする */
+  assigneeId?: string | null
 }
 
 /** 追加欄の書きかけを、場所ごとに分けておくためのキー */
@@ -37,6 +40,10 @@ export interface KanbanLane {
   todo?: Todo
   cells: KanbanCells
   count: number
+  /** タスクの段の、カードに出していない分も入れたサブタスクの件数 */
+  progress?: { done: number; total: number }
+  /** タスクの担当では外れるが、選んだ人のサブタスクがあるので出している段。all は、ほかの人の分も出しているとき */
+  part?: { own: number; all: boolean }
 }
 
 /** 段の1マスに、初めから出しておくカードの数。多いカテゴリが1つあっても、次の段まで遠くならないようにする */
@@ -90,9 +97,34 @@ export interface TaskLanes {
   rest: KanbanLane | null
 }
 
+/** 担当の絞り込みで、サブタスクの担当として見る人。「未割り当て」は親の担当の分とみなし、「自分が頼んだ」はタスクだけのものなので、どちらも当てない */
+export function subTaskPeople(filter: AssigneeFilterValue): string[] {
+  return (filter ?? []).filter((id) => id !== NO_ASSIGNEE && !isRequested(id))
+}
+
+const isOwn = (sub: SubTask, people: readonly string[]): boolean => sub.assignee_id !== null && people.includes(sub.assignee_id)
+
+/** 担当の絞り込みで外れたタスクのうち、選んだ人のサブタスクがあるもの。keepIds のカードがある段と、heldTodoIds の段も、触っている途中で消さない */
+export function partLaneTodos(todos: readonly Todo[], subTasksByTodo: ReadonlyMap<string, SubTask[]>, people: readonly string[], keepIds: ReadonlyArray<string | null>, heldTodoIds: ReadonlyArray<string | null> = []): Todo[] {
+  if (people.length === 0) return []
+  return todos.filter((todo) => !todo.list_mode && todo.status !== 'archived' && subTasksByTodo.get(todo.id)?.some((sub) => isOwn(sub, people) || keepIds.includes(sub.id) || heldTodoIds.includes(todo.id)))
+}
+
+/** 選んだ人のサブタスクだけを出す段 */
+export interface PartLanes {
+  /** partLaneTodos で選んだタスク */
+  todos: readonly Todo[]
+  people: readonly string[]
+  /** ほかの人の分でも隠さないカード（移した直後・そこで足した・押して詳細を開いている） */
+  keepIds: ReadonlyArray<string | null>
+  /** 全部のサブタスクを出すことにしたタスク */
+  showAll: ReadonlySet<string>
+}
+
 /** タスクごとの段。段の並びはカードと同じ（期限を過ぎたもの → 優先度 → 期限） */
-export function taskLanes(todos: readonly Todo[], subTasksByTodo: ReadonlyMap<string, SubTask[]>): TaskLanes {
-  const withSubTasks: Todo[] = []
+export function taskLanes(todos: readonly Todo[], subTasksByTodo: ReadonlyMap<string, SubTask[]>, parts?: PartLanes): TaskLanes {
+  const partIds = new Set(parts?.todos.map((todo) => todo.id))
+  const withSubTasks: Todo[] = [...(parts?.todos ?? [])]
   const rest: Todo[] = []
   for (const todo of todos) {
     if (todo.status === 'archived') continue
@@ -101,8 +133,15 @@ export function taskLanes(todos: readonly Todo[], subTasksByTodo: ReadonlyMap<st
     else rest.push(todo)
   }
   const lane = (todo: Todo): KanbanLane => {
-    const cells = subTaskCells(todo, subTasksByTodo.get(todo.id) ?? [])
-    return { key: `t:${todo.id}`, title: todo.title, at: { todoId: todo.id }, todo, cells, count: countOf(cells) }
+    const all = subTasksByTodo.get(todo.id) ?? []
+    const part = parts && partIds.has(todo.id) ? { own: all.filter((sub) => isOwn(sub, parts.people)).length, all: parts.showAll.has(todo.id) } : undefined
+    const cells = subTaskCells(todo, parts && part && !part.all ? all.filter((sub) => isOwn(sub, parts.people) || parts.keepIds.includes(sub.id)) : all)
+    return {
+      key: `t:${todo.id}`, title: todo.title, todo, cells, count: countOf(cells), part,
+      // 絞っている人の分として足す。親の主担当にすると、足した直後に見えなくなる
+      at: { todoId: todo.id, ...(parts && part && { assigneeId: parts.people.length === 1 ? parts.people[0] : null }) },
+      progress: { done: all.filter((sub) => sub.status === 'done').length, total: all.length }
+    }
   }
   const restCells = todoCells(rest)
   return {

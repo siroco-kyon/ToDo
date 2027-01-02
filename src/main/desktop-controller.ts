@@ -301,8 +301,8 @@ export class DesktopController {
     }
   }
 
-  /** change は、書きかけを捨ててよいと決まってから行う。始め直さなかったら false */
-  private restart(change: () => void): Promise<boolean> {
+  /** change は、書きかけを捨ててよいと決まってから行う。始め直さなかったら false。個人用のバックアップから戻すときも使う */
+  restart(change: () => void): Promise<boolean> {
     return confirmQuit(() => {
       change()
       // PC の起動時の印を引き継ぐとメイン画面が出ず、ジャンプリストの指示を引き継ぐともう一度行ってしまう

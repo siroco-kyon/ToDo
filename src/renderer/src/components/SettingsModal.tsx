@@ -16,6 +16,7 @@ import { parseStartView, START_VIEW_KEY, START_VIEWS, VIEW_LABELS, type StartVie
 import { mainButtonStyle, plainButtonStyle } from '../lib/buttonStyles'
 import { WorkHoursSettings } from './WorkHoursSettings'
 import { CompanyDaysSettings } from './CompanyDaysSettings'
+import { LocalBackupSettings } from './LocalBackupSettings'
 
 interface Props {
   onClose: () => void
@@ -975,6 +976,7 @@ export function SettingsModal({ onClose, onShowToast, themeMode, onThemeChange, 
             ))}
           </div>
         </section>}
+        {!serverManaged && <LocalBackupSettings dataDir={dataDir} onShowToast={onShowToast} />}
 
         {serverManaged && <section>
           <h3 style={sectionHead}>旧版の下書き</h3>

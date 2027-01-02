@@ -63,6 +63,7 @@ src/main/db.ts             SQLite アクセスと依存関係の連鎖処理
 src/main/ipc.ts            IPC ハンドラ
 src/main/config.ts         データ保存先
 src/main/local-data.ts     個人用のデータを開く（開けない・見つからないときの案内）
+src/main/local-backup.ts   個人用の1日1回の自動バックアップと、そこから戻す処理（画面は LocalBackupSettings.tsx）
 src/main/main-window-bounds.ts メイン画面の大きさ・位置・最大化を覚える（個人用・チーム接続で共通）
 src/main/shortcuts.ts      グローバルショートカット（キーの決まりは src/shared/accelerator.ts。チーム接続と共通）
 src/main/desktop-controller.ts チーム接続のウィンドウ・タイマー・トレイ・OS 通知・タスクバー
@@ -123,6 +124,7 @@ server/src/shared/tweets.ts                   つぶやき（タスクに付か�
 server/src/shared/move-post.ts                投稿をつぶやきと進捗ログの間で移す（両版共通。知らせの付け替えは server/src/db/notifications.ts）
 server/src/shared/subtask-status.ts           サブタスクの状態（進捗・完了と食い違わない決め方。両版共通）
 server/src/shared/subtask-delete.ts           サブタスクの削除と、記録ごとの「元に戻す」（両版共通。画面は src/renderer/src/lib/restoreSubTask.ts）
+server/src/shared/subtask-promote.ts          サブタスクを1つのタスクに変える操作と「元に戻す」（両版共通。id は同じまま）
 server/src/shared/company-days.ts             会社の休業日・行事の保存（サーバー版・デスクトップ版で共通）
 src/renderer/src/hooks/useOffDays.ts          祝日・休業日・行事の読み込み（画面全体で1回。計算は lib/companyDays.ts、登録の画面は CompanyDaysSettings.tsx）
 src/renderer/src/lib/desktopRelease.ts        配布中のデスクトップ版の取得・検証とバージョン比較（React 非依存）
@@ -143,6 +145,7 @@ server/src/auth.ts         bcrypt 認証・セッション・管理者シード
 server/src/realtime.ts     WebSocket リアルタイム同期
 server/src/db/             マルチユーザー対応の SQLite アクセス層
 server/src/db/task-events.ts 先行のタスク・頼んだタスクが終わったときの通知（始められる後続の計算は server/src/shared/ready-successors.ts で両版共通）
+server/src/db/delay-notices.ts 頼んだタスクの期限が延びたときの通知（操作の終わりに、変える前の期限と比べて作る）
 server/src/shared/schedule-restore.ts 日程の「元に戻す」（控えた日付を後続・サブタスクまでそのまま書く。両版共通。画面は src/renderer/src/lib/undoTodo.ts）
 server/src/shared/reminders.ts 「あとで知らせる」の保存と、時刻になった分の取り出し（両版共通。画面は ReminderDialog.tsx）
 server/src/routes/         auth / data / users の REST ルート

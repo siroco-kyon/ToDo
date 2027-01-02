@@ -477,6 +477,8 @@ export const api: Api = {
     if (error instanceof HttpError && error.status === 404) return null
     throw error
   }),
+  subtaskPromote: (id) => post<Todo>(`/subtasks/${id}/promote`),
+  subtaskPromoteUndo: (id) => post<SubTask>(`/subtasks/${id}/promote/undo`),
 
   // Timer
   timerStart: (todoId) => post<RunningState>('/timer/start', { todoId }),
@@ -685,6 +687,9 @@ export const api: Api = {
   dataGetDir: async () => 'サーバー上で管理されています',
   dataPickDir: async () => null,
   dataChangeDir: async () => ({ moved: false }),
+  dataBackupInfo: async () => null,
+  dataBackupRestore: async () => { throw new Error('個人用アプリでのみ使えます') },
+  dataBackupOpenFolder: async () => { throw new Error('個人用アプリでのみ使えます') },
   appIsFirstLaunch: async () => false,
   appGetDefaultDataDir: async () => '',
   appCompleteSetup: async () => {},

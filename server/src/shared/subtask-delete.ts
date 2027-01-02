@@ -22,7 +22,7 @@ const KEEP_LIMIT = 200
 const ORDER = 'SELECT id, sort_order, created_at FROM SubTasks WHERE todo_id = ? ORDER BY sort_order ASC, created_at ASC'
 const LINKED_STEPS = 'SELECT id, done FROM WorkSteps WHERE subtask_id = ? ORDER BY id'
 
-function insertRow(db: Database.Database, table: string, row: Row): void {
+export function insertRow(db: Database.Database, table: string, row: Row): void {
   // 計算で出す列（status）は table_info に出ない
   const columns = (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((column) => column.name).filter((name) => name in row)
   db.prepare(`INSERT INTO ${table} (${columns.join(', ')}) VALUES (${columns.map((name) => `@${name}`).join(', ')})`).run(row)
@@ -63,6 +63,8 @@ export function deletedSubTaskTodo(db: Database.Database, id: string): string | 
 export function restoreSubTaskIn(db: Database.Database, id: string): boolean {
   // 「元に戻す」を二度押したときなど、もう戻っていれば何もしない
   if (db.prepare('SELECT 1 FROM SubTasks WHERE id = ?').get(id)) return true
+  // 1つのタスクに変えたあと（subtask-promote.ts）に戻すと、同じ仕事が2つになる
+  if (db.prepare('SELECT 1 FROM Todos WHERE id = ?').get(id)) throw new Error('このサブタスクは、1つのタスクになっています')
   const entry = kept.get(db)?.get(id)
   const parent = entry && db.prepare('SELECT list_mode FROM Todos WHERE id = ?').get(entry.row.todo_id) as { list_mode: number } | undefined
   if (!entry || !parent) return false
