@@ -1640,7 +1640,6 @@ export function App(): React.JSX.Element {
 
   const handleArchive = useCallback(async (id: string) => {
     const archived = todos.find((todo) => todo.id === id)
-    const previousStatus = archived?.status
     const shown = navigationStateRef.current
     if (shown.selectedTodoId === id && (shown.activeView === 'detail' || shown.detailPanelOpen)
       && !(await confirmLeaveDetail('アーカイブしますか？', 'アーカイブする', false))) return
@@ -1679,7 +1678,8 @@ export function App(): React.JSX.Element {
     showToast((archived ? `「${archived.title}」をアーカイブしました` : 'アーカイブしました') + stopped, 'success', {
       label: '元に戻す',
       run: () => {
-        void window.api.todoUnarchive(id, previousStatus === 'archived' ? 'active' : previousStatus)
+        // 状態は、アーカイブしたときの記録から戻る（押す前の画面の状態は古いことがある）
+        void window.api.todoUnarchive(id)
           .then(loadTodos)
           .then(() => showToast('元の状態に戻しました'))
           .catch((error: unknown) => showToast(error instanceof Error ? error.message : '元に戻せませんでした', 'error'))

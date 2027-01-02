@@ -174,6 +174,11 @@ const find = (share, task) => tasksOf(share).find((item) => item.title === task.
   for (const [, name] of text.matchAll(/var\(--([\w-]+)/g)) assert.ok(style.includes(`--${name}:`) || text.includes(`--${name}:`), `--${name} の値がない`)
   assert.ok(style.includes('--gray-900:#ffffff'), '書き出す人のテーマに関係なくライト')
 
+  // 半年より離れた日付には、ガントの表と同じく年を付け、その分だけ列を広げる
+  const years = html(source({ todos: [todo('年またぎ', { start_date: '2026-03-01', due_date: '2027-01-20' })] }), options())
+  assert.ok(years.includes('<span class="c">2026/3/1</span><span class="c">1/20</span>') && years.includes('68px 68px 52px 72px'))
+  assert.ok(html(source({ todos: [onTrack] }), options()).includes('52px 52px 52px 72px'))
+
   // 個人用は担当を出さない
   const own = html(source({ users: [] }), options())
   assert.doesNotMatch(own, /担当/)

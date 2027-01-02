@@ -1354,7 +1354,7 @@ function GanttViewContent({
     const rows = extended ? await window.api.todoGetAll().catch(() => null) : null
     const moved = rows ? movedTasks(updated.todo_id, dependencies, visibleTodos, rows).filter((todo) => todo.id !== updated.todo_id) : []
     const message = ['サブタスク' + scheduleNotice({ title: updated.title, dates: updated }, getTodayKey()), note,
-      extended && `親の期限も ${shortDateLabel(extended)} まで延びました`, followersNote(moved, currentUserId)].filter(Boolean).join('。')
+      extended && `親の期限も ${noticeDate(extended, getTodayKey())} まで延びました`, followersNote(moved, currentUserId)].filter(Boolean).join('。')
     if (id) announceUndoable(message, { label: 'サブタスクの日程　' + updated.title, about: 'dates:' + updated.id, toastKey: SCHEDULE_TOAST_KEY, run: () => undoGanttChange(id) })
     return rows
   }, [announceUndoable, currentUserId, dependencies, undoGanttChange, visibleTodos])
@@ -4782,7 +4782,7 @@ function GanttViewContent({
                             />
                           ) : (
                             <button onClick={() => beginTodoCellEdit(group.todo, 'start_date')} style={tableCellButtonStyle}>
-                              {displayedTodoBar && (listMode || shownDates.start_date) ? tableDate(displayedTodoBar.startDate) : '-'}
+                              {displayedTodoBar && (listMode || shownDates.start_date) ? tableDate(displayedTodoBar.startDate) : shownDates.start_date ? tableDate(shownDates.start_date) : '-'}
                             </button>
                           )}
                           {editingTodoCell?.todoId === group.todo.id && editingTodoCell.field === 'due_date' ? (
@@ -4804,7 +4804,7 @@ function GanttViewContent({
                               </button>
                             ) : (
                               <button onClick={() => beginTodoCellEdit(group.todo, 'due_date')} style={tableCellButtonStyle}>
-                                {displayedTodoBar && shownDates.due_date ? tableDate(displayedTodoBar.endDate) : '-'}
+                                {shownDates.due_date ? tableDate(displayedTodoBar?.endDate ?? shownDates.due_date) : '-'}
                               </button>
                             )
                           )}
@@ -5272,7 +5272,7 @@ function GanttViewContent({
                                   if (event.button !== 0 || !isTimelineEditable || subTaskOutsideRange) return
                                   beginInteraction('move', 'subtask', subTask.id, group.todo.id, displayedBar.startDate, displayedBar.endDate, event.clientX)
                                 }}
-                                style={{ position: 'absolute', left: 4, right: 4, top: 0, bottom: 0, display: 'flex', alignItems: 'center', justifyContent: subTaskOutsideRange ? 'center' : 'flex-start', cursor: subTaskOutsideRange || !isTimelineEditable ? 'pointer' : 'grab', zIndex: 2 }}
+                                style={{ position: 'absolute', left: Math.min(4, subTaskGripWidth), right: Math.min(4, subTaskGripWidth), top: 0, bottom: 0, display: 'flex', alignItems: 'center', justifyContent: subTaskOutsideRange ? 'center' : 'flex-start', cursor: subTaskOutsideRange || !isTimelineEditable ? 'pointer' : 'grab', zIndex: 2 }}
                               >
                                 <span style={{ position: subTaskOutsideRange ? undefined : 'sticky', left: leftTableWidth + 10, maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: 'var(--font-caption)', fontWeight: 700, padding: '0 2px', whiteSpace: 'nowrap', textShadow: 'var(--bar-label-shadow)', textDecoration: Boolean(subTask.done) && showBarNames && !subTaskOutsideRange ? 'line-through' : 'none' }}>
                                   {subTaskOutsideRange

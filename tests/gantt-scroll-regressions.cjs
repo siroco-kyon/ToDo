@@ -1024,6 +1024,8 @@ async function main() {
       assert.ok(barWidth>=8&&barWidth<16&&solid==='solid','A two-day bar stays short: '+[barWidth,solid])
       await js('window.update("A",{due_date:null})');await settle()
       assert.equal((await barBox())[2],'dashed')
+      // 月の表示で短くなったサブタスクのバーも、真ん中をつかんで動かせる
+      assert.ok(await js(\`document.querySelector('div[title*="子の予定"][style*="cursor: grab"] > div[style*="cursor: grab"]').offsetWidth\`)>=2,'A short subtask bar must keep a place to grab')
       assert.ok(await js('document.querySelector("[data-gantt-todo-id=A]").innerText.includes("期限なし")'))
       await js('window.update("A",{due_date:"2027-01-31"})');await settle()
       await js('window.resizeBar("end",0)');await settle();await release(1)
@@ -1074,6 +1076,10 @@ async function main() {
       await js('window.keptRows=window.rows;window.keptChildren=window.childrenForTest;window.stepsForTest=[];window.unmount();window.rows=[{...window.makeTodo("A","終わった予定","2026-10-01","2026-10-05",0),status:"done",progress:100},window.makeTodo("B","日付のない予定",null,null,1)];window.childrenForTest=[{...window.datedChild[0],start_date:null,due_date:null}];window.mount(null);localStorage.setItem("gantt-view-settings",JSON.stringify({states:["not_started","active","on_hold"]}));window.unmount();window.mount(null,true)')
       await until('document.body.innerText.includes("日付なし")','No undated tasks')
       assert.equal(await js('Array.from(document.querySelectorAll("button")).find(e=>e.textContent.startsWith("日付なし")).textContent'),'日付なし 1')
+      // サブタスクのために行だけ出ている親も、表には自分の日付を出す
+      await js('window.childrenForTest=window.datedChild;for(const callback of window.listeners)callback("subtask")')
+      await until('Boolean(document.querySelector("[data-gantt-todo-id=A]"))','The parent row of a dated subtask is missing')
+      assert.deepEqual(await js('Array.from(document.querySelector("[data-gantt-todo-id=A] .tarbo-gantt-left-grid").children).slice(1,3).map(e=>e.innerText)'),['10/1','10/5'])
       // メンバーの「超過」の数から開いたら、状態の絞り込みによらず、その人が主担当のタスクだけを出す。印を外したら、ふだんの絞り込みに戻す
       await js('window.unmount();window.childrenForTest=[];window.rows=[{status:"on_hold",assignee_id:"u1"},{status:"active",progress:100,assignee_id:"u1"},{status:"active",assignee_id:"u2"},{status:"active",assignee_id:"u1",due_date:"2026-10-20"}].map((data,i)=>({...window.makeTodo("M"+i,"数えた"+i,"2026-09-01","2026-10-01",i),...data}));window.propsForTest={assigneeFilter:["u1"],initialHealthFilter:"overdue",initialHealthAssigneeId:"u1"};localStorage.setItem("gantt-view-settings",JSON.stringify({states:["active"]}));window.mount(null,true)')
       const countedRows='Array.from(document.querySelectorAll("[data-gantt-todo-id]")).map(e=>e.dataset.ganttTodoId).sort().join()'

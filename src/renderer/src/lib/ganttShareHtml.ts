@@ -1,8 +1,9 @@
 // 共有用のガントを、ほかのファイルも通信も使わない1つの HTML にする。React 非依存。載せる項目は ganttShare.ts で決める
 import type { TodoStatus } from '../types'
-import { barTextWidth, formatUnitLabels, HEALTH_BAR_TONE, NO_DUE_BAR_TONE, OVERDUE_HATCH, shortDateLabel, STATUS_TONE, UNIT_WIDTH, type TodoBar, type ZoomMode } from './ganttBars'
+import { barTextWidth, formatUnitLabels, HEALTH_BAR_TONE, NO_DUE_BAR_TONE, OVERDUE_HATCH, STATUS_TONE, UNIT_WIDTH, type TodoBar, type ZoomMode } from './ganttBars'
 import { addDays, addUnits, diffUnits, endOfUnit, parseDateKey, shiftDateByScale, startOfUnit, unitPosition, type TimeScale } from './ganttScale'
 import type { OffDays } from './companyDays'
+import { noticeDate } from './ganttNotice'
 import type { GanttShare, ShareDelay, ShareSubTask, ShareTask } from './ganttShare'
 
 export interface ShareView {
@@ -147,7 +148,7 @@ export function buildGanttShareHtml(share: GanttShare, view: ShareView, tokens: 
       + `<span class="bar ${options.className}" title="${escapeHtml(tip)}" style="${place}${options.line ? '' : `;background:${look.track};border:1px ${look.dashed ? 'dashed' : 'solid'} ${look.border};color:${look.text}`}">${body}</span>${note}`
   }
   const delayCell = (delay: ShareDelay | null): string => `<span class="c delay${delay ? ` ${delay.kind}` : ''}">${delay ? escapeHtml(delay.text) : ''}</span>`
-  const dateCell = (date: string | null): string => `<span class="c">${date ? shortDateLabel(date) : '<span class="none">－</span>'}</span>`
+  const dateCell = (date: string | null): string => `<span class="c">${date ? noticeDate(date, todayKey) : '<span class="none">－</span>'}</span>`
   const personCell = (names: string[]): string => {
     const text = escapeHtml(names.join('、'))
     return team ? `<span class="c who" title="${text}">${text || '<span class="none">－</span>'}</span>` : ''
@@ -213,7 +214,10 @@ export function buildGanttShareHtml(share: GanttShare, view: ShareView, tokens: 
     .map(({ name, index }) => `<option value="${index}">${escapeHtml(name)}</option>`).join('') + (unassigned ? '<option value="-">未割り当て</option>' : '')
   const controls = (team && people.length + (unassigned ? 1 : 0) > 1 ? `<label>担当 <select id="who" autocomplete="off"><option value="">全員</option>${personOptions}</select></label>` : '')
     + (hasSubTasks ? '<button type="button" data-all="open">サブタスクをすべて開く</button><button type="button" data-all="close">すべて閉じる</button>' : '')
-  const columns = [...(team ? ['112px'] : []), '52px', '52px', '52px', '72px']
+  // 年の付いた日付があるときだけ、開始と期限の列を広げる
+  const longDate = share.sections.flatMap((section) => section.tasks).flatMap((task) => [task, ...task.subTasks]).some((row) => [row.start, row.due].some((date) => date && noticeDate(date, todayKey).length > 5))
+  const dateColumn = longDate ? '68px' : '52px'
+  const columns = [...(team ? ['112px'] : []), dateColumn, dateColumn, '52px', '72px']
   const leftWidth = 300 + 28 + columns.reduce((sum, width) => sum + Number.parseInt(width, 10) + 8, 0)
   const swatch = (tone: { fill: string; border: string }, label: string): string => `<span><i class="swatch" style="background:${tone.fill};border-color:${tone.border}"></i>${label}</span>`
   const exported = view.exportedAt.replace(/^(\d+)-(\d+)-(\d+)/, (_, year, month, day) => `${year}/${Number(month)}/${Number(day)}`)
