@@ -5,6 +5,7 @@ import { deletedSubTaskTodo } from '../shared/subtask-delete'
 import { searchRecords } from '../shared/record-search'
 import { createTweet, deleteTweet, getTweet, toggleTweetReaction, tweetTimeline, updateTweet } from '../shared/tweets'
 import { moveNoteToTweet, moveTweetToNote } from '../shared/move-post'
+import { deletedPostTodo, POST_TASK_GONE, postRoot, restorePostIn } from '../shared/post-delete'
 import { deleteCompanyDay, listCompanyDays, saveCompanyDay } from '../shared/company-days'
 import fs from 'fs'
 import os from 'os'
@@ -766,7 +767,7 @@ dataRouter.delete('/progress-notes/:id', (req, res) =>
     if (note.user_id !== req.user!.id) {
       throw new Error('この進捗ログを削除する権限がありません')
     }
-    refreshNoticeReaders('progress_note_id = ?', [note.id], () => deleteProgressNote(req.params.id))
+    refreshNoticeReaders('progress_note_id = ?', [note.id], () => deleteProgressNote(req.params.id, req.user!.id))
   }, 'progress'))
 
 // ─── Progress comments/reactions ──────────────────────────────
@@ -926,6 +927,25 @@ dataRouter.post('/progress-notes/:id/move', (req, res) =>
     notifyUnreadChanged(readers)
     return tweet
   }, 'progress'))
+/** 消した投稿・返信を、消した本人が元に戻す。届いていた知らせも同じ行で戻し、新しくは知らせない */
+dataRouter.post('/posts/:id/restore', (req, res) =>
+  run(res, () => {
+    const db = getDb()
+    const { id } = req.params
+    const todoId = deletedPostTodo(db, id)
+    try {
+      if (todoId) requireTodoAccess(req.user!, todoId, true)
+    } catch (error) {
+      if (error instanceof TodoAccessError && error.status === 404) return { gone: POST_TASK_GONE }
+      throw error
+    }
+    const onlyFor = todoId ? db.prepare('SELECT personal_owner_id FROM Todos WHERE id = ?').pluck().get(todoId) as string | null : null
+    const { gone, readers } = restorePostIn(db, id, req.user!.id, onlyFor)
+    if (gone) return { gone }
+    notifyUnreadChanged(readers)
+    const root = postRoot(db, id)!
+    return 'noteId' in root ? { note: getProgressNote(root.noteId, req.user!.id) } : { tweet: getTweet(db, root.tweetId, req.user!.id) }
+  }, (result) => result.gone ? [] : 'progress'))
 dataRouter.post('/tweets/:id/reactions', (req, res) =>
   run(res, () => {
     const { tweet, added } = toggleTweetReaction(getDb(), req.params.id, req.body.emoji, req.user!.id)

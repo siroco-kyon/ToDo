@@ -29,6 +29,7 @@ import { SaveTemplateDialog } from './SaveTemplateDialog'
 import { mergeText } from '../lib/mergeText'
 import { openOptionsOnKey } from '../lib/selectKeys'
 import { prepareSubTaskRestore } from '../lib/restoreSubTask'
+import { RESTORE_HINT, tellPostDeleted } from '../lib/restorePost'
 import { isFocusLost } from '../lib/focusKeeper'
 import { buildEditPatch } from '../lib/editChanges'
 import { ProgressSlider } from './ProgressSlider'
@@ -1202,10 +1203,11 @@ export function TodoDetail({
   }
 
   const handleDeleteProgressNote = async (id: string): Promise<void> => {
-    if (!(await confirmAction('この進捗ログを削除しますか？\n付いている返信も一緒に削除されます。元に戻せません。', { confirmLabel: '削除する', danger: true }))) return
+    if (!(await confirmAction(`この進捗ログを削除しますか？\n付いている返信も一緒に削除されます。${RESTORE_HINT}`, { confirmLabel: '削除する', danger: true }))) return
     try {
       await window.api.progressNoteDelete(id)
       setProgressNotes((previous) => previous.filter((note) => note.id !== id))
+      if (todoId) tellPostDeleted(id, '進捗ログ', listedNotesRef.current.find((note) => note.id === id)?.body ?? '', onShowToast, async () => { if (liveTodoIdRef.current === todoId) await loadProgressNotes(todoId) })
     } catch (error) {
       onShowToast(error instanceof Error ? error.message : '進捗ログを削除できませんでした', 'error')
     }

@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3'
 import { REQUEST_MISMATCH, requestedId } from './request-id'
+import { deletePostIn } from './post-delete'
 
 // つぶやき: タスクに付けない短い投稿（進捗タブ）。進捗ログとは表を分け、報告・定例・進捗レポート・集計の SQL には入らないようにしている。
 // 返信も同じ表の1件で、thread_id が元のつぶやき、parent_id がすぐ上のつぶやき（または返信）を指す。
@@ -170,7 +171,7 @@ export function updateTweet(db: Database.Database, id: string, body: unknown, vi
 export function deleteTweet(db: Database.Database, id: string, viewer: string | null): Tweet | null {
   requireOwn(db, id, viewer, '削除')
   const threadId = (db.prepare('SELECT thread_id FROM Tweets WHERE id = ?').get(id) as { thread_id: string }).thread_id
-  db.prepare('DELETE FROM Tweets WHERE id = ?').run(id)
+  deletePostIn(db, 'Tweets', id, viewer)
   return getTweet(db, threadId, viewer)
 }
 

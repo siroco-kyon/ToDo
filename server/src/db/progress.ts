@@ -1,5 +1,6 @@
 import { insertProgressNote, type ProgressPostOptions } from '../shared/progress-create'
 import { REQUEST_MISMATCH, requestedId } from '../shared/request-id'
+import { deletePostIn } from '../shared/post-delete'
 import crypto from 'crypto'
 import { CHANGES_BY_RANGE_SQL } from '../shared/change-history'
 import { getDb } from './connection'
@@ -287,8 +288,8 @@ export function updateProgressNote(id: string, body: string, currentUserId: stri
   return getProgressNote(id, currentUserId) as ProgressNote
 }
 
-export function deleteProgressNote(id: string): void {
-  getDb().prepare('DELETE FROM ProgressNotes WHERE id = ?').run(id)
+export function deleteProgressNote(id: string, currentUserId: string): void {
+  deletePostIn(getDb(), 'ProgressNotes', id, currentUserId)
 }
 
 export function getProgressNoteComment(id: string): ProgressNoteComment | undefined {
@@ -341,17 +342,7 @@ export function updateProgressNoteComment(id: string, body: string, currentUserI
 export function deleteProgressNoteComment(id: string, currentUserId: string): ProgressNote {
   const comment = getProgressNoteComment(id)
   if (!comment) throw new Error('コメントが見つかりません')
-  getDb()
-    .prepare(
-      `WITH RECURSIVE comment_tree(id) AS (
-         SELECT id FROM ProgressNoteComments WHERE id = ?
-         UNION ALL
-         SELECT c.id FROM ProgressNoteComments c
-         JOIN comment_tree ct ON c.parent_comment_id = ct.id
-       )
-       DELETE FROM ProgressNoteComments WHERE id IN (SELECT id FROM comment_tree)`
-    )
-    .run(id)
+  deletePostIn(getDb(), 'ProgressNoteComments', id, currentUserId)
   return getProgressNote(comment.note_id, currentUserId) as ProgressNote
 }
 

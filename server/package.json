@@ -7,7 +7,7 @@
     "test:auth-import": "tsx --test tests/auth-import-regressions.test.ts",
     "test:desktop": "tsx --test tests/desktop.test.ts",
     "test:progress-timeline": "tsx --test tests/progress-timeline.test.ts",
-    "test:tweets": "tsx --test tests/tweets.test.ts tests/move-post.test.ts tests/record-search.test.ts tests/notification-levels.test.ts tests/notification-excerpt.test.ts tests/resend.test.ts",
+    "test:tweets": "tsx --test tests/tweets.test.ts tests/move-post.test.ts tests/post-delete.test.ts tests/record-search.test.ts tests/notification-levels.test.ts tests/notification-excerpt.test.ts tests/resend.test.ts",
     "test:meeting": "tsx --test tests/meeting.test.ts",
     "test:progress-digest": "tsx --test tests/progress-digest.test.ts tests/markdown-template.test.ts",
     "test:members": "tsx --test tests/member-delete.test.ts",

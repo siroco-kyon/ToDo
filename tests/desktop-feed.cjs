@@ -51,6 +51,10 @@ function testNotifications() {
   const sameTime = feed.selectNewNotifications([notification('e', '2026-10-13T00:00:05.000Z'), ...items], second.next)
   assert.deepEqual(plain(sameTime.show.map((item) => item.id)), ['e'])
   assert.deepEqual(plain(sameTime.next.ids).sort(), ['e', 'read'], 'IDs at the same mark time accumulate')
+  // 投稿を消すと知らせも消え、「元に戻す」で同じ知らせが未読のまま戻る
+  const gone = feed.selectNewNotifications(items.filter((item) => !['c', 'read'].includes(item.id)), second.next)
+  assert.deepEqual([plain(gone.show), plain(gone.next)], [[], plain(second.next)])
+  assert.equal(feed.selectNewNotifications(items, gone.next).show.length, 0, 'a restored notification is not announced again')
   const empty = feed.selectNewNotifications([], null)
   assert.deepEqual(plain(empty), { show: [], next: { watermark: '', ids: [] } })
   assert.deepEqual(plain(feed.selectNewNotifications([notification('f', '2026-10-13T00:00:01.000Z')], empty.next).show.map((item) => item.id)), ['f'])

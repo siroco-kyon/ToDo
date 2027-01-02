@@ -6,6 +6,7 @@ import type { BatchRequest, BatchPreview, BatchUndo } from '../../server/src/sha
 import type { Step, StepEdit } from '../../server/src/shared/steps'
 import type { RecordSearchResult } from '../../server/src/shared/record-search'
 import type { Tweet } from '../../server/src/shared/tweets'
+import type { PostRestored } from '../../server/src/shared/post-delete'
 import type { CompanyDay, CompanyDayInput } from '../../server/src/shared/company-days'
 import type { MeetingNoteResult, MeetingOverview, MeetingRecord, MeetingSummary } from '../../server/src/shared/meetings'
 import { contextBridge, ipcRenderer } from 'electron'
@@ -302,6 +303,8 @@ const api = {
   /** 書く場所を間違えた投稿を移す。ID・日時・返信・リアクションはそのまま */
   tweetMoveToNote: (id: string, todoId: string): Promise<ProgressNote> => invoke('tweet:moveToNote', id, todoId),
   progressNoteMoveToTweet: (id: string): Promise<Tweet> => invoke('progressNote:moveToTweet', id),
+  /** 消した投稿・返信（進捗ログ・つぶやき）を、消した本人が元に戻す。付いている投稿ごと返す。もう戻せないときは gone に理由が入る */
+  postRestore: (id: string): Promise<PostRestored<ProgressNote, Tweet>> => invoke('post:restore', id),
   tweetReactionToggle: (id: string, emoji: string): Promise<Tweet> => invoke('tweet:toggleReaction', id, emoji),
   /** 過去の記録（進捗ログ・返信・つぶやき・定例のメモ）を文で探す。新しい順に limit 件 */
   recordSearch: (query: string, options: { limit: number; hidePersonal: boolean }): Promise<RecordSearchResult> => invoke('record:search', query, options),

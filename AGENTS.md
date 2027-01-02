@@ -121,6 +121,7 @@ server/src/shared/recurrence-rule.ts          タスクの繰り返しの細か�
 server/src/db/meetings.ts                     定例の記録（メモ・決まったタスク・前回の宿題。チーム用だけ）
 server/src/shared/tweets.ts                   つぶやき（タスクに付かない投稿）の保存（サーバー版・デスクトップ版で共通。報告・集計には入れない）
 server/src/shared/move-post.ts                投稿をつぶやきと進捗ログの間で移す（両版共通。知らせの付け替えは server/src/db/notifications.ts）
+server/src/shared/post-delete.ts              投稿・返信の削除と、返信・リアクション・相談・知らせごとの「元に戻す」（両版共通。画面は src/renderer/src/lib/restorePost.ts）
 server/src/shared/subtask-status.ts           サブタスクの状態（進捗・完了と食い違わない決め方。両版共通）
 server/src/shared/subtask-delete.ts           サブタスクの削除と、記録ごとの「元に戻す」（両版共通。画面は src/renderer/src/lib/restoreSubTask.ts）
 server/src/shared/company-days.ts             会社の休業日・行事の保存（サーバー版・デスクトップ版で共通）

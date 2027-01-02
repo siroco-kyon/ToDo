@@ -526,6 +526,7 @@ export const api: Api = {
   tweetDelete: (id) => del(`/tweets/${id}`),
   tweetMoveToNote: (id, todoId) => post(`/tweets/${id}/move`, { todoId }),
   progressNoteMoveToTweet: (id) => post(`/progress-notes/${id}/move`, {}),
+  postRestore: (id) => post(`/posts/${id}/restore`, {}),
   tweetReactionToggle: (id, emoji) => post(`/tweets/${id}/reactions`, { emoji }),
   recordSearch: (query, { limit, hidePersonal }) => get('/records/search', { q: query, limit, hidePersonal: hidePersonal ? 1 : 0 }),
 
